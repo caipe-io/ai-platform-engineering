@@ -40,6 +40,8 @@ jobs:
   resolve-pr:
     name: Resolve and Validate PR
     runs-on: ubuntu-latest
+    # Dispatch only the reviewed workflow on the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     outputs:
       pr_number: ${{ steps.pr.outputs.pr_number }}
       target: ${{ steps.pr.outputs.target }}
@@ -207,7 +209,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-caipe-ui:
     name: CAIPE UI Image
@@ -224,7 +225,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-skill-scanner:
     name: Skill Scanner Image
@@ -241,7 +241,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-audit-service:
     name: Audit Service Image
@@ -258,7 +257,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-scheduler:
     name: Scheduler Images
@@ -275,7 +273,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-dynamic-agents:
     name: Dynamic Agents Image
@@ -292,7 +289,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-slack-bot:
     name: Slack Bot Image
@@ -309,7 +305,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-webex-bot:
     name: Webex Bot Image
@@ -326,7 +321,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-rag:
     name: RAG Images
@@ -343,7 +337,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-openfga-bridge:
     name: OpenFGA Authz Bridge Image
@@ -360,7 +353,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-helm:
     name: Helm Charts
@@ -378,4 +370,3 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
