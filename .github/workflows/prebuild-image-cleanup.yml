@@ -15,7 +15,7 @@ concurrency:
 jobs:
   load-packages:
     runs-on: ubuntu-latest
-    if: github.event.action == 'closed' && startsWith(github.event.pull_request.head.ref, 'prebuild/')
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'closed' && startsWith(github.event.pull_request.head.ref, 'prebuild/')
     outputs:
       packages: ${{ steps.packages.outputs.packages }}
     steps:
@@ -26,6 +26,7 @@ jobs:
           path: head
           sparse-checkout: .github/agents.json
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Checkout base package configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -34,6 +35,7 @@ jobs:
           path: base
           sparse-checkout: .github/agents.json
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Load every Docker prebuild package
         id: packages
@@ -73,10 +75,12 @@ jobs:
       matrix:
         package: ${{ fromJson(needs.load-packages.outputs.packages) }}
     steps:
+      # Execute cleanup from the trusted base, never the PR head.
       - name: Checkout cleanup action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Delete prebuild images for branch
         uses: ./.github/actions/cleanup-prebuild-images
@@ -91,6 +95,7 @@ jobs:
     name: Cleanup Prebuild Charts
     runs-on: ubuntu-latest
     if: |
+      github.event.pull_request.head.repo.full_name == github.repository && (
       (
         github.event.action == 'closed' &&
         (
@@ -101,7 +106,7 @@ jobs:
       (
         github.event.action == 'unlabeled' &&
         github.event.label.name == 'helm-prerelease'
-      )
+      ))
     permissions:
       contents: read
       packages: write
