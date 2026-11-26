@@ -704,6 +704,7 @@ class DynamicAgentConfig(DynamicAgentConfigBase):
     id: str = Field(..., alias="_id", description="Unique ID")
     execution_harness_id: str | None = Field(None, description="Published execution runtime; absent means Deep Agents")
     owner_id: str = Field(..., description="Creator's email")
+    owner_team_slug: str | None = Field(None, description="Owning team; LLM usage is charged to it")
     is_system: bool = Field(False, description="System-provided agent (non-deletable)")
     config_driven: bool = Field(False, description="Whether this agent was loaded from config.yaml")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

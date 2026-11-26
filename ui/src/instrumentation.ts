@@ -26,6 +26,13 @@ export async function register() {
   }
   const { applySeedConfig } = await import("./lib/seed-config");
   await applySeedConfig();
+  const { ensureLlmGatewayDefaultTeam } = await import("./lib/llm-gateway/default-team");
+  const defaultTeam = await ensureLlmGatewayDefaultTeam();
+  if (defaultTeam.status === "failed") {
+    console.error(`[llm-gateway] Default team "${defaultTeam.team_slug ?? "?"}" not provisioned: ${defaultTeam.reason}`);
+  } else if (defaultTeam.status !== "skipped") {
+    console.log(`[llm-gateway] Default team "${defaultTeam.team_slug}": ${defaultTeam.status}`);
+  }
   const { startConfigDrivenRagSourceReconciler } = await import(
     "./lib/config-driven-rag-sources.server"
   );

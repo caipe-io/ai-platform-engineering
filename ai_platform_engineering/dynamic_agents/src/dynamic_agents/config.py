@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     attachment_s3_region: str = "us-west-2"
     attachment_s3_endpoint_url: str | None = None
 
+    # LLM gateway: team charged for agents without owner_team_slug (env: LLM_GATEWAY_DEFAULT_TEAM).
+    # The UI backend provisions this team at startup; keep both services on the same value.
+    llm_gateway_default_team: str = "platform"
+
 
 @lru_cache
 def get_settings() -> Settings:

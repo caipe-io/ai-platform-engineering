@@ -245,6 +245,7 @@ This guard does not change context compaction thresholds or model output budgets
 | `AUTONOMOUS_RUNS_COLLECTION` | Shared Autonomous run collection, used to select the completed run context | `autonomous_runs` |
 | `AGENT_RUNTIME_TTL_SECONDS` | Cache TTL for agent runtimes | `3600` |
 | `CORS_ORIGINS` | Allowed CORS origins | `["*"]` |
+| `LLM_GATEWAY_DEFAULT_TEAM` | LLM gateway team charged for agents without an owning team; must match the UI backend | `platform` |
 
 ### Models Configuration
 
