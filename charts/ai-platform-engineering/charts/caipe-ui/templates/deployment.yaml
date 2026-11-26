@@ -246,10 +246,12 @@ spec:
             - name: HARNESS_ENGINE_DEEP_AGENTS_ENABLED
               value: {{ .Values.global.harnessEngine.deepAgentsEnabled | quote }}
             {{- end }}
+            {{- include "caipe.llmGateway.env" (dict "ctx" . "bff" true) | nindent 12 }}
           envFrom:
             # Mount ConfigMap as environment variables (non-sensitive config)
             - configMapRef:
                 name: {{ include "caipe-ui.fullname" . }}-config
+            {{- include "caipe.llmGateway.adminCredentialEnvFrom" . | nindent 12 }}
             {{- if .Values.existingSecret }}
             - secretRef:
                 name: {{ .Values.existingSecret }}

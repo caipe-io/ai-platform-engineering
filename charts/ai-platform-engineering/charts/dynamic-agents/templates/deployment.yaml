@@ -80,6 +80,7 @@ spec:
                   name: {{ .Values.agentContext.existingSecret.name | quote }}
                   key: {{ .Values.agentContext.existingSecret.key | quote }}
             {{- end }}
+            {{- include "caipe.llmGateway.env" (dict "ctx" . "bff" false) | nindent 12 }}
           envFrom:
             - configMapRef:
                 name: {{ include "dynamic-agents.fullname" . }}-config

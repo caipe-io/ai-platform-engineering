@@ -273,6 +273,7 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | global.externalSecrets.apiVersion | string | `""` | ExternalSecret API version: v1 or v1beta1. Empty uses global.llmSecrets.externalSecrets.apiVersion, then v1beta1. A nonempty value takes precedence over the legacy setting. |
 | global.externalSecrets.enabled | bool | `false` |  |
 | global.image | object | `{"tag":""}` | Global image tag override. When set, overrides the default appVersion-based image tag for ALL subcharts (MCP servers, dynamic agents, UI, etc.) in a single place. Individual subchart `image.tag` values still take highest precedence. |
+| global.llmGateway | object | `{"adapter":"none","adminCredential":{"existingSecret":""},"audience":"","auth":"","baseUrl":"","defaultTeam":"platform","enabled":false}` | Bring-your-own LLM gateway, rendered into Dynamic Agents and the UI backend. `enabled` is authoritative: a subchart's config.LLM_GATEWAY_ENABLED must match or the render fails. Empty strings are not rendered. Other explicit subchart config keys win. |
 | global.llmSecrets.create | bool | `false` |  |
 | global.llmSecrets.secretName | string | `"llm-secret"` |  |
 | global.mcp.vpa.controlledResources[0] | string | `"cpu"` |  |

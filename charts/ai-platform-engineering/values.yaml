@@ -49,6 +49,19 @@ global:
     configurationRevision: ""
     tokenSecret: {name: "", key: HARNESS_ENGINE_INTERNAL_TOKEN}
 
+  # -- Bring-your-own LLM gateway, rendered into Dynamic Agents and the UI backend.
+  # `enabled` is authoritative: a subchart's config.LLM_GATEWAY_ENABLED must match or
+  # the render fails. Empty strings are not rendered. Other explicit subchart config keys win.
+  llmGateway:
+    enabled: false          # LLM_GATEWAY_ENABLED
+    baseUrl: ""             # LLM_GATEWAY_BASE_URL
+    auth: ""                # LLM_GATEWAY_AUTH: jwt (default) or key
+    audience: ""            # LLM_GATEWAY_AUDIENCE
+    defaultTeam: platform   # LLM_GATEWAY_DEFAULT_TEAM, charged for agents without an owning team
+    adapter: none           # LLM_GATEWAY_ADAPTER (UI backend only)
+    adminCredential:        # UI backend only: existing Secret loaded with envFrom
+      existingSecret: ""
+
   # Optional notification producers. The same existing Secret must be available
   # to the UI and producer pods. Disabled leaves existing deployments unchanged.
   notifications:
