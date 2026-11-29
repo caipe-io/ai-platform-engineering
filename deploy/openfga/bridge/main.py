@@ -355,24 +355,34 @@ def _get_jwks_client() -> jwt.PyJWKClient:
     return _JWKS_CLIENT
 
 
+def _bearer_token(auth_header: str) -> str | None:
+    """Return None for other schemes and an empty string for a bare Bearer scheme."""
+    parts = auth_header.split(None, 1)
+    if not parts or parts[0].lower() != "bearer":
+        return None
+    return parts[1].strip() if len(parts) == 2 else ""
+
+
 def _decode_verified_bearer_claims(auth_header: str) -> dict | None:
     """Validate a bearer JWT and return its full claim set when the token is trusted."""
-    if not auth_header.startswith("Bearer "):
+    token = _bearer_token(auth_header)
+    if not token:
         return None
     if not JWT_JWKS_URL:
         print("[bridge] JWT_JWKS_URL is required for token validation", file=sys.stderr)
         return None
 
-    token = auth_header[7:].strip()
     try:
         signing_key = _get_jwks_client().get_signing_key_from_jwt(token)
-        decode_kwargs: dict[str, object] = {"algorithms": list(JWT_ALGORITHMS)}
+        # Reject undersized keys (for example RSA below 2,048 bits) instead of only warning.
+        options: dict[str, bool] = {"enforce_minimum_key_length": True}
+        decode_kwargs: dict[str, object] = {"algorithms": list(JWT_ALGORITHMS), "options": options}
         if JWT_ISSUER:
             decode_kwargs["issuer"] = JWT_ISSUER
         if JWT_AUDIENCES:
             decode_kwargs["audience"] = list(JWT_AUDIENCES)
         else:
-            decode_kwargs["options"] = {"verify_aud": False}
+            options["verify_aud"] = False
         payload = jwt.decode(token, signing_key.key, **decode_kwargs)
     except Exception as e:
         print(f"[bridge] JWT validation failed: {e}", file=sys.stderr)
@@ -618,9 +628,9 @@ def _subject_from_metadata(request: CheckRequest) -> str | None:
 
 def subject_from_check_request(request: CheckRequest) -> str | None:
     headers = _headers_from_check_request(request)
-    subject = _decode_verified_bearer_subject(headers.get("authorization", ""))
-    if subject:
-        return subject
+    authorization = headers.get("authorization", "")
+    if _bearer_token(authorization) is not None:
+        return _decode_verified_bearer_subject(authorization)
     return _subject_from_metadata(request)
 
 

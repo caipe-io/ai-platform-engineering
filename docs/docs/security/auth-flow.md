@@ -94,7 +94,7 @@ development defaults.
 
 Python services reject bearer tokens signed with undersized keys. This applies
 to the shared and Dynamic Agents verifiers, RAG, MCP `oauth2` mode, Scheduler,
-and the Slack and Webex admin APIs.
+the OpenFGA authorization bridge, and the Slack and Webex admin APIs.
 
 | Key type | Minimum |
 |---|---|
