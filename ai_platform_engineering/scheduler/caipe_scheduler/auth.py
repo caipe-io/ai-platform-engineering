@@ -47,7 +47,7 @@ def authenticate_caller(authorization: str | None, settings: Settings) -> Caller
       algorithms=list(settings.jwt_algorithms),
       audience=list(settings.jwt_audiences),
       issuer=settings.jwt_issuer,
-      options={"require": ["exp", "iat", "sub"]},
+      options={"require": ["exp", "iat", "sub"], "enforce_minimum_key_length": True},
     )
   except jwt.PyJWKClientConnectionError as exc:
     raise HTTPException(503, "Scheduler caller authentication is unavailable.") from exc

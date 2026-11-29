@@ -22,7 +22,7 @@ import os
 from typing import Any
 
 import jwt
-from jwt import InvalidTokenError, PyJWKClient, PyJWKClientError
+from jwt import InvalidKeyError, InvalidTokenError, PyJWKClient, PyJWKClientError
 
 logger = logging.getLogger(__name__)
 
@@ -119,16 +119,22 @@ def validate_bearer_jwt(token: str) -> dict[str, Any]:
         logger.warning("JWKS lookup failed for incoming token: %s", exc)
         raise InvalidTokenError(f"unable to fetch signing key: {exc}") from exc
 
-    options = {"require": ["exp", "iat", "iss", "sub"]}
+    # Reject undersized keys (for example RSA below 2,048 bits) instead of
+    # only warning, so a weak IdP key fails closed like any other bad token.
+    options = {"require": ["exp", "iat", "iss", "sub"], "enforce_minimum_key_length": True}
     audience = _kc_audience()
-    return jwt.decode(  # type: ignore[no-any-return]
-        token,
-        signing_key.key,
-        algorithms=_algorithms(),
-        issuer=_kc_issuer(),
-        audience=audience if audience else None,
-        options=options if audience else {**options, "verify_aud": False},
-    )
+    try:
+        return jwt.decode(  # type: ignore[no-any-return]
+            token,
+            signing_key.key,
+            algorithms=_algorithms(),
+            issuer=_kc_issuer(),
+            audience=audience if audience else None,
+            options=options if audience else {**options, "verify_aud": False},
+        )
+    except InvalidKeyError as exc:
+        logger.warning("Rejected token signed with an undersized or invalid key: %s", exc)
+        raise InvalidTokenError(f"signing key rejected: {exc}") from exc
 
 
 def reset_jwks_cache_for_tests() -> None:

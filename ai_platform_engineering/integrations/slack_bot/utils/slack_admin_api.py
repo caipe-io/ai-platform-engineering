@@ -115,6 +115,7 @@ class SlackAdminTokenValidator:
                 algorithms=["RS256", "RS384", "RS512", "ES256"],
                 audience=self.audience,
                 issuer=self.issuer,
+                options={"enforce_minimum_key_length": True},
             )
         except Exception as exc:  # noqa: BLE001 - auth library exposes several exception types
             raise SlackAdminAuthError("Invalid Slack admin bearer token") from exc

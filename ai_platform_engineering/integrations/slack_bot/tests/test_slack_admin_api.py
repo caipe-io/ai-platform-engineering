@@ -17,6 +17,7 @@ from ai_platform_engineering.integrations.slack_bot.utils.config_models import (
     VictorOpsEscalation,
 )
 from ai_platform_engineering.integrations.slack_bot.utils.slack_admin_api import (
+    SlackAdminAuthError,
     SlackAdminTokenValidator,
     SlackBotAdminService,
 )
@@ -344,3 +345,41 @@ def test_sync_from_config_defaults_execution_identity_to_user() -> None:
     # Persisted doc carries it explicitly.
     service.sync_from_config(workspace_id="CAIPE", dry_run=False)
     assert routes.update_calls[0][1]["$set"]["execution_identity"] == {"mode": "obo_user"}
+
+
+def _rs256_token(key_size: int, audience: str) -> tuple[str, object]:
+    import time
+    import warnings
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
+    now = int(time.time())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", jwt.InsecureKeyLengthWarning)
+        token = jwt.encode(
+            {"iss": "https://keycloak.example/realms/caipe", "aud": audience, "sub": "service-account", "azp": "caipe-ui", "scope": "admin", "iat": now, "exp": now + 600},
+            private_key,
+            algorithm="RS256",
+        )
+    return token, private_key.public_key()
+
+
+@pytest.mark.parametrize(("key_size", "accepted"), [(1024, False), (2048, True)])
+def test_validator_enforces_minimum_rsa_key_size(monkeypatch: pytest.MonkeyPatch, key_size: int, accepted: bool) -> None:
+    from types import SimpleNamespace
+
+    validator = SlackAdminTokenValidator(
+        issuer="https://keycloak.example/realms/caipe",
+        audience="caipe-slack-bot-admin",
+        jwks_url="https://keycloak.example/jwks",
+    )
+    token, public_key = _rs256_token(key_size, "caipe-slack-bot-admin")
+    monkeypatch.setattr(validator._jwks_client, "get_signing_key_from_jwt", lambda _token: SimpleNamespace(key=public_key))
+
+    if accepted:
+        assert validator.validate(token).subject == "service-account"
+    else:
+        with pytest.raises(SlackAdminAuthError, match="Invalid"):
+            validator.validate(token)

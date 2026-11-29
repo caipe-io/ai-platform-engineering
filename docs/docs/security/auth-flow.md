@@ -89,3 +89,22 @@ DYNAMIC_AGENTS_URL=http://dynamic-agents:8001
 
 For local Docker Compose with bundled Keycloak, `.env.example` provides working
 development defaults.
+
+## Signing Key Requirements
+
+Python services reject bearer tokens signed with undersized keys. This applies
+to the shared and Dynamic Agents verifiers, RAG, MCP `oauth2` mode, Scheduler,
+and the Slack and Webex admin APIs.
+
+| Key type | Minimum |
+|---|---|
+| RSA (`RS*`, `PS*`) | 2,048 bits |
+| EC (`ES256`) | P-256 curve, fixed by the algorithm |
+
+- Configure the identity provider's active signing key to meet these minimums.
+  Keycloak's default RSA realm key is 2,048 bits.
+- A token signed with a weaker key gets the same rejection as any invalid
+  token: HTTP 401, or `bearer_invalid` from Dynamic Agents. The shared,
+  Dynamic Agents, and MCP verifiers log the key-length failure as a warning.
+- The UI server verifies tokens with `jose`, which rejects RSA keys below
+  2,048 bits.

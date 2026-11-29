@@ -136,3 +136,27 @@ def test_signature_mismatch_raises(env, patch_jwks, keypair: _Keypair) -> None:
 def test_empty_bearer_raises(env) -> None:
     with pytest.raises(jwks_validate.InvalidTokenError):
         jwks_validate.validate_bearer_jwt("")
+
+
+def test_undersized_rsa_key_raises(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 1,024-bit RSA signing key is rejected even when the signature is valid."""
+    from cryptography.hazmat.primitives import serialization
+
+    weak = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    weak_pair = _Keypair(
+        private_pem=weak.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ),
+        public_key=weak.public_key(),
+    )
+
+    class _SigningKey:
+        key = weak_pair.public_key
+
+    monkeypatch.setattr(jwks_validate.PyJWKClient, "get_signing_key_from_jwt", lambda self, _token: _SigningKey())
+    with pytest.warns(jwt.InsecureKeyLengthWarning):
+        token = _mint(weak_pair, issuer="http://kc.example:7080/realms/caipe", audience="caipe-platform")
+    with pytest.raises(jwks_validate.InvalidTokenError, match="signing key rejected"):
+        jwks_validate.validate_bearer_jwt(token)

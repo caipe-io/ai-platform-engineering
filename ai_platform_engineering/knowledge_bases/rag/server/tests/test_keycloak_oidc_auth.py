@@ -108,3 +108,56 @@ class TestRebacFirstUserAuth:
         assert not hasattr(user, "kb_permissions")
         assert not hasattr(user, "realm_roles")
         assert auth_manager.fetch_userinfo_called is False
+
+
+class TestMinimumKeyLength:
+    @staticmethod
+    def _provider_and_token(key_size: int) -> tuple[OIDCProvider, str]:
+        import json
+        import time
+        import warnings
+
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+        jwk.update({"kid": "test-key", "alg": "RS256", "use": "sig"})
+        now = int(time.time())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", jwt.InsecureKeyLengthWarning)
+            token = jwt.encode(
+                {"iss": "https://idp.example.com/realms/caipe", "aud": "caipe-platform", "sub": "test-user", "iat": now, "exp": now + 600},
+                private_key,
+                algorithm="RS256",
+                headers={"kid": "test-key"},
+            )
+        provider = OIDCProvider(issuer="https://idp.example.com/realms/caipe", audience="caipe-platform", name="test")
+
+        async def _jwks():
+            return {"keys": [jwk]}
+
+        provider.get_jwks = _jwks
+        return provider, token
+
+    @pytest.mark.asyncio
+    async def test_access_token_signed_with_undersized_rsa_key_is_rejected(self):
+        from jwt.exceptions import PyJWTError
+
+        provider, token = self._provider_and_token(1024)
+        with pytest.raises(PyJWTError):
+            await provider.validate_token(token)
+
+    @pytest.mark.asyncio
+    async def test_id_token_signed_with_undersized_rsa_key_is_rejected(self):
+        from jwt.exceptions import PyJWTError
+
+        provider, token = self._provider_and_token(1024)
+        with pytest.raises(PyJWTError):
+            await provider.validate_id_token(token)
+
+    @pytest.mark.asyncio
+    async def test_access_token_signed_with_2048_bit_rsa_key_is_accepted(self):
+        provider, token = self._provider_and_token(2048)
+        claims = await provider.validate_token(token)
+        assert claims["sub"] == "test-user"
