@@ -180,7 +180,16 @@ it.each([{ ticketEnabled: false }, { ticketProvider: null }, { jiraTicketProject
 describe("Request help", () => {
   const ticket = { title: "Add me to the team", description: "New contributor.", contextUrl: "https://host.example.test/chat",
     serviceDesk: { areas: ["GitHub", "Vault"], severity: "High", type: "Ticket" } };
-  const create = (change = {}) => createServiceDeskTicket({ ...ticket, ...change }, "reporter@example.test", new AbortController().signal);
+  const send = (input: object, reporter = "reporter@example.test") => createServiceDeskTicket(input, reporter, new AbortController().signal);
+  /** Adds an answer for every required detail the test did not supply, so tests stay about their own subject. */
+  const create = (change: { serviceDesk?: { areas: string[]; details?: Array<{ area: string; label: string; value: string }> } } = {}) => {
+    const input = { ...ticket, ...change };
+    const given = input.serviceDesk.details ?? [];
+    const filled = input.serviceDesk.areas.flatMap(area => (Object.hasOwn(SERVICE_DESK_DETAILS, area) ? SERVICE_DESK_DETAILS[area] : [])
+      .filter(field => field.required && !given.some(item => item.area === area && item.label === field.label))
+      .map(field => ({ area, label: field.label, value: field.options?.[0] ?? "example" })));
+    return send({ ...input, serviceDesk: { ...input.serviceDesk, details: [...filled, ...given] } });
+  };
   beforeEach(() => {
     process.env.FEEDBACK_SERVICE_DESK_REPO = "example/service-desk";
     process.env.FEEDBACK_SERVICE_DESK_TOKEN = "test-service-desk-token";
@@ -222,6 +231,20 @@ describe("Request help", () => {
     const value = String.raw`\\fileserver\share\folder`;
     await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Compute"], details: [{ area: "Compute", label: "Resource", value }] } });
     expect(sent().body).toContain(String.raw`- **Resource:** \\\\fileserver\\share\\folder`);
+  });
+  it("rejects a request that leaves a required detail empty", async () => {
+    const base = { ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Applications"] } };
+    await expect(send(base)).rejects.toMatchObject({ statusCode: 400, message: "Provide Applications: Application name, Applications: Environment" });
+    await expect(send({ ...base, serviceDesk: { ...base.serviceDesk, details: [
+      { area: "Applications", label: "Application name", value: "   " }, { area: "Applications", label: "Environment", value: "dev" }] } }))
+      .rejects.toMatchObject({ statusCode: 400, message: "Provide Applications: Application name" });
+    await send({ ...base, serviceDesk: { ...base.serviceDesk, details: [
+      { area: "Applications", label: "Application name", value: "demo" }, { area: "Applications", label: "Environment", value: "dev" }] } });
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
+  });
+  it("requires nothing for an area without required details", async () => {
+    await send({ ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Other", "Platform"] } });
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
   });
   it("accepts the full catalogue of detail fields without truncation", async () => {
     const entries = Object.entries(SERVICE_DESK_DETAILS);
@@ -282,7 +305,7 @@ describe("Request help", () => {
       { area: "AI / ML", label: "Current monthly limit ($)", value: "1200" },
     ] } });
     const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body;
-    expect(body).toContain("## Details\n\n**Vault**\n- **Role:** Admin\n\n**AI / ML**\n- **Key type:** Team\n- **Current monthly limit ($):** 1200");
+    expect(body).toContain("## Details\n\n**Vault**\n- **Namespace path:** example\n- **Role:** Admin\n\n**AI / ML**\n- **Requested monthly limit ($):** example\n- **Key type:** Team\n- **Current monthly limit ($):** 1200");
     expect(body).not.toContain("AI / ML:");
     expect(body).not.toContain("###");
   });
@@ -292,12 +315,12 @@ describe("Request help", () => {
     expect(body).not.toContain("## Classification");
     expect(body.split("\n").at(-1)).toBe("<sub>Submitted from <https://host.example.test/chat> via CAIPE Provide Feedback</sub>");
   });
-  it("omits the Details section when nothing was filled in", async () => {
-    await create();
+  it("omits the Details section when the chosen areas have no details to give", async () => {
+    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Other"] } });
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body).not.toContain("## Details");
   });
   it("keeps the requester inside its table cell", async () => {
-    await createServiceDeskTicket(ticket, "a|b@example.test", new AbortController().signal);
+    await send({ ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Other"] } }, "a|b@example.test");
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body).toContain("| High | Ticket | a\\|b@example.test |");
   });
   it("keeps the table first and each detail on one line", async () => {
@@ -392,8 +415,8 @@ describe("Request help", () => {
     await expect(create({ description: "x".repeat(4000) })).resolves.toBeDefined();
   });
   it("lays out details as bold area lines with bold-label bullets", async () => {
-    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Vault"], details: [{ area: "Vault", label: "Role", value: "Admin" }] } });
-    expect(sent().body).toContain("\n\n## Details\n\n**Vault**\n- **Role:** Admin\n\n---\n<sub>Submitted from");
+    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Vault"], details: [{ area: "Vault", label: "Namespace path", value: "example/apps" }, { area: "Vault", label: "Role", value: "Admin" }] } });
+    expect(sent().body).toContain("\n\n## Details\n\n**Vault**\n- **Namespace path:** example/apps\n- **Role:** Admin\n\n---\n<sub>Submitted from");
   });
   it("starts with the table and has no classification heading", async () => {
     await create();

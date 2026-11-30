@@ -14,7 +14,7 @@
  */
 
 import React from "react";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 
 // ============================================================================
 // Mocks — must be before imports
@@ -458,6 +458,12 @@ describe("Request help", () => {
     fireEvent.click(screen.getByRole("button", { name: "Area of impact" }));
   };
 
+  const fillRequired = () => {
+    for (const control of Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[role="group"] [aria-required="true"]'))) {
+      fireEvent.change(control, { target: { value: control instanceof HTMLSelectElement ? control.options[1].value : "example" } });
+    }
+  };
+
   it("shows the agent form's fields and its destination", async () => {
     await openRequestHelp();
     expect(screen.getByText("→ GitHub issue in example/service-desk")).toBeInTheDocument();
@@ -489,6 +495,8 @@ describe("Request help", () => {
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Admin role does not grant access." } });
     expect(submit).toBeDisabled();
     chooseAreas("Vault");
+    expect(submit).toBeDisabled();
+    fillRequired();
     expect(submit).toBeEnabled();
   });
 
@@ -497,11 +505,14 @@ describe("Request help", () => {
     fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Vault access" } });
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Admin role does not grant access." } });
     chooseAreas("Vault", "GitHub");
+    fillRequired();
     fireEvent.change(screen.getByLabelText("Severity *"), { target: { value: "High" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
     await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
       requestType: "service-desk", title: "Vault access", description: "Admin role does not grant access.", componentId: null,
-      serviceDesk: { areas: ["Vault", "GitHub"], severity: "High", type: "Ticket", details: [] },
+      serviceDesk: { areas: ["Vault", "GitHub"], severity: "High", type: "Ticket", details: [
+        { area: "Vault", label: "Namespace path", value: "example" }, { area: "GitHub", label: "Org or repo", value: "example" },
+      ] },
     }) })));
   });
 
@@ -515,7 +526,7 @@ describe("Request help", () => {
       fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Access request" } });
       fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Please grant access to the example namespace." } });
       chooseAreas("Vault");
-      fireEvent.change(screen.getByLabelText("Namespace path"), { target: { value: "example/apps" } });
+      fireEvent.change(screen.getByLabelText("Namespace path *"), { target: { value: "example/apps" } });
       fireEvent.change(screen.getByLabelText("Severity *"), { target: { value: "High" } });
       fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
       await screen.findByText("Service unavailable");
@@ -566,6 +577,7 @@ describe("Request help", () => {
       fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Need access" } });
       fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Please grant access." } });
       chooseAreas("Vault");
+      fillRequired();
       fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
       await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledTimes(1));
       const { contextUrl } = mockCreateTicketViaAgent.mock.calls[0][0].request;
@@ -643,7 +655,7 @@ describe("Request help", () => {
         fireEvent.click(screen.getByRole("button", { name: "Request help" }));
         fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Please grant access." } });
         chooseAreas("Vault");
-        fireEvent.change(screen.getByLabelText("Namespace path"), { target: { value: "example/apps" } });
+        fireEvent.change(screen.getByLabelText("Namespace path *"), { target: { value: "example/apps" } });
       }
       fireEvent.click(screen.getByRole("button", { name: mode === "service-desk" ? "Submit Request" : "Submit Report" }));
       await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledTimes(1));
@@ -717,12 +729,12 @@ describe("Request help", () => {
     await openRequestHelp();
     fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Vault access" } });
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Admin role does not grant access." } });
-    expect(screen.queryByText("Optional details")).not.toBeInTheDocument();
+    expect(screen.queryByText("Details for your selected areas")).not.toBeInTheDocument();
     chooseAreas("Vault");
-    expect(screen.getByText("Optional details")).toBeInTheDocument();
+    expect(screen.getByText("Details for your selected areas")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Vault" })).toBeInTheDocument();
     expect(screen.getAllByText("optional").length).toBeGreaterThan(1);
-    fireEvent.change(screen.getByLabelText("Namespace path"), { target: { value: "example/apps/demo" } });
+    fireEvent.change(screen.getByLabelText("Namespace path *"), { target: { value: "example/apps/demo" } });
     fireEvent.change(screen.getByLabelText("Role"), { target: { value: "Admin" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
     await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
@@ -738,7 +750,7 @@ describe("Request help", () => {
     fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Access" } });
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Need access." } });
     chooseAreas("Vault");
-    fireEvent.change(screen.getByLabelText("Namespace path"), { target: { value: "example/apps/demo" } });
+    fireEvent.change(screen.getByLabelText("Namespace path *"), { target: { value: "example/apps/demo" } });
     chooseAreas("Vault", "Other");
     fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
     await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
@@ -753,6 +765,8 @@ describe("Request help", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Still needed: description, area of impact.");
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Need access." } });
     chooseAreas("Vault");
+    expect(screen.getByRole("status")).toHaveTextContent("Still needed: 1 required area detail.");
+    fillRequired();
     expect(screen.queryByText(/Still needed/)).not.toBeInTheDocument();
   });
 
@@ -763,15 +777,39 @@ describe("Request help", () => {
     expect(screen.getByRole("group", { name: "AI / ML" })).toBeInTheDocument();
   });
 
-  it("does not require the details to submit", async () => {
+  it("holds the request until the asked-for details are given", async () => {
     await openRequestHelp();
     fireEvent.change(screen.getByLabelText("Ticket title *"), { target: { value: "Bucket access" } });
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Need read access." } });
     chooseAreas("Compute");
-    fireEvent.click(screen.getByRole("button", { name: "Submit Request" }));
+    const submit = screen.getByRole("button", { name: "Submit Request" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByLabelText("Account or role *")).toBeRequired();
+    expect(screen.queryByText("required")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Resource")).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText("Account or role *"), { target: { value: "  " } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Account or role *"), { target: { value: "example-role" } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
     await waitFor(() => expect(mockCreateTicketViaAgent).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
-      serviceDesk: { areas: ["Compute"], severity: "Medium", type: "Ticket", details: [] },
+      serviceDesk: { areas: ["Compute"], severity: "Medium", type: "Ticket", details: [{ area: "Compute", label: "Account or role", value: "example-role" }] },
     }) })));
+  });
+
+  it("asks for the details of the areas that had none before", async () => {
+    mockFetchFeedbackOptions.mockResolvedValue({ appId: null, label: "Platform", features: ["Other"],
+      serviceDesk: { ...serviceDesk, areas: ["ArgoCD", "Directory groups", "Applications", "Other"] } });
+    await openRequestHelp();
+    chooseAreas("ArgoCD", "Directory groups", "Applications", "Other");
+    for (const label of ["Application name *", "Group name *"]) expect(screen.getAllByLabelText(label).length).toBeGreaterThan(0);
+    expect(screen.getByRole("group", { name: "Directory groups" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Applications" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Other" })).not.toBeInTheDocument();
+    const environment = within(screen.getByRole("group", { name: "Applications" })).getByLabelText("Environment *");
+    expect(environment).toBeRequired();
+    expect(environment.tagName).toBe("SELECT");
+    expect(screen.getByRole("status")).toHaveTextContent("4 required area details");
   });
 
   it("returns to the feedback form when Bug is chosen", async () => {
