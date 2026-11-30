@@ -29,7 +29,7 @@ def convert_schedule(doc: dict[str, Any]) -> TaskDefinition:
                 "superseded_at": version.get("superseded_at"),
                 "changed_fields": version.get("changed_fields", []),
                 "definition": {
-                    "name": version.get("title") or doc.get("title") or doc["schedule_id"],
+                    "name": (version.get("title") or "").strip() or (doc.get("title") or "").strip() or doc.get("agent_name") or doc["agent_id"],
                     "dynamic_agent_id": version["agent_id"],
                     "prompt": version["message_template"],
                     "trigger": {
@@ -46,7 +46,7 @@ def convert_schedule(doc: dict[str, Any]) -> TaskDefinition:
         )
     return TaskDefinition(
         id=doc["schedule_id"],
-        name=doc.get("title") or doc["schedule_id"],
+        name=(doc.get("title") or "").strip() or doc.get("agent_name") or doc["agent_id"],
         dynamic_agent_id=doc["agent_id"],
         prompt=doc["message_template"],
         trigger=trigger,
@@ -85,7 +85,17 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
     one_offs = db[settings.scheduler_one_off_runs_collection]
     delayed = db[settings.mongodb_delayed_runs_collection]
     tasks = []
-    async for doc in source.find({"execution_backend": {"$ne": "autonomous"}}):
+    documents = [doc async for doc in source.find({"execution_backend": {"$ne": "autonomous"}})]
+    agent_ids = list({doc["agent_id"] for doc in documents if not (doc.get("title") or "").strip()})
+    agent_names = {
+        str(agent["_id"]): agent.get("name")
+        async for agent in db.dynamic_agents.find({"_id": {"$in": agent_ids}}, {"name": 1})
+    }
+    for doc in documents:
+        # The old UI displayed the target agent's name for an untitled job.
+        # Resolve it in one batch so the imported task remains recognizable.
+        if not (doc.get("title") or "").strip():
+            doc["agent_name"] = agent_names.get(doc["agent_id"])
         if not doc.get("owner_sub"):
             # Older scheduler records persisted only an email. Reuse the
             # platform's verified identity mapping, rejecting ambiguity rather

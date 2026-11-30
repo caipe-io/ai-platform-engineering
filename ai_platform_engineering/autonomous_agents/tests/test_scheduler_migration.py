@@ -118,6 +118,20 @@ async def test_ambiguous_verified_subjects_block_migration(mongo: MongoService) 
     assert await db.autonomous_tasks.count_documents({}) == 0
 
 
+@pytest.mark.parametrize("agent_name, expected", [("Report agent", "Report agent"), (None, "agent-example")])
+async def test_untitled_jobs_preserve_the_legacy_agent_name_fallback(mongo: MongoService, agent_name, expected) -> None:
+    db = mongo._require_primary()
+    schedule = source()
+    schedule.pop("title")
+    await db.schedules.insert_one(schedule)
+    if agent_name:
+        await db.dynamic_agents.insert_one({"_id": schedule["agent_id"], "name": agent_name})
+    assert await scheduler_migration.migrate_schedules(mongo) == 1
+    task = await mongo.get_task(schedule["schedule_id"])
+    assert task.name == expected
+    assert task.versions[0]["definition"]["name"] == expected
+
+
 @pytest.mark.parametrize("failure", ["owner", "inflight", "collision"])
 async def test_preflight_failure_writes_nothing(mongo: MongoService, failure: str) -> None:
     db = mongo._require_primary()
