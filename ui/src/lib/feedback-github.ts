@@ -35,7 +35,12 @@ function settings() {
   catch { throw new ApiError("Invalid feedback feature configuration", 503); }
   return { repo, token, style, assets: assets ? repository(assets) : undefined,
     label: process.env.FEEDBACK_GITHUB_LABEL || cfg.githubTicketLabel,
-    component: process.env.FEEDBACK_PLATFORM_LABEL || cfg.appName, features };
+    component: platformFeedbackLabel(), features };
+}
+
+/** The host product's name: the platform component label, else the configured app name. */
+function platformFeedbackLabel(): string {
+  return process.env.FEEDBACK_PLATFORM_LABEL || getServerConfig().appName;
 }
 
 const SERVICE_DESK_DETAIL_FIELD_COUNT = Object.values(SERVICE_DESK_DETAILS).reduce((total, fields) => total + fields.length, 0);
@@ -170,7 +175,7 @@ export async function createGitHubFeedback(input: unknown, reporter: string, sig
     `- Host build: ${build.version}`, `- Host commit: ${build.gitCommit}`, browser && `- Browser: ${browser}`, ...customContext,
     reason && `- Response feedback: ${reason}`, additional,
     chat && "\n## Reporter-approved chat excerpt", chat,
-    "", "---", "_Submitted via CAIPE Provide Feedback_"].filter((value): value is string => typeof value === "string");
+    "", "---", `_Submitted via ${platformFeedbackLabel()} Provide Feedback_`].filter((value): value is string => typeof value === "string");
   if (body.join("\n").length > 58000) throw new ApiError("The feedback report is too long", 400);
   if (data.screenshotDataUrl !== undefined) {
     if (!cfg.assets) throw new ApiError("Screenshot uploads are not configured for this component", 400);
@@ -262,7 +267,7 @@ export async function createServiceDeskTicket(input: unknown, reporter: string, 
     `| ${[areas.join(", "), severity, type, reporter].map(cell).join(" | ")} |`,
     "", "## Description", "", neutraliseMentions(description),
     ...areas.filter(area => detailLines.has(area)).flatMap((area, index) => [...index ? [] : ["", "## Details"], "", `**${area}**`, ...detailLines.get(area)!]),
-    "", "---", `<sub>Submitted from <${new URL(context).href}> via CAIPE Provide Feedback</sub>`];
+    "", "---", `<sub>Submitted from <${new URL(context).href}> via ${platformFeedbackLabel()} Provide Feedback</sub>`];
   if (body.join("\n").length > 58000) throw new ApiError("The request is too long", 400);
   const issue = await github(`${cfg.repo}/issues`, "POST", { title: serviceDeskTitle(areas, title), body: body.join("\n"),
     labels: [cfg.label, "caipe-reported"] }, cfg.token, signal);
