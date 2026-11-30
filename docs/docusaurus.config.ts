@@ -78,8 +78,8 @@ const config: Config = {
 
   // GitHub pages deployment config.
   // If you aren't using GitHub pages, you don't need these.
-  organizationName: 'cnoe-io', // Usually your GitHub org/user name.
-  projectName: 'ai-platform-engineering', // Usually your repo name.
+  organizationName: 'caipe-io', // Usually your GitHub org/user name.
+  projectName: 'caipe', // Usually your repo name.
 
   clientModules: ['./src/clientModules/mermaidFullscreen.js'],
 
@@ -151,7 +151,7 @@ const config: Config = {
           routeBasePath: '/docs',
           sidebarPath: './sidebars.ts',
           editUrl:
-            'https://github.com/caipe-io/ai-platform-engineering/tree/main/docs',
+            'https://github.com/caipe-io/caipe/tree/main/docs',
           ...(versionsConfig
             ? {
                 lastVersion: versionsConfig.lastVersion,
@@ -197,13 +197,13 @@ const config: Config = {
           dropdownActiveClassDisabled: true,
         }] : []),
         {
-          href: 'https://github.com/caipe-io/ai-platform-engineering',
+          href: 'https://github.com/caipe-io/caipe',
           label: '⭐ Star Repo',
           position: 'right',
           className: 'navbar-star-btn',
         },
         {
-          href: 'https://github.com/caipe-io/ai-platform-engineering',
+          href: 'https://github.com/caipe-io/caipe',
           position: 'right',
           className: 'header-github-link',
           'aria-label': 'GitHub repository',
@@ -247,7 +247,7 @@ const config: Config = {
             },
             {
               label: 'GitHub Repository',
-              href: 'https://github.com/caipe-io/ai-platform-engineering',
+              href: 'https://github.com/caipe-io/caipe',
             },
             {
               label: 'caipe-cli',
@@ -263,7 +263,7 @@ const config: Config = {
             },
             {
               label: 'GitHub Issue Tracker',
-              href: 'https://github.com/caipe-io/ai-platform-engineering/issues',
+              href: 'https://github.com/caipe-io/caipe/issues',
             },
             {
               label: 'Governance',

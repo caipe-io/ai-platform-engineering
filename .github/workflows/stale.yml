@@ -1,6 +1,6 @@
 ---
 name: "[Maintenance] Stale"
-description: "Mark issues as stale"
+# Mark issues as stale
 
 on:
   schedule:
@@ -14,8 +14,7 @@ permissions: read-all
 
 jobs:
   mark-stale:
-    # Call reusable workflow file
-    uses: caipe-io/ai-platform-engineering/.github/workflows/_stale.yml@219e62afaae3e60f42aabeea9afd2c72c9a3ca62 # main
+    uses: ./.github/workflows/_stale.yml
     permissions:
       contents: read
       issues: write

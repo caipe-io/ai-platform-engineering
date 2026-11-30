@@ -6,7 +6,7 @@ description: Verify all prerequisites are met before a release by checking PRs, 
 # Release Readiness Check
 
 For this repository, use the maintained
-[feature regression matrix](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/development/caipe-regression-suite.md)
+[feature regression matrix](https://github.com/caipe-io/caipe/blob/main/docs/docs/development/caipe-regression-suite.md)
 as the acceptance plan. In a source checkout, `.agents/skills/caipe-regression-suite/SKILL.md`
 provides the execution procedure. Reuse the user's approved target and scope;
 readiness review alone does not authorize deployments or additional test writes.

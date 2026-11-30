@@ -146,7 +146,7 @@ export function AgenticAppsHub(): React.ReactElement {
             </div>
           </div>
           <a
-            href="https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/features/agentic-app-manifest.md"
+            href="https://github.com/caipe-io/caipe/blob/main/docs/docs/features/agentic-app-manifest.md"
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Build a CAIPE app (opens in a new tab)"

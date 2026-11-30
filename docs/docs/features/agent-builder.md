@@ -97,7 +97,7 @@ Connection discovery, registration, and editing reuse the registry dialogs.
 ## Watch the demo
 
 <a href="https://app.vidcast.io/share/70f22189-0a44-42d3-b601-b5730504a8e3">
-  <img src="https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/agent-builder-demo.gif" alt="Agent Builder demo showing agent configuration steps" loading="lazy" />
+  <img src="https://raw.githubusercontent.com/wiki/caipe-io/caipe/agent-builder-demo.gif" alt="Agent Builder demo showing agent configuration steps" loading="lazy" />
 </a>
 
 <div style={{paddingBottom: '56.25%', position: 'relative', display: 'block', width: '100%'}}>

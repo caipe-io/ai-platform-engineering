@@ -159,15 +159,15 @@ describe("POST /api/skill-hubs/crawl — guard does NOT over-fire", () => {
     const res = await POST(
       makeRequest({
         type: "github",
-        location: "https://github.com/caipe-io/ai-platform-engineering",
+        location: "https://github.com/example/agent-skills",
       }),
     );
     expect(res.status).toBe(200);
     expect(crawlGitHubMock).toHaveBeenCalledTimes(1);
     // Args are owner, repo — confirm normalization happened.
     expect(crawlGitHubMock).toHaveBeenCalledWith(
-      "caipe-io",
-      "ai-platform-engineering",
+      "example",
+      "agent-skills",
       undefined,
       undefined,
       undefined,

@@ -1,6 +1,6 @@
 # Portable Harness Engine Abstractions
 
-> **Integration design:** [Deep Agents Adapter and Pluggable Agent Builder](deep-agents-integration-pending.md) describes runtime reuse and the capability-driven editor. Consult the [Engine README](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) for supported APIs and rollout instructions.
+> **Integration design:** [Deep Agents Adapter and Pluggable Agent Builder](deep-agents-integration-pending.md) describes runtime reuse and the capability-driven editor. Consult the [Engine README](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) for supported APIs and rollout instructions.
 
 ## Decision
 

@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Run CAIPE on Amazon EKS
 
-This guide walks you through creating an **Amazon EKS** (Elastic Kubernetes Service) cluster and deploying **CAIPE** (Community AI Platform Engineering) on it. No prior experience with CAIPE or EKS is required.
+This guide walks you through creating an **Amazon EKS** (Elastic Kubernetes Service) cluster and deploying **CAIPE** on it. No prior experience with CAIPE or EKS is required.
 
 This guide opts in to **EKS Auto Mode** for a new cluster. Existing EKS clusters
 and Helm installations can keep their current cluster config and chart values.
@@ -24,8 +24,8 @@ The original managed-node-group example remains at
 You need the repo to use the EKS cluster configuration example and to follow the same paths as this guide.
 
 ```bash
-git clone https://github.com/caipe-io/ai-platform-engineering.git
-cd ai-platform-engineering
+git clone https://github.com/caipe-io/caipe.git
+cd caipe
 ```
 
 The EKS config example lives under `deploy/eks/`. We’ll use it in a later step.

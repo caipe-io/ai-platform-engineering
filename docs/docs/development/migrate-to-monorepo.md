@@ -10,11 +10,11 @@ Instructions to migrate agent repos to mono repo
 export AGENT_NAME=foo
 ```
 
-1. Clone the Target Monorepo (ai-platform-engineering)
+1. Clone the CAIPE repository
 
 ```
 cd /tmp
-git clone git@github.com:caipe-io/ai-platform-engineering.git
+git clone git@github.com:caipe-io/caipe.git
 ```
 
 2. Clone agent-\$AGENT\_NAME to a temp location:
@@ -34,7 +34,7 @@ git filter-repo --to-subdirectory-filter ai_platform_engineering/agents/$AGENT_N
 4. Now add this rewritten repo as a remote to your monorepo:
 
 ```
-cd ../ai-platform-engineering    # Go back to your main repo
+cd ../caipe    # Go back to your main repo
 git remote add $AGENT_NAME-temp ../agent-$AGENT_NAME-temp
 git fetch $AGENT_NAME-temp
 ```

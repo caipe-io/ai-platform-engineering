@@ -1158,7 +1158,7 @@ team memberships. To keep that contract visible and reversible:
   this by disabling the visibility selector with an inline note when an agent
   is the current platform default.
 - The single source of truth for the invariant is
-  [ui/src/lib/rbac/platform-default.ts](https://github.com/cisco-eti/ai-platform-engineering/blob/main/ui/src/lib/rbac/platform-default.ts)
+  [ui/src/lib/rbac/platform-default.ts](https://github.com/caipe-io/caipe/blob/main/ui/src/lib/rbac/platform-default.ts)
   (`isPlatformDefaultAgent(id)`), which reads `platform_config.default_agent_id`
   with the `DEFAULT_AGENT_ID` env var as a fallback.
 
@@ -1934,7 +1934,7 @@ allowlist and the enforcement graph use the same wildcard semantics.
   failures close the local stream without returning successful partial results.
 - Timeout and streaming settings do not grant permissions. Mandatory gateway
   routing and verified caller/agent/remote delegation decisions are follow-up
-  work in [#2914](https://github.com/caipe-io/ai-platform-engineering/issues/2914).
+  work in [#2914](https://github.com/caipe-io/caipe/issues/2914).
 
 ### Key Environment Variables
 

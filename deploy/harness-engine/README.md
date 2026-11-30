@@ -25,7 +25,7 @@ SDK Local runs inside Engine. SDK Remote reuses the base Engine image with
   packages. No runtime credentials enter image builds.
 - Source-tagged images are retained after PR closure for pinned deployments. The
   existing branch-cleanup action deletes whole versions, including their aliases,
-  so these packages are excluded until [source-aware retention](https://github.com/caipe-io/ai-platform-engineering/issues/3236) is implemented.
+  so these packages are excluded until [source-aware retention](https://github.com/caipe-io/caipe/issues/3236) is implemented.
 - Set `HARNESS_IMAGE_TAG` to an exact release/prebuild/source tag. Override the
   individual `*_IMAGE` variables with digests for immutable deployments.
 

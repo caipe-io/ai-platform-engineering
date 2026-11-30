@@ -17,7 +17,7 @@ rely on Microsoft Graph to enforce the Entra application's grants. Keep those
 grants limited to the intended site. Document manifests and the document HTTP
 routes also check that a library belongs to the configured site.
 
-See the [SharePoint server reference](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/mcp/sharepoint) for connection settings, tools, and content limits.
+See the [SharePoint server reference](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/mcp/sharepoint) for connection settings, tools, and content limits.
 
 ## Solution architecture
 

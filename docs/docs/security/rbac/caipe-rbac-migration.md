@@ -6,7 +6,7 @@
 
 This guide is based on comparing:
 
-- Local runtime `.env` keys in `ai-platform-engineering/.env`
+- Local runtime `.env` keys in the repository’s `.env` file
 - The newest local CAIPE chart source under `charts/ai-platform-engineering`
 - The live GitOps values under `/Users/sraradhy/outshift/platform-apps-deployment/applications/caipe/rbac/a`
 
@@ -282,7 +282,7 @@ Remove only the old AgentGateway Ingress from `extraDeploy`; keep unrelated reso
 
 ## Render Verification
 
-From the `ai-platform-engineering` repo:
+From the CAIPE repository root:
 
 ```bash
 helm template a-caipe-rbac-argoapp \

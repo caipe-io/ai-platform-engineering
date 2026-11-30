@@ -252,7 +252,7 @@ The RAG pool uses on-demand memory-optimized instances. Other services use
 the built-in `general-purpose` pool. A PodDisruptionBudget limits voluntary
 evictions, but a single replica can still be unavailable during a node drain.
 Use multiple replicas for uninterrupted service. See the
-[NodePool guide](https://github.com/caipe-io/ai-platform-engineering/blob/main/deploy/eks/karpenter/README.md)
+[NodePool guide](https://github.com/caipe-io/caipe/blob/main/deploy/eks/karpenter/README.md)
 for verification and troubleshooting.
 
 ---

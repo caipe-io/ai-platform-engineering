@@ -7,9 +7,9 @@ import ThemedImage from '@theme/ThemedImage';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import styles from './index.module.css';
 
-const CURL_CMD = 'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh)';
+const CURL_CMD = 'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/caipe/main/setup-caipe.sh)';
 const HELM_CMD = 'helm upgrade --install ai-platform-engineering \\\n    oci://ghcr.io/caipe-io/charts/ai-platform-engineering \\\n    --version 1.4.0 -f your-values.yaml';
-const DEMO_GIF = 'https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/caipe-product-tour.gif';
+const DEMO_GIF = 'https://raw.githubusercontent.com/wiki/caipe-io/caipe/caipe-product-tour.gif';
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -220,7 +220,7 @@ function HeroSection() {
   const cncfIcon = useBaseUrl('/img/foundation/cncf-icon-white.svg');
   const [stars, setStars] = useState<string | null>(null);
   useEffect(() => {
-    fetch('https://api.github.com/repos/caipe-io/ai-platform-engineering')
+    fetch('https://api.github.com/repos/caipe-io/caipe')
       .then((r) => r.json())
       .then((d) => {
         const n = d.stargazers_count;
@@ -254,12 +254,7 @@ function HeroSection() {
             Build, govern, and operate secure AI agents and workflows for <TypewriterAudience />
           </p>
           <p className={styles.heroPronunciation}>
-            <span className={styles.heroLine}>
-              💡 Pronounced <strong>cape</strong> 🦸 — just as a cape empowers a superhero,
-            </span>{' '}
-            <span className={styles.heroLine}>
-              CAIPE empowers teams with AI.
-            </span>
+            Community AI Platform for Everyone. Pronounced <strong>cape</strong>.
           </p>
           <div className={styles.heroButtons}>
             <Link className={styles.heroPrimary} to="/docs/getting-started/quick-start">
@@ -268,7 +263,7 @@ function HeroSection() {
             <Link className={styles.heroSecondary} to="#product-tour">
               Take the Product Tour
             </Link>
-            <Link className={styles.heroSecondary} href="https://github.com/caipe-io/ai-platform-engineering">
+            <Link className={styles.heroSecondary} href="https://github.com/caipe-io/caipe">
               GitHub ↗
             </Link>
           </div>
@@ -283,7 +278,7 @@ function HeroSection() {
             <span className={styles.heroStatLabel}>Apache 2.0</span>
           </div>
           <a
-            href="https://github.com/caipe-io/ai-platform-engineering"
+            href="https://github.com/caipe-io/caipe"
             target="_blank"
             rel="noopener noreferrer"
             className={styles.heroStat}
@@ -377,7 +372,7 @@ function AgentsSection() {
   return (
     <section className={styles.integrations}>
       <p className={styles.integrationsTitle}>
-        Pre-built integrations for your platform stack, or bring your own MCP server and build agents with Agent Builder
+        Connect the tools your team already uses, or bring your own MCP server to Agent Builder
       </p>
       <div className={styles.integrationsList}>
         {AGENTS.map((a) => (
@@ -412,7 +407,7 @@ function QuickStartSection() {
             <code>
               <span className={styles.codeComment}># Install CAIPE via setup script</span>{'\n'}
               <span className={styles.codePrompt}>$</span>{' '}
-              {'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh)'}
+              {'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/caipe/main/setup-caipe.sh)'}
             </code>
           </pre>
         </div>
@@ -565,7 +560,7 @@ function CtaSection() {
         </Link>
         <Link
           className={styles.heroSecondary}
-          href="https://github.com/caipe-io/ai-platform-engineering"
+          href="https://github.com/caipe-io/caipe"
         >
           Star on GitHub ↗
         </Link>

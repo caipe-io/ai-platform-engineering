@@ -1,8 +1,8 @@
-# AI Platform Engineering Development Rules
+# CAIPE Development Rules
 
 ## Repository Information
 
-**Project**: AI Platform Engineering
+**Project**: CAIPE
 **Type**: Python Backend for AI Agents & Multi-Agent System
 **Language**: Python 3.14
 **Framework**: LangGraph, LangChain, A2A Protocol
@@ -197,7 +197,7 @@ Examples requiring ADRs:
 **ALL ADRs MUST be created in**: `docs/docs/changes/`
 
 ```
-ai-platform-engineering/
+caipe/
 ├── docs/
 │   └── docs/
 │       └── changes/            ← ADRs go here
@@ -363,7 +363,7 @@ git push origin feat/argocd-pagination
 ## File Organization
 
 ```
-ai-platform-engineering/
+caipe/
 ├── ai_platform_engineering/
 │   ├── agents/                  # Individual agents
 │   │   ├── argocd/

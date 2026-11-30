@@ -41,7 +41,7 @@ Agents remains the unchanged default runtime.
 ![Harness Engine detailed system architecture](../../architecture/images/harness-engine-system-architecture.svg)
 
 The editable Excalidraw source is part of the main
-[CAIPE system architecture](https://github.com/cnoe-io/ai-platform-engineering/blob/main/docs/excalidraw/caipe-system-architecture.excalidraw).
+[CAIPE system architecture](https://github.com/caipe-io/caipe/blob/main/docs/excalidraw/caipe-system-architecture.excalidraw).
 
 ## Harness Gateway boundary
 
@@ -156,7 +156,7 @@ Provider SDK types stop inside the worker or remote-adapter boundary. LangGraph 
 ![Harness Engine high-level source graph](../../architecture/images/harness-engine-source-graph.svg)
 
 The editable source graph is
-[harness-engine-source-graph.excalidraw](https://github.com/cnoe-io/ai-platform-engineering/blob/main/docs/excalidraw/harness-engine-source-graph.excalidraw).
+[harness-engine-source-graph.excalidraw](https://github.com/caipe-io/caipe/blob/main/docs/excalidraw/harness-engine-source-graph.excalidraw).
 
 ## Control plane and execution plane
 

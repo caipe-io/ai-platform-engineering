@@ -13,7 +13,7 @@ CAIPE 1.3.0 added remote **Agent-to-Agent (A2A)** delegation. CAIPE 1.4.0 adds a
 2. Set the endpoint authentication to the caller JWT, a saved-secret reference, or a connected credential. Use **Test connection** to inspect the Agent Card and advertised capabilities.
 3. In **Agent Builder → Advanced → Subagents**, select the registered specialist. Start a conversation with the parent agent and give it a task to delegate. Dynamic Agents resolves the selected authentication for each call.
 
-The connection test fetches metadata. Use a delegated task to verify execution and results. Direct conversations with registered A2A agents and Agent Teams are tracked in the [1.5.0 epic](https://github.com/caipe-io/ai-platform-engineering/issues/3432).
+The connection test fetches metadata. Use a delegated task to verify execution and results. Direct conversations with registered A2A agents and Agent Teams are tracked in the [1.5.0 epic](https://github.com/caipe-io/caipe/issues/3432).
 
 ![An administrator registers an A2A Agent Card. A Deep Agents parent calls the registered remote specialist using the caller's configured authentication.](/diagrams/remote-a2a.svg)
 

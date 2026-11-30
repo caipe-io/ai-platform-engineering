@@ -76,6 +76,6 @@ Every NEEDS CLARIFICATION from Technical Context is resolved below. Each entry r
 
 **Decision**: Land Phases 0–3 before the harness-engine cutover.
 
-**Rationale**: [#2401](https://github.com/caipe-io/ai-platform-engineering/pull/2401) changes zero files under `ai_platform_engineering/dynamic_agents/`, verified against its file list, so there is no merge conflict in either order. The ordering matters for a different reason: the deferred Deep Agents adapter would otherwise be born inheriting the `boto3==1.43.16` lockstep pin. Doing this first means it starts clean.
+**Rationale**: [#2401](https://github.com/caipe-io/caipe/pull/2401) changes zero files under `ai_platform_engineering/dynamic_agents/`, verified against its file list, so there is no merge conflict in either order. The ordering matters for a different reason: the deferred Deep Agents adapter would otherwise be born inheriting the `boto3==1.43.16` lockstep pin. Doing this first means it starts clean.
 
 **Note**: #2401's branch is currently stale relative to `main` — its root `pyproject.toml` shows `version = 0.5.69-dev.1` and `requires-python >=3.13,<4.0` against main's `1.3.0-rc.3` and `>=3.14,<3.15`. It needs a merge from main regardless of this work.

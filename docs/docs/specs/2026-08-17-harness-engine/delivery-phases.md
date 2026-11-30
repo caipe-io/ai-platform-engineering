@@ -10,7 +10,7 @@
 | Delivery phase | Scope | Status / exit gate |
 |---|---|---|
 | **1 — Independent engine and gateway** | PR 2401: opt-in AgentCore and Claude SDK adapters; unchanged Dynamic Agents default; durable engine sessions/runs/replay; current chat and app-stream contracts; honest capability-driven controls | Foundation implemented. Current-path correctness, compatibility, UI capability gating, CI and review agreement remain merge gates. |
-| **Deep Agents integration and pluggable builder** | Reuse the existing runtime behind `DeepAgentsAdapter`; preserve native behavior and state; add explicit lifecycle contracts and capability-driven editor panels | Opt-in implementation added. See the [implementation and validation guide](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration). Experimental; rollout and review remain separate gates. |
+| **Deep Agents integration and pluggable builder** | Reuse the existing runtime behind `DeepAgentsAdapter`; preserve native behavior and state; add explicit lifecycle contracts and capability-driven editor panels | Opt-in implementation added. See the [implementation and validation guide](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration). Experimental; rollout and review remain separate gates. |
 | **3 — External sandbox execution** | Keep `SandboxManager` inside the engine container; add a pluggable external backend such as Kubernetes Agent Sandbox; run local harness workers in isolated conversation-scoped environments | Pending. Exit requires lease/fencing, state recovery, worker identity, secret-free execution and isolation evidence. |
 | **4 — Cross-harness agent composition** | Add `DelegationBroker` to invoke authorized child agents through their own adapters and execution contexts; correlate child output, approvals and cancellation | Pending. Exit requires caller/child authorization, depth/cycle/concurrency controls, session/workspace isolation and end-to-end delegation evidence. |
 
@@ -104,4 +104,4 @@ flowchart TD
 - [Tasks](tasks.md) retains stable task IDs and technical dependency notes. Old task checkboxes are not revalidated by this documentation update.
 - [Architecture](architecture.md) and [portable abstractions](portable-abstractions.md) distinguish implemented paths from target execution/broker boundaries.
 - [Agent creation UI](agent-creation-ui.md) describes capability controls and reusable feature panels.
-- [Discussion 2405](https://github.com/orgs/caipe-io/discussions/2405) and [PR 2401](https://github.com/caipe-io/ai-platform-engineering/pull/2401) publish the same phase names and boundaries.
+- [Discussion 2405](https://github.com/orgs/caipe-io/discussions/2405) and [PR 2401](https://github.com/caipe-io/caipe/pull/2401) publish the same phase names and boundaries.

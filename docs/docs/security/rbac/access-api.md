@@ -87,7 +87,7 @@ must remain in each service, including when clients bypass the browser.
 ## Implementation and next step
 
 The contract, examples and failure semantics are in
-[`ui/src/lib/authz/README.md`](https://github.com/caipe-io/ai-platform-engineering/blob/main/ui/src/lib/authz/README.md).
+[`ui/src/lib/authz/README.md`](https://github.com/caipe-io/caipe/blob/main/ui/src/lib/authz/README.md).
 Request/response types live in `ui/src/lib/authz/access-contract.ts`.
 
 Next, migrate one complete agent-access journey: its checks, visible-resource

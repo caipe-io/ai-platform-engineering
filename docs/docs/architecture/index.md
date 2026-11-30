@@ -22,7 +22,7 @@ For the released runtime choices and connection steps, see
 
 ![Harness Engine system architecture](images/harness-engine-system-architecture.svg)
 
-Editable source: [CAIPE system architecture](https://github.com/cnoe-io/ai-platform-engineering/blob/main/docs/excalidraw/caipe-system-architecture.excalidraw)
+Editable source: [CAIPE system architecture](https://github.com/caipe-io/caipe/blob/main/docs/excalidraw/caipe-system-architecture.excalidraw)
 
 ### Source graph
 
@@ -32,7 +32,7 @@ live in the repository.
 
 ![Harness Engine high-level source graph](images/harness-engine-source-graph.svg)
 
-Editable source: [Harness Engine source graph](https://github.com/cnoe-io/ai-platform-engineering/blob/main/docs/excalidraw/harness-engine-source-graph.excalidraw)
+Editable source: [Harness Engine source graph](https://github.com/caipe-io/caipe/blob/main/docs/excalidraw/harness-engine-source-graph.excalidraw)
 
 
 ## CAIPE Dynamic Agents

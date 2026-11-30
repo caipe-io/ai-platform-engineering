@@ -1,7 +1,7 @@
 ---
 name: update-docs
 description: >
-  Audit and update all documentation moving parts for ai-platform-engineering.
+  Audit and update all documentation moving parts for CAIPE.
   Checks release blog posts, features page, agent docs, homepage version strings,
   Docusaurus version config, and sidebar completeness. Fixes what is stale and
   reports what needs manual attention.
@@ -10,7 +10,7 @@ description: >
 
 # update-docs
 
-Audit every documentation surface in `ai-platform-engineering` and fix what is out of date.
+Audit every documentation surface in the CAIPE repository and fix what is out of date.
 
 ---
 

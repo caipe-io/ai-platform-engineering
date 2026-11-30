@@ -17,10 +17,12 @@ components. MongoDB is the default; DocumentDB is opt-in.
 ## Configure
 
 ```bash
-git clone https://github.com/caipe-io/ai-platform-engineering.git
+git clone https://github.com/caipe-io/caipe.git ai-platform-engineering
 cd ai-platform-engineering
 cp .env.example .env
 ```
+
+Keep the existing checkout directory when updating an installation so Docker Compose continues to use the same project and volumes.
 
 Edit `.env` with your provider key:
 

@@ -38,7 +38,7 @@ const CHANNELS = [
     title: 'GitHub Discussions',
     description: 'Ask questions, share ideas, and discuss platform engineering use cases.',
     cta: 'Open a discussion',
-    href: 'https://github.com/caipe-io/ai-platform-engineering/discussions',
+    href: 'https://github.com/caipe-io/caipe/discussions',
     note: null,
     noteHref: null,
   },
@@ -67,7 +67,7 @@ const CONTRIBUTE = [
     icon: '🌱',
     title: 'Pick a Good First Issue',
     description: 'New to the project? Browse issues tagged for first-time contributors — bite-sized and well-scoped.',
-    href: 'https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22',
+    href: 'https://github.com/caipe-io/caipe/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22',
   },
   {
     icon: '🛠️',
@@ -85,7 +85,7 @@ const CONTRIBUTE = [
     icon: '🐛',
     title: 'File Issues',
     description: 'Found a bug or have a feature request? Open a GitHub issue.',
-    href: 'https://github.com/caipe-io/ai-platform-engineering/issues',
+    href: 'https://github.com/caipe-io/caipe/issues',
   },
   {
     icon: '📖',
@@ -122,7 +122,7 @@ export default function CommunityPage() {
               </Link>
               <Link
                 className={styles.secondaryBtn}
-                href="https://github.com/caipe-io/ai-platform-engineering"
+                href="https://github.com/caipe-io/caipe"
               >
                 GitHub ↗
               </Link>

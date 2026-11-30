@@ -2,7 +2,7 @@
 
 ## Project Context
 
-**CAIPE** (Community AI Platform Engineering) - pronounced like "cape" 🦸 - is an open-source Multi-Agentic AI System (MAS) from the CNOE.io community. It enables Platform Engineers with AI-powered automation through specialized agents.
+**CAIPE** (Community AI Platform for Everyone) is an open-source platform for building, governing, and running AI agents, skills, and workflows.
 
 ## Architecture Overview
 
@@ -31,7 +31,7 @@ MCP Servers → External APIs
 ## Repository Structure
 
 ```
-ai-platform-engineering/
+caipe/
 ├── ai_platform_engineering/
 │   ├── agents/                  # Domain-specific agents
 │   │   ├── argocd/             # ArgoCD agent + MCP

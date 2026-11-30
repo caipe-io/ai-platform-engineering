@@ -6,7 +6,7 @@ unchanged so the two runtimes can be compared in one UI.
 
 ## Source policy
 
-- Clone `https://github.com/cnoe-io/ai-platform-engineering` directly.
+- Clone `https://github.com/caipe-io/caipe` directly.
 - Pin the deployed upstream commit and Harness Engine branch commit in the
   deployment record.
 - Do not deploy from a downstream mirror.

@@ -7,7 +7,7 @@
 - **Relationship:** Extends [Portable abstractions](portable-abstractions.md) and [Agent creation UI](agent-creation-ui.md). Interface sketches are illustrative; the implementation guide and source contracts define the supported APIs.
 - **Scope boundaries:** Deep Agents integration and the pluggable builder are described here. External worker execution and cross-harness delegation have separate delivery and qualification gates in the [roadmap](delivery-phases.md).
 
-> See the [Engine README](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) for the implemented API, rollout flags, ownership fencing and validation commands. Interface pseudocode below remains design guidance; it is not a production certification.
+> See the [Engine README](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) for the implemented API, rollout flags, ownership fencing and validation commands. Interface pseudocode below remains design guidance; it is not a production certification.
 
 ## 1. Current and future architecture
 
@@ -60,7 +60,7 @@ The diagram shows the common execution path after native session adoption. Durin
 ### Native remote delegation pilot
 
 - Selected A2A registry entries can opt into upstream `CompiledSubAgent` dispatch with `features.remote_agents_as_subagents`.
-- The pilot reuses the authenticated SDK transport and keeps existing agents on the named-tool path by default. See [runtime configuration and limits](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/dynamic_agents/README.md#native-remote-subagents-opt-in).
+- The pilot reuses the authenticated SDK transport and keeps existing agents on the named-tool path by default. See [runtime configuration and limits](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/dynamic_agents/README.md#native-remote-subagents-opt-in).
 - A compiled subgraph is not a durable Engine child run. A2A task/context persistence, acknowledged cancellation, remote input/auth continuation and cross-harness ACP delegation remain delivery gates. No Agent Server dependency is added.
 
 ## 2. Integration requirements

@@ -2,7 +2,7 @@
 
 A standalone FastAPI service that schedules and triggers AI agents to run in the background — without a human in the loop.
 
-Part of the [CAIPE (Community AI Platform Engineering)](https://cnoe-io.github.io/ai-platform-engineering/) project, developed in collaboration with **Cisco Outshift** and **UCL**.
+Part of the [CAIPE](https://caipe.io/) project, developed in collaboration with **Cisco Outshift** and **UCL**.
 
 ---
 

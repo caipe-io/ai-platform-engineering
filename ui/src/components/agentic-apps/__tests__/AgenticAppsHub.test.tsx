@@ -121,7 +121,7 @@ it("renders an empty installation without manufacturing app entries", async () =
   expect(await screen.findByText("No Apps are configured")).toBeInTheDocument();
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   const guide = screen.getByRole("link", { name: "Build a CAIPE app (opens in a new tab)" });
-  expect(guide).toHaveAttribute("href", "https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/features/agentic-app-manifest.md");
+  expect(guide).toHaveAttribute("href", "https://github.com/caipe-io/caipe/blob/main/docs/docs/features/agentic-app-manifest.md");
   expect(guide).toHaveAttribute("target", "_blank");
   expect(guide).toHaveAttribute("rel", "noopener noreferrer");
 });

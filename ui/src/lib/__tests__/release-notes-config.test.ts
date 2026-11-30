@@ -15,6 +15,16 @@ it("defaults to a single repository and rejects arbitrary repositories", () => {
   expect(approvedReleaseNotesRepository("https://github.com/example/other")).toBeNull();
 });
 
+it("resolves previously saved upstream URLs and deployment settings to the renamed repository", () => {
+  const legacy = "https://github.com/caipe-io/ai-platform-engineering";
+  const current = "https://github.com/caipe-io/caipe";
+  delete process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES;
+  expect(approvedReleaseNotesRepository(legacy)).toBe(current);
+  process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES = legacy;
+  expect(getReleaseNotesAllowedRepositories()).toEqual([current]);
+  expect(approvedReleaseNotesRepository(current)).toBe(current);
+});
+
 it("replaces the default with approved forks, normalizes aliases and deduplicates", () => {
   delete process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES;
   const [upstream] = getReleaseNotesAllowedRepositories();

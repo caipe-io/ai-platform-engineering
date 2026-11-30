@@ -2,7 +2,7 @@
 
 ## Overview
 
-AI Platform Engineering (CAIPE) is a multi-agent system for platform engineers, enabling AI-powered automation of DevOps and SRE tasks through specialized agents that integrate with tools like ArgoCD, AWS, Jira, Splunk, PagerDuty, and more.
+CAIPE is an open-source platform for building, governing, and running AI agents, skills, and workflows.
 
 CAIPE follows the **Spec-Driven Development (SDD)** methodology from [GitHub's spec-kit](https://github.com/github/spec-kit). Specifications are the source of truth; code is the output.
 

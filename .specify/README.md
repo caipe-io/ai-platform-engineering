@@ -1,6 +1,6 @@
 # CAIPE Spec Kit
 
-This directory contains the [Spec Kit](https://github.com/github/spec-kit) configuration for AI Platform Engineering (CAIPE), following the [Spec-Driven Development](https://github.com/github/spec-kit/blob/main/spec-driven.md) methodology.
+This directory contains the [Spec Kit](https://github.com/github/spec-kit) configuration for CAIPE, following the [Spec-Driven Development](https://github.com/github/spec-kit/blob/main/spec-driven.md) methodology.
 
 ## Structure
 

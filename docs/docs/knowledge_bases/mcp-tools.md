@@ -5,7 +5,7 @@ retrieval, and graph exploration. Agents created in Agent Builder and other MCP
 clients use the same authorization-aware interface to organizational knowledge.
 
 For configuration details, see the
-[RAG server README](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/knowledge_bases/rag/server/README.md).
+[RAG server README](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/knowledge_bases/rag/server/README.md).
 
 ## What is MCP?
 
@@ -263,6 +263,6 @@ MAX_GRAPH_RAW_QUERY_TOKENS=80000  # Max tokens in results
 
 ## Further reading
 
-- [Server architecture](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/knowledge_bases/rag/server/ARCHITECTURE.md) — MCP implementation details
+- [Server architecture](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/knowledge_bases/rag/server/ARCHITECTURE.md) — MCP implementation details
 - [Knowledge Bases architecture](architecture.md) — system-level architecture
 - [MCP specification](https://modelcontextprotocol.io/) — official MCP documentation

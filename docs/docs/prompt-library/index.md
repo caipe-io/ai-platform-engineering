@@ -12,7 +12,7 @@ A **prompt library** is a curated collection of carefully designed prompts inten
 
 ## Available Prompts
 
-CAIPE (Community AI Platform Engineering) provides two main prompt configurations:
+CAIPE provides two main prompt configurations:
 
 ### 1. Basic CAIPE Prompt
 

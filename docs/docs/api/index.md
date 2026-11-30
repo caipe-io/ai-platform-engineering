@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # API Reference
 
-Complete API documentation for the CAIPE (Community AI Platform Engineering) platform. This reference covers the **Next.js UI Backend API** (`/api/*`) and points to related Python services (RAG, Dynamic Agents).
+Complete API documentation for the CAIPE platform. This reference covers the **Next.js UI Backend API** (`/api/*`) and points to related Python services (RAG, Dynamic Agents).
 
 > **Authentication:** Unless an endpoint explicitly says otherwise, assume **NextAuth** (OIDC session cookies). Many admin and enterprise routes additionally require **Keycloak Authorization Services** permissions (e.g. `admin_ui#view`, `chat#invoke`) and/or coarse **`session.role === 'admin'`**. A few routes accept **Bearer** tokens (e.g. skills catalog). **Unauthenticated** routes are called out per document (e.g. `/api/health`, `/api/config`).
 

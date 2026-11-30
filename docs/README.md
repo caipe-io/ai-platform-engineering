@@ -1,4 +1,4 @@
-# CAIPE (Community AI Platform Engineering) Documentation Website
+# CAIPE Documentation Website
 
 This website is built using [Docusaurus](https://docusaurus.io/), a modern static website generator.
 
@@ -34,7 +34,7 @@ npm run serve
 
 ## Deployment with Github Actions
 
-[![Publish Docs](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/publish-gh-pages.yml/badge.svg)](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/publish-gh-pages.yml)
+[![Publish Docs](https://github.com/caipe-io/caipe/actions/workflows/publish-gh-pages.yml/badge.svg)](https://github.com/caipe-io/caipe/actions/workflows/publish-gh-pages.yml)
 
 ## Foundation branding
 
