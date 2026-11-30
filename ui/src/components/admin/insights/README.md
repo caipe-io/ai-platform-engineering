@@ -1,8 +1,8 @@
 # Aggregate application usage
 
 - Enable with server environment `APP_USAGE_ENABLED=true`; disabled by default.
-- Statistics shows GRID Opens and Active Teams below Top Users when usage
-  tracking is enabled.
+- Statistics shows app opens and Active Teams below Top Users when usage
+  tracking is enabled. The cards use the configured `APP_NAME`.
 - Counts admitted authenticated `(app)` layout renders, not unique users,
   sessions, successful page loads, or every client-side navigation.
 - Next.js `after()` schedules the write after the response; delivery is best

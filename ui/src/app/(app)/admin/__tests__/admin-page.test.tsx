@@ -53,6 +53,7 @@ jest.mock('@/lib/config', () => ({
   getConfig: (key: string) =>
     ({
       auditLogsEnabled: true,
+      appName: 'Example App',
       feedbackEnabled: true,
       ssoEnabled: false,
     })[key] ?? true,
@@ -1814,7 +1815,7 @@ describe('Admin Dashboard Page', () => {
       expect(screen.queryByText('NaN')).not.toBeInTheDocument();
     });
 
-    it('shows Active Teams and GRID Opens together below the Top Users leaderboards', async () => {
+    it('shows both usage cards with the configured app name below the Top Users leaderboards', async () => {
       mockIsAdmin = true;
       setupFetchMock({ usageEnabled: true });
       render(<AdminPage />);
@@ -1824,7 +1825,8 @@ describe('Admin Dashboard Page', () => {
       expect(leaderboard.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(row).toHaveClass('lg:grid-cols-2');
       expect(await within(row).findByText('Active Teams')).toBeInTheDocument();
-      expect(within(row).getByText('GRID Opens')).toBeInTheDocument();
+      expect(within(row).getByText('Example App Opens')).toBeInTheDocument();
+      expect(within(row).getByText(/Daily team activity in Example App/)).toBeInTheDocument();
       expect(within(row).getByText('12')).toBeInTheDocument();
     });
 

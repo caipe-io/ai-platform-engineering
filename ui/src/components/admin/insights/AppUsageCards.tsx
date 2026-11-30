@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { SimpleLineChart } from "@/components/admin/shared/SimpleLineChart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { AppUsageSummary } from "@/lib/app-usage";
+import { getConfig } from "@/lib/config";
 import { ActiveTeamsCard } from "./ActiveTeamsCard";
 
 const utcDateLabel = new Intl.DateTimeFormat(undefined, {
@@ -14,6 +15,7 @@ const utcDateLabel = new Intl.DateTimeFormat(undefined, {
 });
 
 export function AppUsageCards() {
+  const appName = getConfig("appName");
   const [usage, setUsage] = useState<AppUsageSummary | null>(null);
 
   useEffect(() => {
@@ -25,10 +27,10 @@ export function AppUsageCards() {
         if (response.status === 401 || response.status === 403) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const body = await response.json();
-        if (!body.success) throw new Error("Could not load GRID opens");
+        if (!body.success) throw new Error("Could not load app usage");
         if (!controller.signal.aborted && body.data?.enabled) setUsage(body.data);
       } catch (error) {
-        if (!controller.signal.aborted) console.error("[Admin] Failed to load GRID opens:", error);
+        if (!controller.signal.aborted) console.error("[Admin] Failed to load app usage:", error);
       } finally {
         window.clearTimeout(timeout);
       }
@@ -54,10 +56,10 @@ export function AppUsageCards() {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="stats-app-usage-row">
-      <ActiveTeamsCard />
+      <ActiveTeamsCard appName={appName} />
       <Card className="min-w-0">
         <CardHeader>
-          <CardTitle>GRID Opens</CardTitle>
+          <CardTitle>{appName} Opens</CardTitle>
           <CardDescription>Recorded opens and reloads · Last {usage.retention_days} days (UTC)</CardDescription>
         </CardHeader>
         <CardContent>

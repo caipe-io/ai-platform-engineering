@@ -7,7 +7,7 @@ import { SimpleLineChart } from "@/components/admin/shared/SimpleLineChart";
 import type { ActiveTeamUsage } from "@/lib/active-team-usage";
 import { AsyncStatsCard } from "./AsyncStatsCard";
 
-export function ActiveTeamsCard() {
+export function ActiveTeamsCard({ appName }: { appName: string }) {
   const [data, setData] = useState<ActiveTeamUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,7 +37,7 @@ export function ActiveTeamsCard() {
       {data && <Card className="h-full">
         <CardHeader>
           <CardTitle>Active Teams</CardTitle>
-          <CardDescription>Daily team activity in GRID · Last {data.retention_days} days (UTC)</CardDescription>
+          <CardDescription>Daily team activity in {appName} · Last {data.retention_days} days (UTC)</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <SimpleLineChart
