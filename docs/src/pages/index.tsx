@@ -235,8 +235,8 @@ function HeroSection() {
       <div className={styles.heroInner}>
         <div className={styles.heroContent}>
           <Heading as="h1" className={styles.heroTitle}>
-            One Platform for{' '}
-            <span className={styles.heroAccent}>AI Agents and Workflows</span>
+            An Open-Source Platform for{' '}
+            <span className={styles.heroAccent}>AI Agents</span>
           </Heading>
           <div className={styles.heroBadges}>
             <a
