@@ -15,11 +15,10 @@ import { Hash } from "lucide-react";
 interface SlackStatsSectionProps {
   error?: string | null;
   loading?: boolean;
-  rangeLabel: string;
   slack?: AdminSlackStats;
 }
 
-export function SlackStatsSection({ error, loading = false, slack, rangeLabel }: SlackStatsSectionProps) {
+export function SlackStatsSection({ error, loading = false, slack }: SlackStatsSectionProps) {
   if (!slack && !loading && !error) return null;
 
   return (
@@ -54,7 +53,7 @@ export function SlackStatsSection({ error, loading = false, slack, rangeLabel }:
             </div>
             {slack.configured_channels_daily && slack.configured_channels_daily.length > 0 && (
               <div className="mt-4">
-                <p className="text-xs text-muted-foreground mb-2">Configured channels over time ({rangeLabel})</p>
+                <p className="text-xs text-muted-foreground mb-2">Configured channels over time</p>
                 <SimpleLineChart
                   data={slack.configured_channels_daily.map((point) => ({
                     label: new Date(point.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
@@ -80,7 +79,7 @@ export function SlackStatsSection({ error, loading = false, slack, rangeLabel }:
         >
           {slack && slack.daily.length > 0 ? <Card>
           <CardHeader>
-            <CardTitle>Daily Slack Activity ({rangeLabel})</CardTitle>
+            <CardTitle>Daily Slack Activity</CardTitle>
             <CardDescription>Thread interactions per day</CardDescription>
           </CardHeader>
           <CardContent>

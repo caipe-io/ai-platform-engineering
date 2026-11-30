@@ -27,7 +27,7 @@ function makeWebexStats(overrides: Partial<AdminWebexStats> = {}): AdminWebexSta
 describe("WebexStatsSection", () => {
   it("renders nothing when there is no data, not loading, and no error", () => {
     const { container } = render(
-      <WebexStatsSection loading={false} rangeLabel="last 30 days" />
+      <WebexStatsSection loading={false} />
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -36,7 +36,6 @@ describe("WebexStatsSection", () => {
     render(
       <WebexStatsSection
         loading={false}
-        rangeLabel="last 30 days"
         webex={makeWebexStats()}
       />
     );
@@ -46,7 +45,7 @@ describe("WebexStatsSection", () => {
     expect(screen.getByText("3", { selector: "p.text-3xl" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        (_, element) => element?.textContent === "Daily Webex Activity (last 30 days)"
+        (_, element) => element?.textContent === "Daily Webex Activity"
       )
     ).toBeInTheDocument();
     expect(screen.getByText("Top Spaces")).toBeInTheDocument();
@@ -60,7 +59,6 @@ describe("WebexStatsSection", () => {
     render(
       <WebexStatsSection
         loading={false}
-        rangeLabel="last 30 days"
         webex={makeWebexStats({ top_spaces: [] })}
       />
     );
@@ -74,7 +72,7 @@ describe("WebexStatsSection", () => {
     delete (stats as Partial<AdminWebexStats>).configured_spaces_daily;
 
     render(
-      <WebexStatsSection loading={false} rangeLabel="last 30 days" webex={stats} />
+      <WebexStatsSection loading={false} webex={stats} />
     );
 
     expect(screen.queryByText("Configured Spaces")).not.toBeInTheDocument();
@@ -85,7 +83,6 @@ describe("WebexStatsSection", () => {
       <WebexStatsSection
         loading
         error="Failed to load webex"
-        rangeLabel="last 30 days"
       />
     );
 

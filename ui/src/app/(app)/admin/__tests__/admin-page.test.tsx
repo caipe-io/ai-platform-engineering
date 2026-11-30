@@ -924,7 +924,8 @@ describe('Admin Dashboard Page', () => {
 
       await waitFor(() => {
         expect(global.fetch).toHaveBeenCalledWith(
-          expect.stringMatching(/\/api\/admin\/feedback\?.*simulate_type=user.*simulate_id=kc-user/)
+          expect.stringMatching(/\/api\/admin\/feedback\?.*simulate_type=user.*simulate_id=kc-user/),
+          { signal: expect.any(AbortSignal) },
         );
       });
     });
@@ -1568,6 +1569,59 @@ describe('Admin Dashboard Page', () => {
       expect(updatedStatsUrl.searchParams.get('statsAgents')).toBe('agent-primary');
     });
 
+    it('loads Feedback while team options are pending and ignores superseded results', async () => {
+      currentPathname = '/admin/insights/feedback';
+      currentSearchParams = new URLSearchParams('dateRange=30d');
+      const baseFetch = setupFetchMock();
+      let resolveInitial!: (response: Partial<Response>) => void;
+      const fetchMock = jest.fn((...args: [url: string, options?: RequestInit]) => {
+        const [url] = args;
+        if (url.startsWith('/api/admin/teams?')) return new Promise(() => {});
+        if (url.startsWith('/api/admin/feedback?') && !url.includes('rating=')) {
+          return new Promise<Partial<Response>>((resolve) => { resolveInitial = resolve; });
+        }
+        return baseFetch(...args);
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const feedbackCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/admin/feedback?'));
+
+      const { rerender } = render(<AdminPage />);
+      await waitFor(() => expect(feedbackCalls()).toHaveLength(1));
+      expect(screen.getByText('Loading feedback…')).toBeInTheDocument();
+      expect(screen.queryByText('No Feedback Yet')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'negative' }));
+      await screen.findByText('No Feedback Yet');
+      expect(feedbackCalls()[0][1]?.signal?.aborted).toBe(true);
+      await act(async () => {
+        resolveInitial({ ok: false, json: async () => ({ success: false }) });
+      });
+      expect(screen.getByText('No Feedback Yet')).toBeInTheDocument();
+
+      currentSearchParams = new URLSearchParams('dateRange=30d&rating=negative');
+      rerender(<AdminPage />);
+      expect(feedbackCalls()).toHaveLength(2);
+    });
+
+    it('offers a retry when Feedback fails to load', async () => {
+      currentPathname = '/admin/insights/feedback';
+      const baseFetch = setupFetchMock();
+      let attempts = 0;
+      global.fetch = jest.fn((url: string) => {
+        if (url.startsWith('/api/admin/feedback?') && ++attempts === 1) {
+          return Promise.resolve({ ok: false, json: async () => ({ success: false }) });
+        }
+        return baseFetch(url);
+      }) as unknown as typeof fetch;
+
+      render(<AdminPage />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load feedback.');
+      expect(screen.queryByText('No Feedback Yet')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByText('No Feedback Yet');
+      expect(attempts).toBe(2);
+    });
+
     it('applies Feedback URL filters to the initial request', async () => {
       currentPathname = '/admin/insights/feedback';
       currentSearchParams = new URLSearchParams({
@@ -1629,10 +1683,11 @@ describe('Admin Dashboard Page', () => {
       render(<AdminPage />);
       await screen.findByText('42');
 
-      const sourceSelect = await screen.findByDisplayValue('All Sources');
-      expect(within(sourceSelect as HTMLElement).getByRole('option', { name: 'Webex' })).toBeInTheDocument();
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      expect(within(screen.getByRole('listbox', { name: 'Source' })).getByRole('option', { name: 'Webex' })).toBeInTheDocument();
 
-      fireEvent.change(sourceSelect, { target: { value: 'webex' } });
+      fireEvent.click(screen.getByRole('option', { name: 'Webex' }));
 
       await waitFor(() => {
         const sourceRefreshes = fetchMock.mock.calls.filter(([url]) => {
@@ -1641,7 +1696,7 @@ describe('Admin Dashboard Page', () => {
         });
         expect(sourceRefreshes.length).toBeGreaterThan(0);
       });
-      expect(sourceSelect).toHaveValue('webex');
+      expect(sourcePicker).toHaveTextContent('Webex');
     });
 
     it('omits the Webex option from the Statistics source picker when Webex is disabled', async () => {
@@ -1653,8 +1708,9 @@ describe('Admin Dashboard Page', () => {
       render(<AdminPage />);
       await screen.findByText('42');
 
-      const sourceSelect = await screen.findByDisplayValue('All Sources');
-      expect(within(sourceSelect as HTMLElement).queryByRole('option', { name: 'Webex' })).not.toBeInTheDocument();
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      expect(within(screen.getByRole('listbox', { name: 'Source' })).queryByRole('option', { name: 'Webex' })).not.toBeInTheDocument();
     });
 
     it('never shows a Webex option in the Feedback source picker, regardless of the Webex flag', async () => {
@@ -1665,8 +1721,9 @@ describe('Admin Dashboard Page', () => {
 
       render(<AdminPage />);
 
-      const sourceSelect = await screen.findByDisplayValue('All Sources');
-      expect(within(sourceSelect as HTMLElement).queryByRole('option', { name: 'Webex' })).not.toBeInTheDocument();
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      expect(within(screen.getByRole('listbox', { name: 'Source' })).queryByRole('option', { name: 'Webex' })).not.toBeInTheDocument();
     });
   });
 
@@ -1680,10 +1737,11 @@ describe('Admin Dashboard Page', () => {
       render(<AdminPage />);
       await screen.findByText('42');
 
-      const sourceSelect = await screen.findByDisplayValue('All Sources');
-      expect(within(sourceSelect as HTMLElement).getByRole('option', { name: 'API' })).toBeInTheDocument();
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      expect(within(screen.getByRole('listbox', { name: 'Source' })).getByRole('option', { name: 'API' })).toBeInTheDocument();
 
-      fireEvent.change(sourceSelect, { target: { value: 'api' } });
+      fireEvent.click(screen.getByRole('option', { name: 'API' }));
 
       await waitFor(() => {
         const sourceRefreshes = fetchMock.mock.calls.filter(([url]) => {
@@ -1692,7 +1750,7 @@ describe('Admin Dashboard Page', () => {
         });
         expect(sourceRefreshes.length).toBeGreaterThan(0);
       });
-      expect(sourceSelect).toHaveValue('api');
+      expect(sourcePicker).toHaveTextContent('API');
     });
 
     it('never shows an API option in the Feedback source picker', async () => {
@@ -1703,8 +1761,9 @@ describe('Admin Dashboard Page', () => {
 
       render(<AdminPage />);
 
-      const sourceSelect = await screen.findByDisplayValue('All Sources');
-      expect(within(sourceSelect as HTMLElement).queryByRole('option', { name: 'API' })).not.toBeInTheDocument();
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      expect(within(screen.getByRole('listbox', { name: 'Source' })).queryByRole('option', { name: 'API' })).not.toBeInTheDocument();
     });
   });
 
@@ -2039,7 +2098,8 @@ describe('Admin Dashboard Page', () => {
 
       const callsBeforeFilter = fetchMock.mock.calls.length;
       deferFeedback = true;
-      fireEvent.change(screen.getByDisplayValue('All Sources'), { target: { value: 'web' } });
+      fireEvent.click(screen.getByRole('combobox', { name: 'Source' }));
+      fireEvent.click(screen.getByRole('option', { name: 'Web' }));
 
       await waitFor(() => {
         expect(screen.getByTestId('stats-card-feedback-summary')).toHaveAttribute('aria-busy', 'true');
@@ -2159,7 +2219,8 @@ describe('Admin Dashboard Page', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Insights' }));
       await screen.findByText('42');
 
-      fireEvent.change(screen.getByDisplayValue('All Sources'), { target: { value: 'slack' } });
+      fireEvent.click(screen.getByRole('combobox', { name: 'Source' }));
+      fireEvent.click(screen.getByRole('option', { name: 'Slack' }));
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'All Channels' })).toBeInTheDocument();
       });

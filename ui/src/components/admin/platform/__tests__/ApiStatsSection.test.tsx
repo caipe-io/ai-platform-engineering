@@ -18,7 +18,7 @@ function makeApiStats(overrides: Partial<AdminApiStats> = {}): AdminApiStats {
 describe("ApiStatsSection", () => {
   it("renders nothing when there is no data, not loading, and no error", () => {
     const { container } = render(
-      <ApiStatsSection loading={false} rangeLabel="last 30 days" />
+      <ApiStatsSection loading={false} />
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -27,7 +27,6 @@ describe("ApiStatsSection", () => {
     render(
       <ApiStatsSection
         loading={false}
-        rangeLabel="last 30 days"
         api={makeApiStats()}
       />
     );
@@ -35,14 +34,14 @@ describe("ApiStatsSection", () => {
     expect(screen.getByText("API")).toBeInTheDocument();
     expect(
       screen.getByText(
-        (_, element) => element?.textContent === "Daily API Activity (last 30 days)"
+        (_, element) => element?.textContent === "Daily API Activity"
       )
     ).toBeInTheDocument();
   });
 
   it("omits the Direct MCP Activity card when mcp_activity is absent (non-admin view)", () => {
     render(
-      <ApiStatsSection loading={false} rangeLabel="last 30 days" api={makeApiStats()} />
+      <ApiStatsSection loading={false} api={makeApiStats()} />
     );
 
     expect(screen.queryByText("Direct MCP Activity")).not.toBeInTheDocument();
@@ -52,7 +51,6 @@ describe("ApiStatsSection", () => {
     render(
       <ApiStatsSection
         loading={false}
-        rangeLabel="last 30 days"
         api={makeApiStats({
           mcp_activity: {
             total_events: 120,
@@ -75,7 +73,6 @@ describe("ApiStatsSection", () => {
     render(
       <ApiStatsSection
         loading={false}
-        rangeLabel="last 30 days"
         api={makeApiStats({
           mcp_activity: {
             total_events: 0,
@@ -96,7 +93,6 @@ describe("ApiStatsSection", () => {
     render(
       <ApiStatsSection
         loading={false}
-        rangeLabel="last 90 days"
         api={makeApiStats({
           mcp_activity: {
             total_events: 10,
@@ -116,7 +112,6 @@ describe("ApiStatsSection", () => {
       <ApiStatsSection
         loading
         error="Failed to load api"
-        rangeLabel="last 30 days"
       />
     );
 

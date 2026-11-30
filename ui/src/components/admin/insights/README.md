@@ -10,11 +10,9 @@
 - A MongoDB TTL index expires each counter 30 days after its UTC day starts.
   Collection is skipped if index initialization fails. TTL deletion is
   asynchronous; reads also exclude expired rows immediately.
-- Admin Insights shows a separate fixed 30-day platform-wide card. Existing
-  user/team/date/source filters do not apply to these aggregate counters.
 - `GET /api/admin/stats/app-usage` uses the existing `stats` admin-surface
-  authorization gate. The card is not mounted in identity simulation.
-- Disabling collection also hides retained counts; existing counters still
+  authorization gate and returns platform-wide counts.
+- Disabling collection disables reads of retained counts. Existing counters
   expire. No old per-user usage events are copied or migrated.
 
 ## Integration test
