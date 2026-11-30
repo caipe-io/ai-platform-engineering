@@ -10,7 +10,7 @@ Regenerate with `make docs-helm-charts`.
 
 # rag-stack
 
-A complete RAG stack including server, agents, Redis, Neo4j and Milvus
+A complete RAG stack including MongoDB-backed server and agents, Neo4j and Milvus
 
 | | |
 |---|---|
@@ -113,6 +113,11 @@ helm show values oci://ghcr.io/caipe-io/charts/rag-stack --version 1.1.0
 | global.rag.ingestorOidc.issuer | string | `""` |  |
 | global.rag.ingestorOidc.jwksUrl | string | `""` |  |
 | global.rag.ingestorOidc.scope | string | `""` |  |
+| global.rag.mongodb.caConfigMap | string | `""` |  |
+| global.rag.mongodb.caKey | string | `"global-bundle.pem"` |  |
+| global.rag.mongodb.database | string | `"caipe"` |  |
+| global.rag.mongodb.existingSecret | string | `""` |  |
+| global.rag.mongodb.uriKey | string | `"MONGODB_URI"` |  |
 | global.rag.neo4j.host | string | `"rag-neo4j"` |  |
 | global.rag.neo4j.password | string | `"dummy_password"` |  |
 | global.rag.neo4j.port | int | `7687` |  |
@@ -122,9 +127,7 @@ helm show values oci://ghcr.io/caipe-io/charts/rag-stack --version 1.1.0
 | global.rag.openfga.httpUrl | string | `""` |  |
 | global.rag.ragServer.host | string | `"rag-server"` |  |
 | global.rag.ragServer.port | int | `9446` |  |
-| global.rag.redis.db | int | `0` |  |
-| global.rag.redis.host | string | `"rag-redis"` |  |
-| global.rag.redis.port | int | `6379` |  |
+| global.rag.writesPaused | bool | `false` |  |
 | milvus.containerSecurityContext.allowPrivilegeEscalation | bool | `false` |  |
 | milvus.containerSecurityContext.capabilities.drop[0] | string | `"ALL"` |  |
 | milvus.containerSecurityContext.seccompProfile.type | string | `"RuntimeDefault"` |  |
@@ -210,25 +213,6 @@ helm show values oci://ghcr.io/caipe-io/charts/rag-stack --version 1.1.0
 | rag-ingestors.ingestors[0].resources.requests.memory | string | `"256Mi"` |  |
 | rag-ingestors.ingestors[0].type | string | `"webloader"` |  |
 | rag-ingestors.ragServerUrl | string | `"http://rag-server:9446"` |  |
-| rag-redis.enabled | bool | `true` |  |
-| rag-redis.fullnameOverride | string | `"rag-redis"` |  |
-| rag-redis.image.pullPolicy | string | `"IfNotPresent"` |  |
-| rag-redis.image.repository | string | `"redis"` |  |
-| rag-redis.image.tag | string | `"7.2-alpine"` |  |
-| rag-redis.persistence.enabled | bool | `true` |  |
-| rag-redis.persistence.size | string | `"1Gi"` |  |
-| rag-redis.persistence.storageClass | string | `""` |  |
-| rag-redis.podAnnotations | object | `{}` |  |
-| rag-redis.redis.appendonly | string | `"yes"` |  |
-| rag-redis.redis.maxmemory | string | `"256mb"` |  |
-| rag-redis.redis.maxmemoryPolicy | string | `"allkeys-lru"` |  |
-| rag-redis.redis.save | string | `"60 1"` |  |
-| rag-redis.resources.limits.cpu | string | `"200m"` |  |
-| rag-redis.resources.limits.memory | string | `"256Mi"` |  |
-| rag-redis.resources.requests.cpu | string | `"100m"` |  |
-| rag-redis.resources.requests.memory | string | `"128Mi"` |  |
-| rag-redis.service.port | int | `6379` |  |
-| rag-redis.service.type | string | `"ClusterIP"` |  |
 | rag-server.enableGraphRag | bool | `true` |  |
 | rag-server.enabled | bool | `true` |  |
 | rag-server.env.CAIPE_UNSAFE_RBAC_BYPASS | string | `"false"` |  |
@@ -270,5 +254,4 @@ helm show values oci://ghcr.io/caipe-io/charts/rag-stack --version 1.1.0
 | agent-ontology | `1.1.0` | `agent-ontology.enabled` |
 | rag-ingestors | `1.1.0` | `rag-ingestors.enabled` |
 | neo4j | `2025.07.1` | `neo4j.enabled` |
-| rag-redis | `1.1.0` | `rag-redis.enabled` |
 | milvus | `5.0.2` | `milvus.enabled` |

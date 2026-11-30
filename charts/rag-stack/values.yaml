@@ -12,11 +12,6 @@ global:
 
   rag:
     writesPaused: false
-    redisMigration:
-      enabled: false
-      # Set for an authenticated or differently named legacy Redis source.
-      existingSecret: ""
-      uriKey: "RAG_LEGACY_REDIS_URL"
     enableGraphRag: true
     openfga:
       httpUrl: ""
@@ -253,42 +248,6 @@ neo4j:
           - ReadWriteOnce
         requests:
           storage: 100Gi
-
-# RAG Redis configuration
-rag-redis:
-  # Disable only after the staged backup/retention migration in the RAG runbook.
-  enabled: true
-  fullnameOverride: "rag-redis"
-  image:
-    repository: "redis"
-    tag: "7.2-alpine"
-    pullPolicy: IfNotPresent
-
-  service:
-    type: ClusterIP
-    port: 6379
-
-  podAnnotations: {}
-
-  persistence:
-    enabled: true
-    size: 1Gi
-    storageClass: ""
-
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 200m
-      memory: 256Mi
-
-  # Redis configuration
-  redis:
-    maxmemory: "256mb"
-    maxmemoryPolicy: "allkeys-lru"
-    save: "60 1"
-    appendonly: "yes"
 
 # Minimal Milvus cluster configuration using Zilliz Helm chart defaults
 milvus:

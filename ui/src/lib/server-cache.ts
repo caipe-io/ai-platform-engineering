@@ -10,6 +10,8 @@ export type CachePolicy = {
   staleMs: number;
   maxEntries?: number;
   forceRefresh?: boolean;
+  loadPool?: "routes";
+  allowLocalOnContention?: boolean;
 };
 
 export type CacheState = "hit" | "stale" | "miss" | "shared";
@@ -50,13 +52,14 @@ export type CacheMetrics = {
 
 const DEFAULT_MAX_ENTRIES = 500;
 const DEFAULT_LOAD_CONCURRENCY = 2;
+const ROUTE_LOAD_CONCURRENCY = 16;
 const DEFAULT_LOAD_DEADLINE_MS = 5_000;
 const DEFAULT_REDIS_OPERATION_DEADLINE_MS = 1_000;
 const DEFAULT_REFRESH_WAIT_DEADLINE_MS = 20_000;
 const REDIS_COOLDOWN_MS = 30_000;
 const REDIS_LEASE_MS = 15_000;
 const REDIS_POLL_MS = 75;
-const localEntries = new Map<string, LocalEntry>();
+const localEntries = new Map<string, Map<string, LocalEntry>>();
 const inFlight = new Map<string, InFlightLoad>();
 const backgroundRefreshes = new Map<string, Promise<CacheResult<unknown>>>();
 const metrics: CacheMetrics = {
@@ -76,8 +79,9 @@ let redisClient: RedisClientType | undefined;
 let redisUrl: string | undefined;
 let redisConnection: Promise<RedisClientType | undefined> | undefined;
 let circuitOpenUntil = 0;
-let activeLoads = 0;
-const loadWaiters: Array<{ resolve: () => void; cancelled: boolean }> = [];
+type LoadPool = { active: number; waiters: Array<{ resolve: () => void; cancelled: boolean }> };
+const defaultPool: LoadPool = { active: 0, waiters: [] };
+const routePool: LoadPool = { active: 0, waiters: [] };
 
 function positiveNumberFromEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -136,22 +140,29 @@ function countAge(computedAt: number): void {
   metrics.cacheAgeSamples += 1;
 }
 
-function remember(key: string, envelope: CacheEnvelope, staleMs: number, maxEntries: number): void {
-  localEntries.delete(key);
-  localEntries.set(key, { ...envelope, hardExpiresAt: envelope.computedAt + staleMs });
-  while (localEntries.size > maxEntries) localEntries.delete(localEntries.keys().next().value!);
+function remember(key: string, envelope: CacheEnvelope, policy: CachePolicy): void {
+  let entries = localEntries.get(policy.namespace);
+  if (!entries) {
+    entries = new Map();
+    localEntries.set(policy.namespace, entries);
+  }
+  entries.delete(key);
+  entries.set(key, { ...envelope, hardExpiresAt: envelope.computedAt + policy.staleMs });
+  const maxEntries = policy.maxEntries ?? DEFAULT_MAX_ENTRIES;
+  while (entries.size > maxEntries) entries.delete(entries.keys().next().value!);
 }
 
 function readLocal(key: string, policy: CachePolicy): CacheResult<unknown> | undefined {
-  const entry = localEntries.get(key);
-  if (!entry) return undefined;
+  const entries = localEntries.get(policy.namespace);
+  const entry = entries?.get(key);
+  if (!entries || !entry) return undefined;
   const now = Date.now();
   if (entry.hardExpiresAt <= now || entry.computedAt + policy.staleMs <= now) {
-    localEntries.delete(key);
+    entries.delete(key);
     return undefined;
   }
-  localEntries.delete(key);
-  localEntries.set(key, entry);
+  entries.delete(key);
+  entries.set(key, entry);
   const state: CacheState = now - entry.computedAt < policy.freshMs ? "hit" : "stale";
   metrics[state === "hit" ? "hits" : "stale"] += 1;
   countAge(entry.computedAt);
@@ -223,46 +234,49 @@ async function readRedis(key: string, policy: CachePolicy, previous?: CacheEnvel
   }
   const age = Date.now() - envelope.computedAt;
   if (age >= policy.staleMs) return undefined;
-  remember(key, envelope, policy.staleMs, policy.maxEntries ?? DEFAULT_MAX_ENTRIES);
+  remember(key, envelope, policy);
   const state: CacheState = age < policy.freshMs ? "hit" : "stale";
   metrics[state === "hit" ? "hits" : "stale"] += 1;
   countAge(envelope.computedAt);
   return { value: envelope.value, state, computedAt: envelope.computedAt };
 }
 
-async function acquireLoadSlot(): Promise<void> {
-  const limit = positiveNumberFromEnv("CAIPE_CACHE_LOAD_CONCURRENCY", DEFAULT_LOAD_CONCURRENCY);
+async function acquireLoadSlot(pool: LoadPool, limit: number): Promise<void> {
   const deadline = Date.now() + positiveNumberFromEnv("CAIPE_CACHE_LOAD_DEADLINE_MS", DEFAULT_LOAD_DEADLINE_MS);
-  while (activeLoads >= limit) {
+  while (pool.active >= limit) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("Cache loader queue deadline exceeded");
     await new Promise<void>((resolve, reject) => {
       const waiter = { resolve: () => undefined, cancelled: false };
       const timer = setTimeout(() => {
         waiter.cancelled = true;
-        const index = loadWaiters.indexOf(waiter);
-        if (index >= 0) loadWaiters.splice(index, 1);
+        const index = pool.waiters.indexOf(waiter);
+        if (index >= 0) pool.waiters.splice(index, 1);
         reject(new Error("Cache loader queue deadline exceeded"));
       }, remaining);
       waiter.resolve = () => {
         clearTimeout(timer);
         resolve();
       };
-      loadWaiters.push(waiter);
+      pool.waiters.push(waiter);
     });
   }
-  activeLoads += 1;
+  pool.active += 1;
 }
 
-function releaseLoadSlot(): void {
-  activeLoads -= 1;
-  let waiter = loadWaiters.shift();
-  while (waiter?.cancelled) waiter = loadWaiters.shift();
+function releaseLoadSlot(pool: LoadPool): void {
+  pool.active -= 1;
+  let waiter = pool.waiters.shift();
+  while (waiter?.cancelled) waiter = pool.waiters.shift();
   waiter?.resolve();
 }
 
-async function load<T>(loader: () => Promise<T>): Promise<T> {
-  await acquireLoadSlot();
+async function load<T>(policy: CachePolicy, loader: () => Promise<T>): Promise<T> {
+  const pool = policy.loadPool === "routes" ? routePool : defaultPool;
+  const limit = pool === routePool
+    ? ROUTE_LOAD_CONCURRENCY
+    : positiveNumberFromEnv("CAIPE_CACHE_LOAD_CONCURRENCY", DEFAULT_LOAD_CONCURRENCY);
+  await acquireLoadSlot(pool, limit);
   metrics.loads += 1;
   try {
     return await loader();
@@ -270,7 +284,7 @@ async function load<T>(loader: () => Promise<T>): Promise<T> {
     metrics.loadFailures += 1;
     throw error;
   } finally {
-    releaseLoadSlot();
+    releaseLoadSlot(pool);
   }
 }
 
@@ -284,7 +298,7 @@ async function publishWithLease(key: string, leaseKey: string, token: string, en
   const result = await redisOperation((client) =>
     client.eval(
       "if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]); redis.call('DEL', KEYS[2]); return 1 end; return 0",
-      { keys: [key, leaseKey], arguments: [token, payload, String(staleMs)] },
+      { keys: [key, leaseKey], arguments: [token, payload, String(Math.ceil(staleMs))] },
     ),
   );
   return result === undefined ? undefined : result === 1;
@@ -326,19 +340,21 @@ async function refresh<T>(key: string, policy: CachePolicy, loader: () => Promis
   if (lease === false) {
     const published = await waitForPublishedValue(key, policy, previous);
     if (published) return published as CacheResult<T>;
-    if (Date.now() >= circuitOpenUntil) throw new Error("Cache refresh is still in progress");
+    if (Date.now() >= circuitOpenUntil && !policy.allowLocalOnContention) {
+      throw new Error("Cache refresh is still in progress");
+    }
   }
 
   const renewal = lease
     ? setInterval(() => void renewLease(leaseKey, token), Math.floor(REDIS_LEASE_MS / 3))
     : undefined;
   try {
-    const value = JSON.parse(JSON.stringify(await load(loader))) as T;
+    const value = JSON.parse(JSON.stringify(await load(policy, loader))) as T;
     const envelope: CacheEnvelope = { value, computedAt: Date.now(), revision: token };
     const published = lease ? await publishWithLease(key, leaseKey, token, envelope, policy.staleMs) : undefined;
     // If another worker owns the lease, its snapshot remains authoritative.
-    if (published !== false) {
-      remember(key, envelope, policy.staleMs, policy.maxEntries ?? DEFAULT_MAX_ENTRIES);
+    if (published !== false && (lease !== false || Date.now() < circuitOpenUntil)) {
+      remember(key, envelope, policy);
     }
     return { value, state: "miss", computedAt: envelope.computedAt };
   } finally {
@@ -349,7 +365,7 @@ async function refresh<T>(key: string, policy: CachePolicy, loader: () => Promis
 
 export async function getOrLoad<T>(policy: CachePolicy, key: unknown, loader: () => Promise<T>): Promise<CacheResult<T>> {
   if (!validatePolicy(policy)) {
-    return { value: await load(loader), state: "miss", computedAt: Date.now() };
+    return { value: await load(policy, loader), state: "miss", computedAt: Date.now() };
   }
   const keyName = cacheKey(policy, key);
   const existing = inFlight.get(keyName);
@@ -403,8 +419,10 @@ export async function resetServerCacheForTests(): Promise<void> {
   localEntries.clear();
   inFlight.clear();
   backgroundRefreshes.clear();
-  activeLoads = 0;
-  loadWaiters.splice(0).forEach((waiter) => waiter.resolve());
+  for (const pool of [defaultPool, routePool]) {
+    pool.active = 0;
+    pool.waiters.splice(0).forEach((waiter) => waiter.resolve());
+  }
   Object.assign(metrics, {
     hits: 0,
     stale: 0,

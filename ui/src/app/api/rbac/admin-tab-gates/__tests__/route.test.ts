@@ -77,6 +77,44 @@ describe("GET /api/rbac/admin-tab-gates", () => {
     mockGetRealmUserByIdOrNull.mockResolvedValue(null);
   });
 
+  it("separates caller and simulation snapshots and rechecks simulation permission on a hit", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, ADMIN_TAB_GATES_CACHE_TTL_MS: "10000",
+    });
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    let primaryAdmin = true;
+    mockGetServerSession.mockResolvedValue({ sub: "primary", user: { email: "primary@example.test" } });
+    mockGetCollection.mockResolvedValue({
+      findOne: async () => null,
+      find: () => ({ limit: () => ({ toArray: async () => [] }) }),
+    });
+    mockCheckOpenFgaTuple.mockImplementation(async ({ user, object }) => ({
+      allowed: user === "user:primary" && (!object.startsWith("organization:") || primaryAdmin),
+    }));
+    const current = request("/api/rbac/admin-tab-gates");
+    const simulated = request("/api/rbac/admin-tab-gates?simulate_type=user&simulate_id=example");
+    try {
+      expect((await (await GET(current)).json()).gates.credentials).toBe(true);
+      expect((await GET(current)).headers.get("x-caipe-cache")).toBe("hit");
+
+      mockGetServerSession.mockResolvedValueOnce({ sub: "secondary", user: { email: "secondary@example.test" } });
+      const other = await GET(current);
+      expect(other.headers.get("x-caipe-cache")).toBe("miss");
+      expect((await other.json()).gates.credentials).toBe(false);
+
+      const simulation = await GET(simulated);
+      expect(simulation.headers.get("x-caipe-cache")).toBe("miss");
+      expect((await simulation.json()).simulation.subject.id).toBe("example");
+      expect((await GET(simulated)).headers.get("x-caipe-cache")).toBe("hit");
+
+      primaryAdmin = false;
+      expect((await GET(simulated)).status).toBe(403);
+      expect((await (await GET(current)).json()).gates.credentials).toBe(false);
+    } finally {
+      environment.restore();
+    }
+  });
+
   it("returns deterministic admin gates without CEL policy storage", async () => {
     mockGetServerSession.mockResolvedValue({
       role: "admin",

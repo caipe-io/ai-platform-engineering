@@ -29,7 +29,7 @@ dependencies = [
     # Auth & utils
     "python-dotenv==1.2.2",
     "PyJWT[crypto]==2.15.1",
-    "common[migration]",
+    "common",
     "pypdf==6.21.4",
 ]
 

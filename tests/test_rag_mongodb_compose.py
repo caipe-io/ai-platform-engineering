@@ -32,13 +32,12 @@ def test_rag_database_provider_selection(filename: str, provider: str | None, co
     text=True, capture_output=True, check=False,
   )
   assert result.returncode == 0, result.stderr
-  services = json.loads(result.stdout)["services"]
+  config = json.loads(result.stdout)
+  services = config["services"]
   assert services["rag-server"]["environment"]["MONGODB_URI"] == uri
-  if filename == "docker-compose.yaml":
-    assert services["rag-server"]["environment"]["REDIS_URL"] == "redis://rag-redis:6379/0"
-    assert services["rag-redis"]["volumes"][0]["source"] == "rag_redis_data"
-  else:
-    assert "rag-redis" not in services
+  assert "rag-redis" not in services
+  assert "rag_redis_data" not in config.get("volumes", {})
+  assert "REDIS_URL" not in services["rag-server"]["environment"]
   assert ("caipe-mongodb" in services) == (provider == "caipe-mongodb")
   assert ("caipe-documentdb" in services) == (provider == "caipe-documentdb")
 
@@ -58,25 +57,23 @@ def test_every_ingestor_receives_shared_database_configuration(filename: str, co
     assert service["environment"]["MONGODB_DATABASE"]
 
 
-def test_dev_compose_reuses_original_redis_volume_for_admin_cutover(compose_project: Path) -> None:
+@pytest.mark.parametrize("filename", ["docker-compose.yaml", "docker-compose.dev.yaml"])
+def test_compose_pause_controls_all_rag_writers(filename: str, compose_project: Path) -> None:
   result = subprocess.run(
     [
       "docker", "compose", "--project-directory", str(compose_project),
-      "-f", str(ROOT / "docker-compose.dev.yaml"), "--env-file", str(ROOT / ".env.example"),
-      "--profile", "rag", "--profile", "rag-legacy-migration", "--profile", "web_ingestor",
+      "-f", str(ROOT / filename), "--env-file", str(ROOT / ".env.example"),
+      "--profile", "rag", "--profile", "graph_rag", "--profile", "web_ingestor",
       "config", "--format", "json",
     ],
     cwd=ROOT,
-    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true", "RAG_REDIS_MIGRATION_ENABLED": "true"},
+    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true"},
     text=True, capture_output=True, check=False,
   )
   assert result.returncode == 0, result.stderr
   services = json.loads(result.stdout)["services"]
-  assert services["rag-redis"]["volumes"][0]["source"] == "rag_redis_data"
-  server = services["rag-server"]["environment"]
-  assert server["RAG_LEGACY_REDIS_URL"] == "redis://rag-redis:6379/0"
-  assert server["RAG_REDIS_MIGRATION_ENABLED"] == "true"
-  assert server["RAG_WRITES_PAUSED"] == "true"
-  assert services["web_ingestor"]["environment"]["RAG_WRITES_PAUSED"] == "true"
-  assert services["web_ingestor"]["environment"]["RAG_REDIS_MIGRATION_ENABLED"] == "true"
-  assert "RAG_LEGACY_REDIS_URL" not in services["web_ingestor"]["environment"]
+  writers = [services["rag-server"], services["agent_ontology"], services["web_ingestor"]]
+  for writer in writers:
+    assert writer["environment"]["RAG_WRITES_PAUSED"] == "true"
+    assert "RAG_REDIS_MIGRATION_ENABLED" not in writer["environment"]
+    assert "RAG_LEGACY_REDIS_URL" not in writer["environment"]

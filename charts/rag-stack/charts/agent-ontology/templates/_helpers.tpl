@@ -231,11 +231,8 @@ Get Neo4j password
 {{- $global := .Values.global | default dict -}}
 {{- $rag := $global.rag | default dict -}}
 {{- $mongo := $rag.mongodb | default dict -}}
-{{- $redisMigration := $rag.redisMigration | default dict -}}
 - name: RAG_WRITES_PAUSED
   value: {{ $rag.writesPaused | default false | quote }}
-- name: RAG_REDIS_MIGRATION_ENABLED
-  value: {{ $redisMigration.enabled | default false | quote }}
 - name: MONGODB_URI
   valueFrom:
     secretKeyRef:

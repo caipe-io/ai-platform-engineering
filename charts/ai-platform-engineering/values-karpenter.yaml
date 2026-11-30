@@ -62,17 +62,6 @@ rag-stack:
     podDisruptionBudget:
       enabled: true
 
-  rag-redis:
-    nodeSelector:
-      workload-type: rag
-    tolerations:
-      - key: workload-type
-        operator: Equal
-        value: rag
-        effect: NoSchedule
-    podDisruptionBudget:
-      enabled: true
-
   # Optional graph backend (external chart). neo4j reads `nodeSelector` at the
   # top level but `tolerations` under `podSpec.tolerations`, so the rag taint
   # toleration must be set there. A top-level `tolerations:` is silently ignored

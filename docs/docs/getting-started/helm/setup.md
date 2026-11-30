@@ -21,6 +21,19 @@ If you don't have a Kubernetes cluster yet, see [Cluster Setup](./cluster-setup.
 
 ---
 
+## Upgrading RAG to 1.6
+
+Deployments that previously stored RAG state in Redis must complete the
+[1.5.x Redis-to-MongoDB cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md)
+and verify ingestion before applying the 1.6 chart. Keep the existing
+`global.rag.mongodb` Secret, database, and CA settings during the upgrade.
+
+Remove the legacy `rag-stack.rag-redis` and `global.rag.redisMigration`
+values. Preserve the verified external backup and check the installed 1.5.x
+manifest for the `helm.sh/resource-policy: keep` annotation on any legacy
+Redis PVC before an upgrade prunes the Redis workload. The optional
+`caipe-redis` platform cache has separate configuration and storage.
+
 ## Configure Secrets
 
 Create the namespace and secrets before running the Helm install. The commands

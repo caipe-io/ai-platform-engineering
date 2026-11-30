@@ -294,7 +294,13 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | global.rag.ingestorOidc.issuer | string | `""` |  |
 | global.rag.ingestorOidc.jwksUrl | string | `"http://{{ .Release.Name }}-keycloak:8080/realms/caipe/protocol/openid-connect/certs"` |  |
 | global.rag.ingestorOidc.scope | string | `""` |  |
+| global.rag.mongodb.caConfigMap | string | `""` |  |
+| global.rag.mongodb.caKey | string | `"global-bundle.pem"` |  |
+| global.rag.mongodb.database | string | `"caipe"` |  |
+| global.rag.mongodb.existingSecret | string | `""` |  |
+| global.rag.mongodb.uriKey | string | `"MONGODB_URI"` |  |
 | global.rag.openfga.httpUrl | string | `""` |  |
+| global.rag.writesPaused | bool | `false` |  |
 | global.scheduler.enabled | bool | `false` |  |
 | global.scheduler.serviceTokenSecretKey | string | `"token"` |  |
 | global.scheduler.serviceTokenSecretName | string | `"caipe-scheduler-service-token"` |  |
@@ -656,11 +662,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | rag-stack.agent-rag.image.tag | string | `""` |  |
 | rag-stack.milvus.enabled | bool | `true` |  |
 | rag-stack.neo4j.enabled | bool | `true` |  |
-| rag-stack.rag-redis.enabled | bool | `true` |  |
-| rag-stack.rag-redis.image.pullPolicy | string | `"IfNotPresent"` |  |
-| rag-stack.rag-redis.image.repository | string | `"redis"` |  |
-| rag-stack.rag-redis.image.tag | string | `"7.2-alpine"` |  |
-| rag-stack.rag-redis.persistence.enabled | bool | `false` |  |
 | rag-stack.rag-server.enabled | bool | `true` |  |
 | rag-stack.rag-server.env.CAIPE_UNSAFE_RBAC_BYPASS | string | `"false"` |  |
 | rag-stack.rag-server.env.OPENFGA_STORE_NAME | string | `"caipe-openfga"` |  |

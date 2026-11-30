@@ -21,7 +21,6 @@ def api(monkeypatch: pytest.MonkeyPatch):
   org = AsyncMock(return_value=True)
   team = AsyncMock(return_value=True)
   storage = AsyncMock(spec=MongoStorage)
-  storage.migration_writes_blocked = False
   storage.maintenance_status.return_value = {"paused": False}
   storage.set_paused.return_value = True
   monkeypatch.setattr(restapi, "redis_client", storage)
@@ -57,16 +56,12 @@ def test_requires_human_org_and_reserved_team_admin(api) -> None:
   storage.set_paused.assert_not_awaited()
 
 
-def test_rejects_deployment_pause_and_unverified_import(api, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rejects_deployment_pause(api, monkeypatch: pytest.MonkeyPatch) -> None:
   client, _, _, _, storage = api
   monkeypatch.setenv("RAG_WRITES_PAUSED", "true")
   response = client.post(PATH, headers=HEADERS, json=PAUSE)
   assert response.status_code == 409
-  monkeypatch.delenv("RAG_WRITES_PAUSED")
-  storage.migration_writes_blocked = True
   assert client.get(PATH, headers=HEADERS).status_code == 409
-  response = client.post(PATH, headers=HEADERS, json=PAUSE)
-  assert response.status_code == 409
   storage.set_paused.assert_not_awaited()
 
 

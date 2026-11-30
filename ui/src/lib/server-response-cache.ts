@@ -1,144 +1,87 @@
-import { createHash } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
 
-import { NextRequest,NextResponse } from "next/server";
+import { getOrLoad, type CachePolicy, type CacheResult } from "@/lib/server-cache";
 
-interface CachedJsonResponse {
+interface JsonPayload {
   body: unknown;
   status: number;
-  expiresAt: number;
+  headers: Array<[string, string]>;
 }
 
-interface ComputedJsonResponse {
-  body: unknown;
-  status: number;
-}
-
-export interface JsonResponseCacheStore {
-  responses: Map<string, CachedJsonResponse>;
-  inflight: Map<string, Promise<ComputedJsonResponse | NextResponse>>;
-}
-
-export interface JsonResponseCacheOptions {
-  ttlMs: number;
-  keyParts?: Array<string | number | boolean | null | undefined>;
-  varyHeaders?: string[];
+interface JsonResponseOptions {
   cacheableStatus?: (status: number) => boolean;
-  maxEntries?: number;
+  cacheableResponse?: (response: NextResponse) => boolean;
+  decorate?: (response: NextResponse, result: CacheResult<unknown>) => NextResponse;
 }
 
-export function createJsonResponseCacheStore(): JsonResponseCacheStore {
-  return {
-    responses: new Map(),
-    inflight: new Map(),
-  };
-}
-
-function stableHeaderHash(request: NextRequest, headers: string[]): string {
-  const hash = createHash("sha256");
-  for (const header of headers) {
-    hash.update(header.toLowerCase());
-    hash.update("\0");
-    hash.update(request.headers.get(header) ?? "");
-    hash.update("\0");
-  }
-  return hash.digest("hex");
-}
-
-function buildCacheKey(request: NextRequest, options: JsonResponseCacheOptions): string {
-  const varyHeaders = options.varyHeaders ?? ["authorization", "cookie"];
-  return JSON.stringify({
-    method: request.method,
-    url: request.url,
-    keyParts: options.keyParts ?? [],
-    vary: stableHeaderHash(request, varyHeaders),
-  });
-}
-
-function pruneExpired(store: JsonResponseCacheStore, now: number): void {
-  for (const [key, entry] of store.responses) {
-    if (entry.expiresAt <= now) {
-      store.responses.delete(key);
-    }
+class UncacheableResponse extends Error {
+  constructor(readonly response: NextResponse, readonly owner: symbol) {
+    super("Response is not cacheable");
   }
 }
 
-function pruneToMaxEntries(store: JsonResponseCacheStore, maxEntries: number): void {
-  while (store.responses.size > maxEntries) {
-    const oldestKey = store.responses.keys().next().value as string | undefined;
-    if (!oldestKey) return;
-    store.responses.delete(oldestKey);
-  }
-}
-
-function jsonResponse(entry: ComputedJsonResponse, cacheState: "hit" | "shared" | "miss"): NextResponse {
-  return NextResponse.json(entry.body, {
-    status: entry.status,
-    headers: {
-      "x-caipe-cache": cacheState,
-    },
-  });
-}
-
-export async function withJsonResponseCache(
-  request: NextRequest,
-  store: JsonResponseCacheStore,
+export async function withCachedJsonResponse(
+  policy: CachePolicy,
+  key: unknown,
   compute: () => Promise<NextResponse>,
-  options: JsonResponseCacheOptions,
+  options: JsonResponseOptions = {},
 ): Promise<NextResponse> {
-  if (options.ttlMs <= 0 || request.nextUrl.searchParams.get("refresh") === "true") {
-    return compute();
-  }
-
-  const now = Date.now();
-  pruneExpired(store, now);
-
-  const key = buildCacheKey(request, options);
-  const cached = store.responses.get(key);
-  if (cached && cached.expiresAt > now) {
-    return jsonResponse(cached, "hit");
-  }
-
-  const shared = store.inflight.get(key);
-  if (shared) {
-    const entry = await shared;
-    return entry instanceof NextResponse ? entry.clone() as NextResponse : jsonResponse(entry, "shared");
-  }
-
-  // Keep one upstream computation per cache key under load; callers waiting on
-  // the promise receive a fresh JSON response built from the same computed body.
-  const promise = (async (): Promise<ComputedJsonResponse | NextResponse> => {
-    const response = await compute();
-    const cacheableStatus = options.cacheableStatus ?? ((status: number) => status >= 200 && status < 300);
-    if (!cacheableStatus(response.status)) {
-      return response;
-    }
-
-    let body: unknown;
-    try {
-      body = await response.clone().json();
-    } catch {
-      return response;
-    }
-
-    const entry = {
-      body,
-      status: response.status,
-    };
-    store.responses.set(key, {
-      ...entry,
-      expiresAt: Date.now() + options.ttlMs,
-    });
-    pruneToMaxEntries(store, options.maxEntries ?? 256);
-    return entry;
-  })();
-
-  store.inflight.set(key, promise);
+  if (policy.freshMs <= 0 && !options.decorate) return compute();
+  const owner = Symbol();
   try {
-    const entry = await promise;
-    return entry instanceof NextResponse ? entry.clone() as NextResponse : jsonResponse(entry, "miss");
-  } finally {
-    store.inflight.delete(key);
+    const result = await getOrLoad<JsonPayload>(policy, key, async () => {
+      const response = await compute();
+      const cacheable = options.cacheableStatus?.(response.status) ?? response.ok;
+      if (
+        !cacheable || options.cacheableResponse?.(response) === false ||
+        response.headers.has("set-cookie") || response.headers.has("x-caipe-cache-bypass")
+      ) {
+        throw new UncacheableResponse(response, owner);
+      }
+      try {
+        return {
+          body: await response.clone().json(),
+          status: response.status,
+          headers: [...response.headers.entries()],
+        };
+      } catch {
+        throw new UncacheableResponse(response, owner);
+      }
+    });
+    const response = NextResponse.json(result.value.body, {
+      status: result.value.status,
+      headers: result.value.headers,
+    });
+    if (options.decorate) return options.decorate(response, result);
+    response.headers.set("x-caipe-cache", result.state);
+    return response;
+  } catch (error) {
+    if (error instanceof UncacheableResponse) {
+      if (error.response.headers.has("set-cookie")) {
+        if (error.owner === owner) return error.response;
+        return (await getOrLoad({ ...policy, freshMs: 0, staleMs: 0 }, key, compute)).value;
+      }
+      const clone = error.response.clone();
+      return new NextResponse(clone.body, { status: clone.status, statusText: clone.statusText, headers: clone.headers });
+    }
+    throw error;
   }
+}
+
+export function withRouteResponseCache(
+  request: NextRequest,
+  policy: Pick<CachePolicy, "namespace" | "freshMs" | "maxEntries">,
+  key: unknown,
+  compute: () => Promise<NextResponse>,
+  options: Pick<JsonResponseOptions, "cacheableStatus" | "cacheableResponse"> = {},
+): Promise<NextResponse> {
+  if (policy.freshMs <= 0 || request.nextUrl.searchParams.get("refresh") === "true") return compute();
+  return withCachedJsonResponse({
+    ...policy,
+    staleMs: policy.freshMs,
+    loadPool: "routes",
+    allowLocalOnContention: true,
+  }, key, compute, options);
 }
 
 export function envTtlMs(name: string, defaultMs: number): number {

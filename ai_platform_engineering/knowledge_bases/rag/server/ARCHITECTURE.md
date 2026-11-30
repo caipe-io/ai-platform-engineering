@@ -21,14 +21,14 @@ The server provides:
 - **Graph RAG** capabilities with Neo4j for knowledge graph management
 - **MCP tools** for AI agents to search, fetch, and explore the knowledge base
 - **Job management** for tracking ingestion progress
-- **Metadata storage** in Redis for datasources, ingestors, and job tracking
+- **MongoDB persistence** for datasources, ingestors, and job tracking
 
 ### Key Technologies
 
 - **FastAPI**: REST API framework
 - **Milvus**: Vector database with hybrid search (dense + sparse vectors)
 - **Neo4j**: Graph database for entity relationships (optional, controlled by `ENABLE_GRAPH_RAG`)
-- **Redis**: Metadata storage and job queue
+- **MongoDB**: Metadata, jobs, and durable ingestion commands
 - **LangChain**: Document processing and text splitting
 - **FastMCP**: Model Context Protocol server implementation
 
@@ -41,13 +41,13 @@ The server provides:
 The main FastAPI application that manages the entire application lifecycle.
 
 **Key Responsibilities:**
-- Initialize all databases (Milvus, Neo4j, Redis)
+- Initialize Milvus, Neo4j, and MongoDB
 - Expose REST endpoints for datasources, jobs, ingestion, and querying
 - Proxy requests to the ontology agent service
 - Provide health checks and configuration information
 
 **Global Services:**
-- `metadata_storage` - Redis-backed metadata for datasources and ingestors
+- `metadata_storage` - MongoDB-backed metadata for datasources and ingestors
 - `vector_db` - Milvus vector database for document search
 - `jobmanager` - Tracks ingestion job progress
 - `data_graph_db` - Neo4j database for entity data
