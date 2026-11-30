@@ -370,6 +370,7 @@ services:
     env_file:
       - .env
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       # Override provider credentials inherited from the shared Compose environment.
       - SLACK_BOT_TOKEN=
       - SLACK_APP_TOKEN=
@@ -1376,12 +1377,28 @@ services:
   ####################################################################################################
   #                                 Slack Bot Integration                                            #
   ####################################################################################################
+  caipe-redis:
+    image: redis:7.2-alpine
+    container_name: caipe-redis
+    command: [redis-server, --save, "60 1", --appendonly, "yes", --maxmemory, 512mb, --maxmemory-policy, allkeys-lru]
+    volumes:
+      - caipe_cache_data:/data
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    profiles: [caipe-cache]
+
   slack-bot:
     image: ghcr.io/caipe-io/caipe-slack-bot:${IMAGE_TAG:-1.3.6}
     container_name: slack-bot
     env_file: [.env]
     ports: ["8030:3000"]
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       - SLACK_HARNESS_GATEWAY_ENABLED=${SLACK_HARNESS_GATEWAY_ENABLED:-false}
       - CAIPE_API_URL=${CAIPE_API_URL:-http://caipe-ui:3000}
       - MONGODB_URI=${MONGODB_URI:-}
@@ -1949,6 +1966,8 @@ volumes:
   langfuse_minio_data:
     driver: local
   langfuse_redis_data:
+    driver: local
+  caipe_cache_data:
     driver: local
   rag_redis_data:
     driver: local

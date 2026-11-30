@@ -549,6 +549,7 @@ services:
     env_file:
       - .env
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       # Override provider credentials inherited from the shared Compose environment.
       - SLACK_BOT_TOKEN=
       - SLACK_APP_TOKEN=
@@ -861,6 +862,7 @@ services:
     env_file:
       - .env
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       # Override provider credentials inherited from the shared Compose environment.
       - SLACK_BOT_TOKEN=
       - SLACK_APP_TOKEN=
@@ -1964,17 +1966,22 @@ services:
 
 
   caipe-redis:
-    image: redis
+    image: redis:7.2-alpine
     container_name: caipe-redis
-    command:
-      - /bin/sh
-      - -c
-      - redis-server
+    command: [redis-server, --save, "60 1", --appendonly, "yes", --maxmemory, 512mb, --maxmemory-policy, allkeys-lru]
+    volumes:
+      - caipe_cache_data:/data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
     profiles:
       - deps
+      - caipe-cache
 
   # The migration profile reuses the original RAG Redis volume.
   rag-redis:
@@ -2249,6 +2256,7 @@ services:
     env_file: [.env]
     ports: ["8030:3000"]  # Only used in HTTP mode (SLACK_INTEGRATION_BOT_MODE=http)
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       - SLACK_HARNESS_GATEWAY_ENABLED=${SLACK_HARNESS_GATEWAY_ENABLED:-false}
       # Force unbuffered stdio so loguru/print output reaches `docker logs`
       # in real time. Without this, Python block-buffers stderr when the fd
@@ -2932,6 +2940,8 @@ volumes:
   langfuse_minio_data:
     driver: local
   langfuse_redis_data:
+    driver: local
+  caipe_cache_data:
     driver: local
   rag_redis_data:
     driver: local
