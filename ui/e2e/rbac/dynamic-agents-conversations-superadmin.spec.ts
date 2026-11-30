@@ -252,6 +252,10 @@ test.describe("mocked RBAC Dynamic Agents workspace", () => {
     await page.goto("/dynamic-agents?tab=agents",{ waitUntil: "domcontentloaded" });
 
     const navigation = page.getByRole("navigation",{ name: "Agent sections" });
+    // The initial sidebar uses links until the workspace registers its tab controls.
+    await expect(navigation.getByRole("button",{ name: "Agents",exact: true })).toHaveAttribute(
+      "aria-current","page",
+    );
     const modelsDisclosure = navigation.locator("button[aria-controls]",{
       hasText: /^Models$/,
     });
