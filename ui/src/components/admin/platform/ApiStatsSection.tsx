@@ -16,10 +16,9 @@ interface ApiStatsSectionProps {
   api?: AdminApiStats;
   error?: string | null;
   loading?: boolean;
-  rangeLabel: string;
 }
 
-export function ApiStatsSection({ api, error, loading = false, rangeLabel }: ApiStatsSectionProps) {
+export function ApiStatsSection({ api, error, loading = false }: ApiStatsSectionProps) {
   if (!api && !loading && !error) return null;
 
   const mcpActivity = api?.mcp_activity;
@@ -45,7 +44,7 @@ export function ApiStatsSection({ api, error, loading = false, rangeLabel }: Api
         >
           {api && api.daily.length > 0 ? <Card>
           <CardHeader>
-            <CardTitle>Daily API Activity ({rangeLabel})</CardTitle>
+            <CardTitle>Daily API Activity</CardTitle>
             <CardDescription>Direct API conversation interactions per day</CardDescription>
           </CardHeader>
           <CardContent>

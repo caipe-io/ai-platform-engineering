@@ -8,13 +8,16 @@ jest.mock("recharts", () => ({
   ),
   LineChart: ({
     children,
+    data,
     onClick,
   }: {
     children: ReactNode;
+    data: Array<{ positiveAverage: number; negativeAverage: number }>;
     onClick?: (state: { activeTooltipIndex?: number }) => void;
   }) => (
     <div
       data-testid="feedback-chart-surface"
+      data-averages={JSON.stringify(data.map(({ positiveAverage, negativeAverage }) => [positiveAverage, negativeAverage]))}
       onClick={() => onClick?.({ activeTooltipIndex: 1 })}
     >
       {children}
@@ -43,11 +46,27 @@ describe("FeedbackTrendChart", () => {
     expect(screen.getByTestId("feedback-positive-total")).toHaveTextContent("12");
     expect(screen.getByTestId("feedback-negative-total")).toHaveTextContent("5");
     expect(screen.getByTestId("feedback-net-total")).toHaveTextContent("+7");
-    expect(screen.getByLabelText("Positive versus negative feedback by day")).toBeInTheDocument();
+    expect(screen.getByLabelText("Positive versus negative feedback over time")).toBeInTheDocument();
     expect(screen.getAllByTestId("feedback-series").map((series) => series.dataset.series)).toEqual([
+      "positiveAverage",
+      "negativeAverage",
       "positive",
       "negative",
     ]);
+  });
+
+  it("adds a trailing seven-point average for each rating, including zero counts", () => {
+    const points = Array.from({ length: 8 }, (_, index) => ({
+      date: `2026-07-2${index}`,
+      label: `Jul 2${index}`,
+      positive: index,
+      negative: 7 - index,
+    }));
+    render(<FeedbackTrendChart data={points} />);
+
+    expect(screen.getByText("7-point moving averages")).toBeInTheDocument();
+    const averages = JSON.parse(screen.getByTestId("feedback-chart-surface").dataset.averages!);
+    expect(averages).toEqual([[0, 7], [0.5, 6.5], [1, 6], [1.5, 5.5], [2, 5], [2.5, 4.5], [3, 4], [4, 3]]);
   });
 
   it("shows a useful per-day comparison in the tooltip", () => {
