@@ -1,9 +1,5 @@
-<!-- Generate task list from plan and spec -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/tasks.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.tasks
 description: Generate task list from plan and spec
 handoffs: 
   - label: Analyze For Consistency
