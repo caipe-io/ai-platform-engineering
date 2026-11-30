@@ -954,7 +954,6 @@ function AdminPage() {
   const {
     data: stats,
     loadSections: loadStatsSections,
-    refreshing: statsRefreshing,
     reset: resetStatsSections,
     statuses: statsSectionStatuses,
   } = useAdminStatsSections({
@@ -1256,7 +1255,13 @@ function AdminPage() {
 
   const loadTabDataEvent = useEffectEvent(loadTabData);
 
-  const feedbackParams = new URLSearchParams({ limit: '50', from: dateRange.from, to: dateRange.to });
+  const feedbackParams = new URLSearchParams({ limit: '50' });
+  if (datePreset === 'custom') {
+    feedbackParams.set('from', dateRange.from);
+    feedbackParams.set('to', dateRange.to);
+  } else {
+    feedbackParams.set('range', datePreset);
+  }
   if (feedbackFilter !== 'all') feedbackParams.set('rating', feedbackFilter);
   if (feedbackSource !== 'all') feedbackParams.set('source', feedbackSource);
   if (feedbackSource === 'slack' && feedbackChannelFilter.length > 0) {
@@ -2272,16 +2277,6 @@ function AdminPage() {
                   )}
                   {insightsUserFilter}
                   <div className="shrink-0">{insightsDateFilter}</div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ml-auto gap-1.5"
-                    disabled={statsRefreshing}
-                    onClick={() => void Promise.all([loadStatsSections(), loadSkillStats()])}
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", statsRefreshing && "animate-spin")} />
-                    Refresh
-                  </Button>
                 </div>
 
                   <div className="space-y-4">
