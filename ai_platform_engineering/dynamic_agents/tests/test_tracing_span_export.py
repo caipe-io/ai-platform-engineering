@@ -35,7 +35,7 @@ def export_filter(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Readabl
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
     monkeypatch.setattr(langfuse, "Langfuse", _FakeLangfuse)
-    monkeypatch.setattr(langfuse.langchain, "CallbackHandler", lambda: object())
+    monkeypatch.setattr(langfuse.langchain, "CallbackHandler", object)
     monkeypatch.setattr(tracing.TracingManager, "_instance", None)
     monkeypatch.setattr(tracing.TracingManager, "_initialized", False)
 
