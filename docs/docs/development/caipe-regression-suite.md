@@ -206,7 +206,7 @@ agent's text about its runtime.
 | SLACK-01 | slack | Real approved DM and channel mention receive complete replies; thread follow-up retains context; messages map to persisted host conversations |
 | SLACK-02 | slack | Repeat legacy, remote-runtime and app-assistant routing; existing thread binding survives default/preference changes and reconnects |
 | SLACK-03 | slack | Real form/tool approval and rejection resume correctly through the deployed BFF; timeout/cancellation and retry do not duplicate replies/actions |
-| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; restore fixture-only preferences/routes |
+| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; Slack directory lookups require authorized BFF and service-account identities; restore fixture-only preferences/routes |
 | WEBEX-01 | webex | Real approved 1:1 and space mention receive complete replies; thread follow-up retains context and persisted host history |
 | WEBEX-02 | webex | Repeat legacy, remote-runtime and app-assistant routing; existing threads survive default/preference changes and reconnects |
 | WEBEX-03 | webex | Exercise supported attachments, form/approval, stop/retry and provider failures; verify real delivery, processing and typed resume |

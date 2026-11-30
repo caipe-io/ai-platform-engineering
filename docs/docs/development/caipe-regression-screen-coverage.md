@@ -252,6 +252,7 @@ Do not renumber existing children when inserting a new assertion.
 | RUN-05.02 | Saved baseline skill and agent: restart/reload within approved isolated scope and run again | Saved attachment, instructions and tool scope survive upgrade/reconnect without widened access |
 | SLACK-01.01 | Approved test identity/destination: send labelled DM, then same-thread follow-up | Real replies and host history preserve marker/context with one admitted run per turn |
 | SLACK-01.02 | Approved fixture channel mapping: mention bot, then follow up in its thread | Correct scoped route/identity, delivered reply and persisted conversation binding; record provider message IDs |
+| SLACK-04.01 | Open the Slack channel/user/emoji pickers as an authorized admin; repeat with an unauthorized user and call the internal directory with fixture service and browser tokens | The BFF enforces browser permissions; the bot accepts only the scoped service identity and returns member-channel and display-only directory results. Preserve retry information for a busy provider. Record the BFF and bot HTTP outcomes |
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
 
