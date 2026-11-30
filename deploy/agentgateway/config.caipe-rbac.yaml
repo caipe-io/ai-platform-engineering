@@ -198,6 +198,19 @@ binds:
           targets:
           - name: knowledge-base
             mcp: { host: http://rag-server:9446/mcp }
+    # Stable catalog ID for installed scheduling tools, served by Autonomous.
+    - matches: [{ path: { pathPrefix: /mcp/scheduler } }]
+      policies:
+        <<: *mcpAuthzPolicy
+        transformations:
+          request:
+            set:
+              x-caipe-caller-token: 'default(request.headers["x-caipe-caller-token"], "")'
+      backends:
+      - mcp:
+          targets:
+          - name: scheduler
+            mcp: { host: http://mcp-autonomous:8000/mcp }
     - matches: [{ path: { pathPrefix: /mcp/slack } }]
       policies: *mcpAuthzPolicy
       backends:
