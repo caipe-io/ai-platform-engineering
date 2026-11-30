@@ -112,6 +112,7 @@ export function AgentTaskAccordion({
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                 {task.name}
               </span>
+              {(task.active_one_off_count ?? 0) > 0 && <Badge variant="outline">{task.active_one_off_count} active one-offs</Badge>}
               <span className="hidden shrink-0 items-center gap-1 text-[11px] text-muted-foreground sm:inline-flex">
                 <TriggerIcon type={task.trigger.type} />
                 {describeTrigger(task.trigger)}

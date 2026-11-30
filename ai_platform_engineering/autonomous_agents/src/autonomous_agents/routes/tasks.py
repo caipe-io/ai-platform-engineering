@@ -258,7 +258,8 @@ async def list_tasks(request: Request) -> list[dict]:
         tasks = await store.list_all()
     else:
         tasks = await store.list_by_owner(caller_email)
-    return [_serialize_task(t, next_run_iso_for(t.id)) for t in tasks]
+    counts = await store.active_one_off_counts([task.id for task in tasks])
+    return [{**_serialize_task(t, next_run_iso_for(t.id)), "active_one_off_count": counts.get(t.id, 0)} for t in tasks]
 
 
 @router.get("/tasks/{task_id}", response_model=dict)
@@ -269,7 +270,8 @@ async def get_task(task_id: str, request: Request) -> dict:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     caller_email, is_admin, _ = _get_caller(request)
     _assert_task_access(task, caller_email, is_admin)
-    return _serialize_task(task, next_run_iso_for(task_id))
+    counts = await get_task_store().active_one_off_counts([task_id])
+    return {**_serialize_task(task, next_run_iso_for(task_id)), "active_one_off_count": counts.get(task_id, 0)}
 
 _ID_GENERATION_ATTEMPTS = 5
 

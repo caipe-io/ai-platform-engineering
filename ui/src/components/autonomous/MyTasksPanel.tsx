@@ -108,18 +108,18 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       });
   }, []);
 
-  const hasPendingAck = useMemo(
-    () => tasks.some((task) => task.last_ack?.ack_status === "pending"),
+  const hasPendingWork = useMemo(
+    () => tasks.some((task) => task.last_ack?.ack_status === "pending" || (task.active_one_off_count ?? 0) > 0),
     [tasks],
   );
 
   useEffect(() => {
-    if (!hasPendingAck) return;
+    if (!hasPendingWork) return;
     const interval = setInterval(() => {
       void fetchTasks({ silent: true });
     }, 5000);
     return () => clearInterval(interval);
-  }, [hasPendingAck, fetchTasks]);
+  }, [hasPendingWork, fetchTasks]);
 
   // Agents with tasks first, then empty ones; alphabetical within each group.
   const sections = useMemo(() => {
@@ -299,7 +299,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         Your scheduled jobs have moved to Autonomous. Their schedules, paused states, pending one-off runs and history have been preserved. Manage them here.
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>{tasks.length} tasks · {tasks.filter((task) => task.enabled).length} enabled · {tasks.filter((task) => !task.enabled).length} paused · {tasks.filter((task) => task.last_run?.status === "failed").length} failed last runs</span>
+        <span>{tasks.length} tasks · {tasks.filter((task) => task.enabled).length} enabled · {tasks.filter((task) => !task.enabled).length} paused · {tasks.filter((task) => task.last_run?.status === "failed").length} failed last runs · {tasks.reduce((count, task) => count + (task.active_one_off_count ?? 0), 0)} active one-offs</span>
         <Button variant="outline" size="sm" onClick={refreshTasks} disabled={loading}>Refresh</Button>
       </div>
       {sections.map(({ agent, tasks: agentTasks, available }) => {

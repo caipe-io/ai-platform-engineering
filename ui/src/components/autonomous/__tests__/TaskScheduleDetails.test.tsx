@@ -48,3 +48,18 @@ it("restores a saved version through the server and refreshes task state", async
   await waitFor(() => expect(mockRestoreVersion).toHaveBeenCalledWith(task.id, 1));
   await waitFor(() => expect(onChange).toHaveBeenCalled());
 });
+
+it("shows schedule timezone, changes and retained one-off context", async () => {
+  mockListDelayedRuns.mockResolvedValue({ items: [{
+    one_off_run_id: "previous-run", run_at: "2026-11-30T09:00:00Z", status: "failed",
+    http_status: 503, job_name: "previous-runner", metadata: { source: "report" },
+  }] });
+  render(<TaskScheduleDetails task={{ ...task, trigger: { type: "cron", schedule: "0 9 * * *", timezone: "Europe/London", semantics: "unix" } }} onChange={jest.fn()} />);
+  expect(screen.getByText("Europe/London")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Version history (1)"));
+  expect(screen.getByRole("table", { name: "Changes after version 1" })).toHaveTextContent("Earlier prompt");
+  expect(screen.getByRole("table", { name: "Changes after version 1" })).toHaveTextContent("Read status");
+  expect(await screen.findByText("HTTP 503")).toBeInTheDocument();
+  expect(screen.getByText("Previous runner job: previous-runner")).toBeInTheDocument();
+  expect(screen.getByText(/"source": "report"/)).toBeInTheDocument();
+});

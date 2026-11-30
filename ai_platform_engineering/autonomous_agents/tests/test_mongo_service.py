@@ -108,6 +108,19 @@ def service() -> MongoService:
     return svc
 
 
+async def test_active_one_off_counts_exclude_recurring_and_finished_work(service: MongoService):
+    collection = service._require_primary()[service.settings.mongodb_delayed_runs_collection]
+    await collection.insert_many([
+        {"task_id": "one", "status": "pending"},
+        {"task_id": "one", "status": "claimed"},
+        {"task_id": "one", "status": "succeeded"},
+        {"task_id": "one", "status": "pending", "kind": "scheduled"},
+        {"task_id": "other", "status": "pending"},
+    ])
+    assert await service.active_one_off_counts(["one", "empty"]) == {"one": 2}
+    assert await service.active_one_off_counts([]) == {}
+
+
 def _task(
     task_id: str = "t1",
     *,

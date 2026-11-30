@@ -90,6 +90,10 @@ class TaskStore(Protocol):
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
         pass
 
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        """Count pending or running explicit one-offs for the selected tasks."""
+        ...
+
     async def get(self, task_id: str) -> TaskDefinition | None:
         pass
 
@@ -393,6 +397,11 @@ class MongoService:
             )
             # ---- Tasks: owner_id index for per-user task list filtering
             await self._tasks().create_index([("owner_id", 1)])
+            delayed = self._require_primary()[self.settings.mongodb_delayed_runs_collection]
+            await delayed.create_index([("status", 1), ("run_at", 1)])
+            await delayed.create_index([("task_id", 1), ("status", 1)])
+            await delayed.create_index([("task_id", 1), ("run_at", -1)])
+            await self._tasks().create_index([("enabled", 1), ("schedule_cursor.due_at", 1)])
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "MongoService.ensure_indexes swallowed: %s -- queries will "
@@ -421,6 +430,20 @@ class MongoService:
     async def get_task(self, task_id: str) -> TaskDefinition | None:
         doc = await self._tasks().find_one({"_id": task_id})
         return await self._doc_to_task(doc) if doc else None
+
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        if not task_ids:
+            return {}
+        delayed = self._require_primary()[self.settings.mongodb_delayed_runs_collection]
+        cursor = delayed.aggregate([
+            {"$match": {
+                "task_id": {"$in": task_ids},
+                "status": {"$in": ["pending", "claimed", "fired"]},
+                "kind": {"$ne": "scheduled"},
+            }},
+            {"$group": {"_id": "$task_id", "count": {"$sum": 1}}},
+        ])
+        return {doc["_id"]: doc["count"] async for doc in cursor}
 
     async def create_task(self, task: TaskDefinition, *, schedule_from: datetime | None = None) -> TaskDefinition:
         """Insert ``task`` or raise :class:`TaskAlreadyExistsError`.
@@ -1089,6 +1112,9 @@ class MongoTaskStoreAdapter:
 
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
         return await self._mongo.list_tasks_by_owner(owner_id)
+
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        return await self._mongo.active_one_off_counts(task_ids)
 
     async def get(self, task_id: str) -> TaskDefinition | None:
         return await self._mongo.get_task(task_id)

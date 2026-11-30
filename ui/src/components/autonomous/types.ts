@@ -156,6 +156,7 @@ export interface AutonomousTask {
    */
   owner_sub?: string | null;
   attributes?: Record<string, unknown>;
+  active_one_off_count?: number;
   edit_agent_id?: string | null;
   metadata?: Record<string, unknown>;
   version?: number;
@@ -178,6 +179,9 @@ export interface DelayedRun {
   retry_num?: number | null;
   retry_limit?: number | null;
   error?: string | null;
+  job_name?: string | null;
+  http_status?: number | null;
+  completed_at?: string | null;
 }
 
 /** A mutation result kept separate so one-time secrets never enter task state. */

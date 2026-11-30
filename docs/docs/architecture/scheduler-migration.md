@@ -17,7 +17,7 @@ in Autonomous mode it calls the authenticated UI API, never the old scheduler.
 | One-off runs on a paused parent | Missing | Keep explicit one-off requests independent of recurring enablement |
 | Pending/claimed/completed one-off history | Missing | Migrate and display requests and outcomes; deleting a task cancels pending requests |
 | Job title, attributes, editor agent | Name supported; attributes and editor selection absent | Preserve all fields, display attributes and support editor-agent chat |
-| Last run, error, creation/update dates and totals | Run history supported; summaries absent | Persist last-run summaries and show dates and enabled/paused/failed totals |
+| Last run, error, creation/update dates and totals | Run history supported; summaries absent | Persist last-run summaries and show dates and enabled/paused/failed/active-one-off totals |
 | Configuration versions and restore | Missing | Atomic version snapshots and optimistic concurrency; restoring creates a new version |
 | Deployment reconciliation events | No runner image to reconcile | Retain and display historical events; new execution uses the Autonomous service image |
 | Chat with the configured editor agent | Missing | Preserve per-job override, platform default and usable-agent fallback |
