@@ -1211,6 +1211,15 @@ no `_id` / no endpoint), and the customisable AgentGateway base URL.
 - Existing accounts need both the updated Keycloak initialization and UI.
   Refreshing an old session alone does not fetch a new upstream profile.
 
+## RAG storage cutover
+
+Admin → Security → Access operations → Migrations includes a separate RAG
+storage action when a legacy source is configured. It requires a human
+organization admin and paused RAG writes. The BFF checks migration permissions,
+and the RAG API checks the caller's organization admin grant before accepting
+the request. The UI displays redacted progress and verification from the RAG
+database. Schema bulk actions leave this explicit operation alone.
+
 ## 0.5.1 Schema Migration Tab
 
 Admins run release migrations from Admin → System → Migrations. The tab loads the

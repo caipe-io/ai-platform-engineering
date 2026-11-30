@@ -77,7 +77,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-035 | `/unauthorized` | SEC-01, RBAC-01 | Stable denial and safe support navigation | No privileged details; denied APIs remain denied |
 | SCR-036 | `/workflows` | WF-01, WF-02, WF-03, WF-05 | Owned definition and sharing lifecycle persist | Viewer/outsider and invalid steps cannot mutate/run |
 | SCR-037 | `/workflows/run/[id]` | WF-01, WF-02, WF-03, WF-05 | Actual inputs, step handoffs, history and cancellation work | Foreign/disabled workflow and stale permissions cannot execute |
-| SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, IDN-01, IDN-02, SVC-01, POL-01, OBS-03 | Every registered admin destination and subview deep-links, including the Feedback and Statistics filters | Unknown destinations and privileged direct API requests are denied |
+| SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, IDN-01, IDN-02, SVC-01, POL-01, KB-05, OBS-03 | Every registered admin destination and subview deep-links, including the Feedback and Statistics filters | Unknown destinations and privileged direct API requests are denied |
 | SCR-039 | `/agentic-app-routes/[appId]/[...path]` | APP-03, APP-05, APP-06 | Owned host route resolves to installed app with query state | Route collision, disabled app and traversal cannot bypass gateway |
 | SCR-040 | `/apps/[appId]/[[...path]]` | APP-01, APP-02, APP-06 | Each installed app virtual route survives refresh/back; sidebar disclosure follows APP-01.01 | Unauthorized nested route and foreign resource ID fail safely |
 | SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 | Owned tasks/triggers/runs and pause/delete work | Foreign task, invalid webhook and disabled automation cannot run |
@@ -108,7 +108,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-001 | `/api/[...path]` | APP-05, APP-06, SEC-03 |
 | APIF-002 | `/api/_test` | SEC-03, RBAC-01 |
 | APIF-003 | `/api/access` | FGA-01, RBAC-01 |
-| APIF-004 | `/api/admin` | RBAC-01, IDN-01, IDN-02, SET-02, SVC-01, POL-01, OBS-02, OBS-03 |
+| APIF-004 | `/api/admin` | RBAC-01, IDN-01, IDN-02, SET-02, SVC-01, POL-01, OBS-02, KB-05, OBS-03 |
 | APIF-005 | `/api/agentic-apps` | APP-01, APP-03, APP-05 |
 | APIF-006 | `/api/ai` | AGT-05, MODEL-01 |
 | APIF-007 | `/api/audit` | OBS-02 |
@@ -246,6 +246,8 @@ Do not renumber existing children when inserting a new assertion.
 | WF-02.02 | Saved fixture workflow: execute with marker input | Both real step outputs and handoff agree with run history; catalog rendering is insufficient |
 | WF-02.03 | Independent ordinary identity: attempt unauthorized edit/run using fixture ID | Declared owner/team policy enforced by direct APIs; no unauthorized run or changed definition |
 | WF-02.04 | After workflow run: clean only manifest IDs | No owned definition/run/job residue or stale grants; automatic failures remain visible |
+| KB-05.01 | Migrate a disposable legacy RAG store with queued commands and completed and failed jobs. Interrupt and retry the import, verify the snapshot, then restart Mongo-backed consumers | Before verification, startup with writes enabled and reverse export both fail. After verification, datasource metadata, job counts/errors, and queued work agree with the snapshot. Expired claims cannot resume their jobs. Record MongoDB and DocumentDB evidence separately |
+| KB-05.02 | With legacy Redis retained and RAG writes paused, open the Migrations tab as an organization admin and start the RAG cutover after confirming quiescence and backup. Reload while it runs, repeat the click from a second session, and try as a non-admin | One migration runs, displays progress and persists verification. Non-admin and unpaused requests are denied. The result guides resuming writes and later disabling legacy Redis while retaining its PVC |
 | RUN-05.01 | Each enabled runtime with a safe owned marker skill: attach and execute it | Output and runtime trace demonstrate skill instructions actually applied |
 | RUN-05.02 | Saved baseline skill and agent: restart/reload within approved isolated scope and run again | Saved attachment, instructions and tool scope survive upgrade/reconnect without widened access |
 | SLACK-01.01 | Approved test identity/destination: send labelled DM, then same-thread follow-up | Real replies and host history preserve marker/context with one admitted run per turn |
