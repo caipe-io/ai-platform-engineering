@@ -1,0 +1,105 @@
+[
+  {
+    "release": "1.5.0",
+    "milestone": 25,
+    "items": [
+      {
+        "id": "access-rules",
+        "issue": 2487,
+        "title": "Use the same access rules across CAIPE",
+        "description": "Manage who can use agents, apps, and other resources in one place so people get consistent access across CAIPE."
+      },
+      {
+        "id": "model-budgets",
+        "issue": 2537,
+        "title": "Set spending limits for AI agents",
+        "description": "Choose which AI models each agent can use, see what it spends, and set limits to keep costs predictable."
+      },
+      {
+        "id": "answer-quality",
+        "issue": 2538,
+        "title": "Check the quality of answers",
+        "description": "Automatically test whether agents find the right information and use it in their answers so teams can catch quality drops before shipping."
+      },
+      {
+        "id": "app-extensions",
+        "issue": 2575,
+        "title": "Add new tools to the CAIPE interface",
+        "description": "Let teams install apps that bring their own screens and controls to CAIPE so people can use those tools in the same workspace."
+      },
+      {
+        "id": "agent-teams",
+        "issue": 3432,
+        "title": "Work with several agents in one chat",
+        "description": "Talk directly to agents from connected systems, bring specialists into the same conversation, and hand off work without starting a new chat."
+      }
+    ]
+  },
+  {
+    "release": "2.0.0",
+    "milestone": 26,
+    "items": [
+      {
+        "id": "shared-model-controls",
+        "issue": 2926,
+        "title": "Apply spending and model rules across teams",
+        "description": "Give administrators one place to set model access, routing, and spending rules as more teams and agents share the platform."
+      },
+      {
+        "id": "organization-access",
+        "issue": 2927,
+        "title": "Apply your organization’s access policies",
+        "description": "Give administrators a shared way to apply organization-specific rules about who can use resources and take actions across services."
+      },
+      {
+        "id": "app-installation",
+        "issue": 2928,
+        "title": "Make apps easier to install and update",
+        "description": "Give app builders a common way to package apps and declare what they need, so administrators can install and update apps consistently."
+      },
+      {
+        "id": "isolated-agent-workspaces",
+        "issue": 2929,
+        "relatedIssue": 2082,
+        "title": "Give agents isolated workspaces",
+        "description": "Run and test agents with their own tools, files, and credentials so their work stays inside the workspace you give them."
+      },
+      {
+        "id": "agent-runtimes",
+        "issue": 2930,
+        "title": "Run agents on different platforms",
+        "description": "Give agent builders a consistent way to start and manage agents across different platforms and keep each conversation’s work separate."
+      },
+      {
+        "id": "notifications",
+        "issue": 2934,
+        "title": "Get notified when something needs attention",
+        "description": "Choose which updates to receive and where they go, so you can follow important work without checking every app.",
+        "tentative": true
+      }
+    ]
+  },
+  {
+    "release": "No release target",
+    "items": [
+      {
+        "id": "bedrock-agents",
+        "issue": 2109,
+        "title": "Manage Amazon Bedrock agents in CAIPE",
+        "description": "Set up and run Amazon-hosted agents from CAIPE, keep the context they need across sessions, and see what happened when a run goes wrong."
+      },
+      {
+        "id": "autonomous-agent-controls",
+        "issue": 2578,
+        "title": "Set limits for agents that run on their own",
+        "description": "Decide what an agent can do by itself, when it must ask a person for help, and what gets recorded for later review."
+      },
+      {
+        "id": "development-assistance",
+        "issue": 2084,
+        "title": "Use agents from planning through release",
+        "description": "Let agents help break down work, review changes, spot gaps in testing, and check deployments so teams can act on what they learn."
+      }
+    ]
+  }
+]
