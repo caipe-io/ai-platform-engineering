@@ -92,7 +92,7 @@ class TaskStore(Protocol):
 
     async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
         """Count pending or running explicit one-offs for the selected tasks."""
-        ...
+        pass
 
     async def get(self, task_id: str) -> TaskDefinition | None:
         pass
