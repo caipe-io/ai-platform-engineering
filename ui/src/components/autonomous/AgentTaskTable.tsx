@@ -111,14 +111,14 @@ export function AgentTaskTable({
                     <button
                       type="button"
                       onClick={() => openDetails(task.id)}
-                      className="break-words text-left font-medium text-foreground hover:underline"
+                      className="block break-words text-left font-medium text-foreground hover:underline"
                     >
                       {task.name}
                     </button>
                     <button
                       type="button"
                       onClick={() => openDetails(task.id, "one-offs")}
-                      className="text-left text-xs text-primary hover:underline"
+                      className="block text-left text-xs text-primary hover:underline"
                     >
                       One-off runs
                       {(task.active_one_off_count ?? 0) > 0
