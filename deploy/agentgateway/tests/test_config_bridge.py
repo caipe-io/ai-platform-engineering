@@ -544,7 +544,7 @@ def test_scheduler_route_forwards_opaque_caller_token_header() -> None:
         [
             bridge.McpGatewayTarget(
                 id="scheduler",
-                upstream_url="http://mcp-scheduler:8000/mcp",
+                upstream_url="http://mcp-autonomous:8000/mcp",
                 credential_sources=(
                     {
                         "kind": "caller_token",

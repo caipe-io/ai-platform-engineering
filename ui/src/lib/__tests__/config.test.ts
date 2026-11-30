@@ -168,8 +168,6 @@ describe('getServerConfig', () => {
         'oidcRequiredGroup',
         'oktaSyncEnabled',
         'scheduleEditorAgentId',
-        'schedulerAdminOnly',
-        'schedulerEnabled',
         'uiDebugLogging',
       ];
       expect(Object.keys(cfg).sort()).toEqual(expectedKeys.sort());
@@ -998,8 +996,6 @@ describe('getClientConfigScript (XSS safety)', () => {
       'oidcRequiredGroup',
       'oktaSyncEnabled',
       'scheduleEditorAgentId',
-      'schedulerAdminOnly',
-      'schedulerEnabled',
         'uiDebugLogging',
     ];
     expect(Object.keys(parsed).sort()).toEqual(expectedKeys.sort());

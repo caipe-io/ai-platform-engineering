@@ -185,12 +185,11 @@ global.agentgateway.knowledgeBaseTarget, global.agentgateway.extraMcpTargets.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $schedulerEnabled := dig "scheduler" "enabled" false ($root.Values.global | default dict) -}}
-{{- $schedulerMcp := $root.Values.schedulerMcp | default dict -}}
+{{- $autonomousMcp := $root.Values.autonomousMcp | default dict -}}
 {{- $autonomousEnabled := index ($root.Values.tags | default dict) "autonomous-agents" | default false -}}
-{{- if and (or $schedulerEnabled $autonomousEnabled) ($schedulerMcp.enabled | default false) -}}
-{{- $schedulerService := $schedulerMcp.service | default dict -}}
-{{- $targets = append $targets (dict "id" "scheduler" "pathPrefix" "/mcp/scheduler" "host" (printf "%s.%s.svc.cluster.local" ($schedulerMcp.nameOverride | default "mcp-scheduler") $ns) "port" ($schedulerService.port | default 8000) "protocol" "StreamableHTTP") -}}
+{{- if and $autonomousEnabled ($autonomousMcp.enabled | default false) -}}
+{{- $autonomousService := $autonomousMcp.service | default dict -}}
+{{- $targets = append $targets (dict "id" "scheduler" "pathPrefix" "/mcp/scheduler" "host" (printf "%s.%s.svc.cluster.local" ($autonomousMcp.nameOverride | default "mcp-autonomous") $ns) "port" ($autonomousService.port | default 8000) "protocol" "StreamableHTTP") -}}
 {{- end -}}
 {{- $kb := $agw.knowledgeBaseTarget | default dict -}}
 {{- if or (not (hasKey $kb "enabled")) $kb.enabled -}}

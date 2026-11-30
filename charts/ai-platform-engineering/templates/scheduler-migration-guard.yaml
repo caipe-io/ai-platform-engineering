@@ -1,6 +1,0 @@
-{{- $autonomous := index .Values "autonomous-agents" | default dict -}}
-{{- $config := $autonomous.config | default dict -}}
-{{- $migrating := eq (lower (toString (index $config "SCHEDULER_MIGRATION_ENABLED" | default "false"))) "true" -}}
-{{- if and $migrating (dig "scheduler" "enabled" false (.Values.global | default dict)) -}}
-{{- fail "Scheduler migration requires global.scheduler.enabled=false. Quiesce and drain legacy runners before enabling SCHEDULER_MIGRATION_ENABLED; see architecture/scheduler-migration." -}}
-{{- end -}}

@@ -166,9 +166,6 @@ helm show values oci://ghcr.io/caipe-io/charts/caipe-ui --version 1.1.0
 | replicaCount | int | `1` |  |
 | resources | object | `{}` |  |
 | revisionHistoryLimit | int | `3` |  |
-| schedulerRunnerClient.clientId | string | `"caipe-scheduler-runner"` |  |
-| schedulerRunnerClient.secretKey | string | `"KC_SCHEDULER_CLIENT_SECRET"` |  |
-| schedulerRunnerClient.secretName | string | `""` |  |
 | securityContext.allowPrivilegeEscalation | bool | `false` |  |
 | securityContext.capabilities.drop[0] | string | `"ALL"` |  |
 | securityContext.readOnlyRootFilesystem | bool | `false` |  |

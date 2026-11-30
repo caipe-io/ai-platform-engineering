@@ -28,7 +28,7 @@
 
       <rect x="80" y="460" width="380" height="180" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5" />
       <text x="270" y="494" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="19" font-weight="700" fill="#0f172a"><tspan x="270" dy="0">Channel entry points</tspan></text>
-      <text x="270" y="526" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="400" fill="#475569"><tspan x="270" dy="0">ui/src/app/api/integrations/</tspan><tspan x="270" dy="17.92">Slack · Webex</tspan><tspan x="270" dy="17.92">Scheduler / invoke callers</tspan></text>
+      <text x="270" y="526" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="400" fill="#475569"><tspan x="270" dy="0">ui/src/app/api/integrations/</tspan><tspan x="270" dy="17.92">Slack · Webex</tspan><tspan x="270" dy="17.92">API invoke callers</tspan></text>
 
 
       <rect x="80" y="710" width="380" height="180" rx="14" fill="#ccfbf1" stroke="#0f766e" stroke-width="2.5" />

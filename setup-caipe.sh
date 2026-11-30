@@ -96,13 +96,8 @@ ENABLE_AGENTGATEWAY="${ENABLE_AGENTGATEWAY:-true}"
 # ENABLE_AGENTGATEWAY=true. Set ENABLE_RBAC_RUNTIME=false or pass
 # --no-rbac-runtime to skip.
 ENABLE_RBAC_RUNTIME="${ENABLE_RBAC_RUNTIME:-true}"
-# Scheduler + autonomous agents: default ON so a fresh install is full-featured.
-# Scheduler adds caipe-scheduler + cron-runner + scheduler MCP + UI token wiring
-# (global.scheduler.enabled). Autonomous agents add the autonomous-agents
-# deployment (cron / interval / webhook triggers via the admin-gated
-# /api/autonomous proxy). Together ~4-5 extra pods — set ENABLE_SCHEDULER=false
-# / ENABLE_AUTONOMOUS_AGENTS=false on a memory-constrained host.
-ENABLE_SCHEDULER="${ENABLE_SCHEDULER:-true}"
+# Autonomous agents: default ON. Set ENABLE_AUTONOMOUS_AGENTS=false
+# on a memory-constrained host.
 ENABLE_AUTONOMOUS_AGENTS="${ENABLE_AUTONOMOUS_AGENTS:-true}"
 # External Apps is enabled with an empty deployment-owned catalog. This makes
 # the Apps surface available for the setup wizard without inventing or
@@ -5799,22 +5794,19 @@ subprocess.run(['kubectl','patch','cm','caipe-dynamic-agents-config',
       &>/dev/null || true
   fi
 
-  # scheduler + autonomous-agents subcharts each need a pre-existing Secret
-  # pointing at the shared caipe DB. One Secret serves both:
-  #   - autonomous-agents.existingSecret reads MONGODB_URI + WEBHOOK_SECRET
-  #   - scheduler.mongo.existingSecret reads key "uri"
+  # Autonomous Agents needs a pre-existing Secret
+  # pointing at the shared caipe DB, with MONGODB_URI + WEBHOOK_SECRET.
   # WEBHOOK_SECRET is generated once and reused on re-runs.
-  if $ENABLE_AUTONOMOUS_AGENTS || $ENABLE_SCHEDULER; then
+  if $ENABLE_AUTONOMOUS_AGENTS; then
     local aa_wh
     aa_wh=$(kubectl get secret caipe-autonomous-agents -n caipe \
       -o jsonpath='{.data.WEBHOOK_SECRET}' 2>/dev/null | base64 -d 2>/dev/null || true)
     [[ -z "$aa_wh" ]] && aa_wh="$(openssl rand -hex 32)"
     kubectl create secret generic caipe-autonomous-agents -n caipe \
       --from-literal=MONGODB_URI="${mongo_uri}" \
-      --from-literal=uri="${mongo_uri}" \
       --from-literal=WEBHOOK_SECRET="${aa_wh}" \
       --dry-run=client -o yaml | kubectl apply -f - &>/dev/null \
-      && log "caipe-autonomous-agents secret ready (MONGODB_URI + uri + WEBHOOK_SECRET)"
+      && log "caipe-autonomous-agents secret ready (MONGODB_URI + WEBHOOK_SECRET)"
   fi
 
 }
@@ -7326,21 +7318,6 @@ DAEOF
       --set-string "caipe-ui.ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-send-timeout=3600"
     )
     log "Ingress configured for https://${CAIPE_DOMAIN}"
-  fi
-
-  # Scheduled Dynamic Agent runs: scheduler service + cron-runner + scheduler
-  # MCP + UI token wiring. The caipe-scheduler-runner Keycloak client is derived
-  # from the bundled Keycloak (schedulerRunnerClient.secretName left empty).
-  if $ENABLE_SCHEDULER; then
-    helm_args+=(
-      --set global.scheduler.enabled=true
-      --set "scheduler.mongo.existingSecret=caipe-autonomous-agents"
-      # The 1.0.0 caipe-ui chart does not derive SCHEDULER_ENABLED from
-      # global.scheduler.enabled, so the Schedules nav item stays hidden even
-      # with the service running. Set the UI flag explicitly.
-      --set "caipe-ui.config.SCHEDULER_ENABLED=true"
-    )
-    log "Scheduler enabled (scheduled runs + cron-runner + scheduler MCP)"
   fi
 
   # Autonomous agents: cron / interval / webhook triggers via the admin-gated
@@ -9095,7 +9072,6 @@ embeddings_model: "${EMBEDDINGS_MODEL:-}"
 enable_rag: "${ENABLE_RAG:-true}"
 enable_graph_rag: "${ENABLE_GRAPH_RAG:-false}"
 enable_tracing: "${ENABLE_TRACING:-false}"
-enable_scheduler: "${ENABLE_SCHEDULER:-true}"
 enable_autonomous_agents: "${ENABLE_AUTONOMOUS_AGENTS:-true}"
 enable_setup_wizard: "${ENABLE_SETUP_WIZARD:-true}"
 enable_metallb: "${ENABLE_METALLB:-false}"
@@ -9852,8 +9828,6 @@ Environment variables (all optional):
                           or set ENABLE_SLACK in --env-file)
   ENABLE_WEBEX_BOT        Deploy the Webex bot surface (default: false; --webex-bot,
                           or set ENABLE_WEBEX in --env-file)
-  ENABLE_SCHEDULER       Scheduled Dynamic Agent runs — scheduler + cron-runner +
-                          scheduler MCP (default: true; ENABLE_SCHEDULER=false to skip)
   ENABLE_AUTONOMOUS_AGENTS  Autonomous cron/interval/webhook agents
                           (default: true; ENABLE_AUTONOMOUS_AGENTS=false to skip).
                           Together these add ~4-5 pods.

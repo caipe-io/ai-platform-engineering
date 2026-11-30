@@ -21,12 +21,11 @@ Prerequisites:
 {{- $hasAgentgatewayAgent := false }}
 {{- $extraMcpTargets := .Values.global.agentgateway.extraMcpTargets | default list }}
 {{- $knowledgeBaseTarget := .Values.global.agentgateway.knowledgeBaseTarget | default dict }}
-{{- $schedulerEnabled := dig "scheduler" "enabled" false (.Values.global | default dict) }}
-{{- $schedulerMcp := .Values.schedulerMcp | default dict }}
+{{- $autonomousMcp := .Values.autonomousMcp | default dict }}
 {{- $autonomousEnabled := index (.Values.tags | default dict) "autonomous-agents" | default false }}
-{{- if and (or $schedulerEnabled $autonomousEnabled) ($schedulerMcp.enabled | default false) }}
-{{- $schedulerService := $schedulerMcp.service | default dict }}
-{{- $extraMcpTargets = append $extraMcpTargets (dict "id" "scheduler" "pathPrefix" "/mcp/scheduler" "host" (printf "%s.%s.svc.cluster.local" ($schedulerMcp.nameOverride | default "mcp-scheduler") .Release.Namespace) "port" ($schedulerService.port | default 8000) "protocol" "StreamableHTTP") }}
+{{- if and $autonomousEnabled ($autonomousMcp.enabled | default false) }}
+{{- $autonomousService := $autonomousMcp.service | default dict }}
+{{- $extraMcpTargets = append $extraMcpTargets (dict "id" "scheduler" "pathPrefix" "/mcp/scheduler" "host" (printf "%s.%s.svc.cluster.local" ($autonomousMcp.nameOverride | default "mcp-autonomous") .Release.Namespace) "port" ($autonomousService.port | default 8000) "protocol" "StreamableHTTP") }}
 {{- end }}
 
 {{- /* Scan for any agent that has mcp.agentgateway.enabled */ -}}

@@ -68,7 +68,6 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-022 | `/login` | SEC-01, SEC-03 | Real SSO and safe callback return to requested route | External callback, stale state and forged identity cannot authenticate |
 | SCR-023 | `/logout` | SEC-01 | Session clears across UI, API and stale tabs | Back navigation and replay cannot restore revoked access |
 | SCR-024 | `/projects` | APP-06 | Project compatibility entry resolves through installed app contract | Unavailable app and foreign project fail safely |
-| SCR-029 | `/schedules` | WF-04, AUTO-03 | Create, validate, observe one invocation, disable and delete | Foreign owner, invalid timezone and revoked identity cannot execute |
 | SCR-030 | `/skills` | SKL-01, SKL-02 | Discover, filter, preview and install allowed skill | Private/foreign and flagged packages cannot install |
 | SCR-031 | `/skills/editor` | SKL-01, SKL-03 | Legacy editor resolves to owned workspace | Crafted query and foreign ID cannot edit |
 | SCR-032 | `/skills/gateway` | SKL-03 | Configured source discovery and permitted installs work | Unsafe/disallowed sources and non-admin changes are denied |
@@ -140,7 +139,6 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-033 | `/api/release-notes` | SET-02, QUAL-01 |
 | APIF-034 | `/api/remote-agents` | REMOTE-01, PROFILE-01, RUN-01 |
 | APIF-035 | `/api/review-configs` | POL-01 |
-| APIF-036 | `/api/schedules` | WF-04, AUTO-03 |
 | APIF-037 | `/api/settings` | SET-01, SET-02 |
 | APIF-038 | `/api/skill-hubs` | SKL-03 |
 | APIF-039 | `/api/skill-templates` | SKL-01, SKL-03 |

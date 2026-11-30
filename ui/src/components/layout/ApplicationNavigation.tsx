@@ -55,7 +55,6 @@ import { motion,useReducedMotion } from "framer-motion";
 import {
   Bot,
   BookOpen,
-  CalendarClock,
   ChevronDown,
   Database,
   FolderKanban,
@@ -111,7 +110,6 @@ function activeAreaForPath(pathname: string | null, apps: PublicAgenticApp[]): s
   if (pathname?.startsWith("/dynamic-agents")) return "dynamic-agents";
   if (pathname?.startsWith("/autonomous")) return "autonomous";
   if (pathname?.startsWith("/apps")) return "apps";
-  if (pathname?.startsWith("/schedules")) return "schedules";
   if (pathname?.startsWith("/admin")) return "admin";
   if (pathname?.startsWith("/settings")) return "settings";
   return null;
@@ -336,16 +334,6 @@ function ApplicationNavigationContents({
       label: "Apps",
       icon: Grip,
     },
-    storageMode === "mongodb"
-      && config.dynamicAgentsEnabled
-      && platformFeatures.schedules.enabled
-      && !config.autonomousAgentsEnabled
-      && (!config.schedulerAdminOnly || isAdmin) && {
-        key: "schedules",
-        href: "/schedules",
-        label: "Schedules",
-        icon: CalendarClock,
-      },
     storageMode === "mongodb" && config.userConnectionsEnabled && {
       key: "credentials",
       href: "/credentials/connections",

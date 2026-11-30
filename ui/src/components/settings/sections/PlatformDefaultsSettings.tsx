@@ -214,7 +214,7 @@ export function PlatformDefaultsSettings({
       });
       const data = await response.json();
       if (!response.ok || !data.success) {
-        throw new Error(data.error || "Could not update the scheduler editor agent");
+        throw new Error(data.error || "Could not update the schedule editor agent");
       }
       const effectiveValue = data.data?.schedule_editor_agent_id ?? null;
       setSelectedScheduleEditorAgentId(effectiveValue);
@@ -227,7 +227,7 @@ export function PlatformDefaultsSettings({
         status: "error",
         error: reason instanceof Error
           ? reason.message
-          : "Could not update the scheduler editor agent",
+          : "Could not update the schedule editor agent",
       });
     }
   };
@@ -323,12 +323,12 @@ export function PlatformDefaultsSettings({
             Choose the agent opened by <em>Chat with agent</em> when a schedule has no schedule-specific editor agent.
           </>
         )}
-        title={<span className="flex items-center gap-2"><CalendarClock className="h-5 w-5 text-primary" />Scheduler editor agent</span>}
+        title={<span className="flex items-center gap-2"><CalendarClock className="h-5 w-5 text-primary" />Schedule editor agent</span>}
       >
         {loading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading scheduler editor default…
+            Loading schedule editor default…
           </div>
         ) : loadError ? (
           <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -347,14 +347,14 @@ export function PlatformDefaultsSettings({
               </label>
               <div className="w-96 max-w-full">
                 <AgentPicker
-                  ariaLabel="Scheduler editor agent"
+                  ariaLabel="Schedule editor agent"
                   disabled={readOnly || scheduleEditorSaveState.status === "saving"}
                   emptyLabel="No agents match"
                   hideIdSuffix
                   id="schedule-editor-agent"
                   onChange={(value) => void selectScheduleEditorAgent(value)}
                   options={scheduleEditorOptions}
-                  placeholder="Select the scheduler editor agent..."
+                  placeholder="Select the schedule editor agent..."
                   searchPlaceholder="Search agents..."
                   value={selectedScheduleEditorAgentId ?? ""}
                 />

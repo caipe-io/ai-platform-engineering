@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  redirects: async () => [{ source: "/schedules", destination: "/autonomous", permanent: true }],
 
   // The app gateway must carry the embedded Next app's routing headers through
   // proxy.ts before the host consumes them while resolving its own routes.

@@ -104,7 +104,6 @@ the UI; deploy its backend where required. Then refresh setup.
 | Feature | Deployment requirements | Guide |
 | --- | --- | --- |
 | Workflows | `WORKFLOWS_ENABLED=true`, `WORKFLOW_RUNNER_ENABLED=true`, and a working agent runtime | [Workflows](../features/workflows.md#enable-workflows) |
-| Schedules | Scheduler backend, authentication/runner wiring, `SCHEDULER_ENABLED=true`, and reachable `SCHEDULER_URL` | [Scheduler](../architecture/scheduler.md#enable-the-scheduler) |
 | Autonomous agents | Autonomous service, its authentication configuration, `ENABLE_AUTONOMOUS_AGENTS=true`, and reachable `AUTONOMOUS_AGENTS_URL` | [Autonomous agents](../architecture/autonomous-agents.md#helm-configuration) |
 | Apps | `AGENTIC_APPS_INSTALL_ENABLED=true`, a catalog at `AGENTIC_APPS_CONFIG_PATH`, and the app signing configuration | [External Apps](../features/agentic-apps.md#configure-the-host) |
 | Knowledge | RAG service and dependencies, ingestion, and an accessible knowledge-base MCP server | [Knowledge bases](../knowledge_bases/index.md) |

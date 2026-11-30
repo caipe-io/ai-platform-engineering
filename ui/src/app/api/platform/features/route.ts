@@ -15,7 +15,6 @@ import { NextRequest } from "next/server";
 
 export const PLATFORM_FEATURE_KEYS = [
   "workflows",
-  "schedules",
   "autonomous_agents",
   "apps",
 ] as const;
@@ -37,7 +36,6 @@ function deploymentFeatures(): Record<PlatformFeatureKey, boolean> {
   return {
     // The top-level Workflows surface requires the runner as well as its nav flag.
     workflows: config.workflowsEnabled && config.workflowRunnerEnabled,
-    schedules: config.schedulerEnabled,
     autonomous_agents: config.autonomousAgentsEnabled,
     apps: config.agenticAppsEnabled,
   };

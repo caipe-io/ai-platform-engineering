@@ -2,7 +2,7 @@
 
 import { getConfig } from "@/lib/config";
 import { cn } from "@/lib/utils";
-import { Activity, Bot, CalendarClock, Cloud, Network, Route, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { Activity, Bot, Cloud, Network, Route, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
 import { useState } from "react";
 import { siKeycloak, siOpentelemetry, siMongodb, siPostgresql, siRedis, siMilvus, siMinio, siEtcd, type SimpleIcon } from "simple-icons";
 
@@ -18,7 +18,6 @@ const PLATFORM_COMPONENT_MARKS: Record<string, { icon: typeof Activity; classNam
   keycloak: { icon: ShieldCheck, className: "from-blue-500/30 to-indigo-500/30 text-blue-300", logo: siKeycloak },
   openfga: { icon: Network, className: "from-amber-500/30 to-orange-500/30 text-amber-300", logoUrl: "https://raw.githubusercontent.com/openfga/openfga/main/openfga-logo.png" },
   "caipe-agent-harness": { icon: Bot, className: "from-emerald-500/30 to-teal-500/30 text-emerald-300" },
-  scheduler: { icon: CalendarClock, className: "from-cyan-500/30 to-blue-500/30 text-cyan-300" },
   "autonomous-agents": { icon: Bot, className: "from-emerald-500/30 to-lime-500/30 text-emerald-300" },
   agentgateway: { icon: Route, className: "from-fuchsia-500/30 to-pink-500/30 text-fuchsia-300", logoUrl: "https://raw.githubusercontent.com/agentgateway/agentgateway/main/ui/public/agw-mark-color.svg" },
   "otel-tracing": { icon: Activity, className: "from-sky-500/30 to-cyan-500/30 text-sky-300", logo: siOpentelemetry },
@@ -30,7 +29,7 @@ export function PlatformServiceLogo({ id, label, disabled = false }: { id: strin
   const mark = PLATFORM_COMPONENT_MARKS[brandId] ?? { icon: Cloud, className: "text-muted-foreground" };
   const Icon = mark.icon;
   const [logoFailed, setLogoFailed] = useState(false);
-  const usesCaipeLogo = ["caipe-ui", "caipe-agent-harness", "scheduler", "autonomous-agents", "audit-service", "rag-server", "web-ingestor", "rebac-migrations"].includes(id);
+  const usesCaipeLogo = ["caipe-ui", "caipe-agent-harness", "autonomous-agents", "audit-service", "rag-server", "web-ingestor", "rebac-migrations"].includes(id);
   return (
     <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-muted", mark.className, disabled && "grayscale opacity-60")} aria-hidden="true">
       {logoFailed ? <Icon className="h-6 w-6" /> : usesCaipeLogo ? (

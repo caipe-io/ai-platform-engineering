@@ -245,11 +245,10 @@ class TestAutonomousAgentsDynamicAgentsAuth:
 
         assert "DYNAMIC_AGENTS_OAUTH2_CLIENT_SECRET" not in configmap["data"]
 
-    def test_owner_exchange_client_exists_when_standard_scheduler_is_disabled(self):
+    def test_owner_exchange_client_is_provisioned_for_autonomous(self):
         docs = _helm_template(
             CHARTS / "ai-platform-engineering/charts/keycloak",
             {
-                "global.scheduler.enabled": "false",
                 "admin.password": "test-only-password",
             },
         )

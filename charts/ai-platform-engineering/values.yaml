@@ -74,14 +74,6 @@ global:
       region: ""        # applies to all subcharts; a subchart's own region is used only when this is empty
       endpointUrl: ""   # S3-compatible endpoint (MinIO/localstack); empty = real AWS S3
 
-  # Scheduled Dynamic Agent runs. Enabling this installs the scheduler service,
-  # cron runner integration, scheduler MCP, and UI server-side token wiring.
-  # Dynamic Agents and Keycloak must also be enabled for executions to run.
-  scheduler:
-    enabled: false
-    serviceTokenSecretName: "caipe-scheduler-service-token"
-    serviceTokenSecretKey: "token"
-
   createLlmSecret: false # if true, llm secret will be created by the parent chart. Otherwise, expect existing llm secret
   llmSecrets:
     create: false # do not create llm secret in subcharts (use global or existing llm secret)
@@ -786,15 +778,6 @@ caipe-ui:
     secretName: "caipe-platform-secret"
     secretKey: "OIDC_CLIENT_SECRET"
     clientId: "caipe-platform"
-  # Dedicated Keycloak client used to mint the schedule owner's bearer. When
-  # secretName is empty and global.scheduler.enabled=true, the chart derives
-  # "<release>-keycloak-scheduler-runner" from the bundled Keycloak chart.
-  # Operators using a custom Keycloak Secret name must override both this
-  # value and keycloak.schedulerTokenExchange.secretRef.
-  schedulerRunnerClient:
-    secretName: ""
-    secretKey: "KC_SCHEDULER_CLIENT_SECRET"
-    clientId: "caipe-scheduler-runner"
   image:
     repository: "ghcr.io/caipe-io/caipe-ui"
     # tag defaults to .Chart.AppVersion when not specified
@@ -867,8 +850,6 @@ caipe-ui:
     SETUP_WIZARD_ENABLED: "true"
     # Dynamic Agents service URL. Leave empty to use the chart default.
     # DYNAMIC_AGENTS_URL: ""
-    # Scheduler service used by the Schedules page and scheduled-run BFF path.
-    SCHEDULER_URL: "http://caipe-scheduler:8080"
     # Connections & Secrets credential store. Disabled by default. Use local-cmk
     # only for non-production testing; production must use aws-kms.
     CAIPE_CREDENTIALS_ENABLED: "false"
@@ -1442,60 +1423,23 @@ autonomous-agents:
       #     key: dev/autonomous-agents
       #     property: WEBHOOK_SECRET
 
-######### Scheduler service configuration #########
-# Enable with global.scheduler.enabled=true. Dynamic Agents and Keycloak are
-# required separately for authenticated scheduled execution.
-scheduler:
-  fullnameOverride: "caipe-scheduler"
-  image:
-    repository: "ghcr.io/caipe-io/caipe-scheduler"
-    tag: ""
-    pullPolicy: "IfNotPresent"
-  command: []
-  args: []
-  cronRunner:
-    image:
-      repository: "ghcr.io/caipe-io/caipe-cron-runner"
-      tag: ""
-      pullPolicy: "IfNotPresent"
-  caipe:
-    apiUrl: 'http://{{ .Release.Name }}-caipe-ui:3000'
-    chatPath: "/api/v1/chat/invoke"
-  # Point this at the same MongoDB used by CAIPE UI and Dynamic Agents.
-  mongo:
-    uri: ""
-    database: "caipe"
-    existingSecret: ""
-    existingSecretKey: "uri"
-  serviceToken:
-    # To consume an operator-managed Secret, set existingSecret and mirror its
-    # name/key under global.scheduler so the UI and scheduler MCP use it too.
-    existingSecret: ""
-    existingSecretKey: "token"
-    value: ""
-  limits:
-    # -- Minimum permitted gap, in seconds, between recurring cron fires.
-    minimumScheduleIntervalSeconds: 1800
-# Scheduler MCP. Rendered whenever the scheduler feature is enabled unless this
-# narrower switch is disabled. It shares the scheduler service token Secret.
-schedulerMcp:
+autonomousMcp:
   enabled: true
-  nameOverride: "mcp-scheduler"
+  nameOverride: "mcp-autonomous"
   image:
-    repository: "ghcr.io/caipe-io/mcp-scheduler"
+    repository: "ghcr.io/caipe-io/mcp-autonomous"
     tag: ""
     pullPolicy: "IfNotPresent"
-  command: ["mcp-server-scheduler"]
+  command: ["mcp-server-autonomous"]
   service:
     port: 8000
   env:
     MCP_MODE: "streamable-http"
     MCP_HOST: "0.0.0.0"
     MCP_PORT: "8000"
-    SCHEDULER_URL: "http://caipe-scheduler:8080"
   auth:
     # AgentGateway authenticates the caller. This MCP relays the caller JWT
-    # opaquely to caipe-scheduler, which validates it and derives ownership.
+    # to the authenticated Autonomous API, which derives task ownership.
     mode: "none"
     jwksUri: ""
     issuer: ""

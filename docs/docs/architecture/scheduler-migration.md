@@ -1,9 +1,9 @@
 # Move Scheduler jobs to Autonomous
 
 Autonomous owns recurring, interval, manual, webhook and delayed task execution.
-The old scheduler service and cron-runner containers are unnecessary after
-cutover. The existing scheduler MCP package remains as a compatibility transport;
-in Autonomous mode it calls the authenticated UI API, never the old scheduler.
+The Scheduler service, cron runner, Schedules UI, build workflows and Helm
+subchart have been removed. The Autonomous MCP server forwards installed
+scheduling tool names to the same task lifecycle as its native tools.
 
 ## Feature comparison and implementation plan
 
@@ -49,7 +49,7 @@ and retire the legacy executor in one controlled cutover.
    preflight. Resolve missing/ambiguous identities, invalid schedules, active
    one-offs or conflicting IDs before proceeding.
 5. Deploy the matching UI, Autonomous and MCP images. Set
-   `tags.autonomous-agents=true`, `global.scheduler.enabled=false`,
+   `tags.autonomous-agents=true`,
    `autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED="true"`, and
    `SCHEDULER_MIGRATION_CUTOVER_AT` to the recorded timezone-aware timestamp.
    Keep one Autonomous replica. Keep the owner token-exchange configuration.
@@ -65,10 +65,9 @@ to Autonomous. Agents using installed scheduler tools continue to work.
 
 ## MCP configuration
 
-When `tags.autonomous-agents=true`, the umbrella chart keeps the scheduler MCP
-endpoint and its existing authorization relationships, sets `AUTONOMOUS_API_URL`
-to the UI's `/api/autonomous` proxy and removes its scheduler shared-token
-dependency. Existing agent tool allowlists continue to work. Grant the additional
+When `tags.autonomous-agents=true`, the umbrella chart deploys `mcp-autonomous`, preserves the
+`/mcp/scheduler` gateway alias and its authorization relationships, and sets `AUTONOMOUS_API_URL`
+to the UI's `/api/autonomous` proxy without a Scheduler shared token. Existing agent tool allowlists continue to work. Grant the additional
 native tools to the agents that need them through the normal app configuration:
 
 `create_task`, `list_tasks`, `list_agents`, `get_task`, `update_task`, `delete_task`,
@@ -92,7 +91,7 @@ service. MCP tools cannot select the execution owner's subject.
 - Existing scheduled conversations retain their IDs and access checks. New
   Autonomous chat publication remains controlled by
   `CHAT_HISTORY_PUBLISH_ENABLED`.
-- Keep one scheduler replica. This change does not make the webhook FIFO or task
+- Keep one Autonomous replica. This change does not make the webhook FIFO or task
   registry distributed. Accepted webhook queue durability remains unchanged.
 - Before rollback, stop Autonomous admission and drain its running work, inspect
   the retained source records and reconcile edits made since cutover. Never run

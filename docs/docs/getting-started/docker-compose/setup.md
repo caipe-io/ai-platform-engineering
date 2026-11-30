@@ -85,10 +85,12 @@ External Apps are enabled by default with an empty deployment-owned catalog.
 Add packages and installations to `config/agentic-apps.yaml`, or point
 `AGENTIC_APPS_CONFIG_FILE` at another catalog file, then restart the UI.
 
-Schedules run in Docker Compose through the local scheduler backend
-(`SCHEDULER_BACKEND=local`, part of the `dynamic-agents` profile). Kubernetes
-installs use the chart's CronJob backend. The installer enables the scheduler
-and External Apps by default; use `ENABLE_SCHEDULER=false` or `--no-apps` to opt out.
+Autonomous manages recurring schedules and one-off runs in Docker Compose and
+Kubernetes. Add the `autonomous-agents` Compose profile to start the service and
+its MCP tools. Existing Scheduler installations must follow the
+[migration guide](../../architecture/scheduler-migration.md) before upgrading.
+The installer enables Autonomous and External Apps by default; use
+`ENABLE_AUTONOMOUS_AGENTS=false` or `--no-apps` to opt out.
 
 ## Start
 

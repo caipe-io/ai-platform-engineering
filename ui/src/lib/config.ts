@@ -167,10 +167,6 @@ export interface Config {
   agenticAppsEnabled: boolean;
   /** Optional default agent ID used to edit scheduled jobs */
   scheduleEditorAgentId: string | null;
-  /** Whether the scheduled-agent workflow is enabled */
-  schedulerEnabled: boolean;
-  /** Whether the Schedules navigation tab is limited to administrators */
-  schedulerAdminOnly: boolean;
   /** Whether verbose browser-console debug logging is enabled (off unless UI_DEBUG_LOGGING is enabled; server-side runtime env) */
   uiDebugLogging: boolean;
   /** Whether Jira ticket creation from feedback/report is enabled */
@@ -288,8 +284,6 @@ const DEFAULT_CONFIG: Config = {
   autonomousAgentsEnabled: false,
   agenticAppsEnabled: false,
   scheduleEditorAgentId: null,
-  schedulerEnabled: false,
-  schedulerAdminOnly: false,
   uiDebugLogging: false,
   agentProtocol: 'agui',
   reportProblemEnabled: true,
@@ -496,8 +490,6 @@ export function getServerConfig(): Config {
     autonomousAgentsEnabled,
     agenticAppsEnabled,
     scheduleEditorAgentId: env('SCHEDULE_EDITOR_AGENT_ID') || null,
-    schedulerEnabled: env('SCHEDULER_ENABLED') === 'true',
-    schedulerAdminOnly: env('SCHEDULER_ADMIN_ONLY') === 'true',
     uiDebugLogging: enabledEnv('UI_DEBUG_LOGGING'),
     agentProtocol,
     reportProblemEnabled,

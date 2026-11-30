@@ -670,7 +670,7 @@ function mergeServiceChecks(probes: PlatformDiagnosticProbe[], components: Platf
       latency_ms: null,
       remediation: component.status === "disabled" ? {
         label: "How to enable",
-        href: component.id === "scheduler" ? "https://caipe.io/docs/architecture/scheduler/#enable-the-scheduler" : component.id === "autonomous-agents" ? "https://caipe.io/docs/architecture/autonomous-agents/" : "https://caipe.io/docs/",
+        href: component.id === "autonomous-agents" ? "https://caipe.io/docs/architecture/autonomous-agents/" : "https://caipe.io/docs/",
         description: component.detail,
       } : undefined,
     })),

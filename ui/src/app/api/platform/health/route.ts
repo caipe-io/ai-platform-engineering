@@ -586,7 +586,6 @@ async function buildDiagnosticProbes(): Promise<DiagnosticProbeResult[]> {
   const dynamicAgentsUrl = trimTrailingSlash(
     envValue("DYNAMIC_AGENTS_URL") || envValue("DA_SERVER_BASE_URL") || "http://dynamic-agents:8001",
   );
-  const schedulerUrl = trimTrailingSlash(envValue("SCHEDULER_URL") || "http://caipe-scheduler:8080");
   const autonomousAgentsUrl = trimTrailingSlash(
     envValue("AUTONOMOUS_AGENTS_URL") || "http://autonomous-agents:8002",
   );
@@ -640,19 +639,6 @@ async function buildDiagnosticProbes(): Promise<DiagnosticProbeResult[]> {
         description: "Check dynamic agents service logs and dependencies.",
       },
     }),
-    ...(config.schedulerEnabled
-      ? [probeHttpDiagnostic({
-          id: "scheduler",
-          label: "CAIPE Agent Scheduler",
-          group: "runtime",
-          target: `${schedulerUrl}/healthz`,
-          remediation: {
-            label: "Schedules",
-            href: "/schedules",
-            description: "Check the scheduler service and schedule configuration.",
-          },
-        })]
-      : []),
     ...(config.autonomousAgentsEnabled
       ? [probeHttpDiagnostic({
           id: "autonomous-agents",
@@ -841,13 +827,6 @@ function buildPlatformComponents(
     fromProbe("keycloak", "Keycloak", "keycloak", capabilityById.get("authentication")),
     fromProbe("openfga", "OpenFGA", "openfga"),
     fromProbe("caipe-agent-harness", "CAIPE Agent Harness", "dynamic-agents-runtime", capabilityById.get("dynamic-agents")),
-    optionalServiceFromProbe(
-      "scheduler",
-      "CAIPE Agent Scheduler",
-      "scheduler",
-      config.schedulerEnabled,
-      "Not installed. Enable SCHEDULER_ENABLED and the scheduler service in deployment configuration.",
-    ),
     optionalServiceFromProbe(
       "autonomous-agents",
       "CAIPE Autonomous Agents Scheduler",

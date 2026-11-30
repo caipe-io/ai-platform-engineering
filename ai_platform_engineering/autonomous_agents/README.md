@@ -52,7 +52,7 @@ Identity and access:
   task.
 - A missing or unauthorized agent surfaces as a failed run with a clear
   error rather than silently doing nothing.
-- Cron/interval tasks execute directly from APScheduler. Webhook deliveries
+- Cron/interval admission persists runs in MongoDB before dispatch. Webhook deliveries
   use a bounded, process-local FIFO with one active execution per task.
 - The current deployment is intentionally single-replica. See
   [Current scaling limitation](#current-scaling-limitation).
