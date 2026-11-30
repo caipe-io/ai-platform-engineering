@@ -33,6 +33,9 @@ interface TaskDetailsDialogProps {
   initialTab?: TaskDetailsTab;
   refreshKey?: number;
   onChange?: () => void;
+  onCloseAutoFocus?: React.ComponentProps<
+    typeof DialogContent
+  >["onCloseAutoFocus"];
 }
 
 export function TaskDetailsDialog({
@@ -42,10 +45,14 @@ export function TaskDetailsDialog({
   initialTab = "details",
   refreshKey = 0,
   onChange,
+  onCloseAutoFocus,
 }: TaskDetailsDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-5xl flex-col overflow-hidden">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-5xl flex-col overflow-hidden"
+      >
         <DialogHeader className="shrink-0 pr-6">
           <DialogTitle className="break-words">{task.name}</DialogTitle>
           <DialogDescription>Task details and history</DialogDescription>

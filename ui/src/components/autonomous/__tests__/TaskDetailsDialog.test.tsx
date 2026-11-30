@@ -171,3 +171,26 @@ it("mounts native execution history only in the Run history tab", async () => {
     expect.objectContaining({ taskId: task.id, allowFollowUp: true }),
   );
 });
+
+it("returns keyboard focus to the task row after closing its modal", async () => {
+  const user = userEvent.setup();
+  const { AgentTaskTable } = await import("../AgentTaskTable");
+  render(
+    <AgentTaskTable
+      tasks={[task]}
+      busyIds={new Set()}
+      runHistoryRefreshKey={0}
+      onEdit={jest.fn()}
+      onDelete={jest.fn()}
+      onTrigger={jest.fn()}
+    />,
+  );
+  const trigger = screen.getByRole("button", { name: task.name, exact: true });
+  await user.click(trigger);
+  expect(screen.getByRole("dialog", { name: task.name })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+  await waitFor(() => expect(trigger).toHaveFocus());
+});

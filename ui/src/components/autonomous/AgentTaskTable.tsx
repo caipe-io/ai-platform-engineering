@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import {
   History,
@@ -62,8 +62,13 @@ export function AgentTaskTable({
     if (defaultOpenTaskId)
       setSelection({ taskId: defaultOpenTaskId, tab: "details" });
   }
+  const openerRef = useRef<HTMLElement | null>(null);
   const selectedTask = tasks.find((task) => task.id === selection?.taskId);
   const openDetails = (taskId: string, tab: TaskDetailsTab = "details") => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setSelection({ taskId, tab });
   };
 
@@ -360,6 +365,12 @@ export function AgentTaskTable({
           initialTab={selection.tab}
           refreshKey={runHistoryRefreshKey}
           onChange={onChange}
+          onCloseAutoFocus={(event) => {
+            if (openerRef.current?.isConnected) {
+              event.preventDefault();
+              openerRef.current.focus();
+            }
+          }}
         />
       )}
     </>
