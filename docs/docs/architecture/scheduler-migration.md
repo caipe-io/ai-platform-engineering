@@ -53,6 +53,8 @@ and retire the legacy executor in one controlled cutover.
    `autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED="true"`, and
    `SCHEDULER_MIGRATION_CUTOVER_AT` to the recorded timezone-aware timestamp.
    Keep one Autonomous replica. Keep the owner token-exchange configuration.
+   Supply MongoDB through External Secrets or `mongodbSecretRef` to select only
+   the URI key from an existing application Secret.
 6. Verify migrated counts, owners, enabled states, one-offs and history. Verify
    a real MCP-created task and a bounded execution. Delete the now-suspended
    scheduler-owned CronJobs after verifying the new executor.
