@@ -18,8 +18,8 @@ jest.mock("@/components/autonomous/api", () => ({
   },
   AutonomousApiError: class extends Error {},
 }));
-jest.mock("@/components/autonomous/AgentTaskAccordion", () => ({
-  AgentTaskAccordion: ({ tasks }: { tasks: Array<{ id: string }> }) => (
+jest.mock("@/components/autonomous/AgentTaskTable", () => ({
+  AgentTaskTable: ({ tasks }: { tasks: Array<{ id: string }> }) => (
     <div data-testid="accordion">{tasks.map((t) => t.id).join(",")}</div>
   ),
 }));
@@ -61,8 +61,8 @@ it("counts active one-offs only for the current user's tasks", async () => {
     { ...task("other", "deploy-agent", "other@example.com"), active_one_off_count: 9 },
   ]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByText(/Active one-offs: 2/)).toBeInTheDocument();
-  expect(screen.queryByText(/Active one-offs: 11/)).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("group", { name: "Active one-offs" })).toHaveTextContent("2"));
+  expect(screen.getByRole("group", { name: "Active one-offs" })).not.toHaveTextContent("11");
 });
 
 it("renders a section for every schedulable agent, including empty ones", async () => {

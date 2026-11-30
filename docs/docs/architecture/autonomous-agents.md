@@ -86,7 +86,9 @@ boundary.
 The user-facing **Autonomous** page:
 
 - Shows the signed-in user's tasks only, grouped by usable agent.
-- Keeps agent sections collapsed initially and remains vertically scrollable.
+- Keeps agent sections collapsed initially and shows tasks in a table under each agent.
+- Shows schedules, prompts, last-run results, status and actions in each row.
+- Opens task details, previous chats, one-off runs and version history in a bounded, scrollable dialog.
 - Allows create, edit, enable/disable, manual run, delete, and run-history
   inspection.
 - Does not contain an admin configuration tab or task-oversight view.

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useChatStore } from "@/store/chat-store";
 import { resolveScheduleEditorAgentId } from "@/lib/schedule-editor";
@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
-import { AgentTaskAccordion } from "./AgentTaskAccordion";
+import { AgentTaskTable } from "./AgentTaskTable";
 import { autonomousApi, AutonomousApiError } from "./api";
 import { isTaskOwnedByAgent } from "./taskOwnership";
 import {
@@ -298,10 +298,69 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       {(migratedScheduleCount > 0 || tasks.some((task) => task.migration?.source === "scheduler")) && <div role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
         Your scheduled jobs have moved to Autonomous. Their schedules, paused states, pending one-off runs and history have been preserved. Manage them here.
       </div>}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>Tasks: {tasks.length} · Enabled: {tasks.filter((task) => task.enabled).length} · Paused: {tasks.filter((task) => !task.enabled).length} · Failed last runs: {tasks.filter((task) => task.last_run?.status === "failed").length} · Active one-offs: {tasks.reduce((count, task) => count + (task.active_one_off_count ?? 0), 0)}</span>
-        <Button variant="outline" size="sm" onClick={refreshTasks} disabled={loading}>Refresh</Button>
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <span>
+          {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={refreshTasks}
+          disabled={loading}
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
       </div>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          {
+            label: "Active",
+            value: tasks.filter((task) => task.enabled).length,
+            Icon: CheckCircle2,
+            tone: "text-green-500",
+          },
+          {
+            label: "Paused",
+            value: tasks.filter((task) => !task.enabled).length,
+            Icon: Clock,
+            tone: "text-amber-500",
+          },
+          {
+            label: "Failed last run",
+            value: tasks.filter((task) => task.last_run?.status === "failed")
+              .length,
+            Icon: AlertTriangle,
+            tone: "text-destructive",
+          },
+          {
+            label: "Active one-offs",
+            value: tasks.reduce(
+              (count, task) => count + (task.active_one_off_count ?? 0),
+              0,
+            ),
+            Icon: RefreshCw,
+            tone: "text-cyan-500",
+          },
+        ].map(({ label, value, Icon, tone }) => (
+          <div
+            key={label}
+            role="group"
+            aria-label={label}
+            className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3"
+          >
+            <div>
+              <dt className="text-xs uppercase text-muted-foreground">
+                {label}
+              </dt>
+              <dd className="mt-1 text-2xl font-semibold text-foreground">
+                {value}
+              </dd>
+            </div>
+            <Icon aria-hidden="true" className={`h-5 w-5 ${tone}`} />
+          </div>
+        ))}
+      </dl>
       {sections.map(({ agent, tasks: agentTasks, available }) => {
         const isExpanded = expandedAgentIds.has(agent.id);
         return (
@@ -342,11 +401,11 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     {loading ? "Loading…" : "No tasks yet — create one."}
                   </p>
                 ) : (
-                  <AgentTaskAccordion
+                  <AgentTaskTable
                     tasks={agentTasks}
                     busyIds={busyIds}
                     runHistoryRefreshKey={runHistoryRefreshKey}
-                    defaultExpandedId={lastCreatedId}
+                    defaultOpenTaskId={lastCreatedId}
                     onEdit={handleEdit}
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
