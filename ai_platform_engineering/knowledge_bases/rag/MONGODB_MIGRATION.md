@@ -1,9 +1,11 @@
-# RAG MongoDB persistence and migration
+# RAG MongoDB cutover on CAIPE 1.5.x
+
+Complete this procedure on CAIPE 1.5.x before upgrading a Redis-backed RAG deployment to 1.6. CAIPE 1.6 runs RAG on the verified MongoDB data and removes the legacy migration UI, CLI, and bundled Redis. Keep the RAG database, verified Redis backup, and retained legacy volume through the rollback window.
 
 MongoDB owns RAG metadata, jobs/errors, MCP settings, ontology statistics,
 ingestion commands, and preview responses. Milvus and Neo4j retain their
-existing responsibilities. Normal RAG operation requires no Redis service. The
-RAG server includes the migration client for the explicit admin cutover.
+existing responsibilities. Normal RAG operation requires no Redis service. On
+1.5.x the RAG server includes the migration client for the explicit admin cutover.
 
 ## Configuration
 
@@ -26,9 +28,8 @@ RAG server includes the migration client for the explicit admin cutover.
   optionally `uriKey` (default `RAG_LEGACY_REDIS_URL`). Point it at the dedicated
   legacy RAG store. The new platform Redis cache has its own lifecycle and PVC.
 - Compose reuses `caipe-mongodb`; include the `caipe-mongodb` profile or supply
-  an external URI. The development file builds Mongo-backed images. The
-  production file retains the legacy Redis service and volume for its pinned
-  published images until a Mongo-backed release becomes the default.
+  an external URI. Run the
+  matching 1.5.x Compose configuration and Mongo-backed images during cutover.
 - To run the cutover in development Compose, keep the old project name and
   enable `rag-legacy-migration` so `rag-redis` mounts the original
   `rag_redis_data` volume. Set `RAG_WRITES_PAUSED=true` and
@@ -128,6 +129,8 @@ queues without logical ingestor IDs are normalized to their addressed queues.
 Investigate any verification difference before allowing writes.
 
 ## Rollback after MongoDB accepts writes
+
+Use the migration tooling from a 1.5.x checkout or package for the reverse export, including when the MongoDB writes happened under 1.6.
 
 Restoring the original Redis snapshot loses changes made after cutover. Pause
 all MongoDB producers again, drain/terminate active work, and reverse-export

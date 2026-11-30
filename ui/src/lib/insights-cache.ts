@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 import { ApiError } from "@/lib/api-error";
-import { getOrLoad, type CacheResult } from "@/lib/server-cache";
-import { envTtlMs } from "@/lib/server-response-cache";
+import { getOrLoad, type CachePolicy, type CacheResult } from "@/lib/server-cache";
+import { envTtlMs, withCachedJsonResponse } from "@/lib/server-response-cache";
 
 export const INSIGHTS_QUERY_TIMEOUT_MS = 15_000;
 
@@ -86,34 +86,26 @@ export function feedbackRangeBounds(params: URLSearchParams): { from: string | n
   return { from: new Date(end.getTime() - duration).toISOString(), to: end.toISOString() };
 }
 
-export async function cachedInsights<T>(
+function insightsCachePolicy(request: NextRequest, namespace: string): CachePolicy {
+  const env = namespace.startsWith("insights.feedback") ? "ADMIN_FEEDBACK_CACHE_TTL_MS" : "ADMIN_STATS_CACHE_TTL_MS";
+  const freshMs = envTtlMs(env, 60_000);
+  return {
+    namespace,
+    freshMs,
+    staleMs: Math.max(300_000, freshMs),
+    maxEntries: 2_048,
+    forceRefresh: ["1", "true"].includes(request.nextUrl.searchParams.get("refresh") ?? ""),
+  };
+}
+
+export function cachedInsights<T>(
   request: NextRequest,
   namespace: string,
   scopeKey: string,
   key: unknown,
   loader: () => Promise<T>,
 ): Promise<CacheResult<T>> {
-  const env = namespace.startsWith("insights.feedback") ? "ADMIN_FEEDBACK_CACHE_TTL_MS" : "ADMIN_STATS_CACHE_TTL_MS";
-  const freshMs = envTtlMs(env, 60_000);
-  return getOrLoad({
-    namespace,
-    freshMs,
-    staleMs: Math.max(300_000, freshMs),
-    maxEntries: 2_048,
-    forceRefresh: ["1", "true"].includes(request.nextUrl.searchParams.get("refresh") ?? ""),
-  }, { scope: scopeKey, filters: key }, loader);
-}
-
-interface JsonPayload {
-  body: unknown;
-  status: number;
-  headers: Array<[string, string]>;
-}
-
-class UncacheableResponse extends Error {
-  constructor(readonly response: NextResponse) {
-    super("Response is not cacheable");
-  }
+  return getOrLoad(insightsCachePolicy(request, namespace), { scope: scopeKey, filters: key }, loader);
 }
 
 export function applyInsightsCacheHeaders(response: NextResponse, result: Pick<CacheResult<unknown>, "state" | "computedAt">): NextResponse {
@@ -130,24 +122,10 @@ export async function withInsightsResponseCache(
   scope: InsightsScope,
   compute: () => Promise<NextResponse>,
 ): Promise<NextResponse> {
-  try {
-    const result = await cachedInsights<JsonPayload>(request, namespace, insightsScopeKey(scope), insightsFilterKey(request.nextUrl.searchParams), async () => {
-      const response = await compute();
-      if (!response.ok || response.headers.has("set-cookie") || response.headers.has("x-caipe-cache-bypass")) throw new UncacheableResponse(response);
-      let body: unknown;
-      try {
-        body = await response.clone().json();
-      } catch {
-        throw new UncacheableResponse(response);
-      }
-      return { body, status: response.status, headers: [...response.headers.entries()] };
-    });
-    return applyInsightsCacheHeaders(NextResponse.json(result.value.body, {
-      status: result.value.status,
-      headers: result.value.headers,
-    }), result);
-  } catch (error) {
-    if (error instanceof UncacheableResponse) return error.response.clone() as NextResponse;
-    throw error;
-  }
+  return withCachedJsonResponse(
+    insightsCachePolicy(request, namespace),
+    { scope: insightsScopeKey(scope), filters: insightsFilterKey(request.nextUrl.searchParams) },
+    compute,
+    { decorate: applyInsightsCacheHeaders },
+  );
 }

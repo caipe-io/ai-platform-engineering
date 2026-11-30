@@ -42,6 +42,16 @@ describe("server cache", () => {
     expect(result.state).toBe("hit");
   });
 
+  it("bounds each namespace independently", async () => {
+    const loader = jest.fn().mockResolvedValue({ answer: 42 });
+    await getOrLoad({ ...policy, maxEntries: 2 }, "first", loader);
+    await getOrLoad({ ...policy, maxEntries: 2 }, "second", loader);
+    await getOrLoad({ ...policy, namespace: "test:health", maxEntries: 1 }, "only", loader);
+    await expect(getOrLoad(policy, "first", loader)).resolves.toMatchObject({ state: "hit" });
+    await expect(getOrLoad(policy, "second", loader)).resolves.toMatchObject({ state: "hit" });
+    expect(loader).toHaveBeenCalledTimes(3);
+  });
+
   it("coalesces local concurrent loads", async () => {
     let resolveLoader: (value: { answer: number }) => void;
     const loader = jest.fn(
@@ -55,6 +65,26 @@ describe("server cache", () => {
     expect((await first).state).toBe("miss");
     expect((await second).state).toBe("shared");
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("coalesces a bounded route fallback when a Redis lease owner cannot publish", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, CAIPE_CACHE_REFRESH_WAIT_DEADLINE_MS: "20",
+    });
+    mockRedisCommands({ set: jest.fn().mockResolvedValue(null) });
+    const routePolicy = { ...policy, loadPool: "routes", allowLocalOnContention: true } as const;
+    const loader = jest.fn().mockResolvedValue({ answer: 42 });
+    try {
+      const [first, second] = await Promise.all([
+        getOrLoad(routePolicy, "contended", loader),
+        getOrLoad(routePolicy, "contended", loader),
+      ]);
+      expect(first).toMatchObject({ value: { answer: 42 }, state: "miss" });
+      expect(second).toMatchObject({ value: { answer: 42 }, state: "shared" });
+      expect(loader).toHaveBeenCalledTimes(1);
+    } finally {
+      environment.restore();
+    }
   });
 
   it("forces a load when an ordinary in-flight read returns a cached value", async () => {

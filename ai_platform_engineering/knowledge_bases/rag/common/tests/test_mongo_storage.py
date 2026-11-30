@@ -15,7 +15,6 @@ from pymongo.results import DeleteResult
 from common.ingestor_listener import ingestion_claim
 from common.job_manager import JobManager, JobStatus
 from common.metadata_storage import MetadataStorage
-from common.migrations.redis_to_mongo import import_snapshot, snapshot_digest, snapshot_mongo, normalize_snapshot, verify_snapshot
 from common.models.rag import DataSourceInfo
 from common.mongo_storage import MongoStorage, CURRENT_CLAIM, utcnow
 
@@ -27,7 +26,7 @@ async def isolated(test):
   name = "rag_test_" + uuid4().hex
   storage = MongoStorage(client[name], client=client)
   try:
-    await storage.setup(runtime=False)
+    await storage.setup()
     await test(storage)
   finally:
     await client.drop_database(name)
@@ -136,70 +135,84 @@ def test_claim_scope_survives_callback_tasks_and_release_fails_incomplete_job():
   asyncio.run(isolated(scenario))
 
 
-def test_migration_round_trip_preserves_ttl_numbers_order_and_pending_commands():
-  async def scenario(storage):
-    expires = (utcnow() + timedelta(hours=1)).replace(microsecond=0).isoformat()
-    errors_expiry = (utcnow() + timedelta(hours=2)).replace(microsecond=0).isoformat()
-    payload = json.dumps({"ingestor_id": "example:primary", "job_id": "primary"})
-    records = [
-      {"key": "rag/datasource:primary", "type": "string", "value": json.dumps({"owner_subject": "test-user", "datasource_id": "primary"}), "expires_at": None},
-      {"key": "job:primary", "type": "hash", "value": {"job_id": "primary", "status": "pending", "created_at": "1", "datasource_id": "primary"}, "expires_at": expires},
-      {"key": "job:primary:errors", "type": "list", "value": ["first", "second"], "expires_at": errors_expiry},
-      {"key": "jobs:by_datasource:primary", "type": "set", "value": ["primary"], "expires_at": None},
-      {"key": "ingestor:example:requests", "type": "list", "value": [payload], "expires_at": None},
-      {"key": "graph_relation_heuristics:example", "type": "hash", "value": {"total_matches": "2", "deep_match_quality_sum": "1", "prop_pattern:a.b->id:EXACT:quality_sum": "0.5"}, "expires_at": None},
-      {"key": "graph_relation_heuristics:example:examples", "type": "list", "value": ["first", "second"], "expires_at": None},
-      {"key": "rag/ingestor_preview:primary", "type": "list", "value": ['{"ok":true}'], "expires_at": expires},
-    ]
-    await storage.db.rag_migration_state.insert_one({"_id": "redis-to-mongo", "digest": snapshot_digest(records), "phase": "importing"})
-    await storage.db.rag_datasources.insert_one({"_id": "rag/datasource:primary", "value": "partly imported"})
-    await import_snapshot(storage, records)
-    assert await snapshot_mongo(storage) == normalize_snapshot(records)
-    await storage.hincrbyfloat("graph_relation_heuristics:example", "deep_match_quality_sum", 0.5)
-    assert (await storage.hgetall("graph_relation_heuristics:example"))["deep_match_quality_sum"] == 1.5
-    await storage.db.rag_jobs.update_one({"_id": "primary"}, {"$set": {"expires_at": utcnow() - timedelta(seconds=1)}})
-    assert await JobManager(storage=storage).get_job("primary") is None
-    assert not await JobManager(storage=storage).upsert_job("primary", status=JobStatus.IN_PROGRESS)
-    await storage.db.rag_previews.update_one({"_id": "rag/ingestor_preview:primary"}, {"$set": {"expires_at": utcnow() - timedelta(seconds=1)}})
-    assert await storage.wait_preview("rag/ingestor_preview:primary", 0.01) is None
-  asyncio.run(isolated(scenario))
-
-
-def test_migration_requires_verified_matching_snapshot_before_runtime_activation(monkeypatch):
-  monkeypatch.delenv("RAG_WRITES_PAUSED", raising=False)
-
-  async def scenario(storage):
-    await storage.db.rag_jobs.insert_one({"_id": "existing", "status": "completed"})
-    records = [{"key": "job:orphan:errors", "type": "list", "value": ["retained-error"], "expires_at": (utcnow() + timedelta(hours=1)).replace(microsecond=0).isoformat()}]
-    with pytest.raises(ValueError, match="not empty"):
-      await import_snapshot(storage, records)
-    assert await storage.db.rag_jobs.find_one({"_id": "existing"})
-    await storage.db.rag_jobs.delete_one({"_id": "existing"})
-    await import_snapshot(storage, records)
-    assert await snapshot_mongo(storage) == records
-    with pytest.raises(RuntimeError, match="migration is unverified"):
-      await storage.setup()
-    with pytest.raises(ValueError, match="same snapshot"):
-      await verify_snapshot(storage, [])
-    assert await verify_snapshot(storage, records) == 1
-    await storage.setup()
-    with pytest.raises(ValueError, match="before runtime activation"):
-      await verify_snapshot(storage, records)
-    with pytest.raises(ValueError, match="accepted runtime writes"):
-      await import_snapshot(storage, records)
-  asyncio.run(isolated(scenario))
-
-
-def test_initial_unpaused_setup_respects_enabled_migration(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.delenv("RAG_WRITES_PAUSED", raising=False)
-  monkeypatch.setenv("RAG_REDIS_MIGRATION_ENABLED", "true")
-
+@pytest.mark.parametrize("phase", ["verified", "live"])
+def test_setup_preserves_completed_migration_data_and_artifacts(phase: str) -> None:
   async def scenario(storage: MongoStorage) -> None:
-    with pytest.raises(RuntimeError, match="migration is unverified"):
+    source = DataSourceInfo(datasource_id="primary", ingestor_id="example:primary", source_type="example", last_updated=None)
+    await storage.db.rag_datasources.insert_one({"_id": "rag/datasource:primary", "value": source.model_dump_json()})
+    marker = {"_id": "redis-to-mongo", "phase": phase, "digest": "test-digest"}
+    run = {"_id": "redis-to-mongo", "snapshot_id": "retained-snapshot"}
+    snapshot = {"_id": "retained-snapshot", "filename": "legacy-rag-state.json"}
+    chunk = {"_id": "retained-chunk", "files_id": snapshot["_id"], "n": 0, "data": b"test-snapshot"}
+    await storage.db.rag_migration_state.insert_one(marker)
+    await storage.db.rag_migration_runs.insert_one(run)
+    await storage.db["rag_migration_snapshots.files"].insert_one(snapshot)
+    await storage.db["rag_migration_snapshots.chunks"].insert_one(chunk)
+    jobs = JobManager(storage=storage)
+    await jobs.upsert_job("primary-job", datasource_id="primary", status=JobStatus.PENDING)
+    payload = json.dumps({"job_id": "primary-job", "ingestor_id": "example:primary"})
+    await storage.db.rag_commands.insert_one({
+      "_id": "legacy-command", "queue": "example", "job_id": "primary-job", "payload": payload,
+      "state": "queued", "created_at": utcnow(),
+    })
+
+    await storage.setup()
+
+    assert await MetadataStorage(storage).get_datasource_info("primary") == source
+    assert (await jobs.get_job("primary-job")).status == JobStatus.PENDING
+    command = await storage.claim_command("example")
+    assert command["_id"] == "legacy-command" and command["payload"] == payload
+    assert await storage.db.rag_migration_state.find_one({"_id": marker["_id"]}) == marker
+    assert await storage.db.rag_migration_runs.find_one({"_id": run["_id"]}) == run
+    assert await storage.db["rag_migration_snapshots.files"].find_one({"_id": snapshot["_id"]}) == snapshot
+    assert await storage.db["rag_migration_snapshots.chunks"].find_one({"_id": chunk["_id"]}) == chunk
+
+  asyncio.run(isolated(scenario))
+
+
+@pytest.mark.parametrize("phase", ["importing", "imported"])
+def test_setup_requires_verified_migration_when_prior_import_is_unfinished(phase: str) -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    marker = {"_id": "redis-to-mongo", "phase": phase, "digest": "test-digest"}
+    await storage.db.rag_migration_state.insert_one(marker)
+    record = {"_id": "rag/datasource:primary", "value": "partial-import-data"}
+    await storage.db.rag_datasources.insert_one(record)
+
+    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.5\.x"):
       await storage.setup()
-    await storage.setup(allow_migration_read_only=True)
-    assert storage.migration_writes_blocked
+    assert await storage.db.rag_migration_state.find_one({"_id": marker["_id"]}) == marker
+    assert await storage.db.rag_datasources.find_one({"_id": record["_id"]}) == record
+
+  asyncio.run(isolated(scenario))
+
+
+def test_setup_requires_completed_migration_when_prior_run_interrupted_during_snapshot() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    run = {"_id": "redis-to-mongo", "stage": "snapshot", "snapshot_id": "retained-snapshot"}
+    await storage.db.rag_migration_runs.insert_one(run)
+    snapshot = {"_id": "retained-snapshot", "filename": "legacy-rag-state.json"}
+    await storage.db["rag_migration_snapshots.files"].insert_one(snapshot)
+
+    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.5\.x"):
+      await storage.setup()
     assert await storage.db.rag_migration_state.find_one({}) is None
+    assert await storage.db.rag_migration_runs.find_one({"_id": run["_id"]}) == run
+    assert await storage.db["rag_migration_snapshots.files"].find_one({"_id": snapshot["_id"]}) == snapshot
+
+  asyncio.run(isolated(scenario))
+
+
+def test_expired_jobs_and_previews_stay_invisible_before_ttl_cleanup() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    jobs = JobManager(storage=storage)
+    await jobs.upsert_job("primary", datasource_id="primary", status=JobStatus.PENDING)
+    await storage.publish_preview("primary", "{}")
+    for collection in (storage.db.rag_jobs, storage.db.rag_previews):
+      await collection.drop_index("expires_at_1")
+      await collection.update_one({"_id": "primary"}, {"$set": {"expires_at": utcnow() - timedelta(seconds=1)}})
+    assert await jobs.get_job("primary") is None
+    assert not await jobs.upsert_job("primary", status=JobStatus.IN_PROGRESS)
+    assert await storage.wait_preview("primary", 0.01) is None
 
   asyncio.run(isolated(scenario))
 

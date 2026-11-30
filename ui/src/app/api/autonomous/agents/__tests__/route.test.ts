@@ -44,7 +44,9 @@ jest.mock("@/lib/rbac/openfga", () => ({
 }));
 jest.mock("@/lib/rbac/organization", () => ({ organizationObjectId: () => "organization:test" }));
 jest.mock("@/lib/mongodb", () => ({ getCollection: (...args: unknown[]) => mockGetCollection(...args) }));
-jest.mock("@/lib/rbac/resource-authz", () => ({ subjectFromSession: () => "user:sub-1" }));
+jest.mock("@/lib/rbac/resource-authz", () => ({
+  subjectFromSession: (session: { sub: string }) => `user:${session.sub}`,
+}));
 jest.mock("@/lib/config", () => ({ getConfig: (key: string) => key === "autonomousAgentsEnabled" }));
 
 import { GET } from "@/app/api/autonomous/agents/route";
@@ -116,6 +118,35 @@ it("summary mode checks only the user entitlement", async () => {
     object: "organization:test",
   });
   expect(mockListObjects).not.toHaveBeenCalled();
+});
+
+it("isolates summary eligibility and never serves an expired allow on provider error", async () => {
+  const environment = jest.replaceProperty(process, "env", {
+    ...process.env, AUTONOMOUS_CAPABILITY_CACHE_TTL_MS: "100",
+  });
+  delete process.env.CAIPE_CACHE_REDIS_URL;
+  const now = jest.spyOn(Date, "now").mockReturnValue(1_000);
+  mockGetAuth.mockResolvedValue({ session: { sub: "primary" } });
+  mockCheckTuple.mockImplementation(async ({ user }) => ({ allowed: user === "user:primary" }));
+  const summary = () => GET(request("?summary=true"));
+  try {
+    expect((await (await summary()).json()).data.eligible).toBe(true);
+    expect((await summary()).headers.get("x-caipe-cache")).toBe("hit");
+    expect(mockGetAuth).toHaveBeenCalledTimes(2);
+
+    mockGetAuth.mockResolvedValueOnce({ session: { sub: "secondary" } });
+    expect((await (await summary()).json()).data.eligible).toBe(false);
+
+    now.mockReturnValue(1_100);
+    mockCheckTuple.mockRejectedValueOnce(new Error("authorization unavailable"));
+    const degraded = await summary();
+    expect((await degraded.json()).data.eligible).toBe(false);
+    expect(degraded.headers.has("x-caipe-cache")).toBe(false);
+    expect((await (await summary()).json()).data.eligible).toBe(true);
+  } finally {
+    now.mockRestore();
+    environment.restore();
+  }
 });
 
 it("fails closed when OpenFGA errors", async () => {

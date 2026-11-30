@@ -93,11 +93,6 @@ global:
   # RAG Stack configuration
   rag:
     writesPaused: false
-    redisMigration:
-      enabled: false
-      # Set for an authenticated or differently named legacy Redis source.
-      existingSecret: ""
-      uriKey: "RAG_LEGACY_REDIS_URL"
     mongodb:
       # Reuse the application database URI Secret; never place credentials here.
       existingSecret: ""
@@ -1872,16 +1867,6 @@ rag-stack:
 
   neo4j:
     enabled: true
-
-  rag-redis:
-    # Keep until the MongoDB cutover and retained-volume backup are verified.
-    enabled: true
-    image:
-      repository: "redis"
-      tag: "7.2-alpine"
-      pullPolicy: IfNotPresent
-    persistence:
-      enabled: false
 
   milvus:
     enabled: true

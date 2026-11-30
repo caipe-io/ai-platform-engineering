@@ -1,5 +1,5 @@
 import { isCaipeTourEnabled, normalizeEnabledTours } from "@/lib/caipe-tour-policy";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { normalizeReleaseNotesOverride, validateReleaseNotesOverride, type ReleaseNotesOverride } from "@/lib/release-notes-override";
 // GET /api/admin/platform-config — read platform-wide config (any authenticated user)
 // PATCH /api/admin/platform-config — update platform config (admin only)
@@ -24,11 +24,7 @@ normalizeDiscoveryCacheTtlMinutes,
 } from '@/lib/rbac/discovery-cache-config';
 import { writeOpenFgaTuples,type OpenFgaTupleKey } from '@/lib/rbac/openfga';
 import { requireResourcePermission } from '@/lib/rbac/resource-authz';
-import {
-createJsonResponseCacheStore,
-envTtlMs,
-withJsonResponseCache,
-} from '@/lib/server-response-cache';
+import { envTtlMs, withRouteResponseCache } from '@/lib/server-response-cache';
 import {
 normalizeRagDefaultSearchTeamSlug,
 RAG_TEAM_SLUG_PATTERN,
@@ -36,9 +32,8 @@ RAG_TEAM_SLUG_PATTERN,
 import { normalizeRagIngestorLimits } from '@/lib/rag-ingestor-limits';
 import { NextRequest,NextResponse } from 'next/server';
 
-const platformConfigCache = createJsonResponseCacheStore();
-
 interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
+  bff_cache_revision?: string;
   schedule_editor_agent_id?: unknown;
   slack_victorops_escalation_agent_id?: unknown;
   release_notes?: unknown;
@@ -289,14 +284,6 @@ function validateReleaseNotesConfig(config: ReleaseNotesNotificationConfig): voi
 }
 
 export const GET = withErrorHandler(async (request: NextRequest) => {
-  return withJsonResponseCache(request, platformConfigCache, () => getPlatformConfig(request), {
-    ttlMs: envTtlMs('PLATFORM_CONFIG_CACHE_TTL_MS', 10_000),
-    cacheableStatus: (status) => status === 200 || status === 403,
-    maxEntries: 512,
-  });
-});
-
-async function getPlatformConfig(request: NextRequest) {
   return await withAuth(request, async (_req, _user, session) => {
     await requireResourcePermission(session, {
       type: 'system_config',
@@ -304,56 +291,83 @@ async function getPlatformConfig(request: NextRequest) {
       action: 'read',
     });
     const col = await getCollection<PlatformConfigDoc>('platform_config');
-    const doc = await col.findOne({ _id: PLATFORM_CONFIG_ID } as never);
+    const filter = { _id: PLATFORM_CONFIG_ID } as never;
+    const freshMs = envTtlMs('PLATFORM_CONFIG_CACHE_TTL_MS', 10_000);
+    const defaults = platformConfigDefaults();
+    if (freshMs === 0 || request.nextUrl.searchParams.get('refresh') === 'true') {
+      return platformConfigResponse(await col.findOne(filter), defaults);
+    }
 
-    const defaultAgentId = normalizePlatformDefaultAgentId(doc?.default_agent_id);
-    const envFallback = process.env.DEFAULT_AGENT_ID || null;
-    const scheduleEditorAgentId = normalizeScheduleEditorAgentId(
-      doc?.schedule_editor_agent_id,
-    );
-    const scheduleEditorEnvFallback = process.env.SCHEDULE_EDITOR_AGENT_ID?.trim() || null;
-    const slackDiscoveryTtlMinutes =
-      normalizeDiscoveryCacheTtlMinutes(doc?.slack_discovery_cache_ttl_minutes) ??
+    // The Mongo revision versions both Redis and local fallback entries, including
+    // a write racing a loader or occurring during a Redis outage.
+    const versioned = await col.findOne(filter, { projection: { bff_cache_revision: 1 }, readPreference: 'primary' });
+    return withRouteResponseCache(request, {
+      namespace: 'platform.config',
+      freshMs,
+      maxEntries: 512,
+    }, { revision: versioned?.bff_cache_revision ?? null, defaults }, async () =>
+      platformConfigResponse(await col.findOne(filter, { readPreference: 'primary' }), defaults));
+  });
+});
+
+function platformConfigDefaults() {
+  return {
+    defaultAgentId: process.env.DEFAULT_AGENT_ID || null,
+    scheduleEditorAgentId: process.env.SCHEDULE_EDITOR_AGENT_ID?.trim() || null,
+    victoropsAgentId: process.env.SLACK_INTEGRATION_VICTOROPS_AGENT_ID || null,
+    slackDiscoveryTtlMinutes:
       normalizeDiscoveryCacheTtlMinutes(process.env.SLACK_DISCOVERY_CACHE_TTL_MINUTES) ??
-      DEFAULT_DISCOVERY_CACHE_TTL_MINUTES;
-    const webexDiscoveryTtlMinutes =
-      normalizeDiscoveryCacheTtlMinutes(doc?.webex_discovery_cache_ttl_minutes) ??
+      DEFAULT_DISCOVERY_CACHE_TTL_MINUTES,
+    webexDiscoveryTtlMinutes:
       normalizeDiscoveryCacheTtlMinutes(process.env.WEBEX_DISCOVERY_CACHE_TTL_MINUTES) ??
-      DEFAULT_DISCOVERY_CACHE_TTL_MINUTES;
+      DEFAULT_DISCOVERY_CACHE_TTL_MINUTES,
+    releaseNotesAllowedRepositories: getReleaseNotesAllowedRepositories(),
+  };
+}
 
-    const victoropsAgentId = normalizeVictoropsAgentId(doc?.slack_victorops_escalation_agent_id);
-    const victoropsEnvFallback = process.env.SLACK_INTEGRATION_VICTOROPS_AGENT_ID || null;
-    const ragIngestorLimits = normalizeRagIngestorLimits(doc?.rag_ingestor_limits);
-    const platformLlm = normalizePlatformLlm(doc?.platform_llm);
+function platformConfigResponse(doc: PlatformConfigDoc | null, defaults: ReturnType<typeof platformConfigDefaults>): NextResponse {
+  const defaultAgentId = normalizePlatformDefaultAgentId(doc?.default_agent_id);
+  const scheduleEditorAgentId = normalizeScheduleEditorAgentId(
+    doc?.schedule_editor_agent_id,
+  );
+  const slackDiscoveryTtlMinutes =
+    normalizeDiscoveryCacheTtlMinutes(doc?.slack_discovery_cache_ttl_minutes) ??
+    defaults.slackDiscoveryTtlMinutes;
+  const webexDiscoveryTtlMinutes =
+    normalizeDiscoveryCacheTtlMinutes(doc?.webex_discovery_cache_ttl_minutes) ??
+    defaults.webexDiscoveryTtlMinutes;
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        default_agent_id: defaultAgentId ?? envFallback,
-        source: defaultAgentId ? 'db' : (envFallback ? 'env' : 'fallback'),
-        schedule_editor_agent_id: scheduleEditorAgentId ?? scheduleEditorEnvFallback,
-        schedule_editor_agent_source: scheduleEditorAgentId
-          ? 'db'
-          : (scheduleEditorEnvFallback ? 'env' : 'fallback'),
-        platform_llm: platformLlm,
-        platform_llm_source: platformLlm ? 'db' : 'fallback',
-        slack_victorops_escalation_agent_id: victoropsAgentId ?? victoropsEnvFallback,
-        slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
-        release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
-        caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
-        release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
-        slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
-        webex_discovery_cache_ttl_minutes: webexDiscoveryTtlMinutes,
-        // Default (no config saved yet) is "enable all" so built-in providers
-        // appear in the Add Server catalog without requiring admin setup.
-        remote_mcp_catalog: normalizeRemoteMCPCatalog(doc?.remote_mcp_catalog),
-        rag_default_search_team_slug:
-          ragIngestorLimits.shared.max_search_teams > 0
-            ? normalizeRagDefaultSearchTeamSlug(doc?.rag_default_search_team_slug)
-            : null,
-        rag_ingestor_limits: ragIngestorLimits,
-      },
-    });
+  const victoropsAgentId = normalizeVictoropsAgentId(doc?.slack_victorops_escalation_agent_id);
+  const ragIngestorLimits = normalizeRagIngestorLimits(doc?.rag_ingestor_limits);
+  const platformLlm = normalizePlatformLlm(doc?.platform_llm);
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      default_agent_id: defaultAgentId ?? defaults.defaultAgentId,
+      source: defaultAgentId ? 'db' : (defaults.defaultAgentId ? 'env' : 'fallback'),
+      schedule_editor_agent_id: scheduleEditorAgentId ?? defaults.scheduleEditorAgentId,
+      schedule_editor_agent_source: scheduleEditorAgentId
+        ? 'db'
+        : (defaults.scheduleEditorAgentId ? 'env' : 'fallback'),
+      platform_llm: platformLlm,
+      platform_llm_source: platformLlm ? 'db' : 'fallback',
+      slack_victorops_escalation_agent_id: victoropsAgentId ?? defaults.victoropsAgentId,
+      slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (defaults.victoropsAgentId ? 'env' : 'fallback'),
+      release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
+      caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
+      release_notes_allowed_repositories: defaults.releaseNotesAllowedRepositories,
+      slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
+      webex_discovery_cache_ttl_minutes: webexDiscoveryTtlMinutes,
+      // Default (no config saved yet) is "enable all" so built-in providers
+      // appear in the Add Server catalog without requiring admin setup.
+      remote_mcp_catalog: normalizeRemoteMCPCatalog(doc?.remote_mcp_catalog),
+      rag_default_search_team_slug:
+        ragIngestorLimits.shared.max_search_teams > 0
+          ? normalizeRagDefaultSearchTeamSlug(doc?.rag_default_search_team_slug)
+          : null,
+      rag_ingestor_limits: ragIngestorLimits,
+    },
   });
 }
 
@@ -584,12 +598,10 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
     await col.updateOne(
       { _id: PLATFORM_CONFIG_ID } as never,
       {
-        $set: update,
+        $set: { ...update, bff_cache_revision: randomUUID() },
       },
       { upsert: true },
     );
-    platformConfigCache.responses.clear();
-    platformConfigCache.inflight.clear();
 
     return NextResponse.json({
       success: true,

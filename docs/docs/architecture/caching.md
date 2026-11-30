@@ -23,6 +23,7 @@ flowchart LR
 | Slack users and emoji | 24 hours | 7 days | Workspace and bot credential fingerprint |
 | Slack channels | Configurable, default 60 minutes | Bounded by directory policy | Workspace and bot credential fingerprint |
 | Insights statistics and Feedback | 60 seconds | 5 minutes | Current effective admin or personal scope and filters |
+| BFF health, navigation gates, available agents, platform settings, and autonomous agent summaries | Existing per-route TTL, 5 or 10 seconds by default | Same as the fresh window | Current caller and route inputs |
 
 - A stale snapshot is served while one worker refreshes it in the background.
 - A complete successful loader result replaces the snapshot atomically.
@@ -65,7 +66,7 @@ shared loads, failures, Redis errors and accumulated snapshot age.
   UI and Slack bot pods. Service mesh deployments should apply their normal
   workload mTLS policy to Redis and both clients.
 - Use a new cache PVC. Retain the legacy RAG Redis volume through the documented
-  migration and rollback window.
+  1.5.x migration and rollback window. RAG uses MongoDB in 1.6.
 
 For Compose, add the `caipe-cache` profile and set
 `CAIPE_CACHE_REDIS_URL=redis://caipe-redis:6379/0`. Its host port is bound to

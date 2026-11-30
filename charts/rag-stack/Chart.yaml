@@ -1,6 +1,6 @@
 apiVersion: v2
 name: rag-stack
-description: A complete RAG stack including server, agents, Redis, Neo4j and Milvus
+description: A complete RAG stack including MongoDB-backed server and agents, Neo4j and Milvus
 type: application
 version: 1.5.0-rc.4 # Do NOT bump this. It will be updated automatically using the PR or release workflow
 appVersion: 1.5.0-rc.4 # Do NOT modify. It will be updated automatically using the release workflow
@@ -22,10 +22,6 @@ dependencies:
     repository: "https://helm.neo4j.com/neo4j"
     alias: neo4j
     condition: neo4j.enabled
-  - name: rag-redis
-    version: 1.5.0-rc.4 # Do NOT bump this. It will be updated automatically using the PR or release workflow
-    repository: "file://./charts/rag-redis"
-    condition: rag-redis.enabled
   - name: milvus
     version: "5.0.2"
     repository: "https://zilliztech.github.io/milvus-helm/"

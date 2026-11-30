@@ -110,11 +110,9 @@ from common.constants import (
 )
 from common.embeddings_factory import EmbeddingsFactory
 from common.mongo_storage import IngestionLeaseLostError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
-from server.redis_migration import REDIS_MIGRATION_PATH, RedisMigration
 from server.storage_fencing import ClaimCheckedMilvus, assert_current_claim
 from langchain_milvus import BM25BuiltInFunction, Milvus
 from pymilvus import MilvusClient
-from pymongo.errors import PyMongoError
 import time
 import os
 import httpx
@@ -331,9 +329,7 @@ def create_storage() -> MongoStorage:
 
 
 def rag_writes_paused() -> bool:
-  return os.getenv("RAG_WRITES_PAUSED", "").lower() == "true" or (
-    redis_client is not None and redis_client.migration_writes_blocked is True
-  )
+  return os.getenv("RAG_WRITES_PAUSED", "").lower() == "true"
 
 
 # Application lifespan management - initalization and cleanup
@@ -354,8 +350,7 @@ async def app_lifespan(app: FastAPI):
   global ingestor
 
   redis_client = create_storage()
-  await redis_client.setup(allow_migration_read_only=True)
-  app.state.redis_migration = RedisMigration(redis_client)
+  await redis_client.setup()
   metadata_storage = MetadataStorage(redis_client=redis_client)
   jobmanager = JobManager(redis_client=redis_client)
 
@@ -455,7 +450,6 @@ async def app_lifespan(app: FastAPI):
       if ontology_graph_db is not None:
         await ontology_graph_db.close()
     finally:
-      await app.state.redis_migration.close()
       await redis_client.aclose()
 
 
@@ -577,8 +571,6 @@ else:
 @app.middleware("http")
 async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
   """Carry the worker's fencing token through metadata and job writes."""
-  if request.method == "POST" and request.url.path == REDIS_MIGRATION_PATH:
-    return await call_next(request)
   if rag_writes_paused() and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
     return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
   token = request.headers.get("X-RAG-Claim-Token")
@@ -615,59 +607,6 @@ async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], 
     heartbeat.cancel()
     await asyncio.gather(heartbeat, return_exceptions=True)
     CURRENT_CLAIM.reset(marker)
-
-
-async def require_redis_migration_admin(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
-  if not request.headers.get("Authorization"):
-    raise HTTPException(status_code=401, detail="An authenticated user token is required")
-  if user.subject_type != "user" or not user.subject:
-    raise HTTPException(status_code=403, detail="An organization administrator is required")
-  await authorize_org_admin(user, allow_unsafe_bypass=False)
-  return user
-
-
-def get_redis_migration(request: Request) -> RedisMigration:
-  migration = getattr(request.app.state, "redis_migration", None)
-  if migration is None:
-    raise HTTPException(status_code=503, detail="RAG storage is unavailable")
-  return migration
-
-
-@app.get(REDIS_MIGRATION_PATH)
-async def get_redis_migration_status(
-  migration: RedisMigration = Depends(get_redis_migration),
-  _user: UserContext = Depends(require_redis_migration_admin),
-) -> JSONResponse:
-  try:
-    result = await migration.status()
-  except PyMongoError:
-    raise HTTPException(status_code=503, detail="Migration status is unavailable") from None
-  return JSONResponse(result, headers={"Cache-Control": "no-store"})
-
-
-@app.post(REDIS_MIGRATION_PATH, status_code=202)
-async def start_redis_migration(
-  request: Request,
-  migration: RedisMigration = Depends(get_redis_migration),
-  user: UserContext = Depends(require_redis_migration_admin),
-) -> JSONResponse:
-  try:
-    confirmation = await request.json()
-  except ValueError:
-    confirmation = None
-  if not (
-    isinstance(confirmation, dict)
-    and confirmation.keys() == {"legacy_writers_stopped", "backup_verified"}
-    and all(acknowledgment is True for acknowledgment in confirmation.values())
-  ):
-    raise HTTPException(status_code=422, detail="Confirm that legacy writers are stopped and the external backup is verified")
-  try:
-    result = await migration.start(user.subject)
-  except PyMongoError:
-    raise HTTPException(status_code=503, detail="Migration service is unavailable") from None
-  if result["state"] not in {"running", "verified", "live"}:
-    raise HTTPException(status_code=409, detail="RAG Redis migration cannot start in its current state")
-  return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
 
 
 def generate_ingestor_id(ingestor_name: str, ingestor_type: str) -> str:

@@ -108,7 +108,7 @@ spec:
 
             {{- if .Values.env }}
             {{- range $key, $value := .Values.env }}
-            {{- if not (has $key (list "MONGODB_URI" "MONGODB_DATABASE" "MONGODB_TLS_CA_FILE" "RAG_WRITES_PAUSED" "RAG_REDIS_MIGRATION_ENABLED" "RAG_LEGACY_REDIS_URL")) }}
+            {{- if not (has $key (list "MONGODB_URI" "MONGODB_DATABASE" "MONGODB_TLS_CA_FILE" "RAG_WRITES_PAUSED")) }}
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}

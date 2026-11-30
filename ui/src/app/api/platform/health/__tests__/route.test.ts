@@ -2,6 +2,8 @@
  * @jest-environment node
  */
 
+import { NextRequest } from "next/server";
+
 describe("/api/platform/health", () => {
   const originalEnv = process.env;
   const healthyAuditServiceStatus = {
@@ -113,6 +115,31 @@ describe("/api/platform/health", () => {
     );
   });
 
+  it("preserves a 503 health snapshot and bypasses it for an explicit refresh", async () => {
+    process.env.PLATFORM_HEALTH_CACHE_TTL_MS = "5000";
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    let runtimeHealthy = false;
+    const mockFetch = jest.fn(async (url: string) => {
+      if (url.includes("/v1/audit/status")) return jsonResponse(healthyAuditServiceStatus);
+      if (url === "http://chat-runtime:8001/health" && !runtimeHealthy) return jsonResponse({}, { status: 503 });
+      return jsonResponse({ status: "healthy" });
+    });
+    global.fetch = mockFetch;
+    const { GET } = await import("../route");
+    const check = (query = "") => GET(new NextRequest(`http://example.test/api/platform/health${query}`));
+    const first = await check();
+    expect(first.status).toBe(503);
+    expect(first.headers.get("x-caipe-cache")).toBe("miss");
+    runtimeHealthy = true;
+    const hit = await check();
+    expect(hit.status).toBe(503);
+    expect(hit.headers.get("x-caipe-cache")).toBe("hit");
+    const refresh = await check("?refresh=true");
+    expect(refresh.status).toBe(200);
+    expect(refresh.headers.has("x-caipe-cache")).toBe(false);
+    expect((await check()).status).toBe(503);
+  });
+
   it("marks disabled optional capabilities neutral", async () => {
     process.env.DYNAMIC_AGENTS_ENABLED = "false";
     process.env.RAG_ENABLED = "false";
@@ -166,6 +193,7 @@ describe("/api/platform/health", () => {
     const { GET } = await import("../route");
     const body = await (await GET(new Request("http://localhost/api/platform/health?diagnostics=1") as never)).json();
     expect(body.components.find((item: { id: string }) => item.id === "caipe-agent-harness")).toMatchObject({ status: "down" });
+    expect(body.probes.some((probe: { id: string }) => probe.id === "rag-redis")).toBe(false);
   });
 
   it("returns 503 when the enabled dynamic agents capability fails", async () => {

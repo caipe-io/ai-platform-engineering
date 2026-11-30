@@ -710,14 +710,14 @@ async def check_publication_request_apply_access(
   raise HTTPException(status_code=403, detail="A valid publication approval is required")
 
 
-async def authorize_org_admin(user_context: UserContext, *, allow_unsafe_bypass: bool = True) -> None:
+async def authorize_org_admin(user_context: UserContext) -> None:
   """Require the OpenFGA organization-management grant.
 
   This is the imperative equivalent of ``require_role(Role.ADMIN)`` for code
   paths that cannot use a FastAPI dependency. Coarse service-account roles
   never satisfy this check.
   """
-  if allow_unsafe_bypass and _has_unrestricted_kb_access(user_context):
+  if _has_unrestricted_kb_access(user_context):
     return
   if not _openfga_http_url() or not _openfga_user(user_context):
     raise HTTPException(status_code=503, detail="Authorization service is temporarily unavailable")

@@ -115,7 +115,6 @@ class MongoStorage:
 
   def __init__(self, database: Any | None = None, *, client: Any | None = None) -> None:
     self._setup_complete = False
-    self.migration_writes_blocked = False
     self.client = client
     if database is None:
       uri = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
@@ -127,8 +126,15 @@ class MongoStorage:
       database = self.client[os.getenv("MONGODB_DATABASE", "caipe")]
     self.db = database.with_options(read_preference=ReadPreference.PRIMARY)
 
-  async def setup(self, *, runtime: bool = True, allow_migration_read_only: bool = False) -> None:
+  async def setup(self) -> None:
     await self.ping()
+    migration_filter = {"_id": "redis-to-mongo"}
+    migration = await self.db.rag_migration_state.find_one(migration_filter, {"phase": 1}) or {}
+    # A 1.5 worker records its run before it captures a snapshot or starts the import.
+    if migration.get("phase") not in {"verified", "live"}:
+      if migration or await self.db.rag_migration_runs.find_one(migration_filter, {"_id": 1}):
+        raise RuntimeError("Complete and verify the RAG Redis migration on 1.5.x before starting this release")
+
     for name in ("rag_datasources", "rag_ingestors", "rag_mcp_settings", "rag_ontology_state", "rag_ontology_statistics", "rag_ontology_examples", "rag_commands", "rag_previews", "rag_jobs", "rag_job_errors"):
       await self.db[name].create_index("expires_at", expireAfterSeconds=0)
     await self.db.rag_jobs.create_index([("datasource_id", 1), ("created_at", -1)])
@@ -138,23 +144,6 @@ class MongoStorage:
     await self.db.rag_commands.create_index([("queue", 1), ("state", 1), ("created_at", 1)])
     await self.db.rag_commands.create_index([("state", 1), ("lease_until", 1)])
     await self.db.rag_ontology_examples.create_index([("key", 1), ("sequence", 1)], unique=True)
-
-    if runtime and os.getenv("RAG_WRITES_PAUSED", "false").lower() != "true":
-      # Reserve a fresh database or activate a verified import. The unique
-      # identity prevents a runtime startup from overwriting an active import.
-      migration = self.db.rag_migration_state
-      enabled = os.getenv("RAG_REDIS_MIGRATION_ENABLED", "").lower() == "true"
-      try:
-        activated = await migration.update_one(
-          {"_id": "redis-to-mongo", "phase": {"$in": ["verified", "live"]}},
-          {"$set": {"phase": "live"}},
-          upsert=not enabled,
-        )
-        self.migration_writes_blocked = activated.matched_count != 1 and activated.upserted_id is None
-      except DuplicateKeyError:
-        self.migration_writes_blocked = not await migration.find_one({"_id": "redis-to-mongo", "phase": "live"})
-      if self.migration_writes_blocked and not allow_migration_read_only:
-        raise RuntimeError("RAG migration is unverified; start with writes paused and verify the imported snapshot")
 
     self._setup_complete = True
 

@@ -12,6 +12,19 @@ Deploy AI Platform Engineering on any Kubernetes cluster using the official Helm
 - [kubectl](https://kubernetes.io/docs/tasks/tools/) configured against your cluster
 - A running cluster ([Minikube](https://minikube.sigs.k8s.io/docs/start/), Kind, EKS, GKE, AKS, etc.)
 
+## Upgrading RAG to 1.6
+
+Deployments that previously stored RAG state in Redis must complete the
+[1.5.x Redis-to-MongoDB cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md)
+and verify ingestion before applying the 1.6 chart. Keep the existing
+`global.rag.mongodb` Secret, database, and CA settings during the upgrade.
+
+Remove the legacy `rag-stack.rag-redis` and `global.rag.redisMigration`
+values. Preserve the verified external backup and check the installed 1.5.x
+manifest for the `helm.sh/resource-policy: keep` annotation on any legacy
+Redis PVC before an upgrade prunes the Redis workload. The optional
+`caipe-redis` platform cache has separate configuration and storage.
+
 ## Chart registry
 
 The chart is published as an OCI artifact:
@@ -47,7 +60,6 @@ Full parameter tables for each chart (auto-generated — regenerate with `make d
 - [slack-bot](./helm-charts/ai-platform-engineering/slack-bot-chart) — Slack bot integration
 - [rag-stack](./helm-charts/rag-stack/) — RAG knowledge base (parent chart)
 - [rag-server](./helm-charts/rag-stack/rag-server-chart) — RAG server
-- [rag-redis](./helm-charts/rag-stack/rag-redis-chart) — Redis for RAG vector store
 - [rag-ingestors](./helm-charts/rag-stack/rag-ingestors-chart) — data ingestors
 - [agent-ontology](./helm-charts/rag-stack/agent-ontology-chart) — Graph RAG ontology agent
 
