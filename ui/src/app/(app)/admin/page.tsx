@@ -2291,8 +2291,6 @@ function AdminPage() {
                       overview={stats.overview}
                     />
 
-                    {/* DAU and active-team trend charts */}
-                    {!isSimulationActive && effectiveOrganizationAdmin && <ActiveTeamsCard />}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <AsyncStatsCard
                         error={statsSectionStatuses.activity.error ?? statsSectionStatuses.overview.error}
@@ -2551,6 +2549,8 @@ function AdminPage() {
                         </Card> : undefined}
                       </AsyncStatsCard>
                     </div>
+
+                    {!isSimulationActive && effectiveOrganizationAdmin && <ActiveTeamsCard />}
 
                     {/* Top Agents and Feedback */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

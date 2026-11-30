@@ -394,6 +394,12 @@ function setupFetchMock(overrides: {
         }),
       });
     }
+    if (url.startsWith('/api/admin/stats/active-teams?')) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ success: true, data: { enabled: false } }),
+      });
+    }
     if (url.includes('/api/admin/stats') && !url.includes('skills')) {
       const statsResponse = typeof overrides.stats === 'function'
         ? overrides.stats(url)
@@ -1793,6 +1799,16 @@ describe('Admin Dashboard Page', () => {
       expect(screen.getByText('Messages')).toBeInTheDocument();
       expect(screen.getByText('Daily Active Users (DAU)')).toBeInTheDocument();
       expect(screen.queryByText('NaN')).not.toBeInTheDocument();
+    });
+
+    it('shows Active Teams below both Top Users leaderboards', async () => {
+      mockIsAdmin = true;
+      render(<AdminPage />);
+
+      const cardTitle = await screen.findByText('Active Teams');
+      const leaderboard = await screen.findByText('Top Users by Messages');
+      expect(leaderboard.compareDocumentPosition(cardTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByText('Active team tracking is off.')).toBeInTheDocument();
     });
 
     it('does not refresh the default 30-day stats after entering Statistics', async () => {
