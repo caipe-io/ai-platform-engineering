@@ -1,4 +1,4 @@
-# 🤖 CAIPE: An Open-Source Platform for AI
+# 🤖 CAIPE: AI Agents on an Open-Source Platform
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
@@ -6,7 +6,7 @@
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced like *cape* 🦸) is an open-source AI platform for building, deploying, governing, and operating AI agents and agentic workflows for platform engineering and beyond. It combines agent creation, runtime execution, workflow automation, skills and MCP integrations, enterprise knowledge, identity and authorization, observability, and multi-channel experiences.
+Build, govern, and run AI agents, skills, and workflows in one place.
 
 ### 🗓️ Weekly Meetings
 

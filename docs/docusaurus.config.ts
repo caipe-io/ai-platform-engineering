@@ -61,7 +61,7 @@ const releaseRedirects = [
 
 const config: Config = {
   title: 'CAIPE',
-  tagline: 'AI-powered Platform Engineering — deploy intelligent agents for your platform stack.',
+  tagline: 'Build, govern, and run AI agents, skills, and workflows in one place.',
   favicon: 'img/favicon.ico',
 
   // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
