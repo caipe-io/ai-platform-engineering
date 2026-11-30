@@ -8,7 +8,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import styles from './index.module.css';
 
 const CURL_CMD = 'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh)';
-const HELM_CMD = 'helm upgrade --install ai-platform-engineering \\\n    oci://ghcr.io/caipe-io/charts/ai-platform-engineering \\\n    --version 1.1.1 -f your-values.yaml';
+const HELM_CMD = 'helm upgrade --install ai-platform-engineering \\\n    oci://ghcr.io/caipe-io/charts/ai-platform-engineering \\\n    --version 1.4.0 -f your-values.yaml';
 const DEMO_GIF = 'https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/caipe-product-tour.gif';
 const DEMO_VIDCAST_URL = 'https://app.vidcast.io/share/b46e063b-6530-4d04-90b6-064dbbcdc613';
 const DEMO_VIDCAST_EMBED_URL = 'https://app.vidcast.io/share/embed/b46e063b-6530-4d04-90b6-064dbbcdc613?disableAMA=1';
@@ -242,16 +242,27 @@ function HeroSection({ onOpenTour }: { onOpenTour: () => void }) {
               Open Source AI Platform for{' '}
               <span className={styles.heroAccent}>All</span>
             </Heading>
-            <a
-              href="https://landscape.cncf.io/?group=projects-and-products&view-mode=card&item=provisioning--automation-configuration--caipe#artificial-intelligence--machine-learning"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={styles.heroBadge}
-            >
-              <img src={cncfIcon} alt="" width={20} height={20} />
-              <span>A CNCF Sandbox Project</span>
-              <span aria-hidden="true">↗</span>
-            </a>
+            <div className={styles.heroBadges}>
+              <a
+                href="https://landscape.cncf.io/?group=projects-and-products&view-mode=card&item=provisioning--automation-configuration--caipe#artificial-intelligence--machine-learning"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.heroBadge}
+              >
+                <img src={cncfIcon} alt="" width={20} height={20} />
+                <span>A CNCF Sandbox Project</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+              <Link href="https://www.bestpractices.dev/en/projects/16518/baseline-1">
+                <img
+                  src="https://www.bestpractices.dev/projects/16518/baseline"
+                  alt="OpenSSF Security Baseline status"
+                  className={styles.heroBaselineBadge}
+                  width={213}
+                  height={20}
+                />
+              </Link>
+            </div>
             <p className={styles.heroSubtitle}>
               Build, govern, and operate secure AI agents and workflows for <TypewriterAudience />
             </p>
@@ -445,7 +456,7 @@ function QuickStartSection() {
               <span className={styles.codePrompt}>$</span>{' '}
               {'helm upgrade --install ai-platform-engineering \\'}{'\n'}
               {'    oci://ghcr.io/caipe-io/charts/ai-platform-engineering \\'}{'\n'}
-              {'    --version 1.1.1 -f your-values.yaml'}
+              {'    --version 1.4.0 -f your-values.yaml'}
             </code>
           </pre>
         </div>

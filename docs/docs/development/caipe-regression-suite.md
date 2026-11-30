@@ -101,7 +101,7 @@ enough to determine which kind of evidence they provide.
 | AGT-01 | core | Private agent creation/edit/version/delete persist; owner executes; another user cannot discover/read/run/manage it |
 | AGT-02 | core | Team agent member can discover/run but cannot manage; outsider is denied; owner/team-admin policy holds |
 | AGT-03 | core | Global agent execution and management follow declared policy; exact global grants are present and revocable |
-| AGT-04 | core | Selected MCP tools and credential bindings persist; an actual allowed tool executes with caller/agent identity; unavailable or unauthorized tools fail closed |
+| AGT-04 | core | Selected MCP tools and credential bindings persist; an actual allowed tool executes with caller/agent identity after caller-token refresh, including existing chats; unavailable or unauthorized tools fail closed |
 | MODEL-01 | core | Existing environment models still run; saved provider/model create/test/edit/reload works; credential revisions and revoked access invalidate cached clients |
 | LEGACY-01 | deepagents | Capture a baseline-created SRE/Deep Agents chat; candidate resumes it with original runtime, context, tools and history; changing defaults does not silently migrate it |
 | LEGACY-02 | deepagents | Existing saved agent definitions, MCP bindings and model settings execute after upgrade; explicit migration, if supported, preserves history and can recover from interruption |
@@ -179,7 +179,7 @@ agent's text about its runtime.
 |---|---|---|
 | RUN-01 | each runtime | Real model reply; follow-up recalls a unique marker; one approved tool call has successful execution evidence; result persists after reload |
 | RUN-02 | each runtime | Reload/reconnect during a running tool; attach another authorized viewer; recover the same run with ordered replay and exactly one producer |
-| RUN-03 | each runtime | Stop, reload while stopping, then send another turn; cancellation is persisted and workers drain; uncertain admission does not duplicate a run |
+| RUN-03 | each runtime | Stop, reload while stopping, then send another turn; cancellation waits for the local producer to release its session even if terminal status is already persisted; workers drain and uncertain admission does not duplicate a run |
 | RUN-04 | each runtime | Exercise supported form/approval interrupt and typed resume/rejection; invalid resume and read-only send/stop are denied |
 | RUN-05 | each runtime | Execute an attached safe skill and verify its output marker; baseline skill instructions and tool scope survive restart/reload |
 | RUN-06 | each runtime | Exercise supported attachments/subagents or the declared rejection; delegation uses the saved child runtime and caller's allowed tools, without flattening or scope expansion |
@@ -197,7 +197,7 @@ agent's text about its runtime.
 | KB-04 | rag | Collections and graph query/expand/reset/deep-link honor source/collection permissions; disabled graph, foreign entity, malformed cursor and backend outage reveal no hidden content |
 | KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable |
 | KB-06 | rag | Retrieval filter/rerank/citation/source opening stay grounded and scoped; empty/no-match queries, deleted sources and publication transitions cannot return revoked content |
-| APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold |
+| APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold; sidebar app labels open the app and separate chevrons toggle default-open sections while preserving each app's state across document navigation |
 | APP-02 | app-assistant | Existing assistant binding and chat data survive upgrade; app launcher, regular chat and bot entry points select the intended authorized assistant |
 | APP-03 | app-assistant | Manifest installation validates selected UI profile, version and exclusive route/slot/API ownership; legacy manifests migrate explicitly; duplicate claims, invalid capability requests and disabled installation fail safely |
 | APP-04 | native-app | Trusted native module/descriptor versions match; host navigation, styles, context, slots and API base paths work; invalid packages, missing exports and declared server hooks are rejected by publisher/host checks |

@@ -15,6 +15,7 @@ import {
 import { GuardedNavigationLink } from "@/components/layout/GuardedNavigationLink";
 import {
   CollapsedNavigationFlyout,
+  WorkspaceNavigationList,
   WorkspaceRailToggle,
 } from "@/components/layout/WorkspaceNavigation";
 import { useWorkspaceRail } from "@/components/layout/WorkspaceRailContext";
@@ -47,7 +48,7 @@ import { KNOWLEDGE_NAV_ITEMS } from "@/components/rag/KnowledgeSidebar";
 import { PERSONAL_SETTINGS_ROUTES } from "@/components/settings/settings-routes";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { config } from "@/lib/config";
-import type { PublicAgenticApp } from "@/types/agentic-app";
+import type { AgenticAppNavigationSection,PublicAgenticApp } from "@/types/agentic-app";
 import { cn } from "@/lib/utils";
 import { resolveChatNavigationPath,useChatStore } from "@/store/chat-store";
 import { motion,useReducedMotion } from "framer-motion";
@@ -73,7 +74,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
-import { usePathname } from "next/navigation";
+import { usePathname,useSearchParams } from "next/navigation";
 import React from "react";
 
 interface ApplicationNavigationItem {
@@ -84,6 +85,7 @@ interface ApplicationNavigationItem {
   key: string;
   label: string;
   utility?: boolean;
+  sections?: AgenticAppNavigationSection[];
 }
 
 const APP_NAVIGATION_ICONS: Record<string, LucideIcon> = {
@@ -155,6 +157,29 @@ function ChatActivityBadge({
       ) : null}
       <span className="relative">{count}</span>
     </span>
+  );
+}
+
+function AppSectionNavigation({ label,sections,icon }: {
+  label: string;
+  sections: AgenticAppNavigationSection[];
+  icon: LucideIcon;
+}): React.ReactElement {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const currentPathSections = sections.filter(({ href }) => href.split("?", 1)[0] === pathname);
+  const activeSection = currentPathSections.find(({ href }) => {
+    const queryStart = href.indexOf("?");
+    return queryStart !== -1 && Array.from(new URLSearchParams(href.slice(queryStart + 1)))
+      .every(([key, value]) => searchParams?.get(key) === value);
+  }) ?? currentPathSections.find(({ href }) => !href.includes("?"));
+
+  return (
+    <WorkspaceNavigationList
+      activeItemId={activeSection?.href ?? ""}
+      ariaLabel={`${label} sections`}
+      groups={[{ id: "sections", items: sections.map(section => ({ ...section, id: section.href, icon })) }]}
+    />
   );
 }
 
@@ -235,6 +260,7 @@ function ApplicationNavigationContents({
     href: app.navigation!.href,
     label: app.navigation!.label,
     icon: APP_NAVIGATION_ICONS[app.navigation!.icon ?? "layout-grid"] ?? LayoutGrid,
+    sections: app.navigation!.sections,
   }));
   const projectsClaimedByExtension = sessionStatus === "authenticated" && navigationCatalog?.identity === identity &&
     navigationCatalog.hostPaths.some(path => path === "/projects");
@@ -450,7 +476,12 @@ function ApplicationNavigationContents({
           // Admin pages cross server-component route boundaries. Keep the
           // shell-owned navigation mounted so those transitions cannot replay
           // the disclosure animation while page registration is replaced.
-          const contextualNavigation = item.key === "admin"
+          const appSections = item.sections?.length ? item.sections : undefined;
+          const contextualNavigation = appSections ? (
+            <React.Suspense fallback={null}>
+              <AppSectionNavigation icon={Icon} label={item.label} sections={appSections} />
+            </React.Suspense>
+          ) : item.key === "admin"
             ? builtInSectionNavigation
             : registeredContextualNavigation && active
               ? registeredContextualNavigation
@@ -458,7 +489,10 @@ function ApplicationNavigationContents({
           const hasSectionNavigation =
             !item.disabled && Boolean(contextualNavigation);
           const contextExpanded =
-            hasSectionNavigation && expandedArea === item.key;
+            hasSectionNavigation && (appSections
+              ? !applicationNavigation?.closedAppSections.has(item.key)
+              : expandedArea === item.key);
+          const sectionNavigationId = `${contextualNavigationId}-${item.key}`;
           const chatBadge = item.key === "chat" ? (
             <ChatActivityBadge
               inputRequired={inputRequiredConversations.size}
@@ -504,15 +538,17 @@ function ApplicationNavigationContents({
               {!collapsed ? chatBadge : null}
             </>
           );
+          const focusRing = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+          const interactiveColors = active
+            ? "bg-muted/60 font-medium text-foreground"
+            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground";
           const className = cn(
             "group flex min-h-11 w-full items-center gap-3 rounded-xl px-2 py-2 text-left outline-none transition-colors",
-            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            focusRing,
             collapsed && "justify-center",
             item.disabled
               ? "cursor-help text-muted-foreground opacity-55"
-              : active
-                ? "bg-muted/60 font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              : interactiveColors,
           );
 
           if (collapsed && hasSectionNavigation) {
@@ -547,12 +583,37 @@ function ApplicationNavigationContents({
           }
 
           const toggleContext = () => {
+            if (appSections) {
+              applicationNavigation?.setAppSectionCollapsed(item.key, contextExpanded);
+              return;
+            }
             setExpansionPreference({
               activeArea,
               expandedArea: contextExpanded ? null : item.key,
               userInitiated: true,
             });
           };
+          const sectionChevron = (
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none",
+                contextExpanded && "rotate-180",
+              )}
+            />
+          );
+          const applicationLink = (
+            <GuardedNavigationLink
+              aria-current={active && !appSections ? "page" : undefined}
+              aria-label={collapsed ? item.label : undefined}
+              className={cn(className, appSections && "min-w-0 w-auto flex-1 rounded-r-none")}
+              href={item.href}
+              onClick={closeMobileNavigation}
+              prefetch
+            >
+              {contents}
+            </GuardedNavigationLink>
+          );
           const control = item.disabled ? (
             <Popover className={cn("w-full", collapsed && "justify-center")}>
               <PopoverTrigger asChild>
@@ -589,9 +650,27 @@ function ApplicationNavigationContents({
                 </Button>
               </PopoverContent>
             </Popover>
+          ) : appSections ? (
+            <div className="flex">
+              {applicationLink}
+              <button
+                aria-controls={sectionNavigationId}
+                aria-expanded={contextExpanded}
+                aria-label={`${contextExpanded ? "Collapse" : "Expand"} ${item.label} sections`}
+                className={cn(
+                  "flex w-11 shrink-0 items-center justify-center rounded-r-xl outline-none transition-colors focus-visible:z-10",
+                  focusRing,
+                  interactiveColors,
+                )}
+                onClick={toggleContext}
+                type="button"
+              >
+                {sectionChevron}
+              </button>
+            </div>
           ) : hasSectionNavigation && !collapsed ? (
             <button
-              aria-controls={`${contextualNavigationId}-${item.key}`}
+              aria-controls={sectionNavigationId}
               aria-current={active ? "page" : undefined}
               aria-expanded={contextExpanded}
               className={className}
@@ -599,26 +678,9 @@ function ApplicationNavigationContents({
               type="button"
             >
               {contents}
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  "ml-auto h-4 w-4 shrink-0 transition-transform",
-                  contextExpanded && "rotate-180",
-                )}
-              />
+              <span className="ml-auto">{sectionChevron}</span>
             </button>
-          ) : (
-            <GuardedNavigationLink
-              aria-current={active ? "page" : undefined}
-              aria-label={collapsed ? item.label : undefined}
-              className={className}
-              href={item.href}
-              onClick={closeMobileNavigation}
-              prefetch
-            >
-              {contents}
-            </GuardedNavigationLink>
-          );
+          ) : applicationLink;
 
           return (
             <div
@@ -647,13 +709,13 @@ function ApplicationNavigationContents({
                   aria-hidden={!contextExpanded}
                   className={cn(
                     "grid",
-                    hasUserExpansionPreference
+                    (appSections || hasUserExpansionPreference)
                       && "transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
                     contextExpanded
                       ? "grid-rows-[1fr] opacity-100"
                       : "pointer-events-none grid-rows-[0fr] opacity-0",
                   )}
-                  id={`${contextualNavigationId}-${item.key}`}
+                  id={sectionNavigationId}
                   inert={!contextExpanded}
                 >
                   <div className="min-h-0 overflow-hidden">
