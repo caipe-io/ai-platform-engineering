@@ -6,7 +6,7 @@
 
 ## What is CAIPE?
 
-Build, govern, and run AI agents, skills, and workflows in one place.
+**CAIPE** (pronounced like *cape* 🦸) is an open-source platform to build, deploy, govern, and run AI agents, skills, and workflows in one place, with built-in access controls, observability, knowledge bases, and MCP integrations.
 
 ### 🗓️ Weekly Meetings
 
