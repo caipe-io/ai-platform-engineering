@@ -29,55 +29,45 @@ export function ActiveTeamsCard() {
     return () => controller.abort();
   }, []);
 
+  if (data?.enabled === false) return null;
+
+  const maximum = data?.by_team.reduce((max, team) => Math.max(max, team.active_users), 1) ?? 1;
   return (
-    <AsyncStatsCard loading={loading} error={error} testId="stats-card-active-teams">
-      <Card>
+    <AsyncStatsCard className="min-w-0" loading={loading} error={error} testId="stats-card-active-teams">
+      {data && <Card className="h-full">
         <CardHeader>
           <CardTitle>Active Teams</CardTitle>
-          {data?.enabled && (
-            <CardDescription>Daily team activity in GRID · Last {data.retention_days} days (UTC)</CardDescription>
-          )}
+          <CardDescription>Daily team activity in GRID · Last {data.retention_days} days (UTC)</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          {data?.enabled === false ? (
-            <p className="text-sm text-muted-foreground">Active team tracking is off.</p>
-          ) : data?.enabled === true ? (
-            <>
-              <SimpleLineChart
-                data={data.daily.map((row) => ({
-                  label: new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }),
-                  value: row.active_teams,
-                }))}
-                height={230}
-                color="rgb(16, 185, 129)"
-              />
-              <div>
-                <h3 className="mb-3 text-sm font-medium">Active users by team</h3>
-                {data.by_team.length ? (
-                  <div className="space-y-3">
-                    {data.by_team.map((team) => {
-                      const maximum = Math.max(...data.by_team.map((item) => item.active_users), 1);
-                      return (
-                        <div key={team.team_label} className="grid grid-cols-[minmax(7rem,1fr)_3fr_auto] items-center gap-3 text-sm">
-                          <span className="truncate" title={team.team_label}>{team.team_label}</span>
-                          <span className="h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
-                            <span className="block h-full rounded bg-emerald-500" style={{ width: `${(team.active_users / maximum) * 100}%` }} />
-                          </span>
-                          <span className="text-right text-muted-foreground">{team.active_users} users · {team.active_days} days</span>
-                        </div>
-                      );
-                    })}
+          <SimpleLineChart
+            data={data.daily.map((row) => ({
+              label: new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }),
+              value: row.active_teams,
+            }))}
+            height={230}
+            color="rgb(16, 185, 129)"
+          />
+          <div>
+            <h3 className="mb-3 text-sm font-medium">Active users by team</h3>
+            {data.by_team.length > 0 ? (
+              <div className="space-y-3">
+                {data.by_team.map((team) => (
+                  <div key={team.team_label} className="grid grid-cols-[minmax(0,1fr)_2fr_auto] items-center gap-3 text-sm">
+                    <span className="truncate" title={team.team_label}>{team.team_label}</span>
+                    <span className="h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
+                      <span className="block h-full rounded bg-emerald-500" style={{ width: `${(team.active_users / maximum) * 100}%` }} />
+                    </span>
+                    <span className="text-right text-muted-foreground">{team.active_users} users · {team.active_days} days</span>
                   </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">No team activity in this period.</p>
-                )}
+                ))}
               </div>
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">Active team statistics are unavailable.</p>
-          )}
+            ) : (
+              <p className="text-sm text-muted-foreground">No team activity in this period.</p>
+            )}
+          </div>
         </CardContent>
-      </Card>
+      </Card>}
     </AsyncStatsCard>
   );
 }

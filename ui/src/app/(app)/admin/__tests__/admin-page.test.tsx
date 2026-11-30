@@ -371,6 +371,7 @@ function setupFetchMock(overrides: {
   integrationPanelModes?: { slack: string; webex: string };
   simulation?: unknown;
   userPreferences?: unknown;
+  usageEnabled?: boolean;
 } = {}): jest.Mock {
   const mock = jest.fn((url: string) => {
     if (url.includes('/api/user/preferences')) {
@@ -394,10 +395,22 @@ function setupFetchMock(overrides: {
         }),
       });
     }
+    if (url === '/api/admin/stats/app-usage') {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          success: true,
+          data: { enabled: overrides.usageEnabled ?? false, retention_days: 30, total_loads: 12, daily: [] },
+        }),
+      });
+    }
     if (url.startsWith('/api/admin/stats/active-teams?')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ success: true, data: { enabled: false } }),
+        json: () => Promise.resolve({
+          success: true,
+          data: { enabled: overrides.usageEnabled ?? false, retention_days: 30, daily: [], by_team: [] },
+        }),
       });
     }
     if (url.includes('/api/admin/stats') && !url.includes('skills')) {
@@ -1801,14 +1814,29 @@ describe('Admin Dashboard Page', () => {
       expect(screen.queryByText('NaN')).not.toBeInTheDocument();
     });
 
-    it('shows Active Teams below both Top Users leaderboards', async () => {
+    it('shows Active Teams and GRID Opens together below the Top Users leaderboards', async () => {
       mockIsAdmin = true;
+      setupFetchMock({ usageEnabled: true });
       render(<AdminPage />);
 
-      const cardTitle = await screen.findByText('Active Teams');
+      const row = await screen.findByTestId('stats-app-usage-row');
       const leaderboard = await screen.findByText('Top Users by Messages');
-      expect(leaderboard.compareDocumentPosition(cardTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.getByText('Active team tracking is off.')).toBeInTheDocument();
+      expect(leaderboard.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(row).toHaveClass('lg:grid-cols-2');
+      expect(await within(row).findByText('Active Teams')).toBeInTheDocument();
+      expect(within(row).getByText('GRID Opens')).toBeInTheDocument();
+      expect(within(row).getByText('12')).toBeInTheDocument();
+    });
+
+    it('hides the usage row when tracking is disabled', async () => {
+      mockIsAdmin = true;
+      const fetchMock = setupFetchMock();
+      render(<AdminPage />);
+
+      await screen.findByText('Top Users by Messages');
+      expect(fetchMock).toHaveBeenCalledWith('/api/admin/stats/app-usage', { signal: expect.any(AbortSignal) });
+      expect(screen.queryByTestId('stats-app-usage-row')).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/admin/stats/active-teams?'))).toBe(false);
     });
 
     it('does not refresh the default 30-day stats after entering Statistics', async () => {
