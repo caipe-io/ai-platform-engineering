@@ -64,7 +64,7 @@ describe("skill hubs team grants config", () => {
                 {
                   id: "hub-1",
                   type: "github",
-                  location: "caipe-io/ai-platform-engineering",
+                  location: "example/agent-skills",
                   enabled: true,
                   credentials_ref: null,
                   labels: [],
@@ -99,7 +99,7 @@ describe("skill hubs team grants config", () => {
     expect(body.hubs).toEqual([
       expect.objectContaining({
         id: "hub-1",
-        location: "caipe-io/ai-platform-engineering",
+        location: "example/agent-skills",
       }),
     ]);
   });

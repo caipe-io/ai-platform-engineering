@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Run CAIPE with KinD (Kubernetes in Docker)
 
-This guide gets you from zero to a running **CAIPE** (Community AI Platform Engineering) environment on your laptop using **KinD** (Kubernetes in Docker). No prior experience with CAIPE or Kubernetes is required.
+This guide gets you from zero to a running **CAIPE** environment on your laptop using **KinD** (Kubernetes in Docker). No prior experience with CAIPE or Kubernetes is required.
 
 **What is CAIPE?** CAIPE is an open source platform for building and running **AI agents** that can use tools, talk to LLMs (like Claude or GPT), and work together in multi-agent systems. This setup gives you a local environment where you can try agents, add RAG (retrieval-augmented generation), and observe traces—all on your machine.
 
@@ -17,12 +17,12 @@ This guide gets you from zero to a running **CAIPE** (Community AI Platform Engi
 No clone required. Run this in your terminal and follow the prompts:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh | bash
+curl -fsSL https://raw.githubusercontent.com/caipe-io/caipe/main/setup-caipe.sh | bash
 ```
 
 The interactive script will ask for your LLM provider, API key, and optional components (RAG, tracing, persistence). That's it.
 
-> **Want to inspect the script first?** View it at [`setup-caipe.sh`](https://github.com/caipe-io/ai-platform-engineering/blob/main/setup-caipe.sh) before running.
+> **Want to inspect the script first?** View it at [`setup-caipe.sh`](https://github.com/caipe-io/caipe/blob/main/setup-caipe.sh) before running.
 
 <iframe src="https://asciinema.org/a/845278/iframe" width="100%" height="600" style={{border: 'none', borderRadius: '8px', overflow: 'hidden'}} scrolling="no" allowFullScreen />
 
@@ -49,7 +49,7 @@ The script will check for these at startup and can create a Kind cluster for you
 
 ## Step 3: Run the setup script
 
-From the **repository root** (the `ai-platform-engineering` folder you cloned), run:
+From the **CAIPE repository root**, run:
 
 ```bash
 ./setup-caipe.sh

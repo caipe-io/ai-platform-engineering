@@ -6,7 +6,7 @@ sidebar_position: 1
 
 <a className="badge badge--secondary" href="https://www.bestpractices.dev/en/projects/16518/baseline-1">OpenSSF Baseline · Level 1</a>
 
-CAIPE is an open-source platform for using and operating AI agents with the
+**CAIPE** (Community AI Platform for Everyone) is an open-source platform for using and operating AI agents with the
 tools, knowledge, and workflows your team already uses.
 
 You can:

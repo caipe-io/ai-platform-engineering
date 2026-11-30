@@ -29,7 +29,7 @@ interface ReleaseUpgradeDialogProps {
   isDismissing?: boolean;
 }
 
-const CHANGELOG_URL = "https://github.com/caipe-io/ai-platform-engineering/blob/main/CHANGELOG.md";
+const CHANGELOG_URL = "https://github.com/caipe-io/caipe/blob/main/CHANGELOG.md";
 
 function safeManualChangelogUrl(value?: string | null): string | undefined {
   try {

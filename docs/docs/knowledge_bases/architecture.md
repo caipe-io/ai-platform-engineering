@@ -3,7 +3,7 @@
 This page describes how CAIPE ingests, authorizes, searches, and serves
 organizational knowledge. For implementation details and environment variables,
 see
-[RAG codebase architecture](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/knowledge_bases/rag/Architecture.md).
+[RAG codebase architecture](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/knowledge_bases/rag/Architecture.md).
 
 ## Component architecture
 
@@ -211,7 +211,7 @@ Neo4j and the Ontology Agent are required only for the Graph RAG profile.
 
 ## Further reading
 
-- [RAG server architecture](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/knowledge_bases/rag/server/ARCHITECTURE.md)
+- [RAG server architecture](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/knowledge_bases/rag/server/ARCHITECTURE.md)
 - [Ontology Agent](ontology-agent.md)
 - [RAG API reference](api-reference.md)
 - [Authentication](authentication-overview.md)

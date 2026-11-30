@@ -31,7 +31,7 @@ required by that app.
 An installed app can show an assistant in the shared chat experience. The host
 resolves the assistant from the installed app's trusted bindings and checks
 whether the caller can use it. CAIPE 1.4.0 supports shared platform assistants and
-optional composer checkboxes declared through the [App SDK](https://github.com/caipe-io/ai-platform-engineering/tree/main/ui/app-sdk).
+optional composer checkboxes declared through the [App SDK](https://github.com/caipe-io/caipe/tree/main/ui/app-sdk).
 See the [shared manifest](./agentic-app-manifest.md#app-identity-in-agent-catalogs)
 for how an assistant appears in the catalog.
 
@@ -236,7 +236,7 @@ restart or rollout to receive ConfigMap changes.
 ## Try the Weather example
 
 The repository includes an opt-in
-[Weather reference runtime](https://github.com/caipe-io/ai-platform-engineering/tree/main/ui/examples/external-apps/weather)
+[Weather reference runtime](https://github.com/caipe-io/caipe/tree/main/ui/examples/external-apps/weather)
 that exercises this contract end to end:
 
 - a standalone Node.js application, separate from the CAIPE UI;

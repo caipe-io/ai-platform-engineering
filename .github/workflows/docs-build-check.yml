@@ -3,6 +3,7 @@ name: "[Check] Docs Build"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "docs/**"
       - "scripts/npm/**"
@@ -15,6 +16,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-repository-name:
+    name: Verify CAIPE repository rename
+    if: github.repository_owner == 'caipe-io'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check canonical repository
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != "caipe-io/caipe" ]]; then
+            echo "::error::Rename the repository to caipe-io/caipe before merging this PR."
+            exit 1
+          fi
   build:
     name: Build Docusaurus site
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 name: "[Tests][Release Tag] Quick Sanity Integration"
-description: "Deploy a release-tag Helm chart via setup-caipe.sh into Kind and run sanity tests"
+# Deploy a release-tag Helm chart via setup-caipe.sh into Kind and run sanity tests
 
 on:
   workflow_dispatch:
@@ -25,16 +25,16 @@ jobs:
       - name: Cleanup previous run artifacts
         run: |
           echo "::group::Cleaning up previous run artifacts"
-          sudo find /home/ubuntu/actions-runner/_work/ai-platform-engineering/ai-platform-engineering -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
-          sudo find /home/ubuntu/actions-runner/_work/ai-platform-engineering/ai-platform-engineering -name "*.pyc" -type f -delete 2>/dev/null || true
-          sudo find /home/ubuntu/actions-runner/_work/ai-platform-engineering/ai-platform-engineering -name "*.pyo" -type f -delete 2>/dev/null || true
+          sudo find "$GITHUB_WORKSPACE" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          sudo find "$GITHUB_WORKSPACE" -name "*.pyc" -type f -delete 2>/dev/null || true
+          sudo find "$GITHUB_WORKSPACE" -name "*.pyo" -type f -delete 2>/dev/null || true
           echo "::endgroup::"
 
       - name: Ensure workspace directory exists
         run: |
           echo "::group::Ensuring workspace directory exists"
-          sudo mkdir -p /home/ubuntu/actions-runner/_work/ai-platform-engineering/ai-platform-engineering
-          sudo chown -R ubuntu:ubuntu /home/ubuntu/actions-runner/_work/ai-platform-engineering/ai-platform-engineering
+          sudo mkdir -p "$GITHUB_WORKSPACE"
+          sudo chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
           echo "::endgroup::"
 
       - name: Checkout

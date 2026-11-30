@@ -1,11 +1,14 @@
 import { parseReleaseNotesRepository } from "@/lib/release-notes-ref";
 
 // Server-only deployment policy. Do not read this from browser input or MongoDB.
-const DEFAULT_REPOSITORY = "https://github.com/caipe-io/ai-platform-engineering";
+const DEFAULT_REPOSITORY = "https://github.com/caipe-io/caipe";
+const LEGACY_REPOSITORY = "https://github.com/caipe-io/ai-platform-engineering";
 
 function canonicalRepository(value: string): string | null {
   const parsed = parseReleaseNotesRepository(value.trim());
-  return parsed ? `https://github.com/${parsed.owner}/${parsed.repository}`.toLowerCase() : null;
+  if (!parsed) return null;
+  const repository = `https://github.com/${parsed.owner}/${parsed.repository}`.toLowerCase();
+  return repository === LEGACY_REPOSITORY ? DEFAULT_REPOSITORY : repository;
 }
 
 /** An explicit empty or malformed policy permits no comparison repositories. */

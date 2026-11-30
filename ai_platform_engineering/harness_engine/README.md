@@ -52,7 +52,7 @@ for publishing, Compose controls and network requirements.
   Engine and retrying preserves the same chat. Absence of a native checkpoint
   cannot prove that an older Engine session does not exist. Known native context
   and existing native routing pins remain usable.
-  [Follow-up #3223](https://github.com/caipe-io/ai-platform-engineering/issues/3223)
+  [Follow-up #3223](https://github.com/caipe-io/caipe/issues/3223)
   tracks authoritative first-use provenance before broad rollout.
 - Missing Engine configuration returns `503` for saved SDK agents or pinned
   Engine conversations. Legacy/default agents still use Dynamic Agents.

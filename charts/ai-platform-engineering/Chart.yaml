@@ -4,7 +4,7 @@ appVersion: 1.5.0-rc.4 # Do NOT modify. It will be updated automatically using t
 name: ai-platform-engineering
 description: Parent chart to deploy CAIPE — dynamic agents, per-agent MCP servers, RBAC, and the UI
 sources:
-  - https://github.com/caipe-io/ai-platform-engineering/charts
+  - https://github.com/caipe-io/caipe/tree/main/charts/ai-platform-engineering
 # Chart version for ai-platform-engineering parent chart
 version: 1.5.0-rc.4 # Do NOT bump this. It will be updated automatically using the PR or release workflow
 dependencies:

@@ -3,7 +3,7 @@ id: releases
 title: Cutting a Release
 sidebar_label: How to Cut a Release
 sidebar_position: 3
-description: Step-by-step guide for cutting a new ai-platform-engineering release — branch, tag, Helm chart, release notes, and docs update.
+description: Step-by-step guide for cutting a new CAIPE release — branch, tag, Helm chart, release notes, and docs update.
 ---
 
 # Cutting a Release
@@ -81,7 +81,7 @@ manual dispatch is needed, run:
 
 ```bash
 gh workflow run release-manual.yml \
-  --repo caipe-io/ai-platform-engineering \
+  --repo caipe-io/caipe \
   -f version=x.y.z
 ```
 

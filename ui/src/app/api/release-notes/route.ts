@@ -13,7 +13,7 @@ import { approvedReleaseNotesRepository } from "@/lib/release-notes-config";
 export const dynamic = "force-dynamic";
 
 const GITHUB_OWNER = "caipe-io";
-const GITHUB_REPO = "ai-platform-engineering";
+const GITHUB_REPO = "caipe";
 const GITHUB_REF = "main";
 const RELEASES_DIR = "docs/releases";
 const CONTENTS_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${RELEASES_DIR}?ref=${GITHUB_REF}`;

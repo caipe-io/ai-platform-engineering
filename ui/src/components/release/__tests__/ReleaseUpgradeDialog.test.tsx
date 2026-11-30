@@ -94,7 +94,7 @@ describe("ReleaseUpgradeDialog", () => {
     expect(screen.getByText("Added Slack and Webex ReBAC migration assistant")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View full changelog" })).toHaveAttribute(
       "href",
-      "https://github.com/caipe-io/ai-platform-engineering/blob/main/CHANGELOG.md",
+      "https://github.com/caipe-io/caipe/blob/main/CHANGELOG.md",
     );
     expect(screen.queryByRole("button", { name: "Open Migration Assistant" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Skip until next login" })).toBeInTheDocument();
@@ -185,8 +185,8 @@ describe("ReleaseUpgradeDialog", () => {
 
   it.each([
     ["https://github.com/example/repository/compare/primary...secondary", "https://github.com/example/repository/compare/primary...secondary"],
-    ["javascript:alert(1)", "https://github.com/caipe-io/ai-platform-engineering/blob/main/CHANGELOG.md"],
-    ["https://user:password@github.com/example/repository", "https://github.com/caipe-io/ai-platform-engineering/blob/main/CHANGELOG.md"],
+    ["javascript:alert(1)", "https://github.com/caipe-io/caipe/blob/main/CHANGELOG.md"],
+    ["https://user:password@github.com/example/repository", "https://github.com/caipe-io/caipe/blob/main/CHANGELOG.md"],
   ])("uses only safe GitHub changelog destinations: %s", (changelogUrl, expected) => {
     render(<ReleaseUpgradeDialog open isAdmin releaseVersion="0.5.7" release={null}
       releaseMarkdown={{ ...markdownNotes, changelogUrl }} onSkipUntilNextLogin={jest.fn()} onDismissPermanently={jest.fn()} />);

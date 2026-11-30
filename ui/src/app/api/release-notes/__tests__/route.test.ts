@@ -16,7 +16,7 @@ jest.mock("@/lib/mongodb", () => ({
   getCollection: (...args: unknown[]) => mockGetCollection(...args),
 }));
 
-const RAW_BASE = "https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/docs/releases";
+const RAW_BASE = "https://raw.githubusercontent.com/caipe-io/caipe/main/docs/releases";
 const githubUrls: string[] = [];
 
 const LISTING = [
@@ -133,7 +133,7 @@ describe("/api/release-notes", () => {
   it("lists release posts from the canonical GitHub repository", async () => {
     await callGet("0.5.0");
     expect(githubUrls).toContain(
-      "https://api.github.com/repos/caipe-io/ai-platform-engineering/contents/docs/releases?ref=main",
+      "https://api.github.com/repos/caipe-io/caipe/contents/docs/releases?ref=main",
     );
   });
 

@@ -16,7 +16,7 @@ CAIPE 1.4.0 adds durable execution through **Harness Gateway** and **Harness Eng
 
 ## Choose and use a runtime
 
-1. Have an operator configure the runtime and make a profile available. Review the [Harness Engine deployment guide](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/harness_engine) and the [Claude ACP guide](../architecture/claude-acp.md) for worker requirements.
+1. Have an operator configure the runtime and make a profile available. Review the [Harness Engine deployment guide](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/harness_engine) and the [Claude ACP guide](../architecture/claude-acp.md) for worker requirements.
 2. In [Agent Builder](./agent-builder.md), choose an **Execution harness** and any required operator profile. Save the agent and start a new conversation to test it.
 3. Watch the response in Chat. If the connection drops, reopen the same conversation to recover the saved progress.
 4. For Slack or Webex, an operator can independently enable the [Harness Gateway transport](../integrations/bot-harness-gateway.md). Replay covers reconnects while the bot process is running.

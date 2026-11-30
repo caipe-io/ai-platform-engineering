@@ -68,9 +68,9 @@ No new OAuth scopes are required for the effort command.
 
 | Code                                                                                                | Purpose                                          |
 |-----------------------------------------------------------------------------------------------------|--------------------------------------------------|
-| [`slack_bot/personal_routing.py`](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/integrations/slack_bot/personal_routing.py) | Bolt registration and DM routing. |
-| [`slack_bot/utils/slash_commands.py`](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/integrations/slack_bot/utils/slash_commands.py) | All command logic + user-facing copy.                  |
-| [`slack_bot/utils/dm_agent_resolver.py`](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/integrations/slack_bot/utils/dm_agent_resolver.py) | DM dispatch chain used by `handle_dm_message`.         |
+| [`slack_bot/personal_routing.py`](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/integrations/slack_bot/personal_routing.py) | Bolt registration and DM routing. |
+| [`slack_bot/utils/slash_commands.py`](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/integrations/slack_bot/utils/slash_commands.py) | All command logic + user-facing copy.                  |
+| [`slack_bot/utils/dm_agent_resolver.py`](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/integrations/slack_bot/utils/dm_agent_resolver.py) | DM dispatch chain used by `handle_dm_message`.         |
 
 ## Release notes pointer
 

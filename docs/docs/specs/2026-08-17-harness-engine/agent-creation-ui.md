@@ -2,7 +2,7 @@
 
 > **Delivery scope:** [Phase 1](delivery-phases.md) exposes supported profiles/options and prevents unsupported controls from implying functionality. Deep Agents integration adds the capability/schema/panel architecture with `DeepAgentsAdapter`; Phase 4 enables cross-harness delegation controls only after runtime support is qualified.
 
-> **Integration design:** [Deep Agents Adapter and Pluggable Agent Builder](deep-agents-integration-pending.md) details capability-driven panels, schema validation, and migration pseudocode. The [Engine README](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) documents supported APIs and operational behavior.
+> **Integration design:** [Deep Agents Adapter and Pluggable Agent Builder](deep-agents-integration-pending.md) details capability-driven panels, schema validation, and migration pseudocode. The [Engine README](https://github.com/caipe-io/caipe/blob/main/ai_platform_engineering/harness_engine/README.md#opt-in-deep-agents-integration) documents supported APIs and operational behavior.
 
 > **Implemented behavior:** The existing editor fetches
 > descriptors from the independent Harness Engine, renders sanitized operator

@@ -3,7 +3,7 @@ id: index
 title: Repo Ops
 sidebar_label: Overview
 sidebar_position: 1
-description: Operational guides for maintaining the ai-platform-engineering repository — CI workflows, releases, and coding-agent skills.
+description: Operational guides for maintaining the CAIPE repository — CI workflows, releases, and coding-agent skills.
 ---
 
 # Repo Ops

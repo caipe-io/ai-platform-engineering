@@ -3,7 +3,7 @@ id: ci
 title: CI Workflows
 sidebar_label: CI Workflows
 sidebar_position: 2
-description: Reference for every GitHub Actions workflow in ai-platform-engineering — triggers, purpose, and manual dispatch instructions.
+description: Reference for every GitHub Actions workflow in CAIPE — triggers, purpose, and manual dispatch instructions.
 ---
 
 # CI Workflows
@@ -65,6 +65,6 @@ Or via CLI:
 
 ```bash
 gh workflow run release-finalize.yml \
-  --repo caipe-io/ai-platform-engineering \
+  --repo caipe-io/caipe \
   -f version=0.4.9
 ```

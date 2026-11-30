@@ -9,14 +9,14 @@ const FEATURE_DEMOS = [
   {
     title: 'Agent Builder',
     description: 'Configure agents, tools, knowledge, skills, and runtime guardrails from one guided workspace.',
-    gif: 'https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/agent-builder-demo.gif',
+    gif: 'https://raw.githubusercontent.com/wiki/caipe-io/caipe/agent-builder-demo.gif',
     vidcast: 'https://app.vidcast.io/share/70f22189-0a44-42d3-b601-b5730504a8e3',
     alt: 'Agent Builder demo showing agent configuration steps',
   },
   {
     title: 'Knowledge Bases',
     description: 'Ingest sources, search governed content, and organize reusable collections for agents.',
-    gif: 'https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/knowledge-bases-demo.gif',
+    gif: 'https://raw.githubusercontent.com/wiki/caipe-io/caipe/knowledge-bases-demo.gif',
     vidcast: 'https://app.vidcast.io/share/e4c72165-7164-4dde-9e3d-7f0087b6bc13',
     alt: 'Knowledge Bases demo showing data sources, search, and collections',
   },
@@ -299,7 +299,7 @@ export default function FeaturesPage() {
               </Link>
               <Link
                 className={styles.secondaryBtn}
-                href="https://github.com/caipe-io/ai-platform-engineering/issues/new?labels=enhancement&template=feature_request.md"
+                href="https://github.com/caipe-io/caipe/issues/new?labels=enhancement&template=feature_request.md"
               >
                 Submit a Feature Request ↗
               </Link>
@@ -381,12 +381,12 @@ export default function FeaturesPage() {
             <Link className={styles.primaryBtn} to="/docs/installation">
               Installation Guide →
             </Link>
-            <Link className={styles.secondaryBtn} href="https://github.com/caipe-io/ai-platform-engineering">
+            <Link className={styles.secondaryBtn} href="https://github.com/caipe-io/caipe">
               GitHub ↗
             </Link>
             <Link
               className={styles.secondaryBtn}
-              href="https://github.com/caipe-io/ai-platform-engineering/issues/new?labels=enhancement&template=feature_request.md"
+              href="https://github.com/caipe-io/caipe/issues/new?labels=enhancement&template=feature_request.md"
             >
               Submit a Feature Request ↗
             </Link>

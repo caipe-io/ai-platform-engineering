@@ -6,7 +6,7 @@ sidebar_position: 3
 
 CAIPE builds chat models through `ai_platform_engineering/llm_wrapper`, which maps the `LLM_PROVIDER` values below onto LangChain provider integrations. Switching providers is an environment change; no code change is needed.
 
-> Refer to the [.env.example](https://github.com/caipe-io/ai-platform-engineering/blob/main/.env.example) file for sample environment variable configurations.
+> Refer to the [.env.example](https://github.com/caipe-io/caipe/blob/main/.env.example) file for sample environment variable configurations.
 
 ## 🧑‍💻 LLM Provider Usage
 

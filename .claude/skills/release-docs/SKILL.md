@@ -1,7 +1,7 @@
 ---
 name: release-docs
 description: >
-  Generate a combined release blog post for ai-platform-engineering.
+  Generate a combined release blog post for CAIPE.
   Produces a single docs/releases/YYYY-MM-DD-release-X-Y-Z.md file containing
   release notes and the upgrade guide (migration guide) inline.
   Use when cutting a release, when a user asks "what changed in 0.4.x", or when
@@ -10,7 +10,7 @@ description: >
 
 # Release Blog Post Generator
 
-Produce one combined blog post for an `ai-platform-engineering` release:
+Produce one combined blog post for a CAIPE release:
 
 **`docs/releases/YYYY-MM-DD-release-X-Y-Z.md`** — release notes narrative
 (highlights, what's new, bug fixes, breaking changes) followed by the full
@@ -168,7 +168,7 @@ Focus on operator/user impact, not internal implementation details.>
 
 ## Bug Fixes
 
-- **<scope>**: <description> ([#NNNN](https://github.com/caipe-io/ai-platform-engineering/pull/NNNN))
+- **<scope>**: <description> ([#NNNN](https://github.com/caipe-io/caipe/pull/NNNN))
 
 ## Security
 

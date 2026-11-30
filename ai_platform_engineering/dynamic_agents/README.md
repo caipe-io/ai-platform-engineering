@@ -582,7 +582,7 @@ Harness Engine image resolve the same version through their lockfiles.
 - The middleware editor preserves the opt-in flag when editing other features. This initial rollout is configured through the agent API/configuration; it does not add an editor toggle.
 - This phase supports synchronous, bounded text delegation. Parent tool middleware receives execution failures as an explicit error result rather than automatically resubmitting an uncertain remote command.
 - Local cancellation unwinds the graph and closes the A2A client. It does **not** prove the remote task stopped. Persisted remote task/context IDs, acknowledged remote cancellation, input/auth-required continuation, durable child runs and ACP delegation remain separate milestones. Native mode reports input/auth-required tasks as unsupported continuations, never completed work.
-- Harness Engine remains the execution authority. LangSmith Agent Server is not introduced. Remaining delivery stages are tracked in [#3381](https://github.com/caipe-io/ai-platform-engineering/issues/3381).
+- Harness Engine remains the execution authority. LangSmith Agent Server is not introduced. Remaining delivery stages are tracked in [#3381](https://github.com/caipe-io/caipe/issues/3381).
 
 ### Standalone examples
 
@@ -614,7 +614,7 @@ Harness Engine image resolve the same version through their lockfiles.
 - Discovery probes use the response cap and a **10-second overall deadline**.
 - Requests use `Accept-Encoding: identity`; compressed responses are rejected to keep decompression from bypassing the response budget.
 - Exceeding a limit fails the tool call and closes the active response stream and SDK client. Oversized snapshots are not emitted; partial output is not returned as a successful answer. Closing a local stream does not guarantee cancellation of work already running on the remote service.
-- Remote endpoints must be trusted and administrator-approved. Mandatory AgentGateway routing, verified calling-agent identity and CAS delegation authorization are tracked in [#2914](https://github.com/caipe-io/ai-platform-engineering/issues/2914).
+- Remote endpoints must be trusted and administrator-approved. Mandatory AgentGateway routing, verified calling-agent identity and CAS delegation authorization are tracked in [#2914](https://github.com/caipe-io/caipe/issues/2914).
 
 ### Original GitHub skill packages
 

@@ -37,7 +37,7 @@ Selecting knowledge for an agent does not grant a person access to that data.
 ## Watch the demo
 
 <a href="https://app.vidcast.io/share/e4c72165-7164-4dde-9e3d-7f0087b6bc13">
-  <img src="https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/knowledge-bases-demo.gif" alt="Knowledge Bases demo showing data sources, search, and collections" loading="lazy" />
+  <img src="https://raw.githubusercontent.com/wiki/caipe-io/caipe/knowledge-bases-demo.gif" alt="Knowledge Bases demo showing data sources, search, and collections" loading="lazy" />
 </a>
 
 <div style={{paddingBottom: '56.25%', position: 'relative', display: 'block', width: '100%'}}>
@@ -320,4 +320,4 @@ After startup, the default local access points are:
 | Neo4j Browser | [http://localhost:7474](http://localhost:7474) | Graph RAG profile only |
 
 For deployment settings, see the
-[RAG server README](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/knowledge_bases/rag/server/README.md).
+[RAG server README](https://github.com/caipe-io/caipe/tree/main/ai_platform_engineering/knowledge_bases/rag/server/README.md).

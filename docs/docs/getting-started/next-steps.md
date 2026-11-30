@@ -7,7 +7,7 @@ sidebar_position: 10
 You have installed CAIPE and are ready to connect people, agents, tools, and
 organizational knowledge.
 
-Anything **unclear** or **buggy** in this tutorial? [Please report it!](https://github.com/caipe-io/ai-platform-engineering/issues)
+Anything **unclear** or **buggy** in this tutorial? [Please report it!](https://github.com/caipe-io/caipe/issues)
 
 ## Choose your next goal
 

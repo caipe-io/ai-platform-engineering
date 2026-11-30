@@ -6,7 +6,7 @@ sidebar_position: 4
 
 ## Overview
 
-This document describes the architecture and implementation patterns for propagating enterprise user identity through the CAIPE (Community AI Platform Engineering) multi-agent system, enabling agents to act **on behalf of authenticated users** when interacting with downstream services such as GitHub, Jira, ArgoCD, PagerDuty, and others.
+This document describes the architecture and implementation patterns for propagating enterprise user identity through the CAIPE multi-agent system, enabling agents to act **on behalf of authenticated users** when interacting with downstream services such as GitHub, Jira, ArgoCD, PagerDuty, and others.
 
 The core challenge in an enterprise agentic platform is maintaining a **chain of trust** from the human user through multiple service hops — without over-privileging any individual agent or service. This document addresses that challenge using standards-based OAuth 2.0 Token Exchange (RFC 8693), On-Behalf-Of (OBO) delegation, and Keycloak as the central identity broker.
 
@@ -1066,7 +1066,7 @@ sequenceDiagram
     ORCH->>GH_AGENT: Execute with narrowed token
     GH_AGENT->>KC: Token Exchange<br/>requested_issuer=github
     KC->>GH_AGENT: Sri's GitHub OAuth token
-    GH_AGENT->>GH: GET /repos/caipe-io/ai-platform-engineering/pulls/42<br/>Authorization: Bearer ghp_sri_xxx
+    GH_AGENT->>GH: GET /repos/caipe-io/caipe/pulls/42<br/>Authorization: Bearer ghp_sri_xxx
     GH->>GH_AGENT: PR data (as Sri)
     GH_AGENT->>ORCH: PR review results
 

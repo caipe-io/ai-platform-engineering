@@ -124,7 +124,7 @@ For OSS artifacts, the required state is:
 - The CAIPE organization allows **Public** package creation under
   **Settings → Packages → Package creation**.
 - Every repo-owned image and chart package is set to **Public**.
-- `ai-platform-engineering` retains Actions access with the role required to
+- `caipe` retains Actions access with the role required to
   publish and clean up package versions.
 - Anonymous consumers can pull the selected image or chart version.
 

@@ -3,7 +3,7 @@ header:
   schema-version: "2.2.0"
   last-updated: "2026-11-09"
   last-reviewed: "2026-11-09"
-  url: https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/security-insights.yml
+  url: https://raw.githubusercontent.com/caipe-io/caipe/main/security-insights.yml
 
 project:
   name: CAIPE
@@ -12,10 +12,10 @@ project:
   administrators:
     - name: CAIPE project maintainers
       primary: true
-      social: https://github.com/caipe-io/ai-platform-engineering/blob/main/MAINTAINERS.md
+      social: https://github.com/caipe-io/caipe/blob/main/MAINTAINERS.md
   repositories:
-    - name: ai-platform-engineering
-      url: https://github.com/caipe-io/ai-platform-engineering
+    - name: caipe
+      url: https://github.com/caipe-io/caipe
       comment: Platform services, UI, integrations, charts, and documentation.
     - name: caipe-cli
       url: https://github.com/caipe-io/caipe-cli
@@ -29,30 +29,30 @@ project:
   vulnerability-reporting:
     reports-accepted: true
     bug-bounty-available: false
-    policy: https://github.com/caipe-io/ai-platform-engineering/blob/main/SECURITY.md
+    policy: https://github.com/caipe-io/caipe/blob/main/SECURITY.md
     comment: The security policy provides private reporting and coordination; it does not advertise a bug bounty.
   documentation:
     detailed-guide: https://caipe.io/docs/getting-started/quick-start
-    code-of-conduct: https://github.com/caipe-io/ai-platform-engineering/blob/main/CODE_OF_CONDUCT.md
+    code-of-conduct: https://github.com/caipe-io/caipe/blob/main/CODE_OF_CONDUCT.md
 
 repository:
-  url: https://github.com/caipe-io/ai-platform-engineering
+  url: https://github.com/caipe-io/caipe
   status: active
   accepts-change-request: true
   accepts-automated-change-request: true
   core-team:
     - name: CAIPE project maintainers
       primary: true
-      social: https://github.com/caipe-io/ai-platform-engineering/blob/main/MAINTAINERS.md
+      social: https://github.com/caipe-io/caipe/blob/main/MAINTAINERS.md
   license:
-    url: https://github.com/caipe-io/ai-platform-engineering/blob/main/LICENSE
+    url: https://github.com/caipe-io/caipe/blob/main/LICENSE
     expression: Apache-2.0
   documentation:
-    contributing-guide: https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md
-    dependency-management-policy: https://github.com/caipe-io/ai-platform-engineering/blob/main/DEPENDENCY_POLICY.md
+    contributing-guide: https://github.com/caipe-io/caipe/blob/main/CONTRIBUTING.md
+    dependency-management-policy: https://github.com/caipe-io/caipe/blob/main/DEPENDENCY_POLICY.md
     governance: https://github.com/caipe-io/governance
-    review-policy: https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/repo-ops/code-review.md
-    security-policy: https://github.com/caipe-io/ai-platform-engineering/blob/main/SECURITY.md
+    review-policy: https://github.com/caipe-io/caipe/blob/main/docs/docs/repo-ops/code-review.md
+    security-policy: https://github.com/caipe-io/caipe/blob/main/SECURITY.md
   security:
     assessments:
       self:

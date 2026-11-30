@@ -8,7 +8,7 @@ CAIPE 1.4.0 adds event and preference contracts for the existing inbox.
 - Resolution uses event override, category override, then catalog default.
 - A `null` patch removes an override; unknown keys and non-boolean values are rejected.
 - These contracts define preference resolution. Delivery through additional
-  destinations is tracked in the [Notification Framework proposal](https://github.com/caipe-io/ai-platform-engineering/issues/2934).
+  destinations is tracked in the [Notification Framework proposal](https://github.com/caipe-io/caipe/issues/2934).
 
 ## Solution architecture
 

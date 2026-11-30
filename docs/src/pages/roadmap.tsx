@@ -18,7 +18,7 @@ type RoadmapItem = {
   links?: { label: string; href: string }[];
 };
 
-const REPO_URL = 'https://github.com/caipe-io/ai-platform-engineering';
+const REPO_URL = 'https://github.com/caipe-io/caipe';
 const MILESTONE_URLS: Record<RoadmapMilestone, string> = {
   '1.5.0': `${REPO_URL}/milestone/25`,
   '2.0.0': `${REPO_URL}/milestone/26`,
@@ -271,7 +271,7 @@ export default function RoadmapPage() {
             <div className={styles.heroCtas}>
               <Link
                 className={styles.primaryBtn}
-                href="https://github.com/caipe-io/ai-platform-engineering/issues/new?template=feature_request.yml"
+                href="https://github.com/caipe-io/caipe/issues/new?template=feature_request.yml"
               >
                 Request a Feature ↗
               </Link>

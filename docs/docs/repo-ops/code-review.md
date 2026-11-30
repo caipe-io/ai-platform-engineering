@@ -51,8 +51,8 @@ complete file count is available.
 | Changed lines | 0–9 | 10–29 | 30–99 | 100–499 | 500–999 | 1000+ |
 
 - Count additions plus deletions, excluding generated files. Generated-only PRs are `size/XS`.
-- [Label definitions and generated-file globs](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/pr-size/config.json).
-- [Workflow operation, backfill, and API limitations](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/README.md#pr-size-labels).
+- [Label definitions and generated-file globs](https://github.com/caipe-io/caipe/blob/main/.github/pr-size/config.json).
+- [Workflow operation, backfill, and API limitations](https://github.com/caipe-io/caipe/blob/main/.github/workflows/README.md#pr-size-labels).
 
 ## What a reviewer checks
 
@@ -129,7 +129,7 @@ installation; service terms and limits can change.
 | Code processing | CodeRabbit says code is shared with OpenAI and/or Anthropic for review and is not used for model training. These are vendor statements. [Source](https://docs.coderabbit.ai/faq) |
 | Retention | Review caches expire within seven days; the documentation excludes OSS caches from its encryption guarantee. The pilot sets `reviews.disable_cache: true` and opts out of retained knowledge-base data. File-based `AGENTS.md` guidelines remain enabled. Other stored review context and logs need separate assessment; seven days is not a universal retention limit. [Source](https://docs.coderabbit.ai/reference/caching) |
 | Cost and limits | Current documentation offers Team features free for OSS, without a paid contributor subscription. OSS limits vary by project and are separate from the ordinary Free plan. Confirm assigned review/file limits and included reports before installation. [Source](https://docs.coderabbit.ai/management/plans) |
-| Fit for CAIPE's volume | The epic records 136 merges in 30 days. That does not establish review demand: repeated pushes consume reviews, and large PRs may exceed file limits. The pilot should remain within the free offering. [Epic measurement](https://github.com/caipe-io/ai-platform-engineering/issues/2790) |
+| Fit for CAIPE's volume | The epic records 136 merges in 30 days. That does not establish review demand: repeated pushes consume reviews, and large PRs may exceed file limits. The pilot should remain within the free offering. [Epic measurement](https://github.com/caipe-io/caipe/issues/2790) |
 
 Before installation, the org owner confirms the requested permissions, applicable
 data-retention terms, assigned OSS limits, and available reports. Any unresolved
@@ -158,5 +158,5 @@ limitations are recorded in the installation request.
 | This policy and checklist | in effect |
 | Pull request size guidance | in effect |
 | Size labels on pull requests | in effect; open PRs backfilled |
-| Automated first pass | 90-day pilot since 2026-09-28; evaluation due 2026-12-27 ([#2804](https://github.com/caipe-io/ai-platform-engineering/issues/2804)) |
+| Automated first pass | 90-day pilot since 2026-09-28; evaluation due 2026-12-27 ([#2804](https://github.com/caipe-io/caipe/issues/2804)) |
 | Backlog triage sweep | not planned; covered by the weekly sweep under [Review capacity](#review-capacity) |

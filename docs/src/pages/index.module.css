@@ -106,10 +106,6 @@
   background-clip: text;
 }
 
-.heroLine {
-  display: block;
-}
-
 .heroSubtitle {
   font-size: 1.05rem;
   color: rgba(255, 255, 255, 0.72);
@@ -863,7 +859,6 @@
   .heroTitle { font-size: clamp(2rem, 10vw, 2.6rem) !important; }
   .heroSubtitle { font-size: 0.98rem; }
   .heroPronunciation { margin-bottom: 1.25rem; }
-  .heroLine { display: inline; }
   .heroButtons, .ctaButtons {
     flex-direction: column;
     align-items: stretch;

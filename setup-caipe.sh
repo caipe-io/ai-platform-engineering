@@ -6,7 +6,7 @@ set -euo pipefail
 #   Roles: kind_cluster, metallb, nginx_ingress, caipe_secrets, caipe_helm,
 #   caipe_mongodb. Benefits: idempotency, inventory-driven multi-env deploys
 #   (demo/devnet/prod from one playbook), Ansible Vault for secrets, CI/CD.
-#   Tracking: https://github.com/caipe-io/ai-platform-engineering/issues/1115
+#   Tracking: https://github.com/caipe-io/caipe/issues/1115
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ─── Defaults ────────────────────────────────────────────────────────────────
@@ -897,7 +897,7 @@ check_prerequisites() {
           esac
           warn ""
           warn "Then re-run:"
-          warn "  bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh)"
+          warn "  bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/caipe/main/setup-caipe.sh)"
           exit 1
         fi
       fi
@@ -3390,9 +3390,9 @@ _update_compose_image_tag() {
   _ensure_compose_env_file "$env_file"
   local latest
   if command -v gh &>/dev/null; then
-    latest=$(gh release view --repo caipe-io/ai-platform-engineering --json tagName -q .tagName)
+    latest=$(gh release view --repo caipe-io/caipe --json tagName -q .tagName)
   elif command -v curl &>/dev/null; then
-    latest=$(curl -sf "https://api.github.com/repos/caipe-io/ai-platform-engineering/releases/latest" \
+    latest=$(curl -sf "https://api.github.com/repos/caipe-io/caipe/releases/latest" \
       | jq .tag_name)
   else
     err "Either GitHub CLI (gh) or curl is required to fetch the latest CAIPE release"
@@ -9246,11 +9246,11 @@ BANNER
   # escapes, which render as visible junk and break this box in terminals that
   # don't support them (tmux w/o passthrough, CI logs, older Terminal.app).
   echo -e "${BLUE}${BOLD}╔══════════════════════════════════════════════════════════════════════╗${NC}"
-  echo -e "${BLUE}${BOLD}║${NC}  ${BOLD}Open Source AI Platform for All${NC}                                     ${BLUE}${BOLD}║${NC}"
+  echo -e "${BLUE}${BOLD}║${NC}  ${BOLD}Community AI Platform for Everyone${NC}                                   ${BLUE}${BOLD}║${NC}"
   echo -e "${BLUE}${BOLD}║${NC}                                                                      ${BLUE}${BOLD}║${NC}"
   echo -e "${BLUE}${BOLD}║${NC}  CAIPE empowers individuals and teams with 🤖 agentic AI automation. ${BLUE}${BOLD}║${NC}"
   echo -e "${BLUE}${BOLD}║${NC}                                                                      ${BLUE}${BOLD}║${NC}"
-  echo -e "${BLUE}${BOLD}║${NC}  ${DIM}https://github.com/caipe-io/ai-platform-engineering${NC}                 ${BLUE}${BOLD}║${NC}"
+  echo -e "${BLUE}${BOLD}║${NC}  ${DIM}https://github.com/caipe-io/caipe${NC}                                      ${BLUE}${BOLD}║${NC}"
   echo -e "${BLUE}${BOLD}╚══════════════════════════════════════════════════════════════════════╝${NC}"
   echo ""
 
@@ -9491,7 +9491,7 @@ BANNER
     if [[ ! -f "$_ollama_yaml" ]]; then
       err "deploy/kind/ollama.yaml not found at ${_ollama_yaml}."
       err "When running via 'curl | bash', clone the repo and run setup-caipe.sh directly:"
-      err "  git clone https://github.com/caipe-io/ai-platform-engineering && cd ai-platform-engineering && bash setup-caipe.sh"
+      err "  git clone https://github.com/caipe-io/caipe && cd caipe && bash setup-caipe.sh"
       exit 1
     fi
     kubectl apply -f "$_ollama_yaml" 2>&1 \

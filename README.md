@@ -6,13 +6,13 @@
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced like *cape* 🦸) is an open-source platform to build, deploy, govern, and run AI agents, skills, and workflows in one place, with built-in access controls, observability, knowledge bases, and MCP integrations.
+**CAIPE** stands for **Community AI Platform for Everyone** (pronounced like *cape* 🦸). It is an open-source platform to build, deploy, govern, and run AI agents, skills, and workflows in one place, with built-in access controls, observability, knowledge bases, and MCP integrations.
 
 ### 🗓️ Weekly Meetings
 
 * **Every Monday**
   * 🕕 19:00–20:00 CET | 🕔 18:00–19:00 GMT (London) | 🕘 10:00–11:00 PST
-* 🔗 [Webex Meeting](https://go.webex.com/meet/cnoe) | 📅 [Google Calendar](https://calendar.google.com/calendar/u/0/embed?src=064a2adfce866ccb02e61663a09f99147f22f06374e7a8994066bdc81e066986@group.calendar.google.com&ctz=America/Los_Angeles) | 📥 [.ics Download](https://github.com/caipe-io/ai-platform-engineering/raw/main/docs/docs/community/caipe-community-meeting.ics)
+* 🔗 [Webex Meeting](https://go.webex.com/meet/cnoe) | 📅 [Google Calendar](https://calendar.google.com/calendar/u/0/embed?src=064a2adfce866ccb02e61663a09f99147f22f06374e7a8994066bdc81e066986@group.calendar.google.com&ctz=America/Los_Angeles) | 📥 [.ics Download](https://github.com/caipe-io/caipe/raw/main/docs/docs/community/caipe-community-meeting.ics)
 
 ### 💬 Slack
 
@@ -35,27 +35,27 @@ We’d love your contributions! To get started:
 2. **Create a branch** for your changes
 3. **Open a Pull Request**—just add a clear description so we know what you’re working on
 
-Thinking about a big change? Feel free to [start a discussion](https://github.com/caipe-io/ai-platform-engineering/discussions) first so we can chat about it together.
+Thinking about a big change? Feel free to [start a discussion](https://github.com/caipe-io/caipe/discussions) first so we can chat about it together.
 
-* Browse our [open issues](https://github.com/caipe-io/ai-platform-engineering/issues) to see what needs doing
-* New here? Check out the [good first issues](https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) for some beginner-friendly tasks
+* Browse our [open issues](https://github.com/caipe-io/caipe/issues) to see what needs doing
+* New here? Check out the [good first issues](https://github.com/caipe-io/caipe/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) for some beginner-friendly tasks
 
 We’re excited to collaborate with you!
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=caipe-io%2Fai-platform-engineering&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=caipe-io%2Fcaipe&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=caipe-io/ai-platform-engineering&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=caipe-io/ai-platform-engineering&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=caipe-io/ai-platform-engineering&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=caipe-io/caipe&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=caipe-io/caipe&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=caipe-io/caipe&type=date&legend=top-left" />
  </picture>
 </a>
 
 ## Contributors
 
-<a href="https://github.com/caipe-io/ai-platform-engineering/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=caipe-io/ai-platform-engineering" />
+<a href="https://github.com/caipe-io/caipe/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=caipe-io/caipe" />
 </a>
 
 ## 📄 License
