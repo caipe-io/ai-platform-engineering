@@ -53,6 +53,9 @@ spec:
                   key: password
             - name: KC_REALM
               value: {{ .Values.realm.name | quote }}
+            {{- /* The IdP bootstrap owns Slack directory reconciliation when it renders. */}}
+            - name: SLACK_DIRECTORY_RECONCILE_ENABLED
+              value: {{ not .Values.idp.enabled | quote }}
             - name: MCP_DCR_ENABLED
               value: {{ .Values.mcpDcr.enabled | quote }}
             {{- if .Values.mcpDcr.enabled }}
