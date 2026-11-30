@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from common.job_manager import JobInfo, JobStatus
 from common.models.rag import DataSourceInfo
 from common.models.rbac import Role, UserContext
+from common.mongo_storage import CURRENT_CLAIM
 from server import restapi
 from server.rbac import require_authenticated_user
 
@@ -75,13 +76,16 @@ def _wire(monkeypatch: pytest.MonkeyPatch):
     ms.get_datasource_info.return_value = _datasource()
     ing = AsyncMock()
     vdb = AsyncMock()
+    storage = AsyncMock()
+    storage.acquire_datasource.return_value = {"_id": "primary-ds", "token": "test-claim"}
     monkeypatch.setattr(restapi, "jobmanager", jm, raising=False)
     monkeypatch.setattr(restapi, "metadata_storage", ms, raising=False)
     monkeypatch.setattr(restapi, "ingestor", ing, raising=False)
     monkeypatch.setattr(restapi, "vector_db", vdb, raising=False)
+    monkeypatch.setattr(restapi, "redis_client", storage)
     monkeypatch.setattr(restapi, "graph_rag_enabled", False, raising=False)
     monkeypatch.setattr(restapi, "check_datasource_management_access", _allow(), raising=False)
-    yield {"jobmanager": jm, "metadata_storage": ms, "ingestor": ing, "vector_db": vdb}
+    yield {"jobmanager": jm, "metadata_storage": ms, "ingestor": ing, "vector_db": vdb, "storage": storage}
     restapi.app.dependency_overrides.clear()
 
 
@@ -127,9 +131,24 @@ def test_reupload_400_when_job_in_progress(client: TestClient, _wire):
     _wire["vector_db"].adelete.assert_not_awaited()
 
 
+def test_reupload_rejects_competing_datasource_claim(client: TestClient, _wire):
+    _wire["storage"].acquire_datasource.return_value = None
+
+    response = _reupload(client)
+
+    assert response.status_code == 409
+    _wire["jobmanager"].upsert_job.assert_not_awaited()
+    _wire["vector_db"].adelete.assert_not_awaited()
+
+
 def test_reupload_happy_path_purges_old_content_and_ingests_new_file(client: TestClient, _wire):
     _wire["jobmanager"].get_jobs_by_datasource.return_value = [_job()]
 
+    async def check_claim(**_kwargs):
+        assert CURRENT_CLAIM.get() == {"_id": "primary-ds", "token": "test-claim"}
+        _wire["jobmanager"].upsert_job.assert_awaited_once()
+
+    _wire["vector_db"].adelete.side_effect = check_claim
     response = _reupload(client, filename="new.md", content=b"# brand new")
 
     assert response.status_code == 202
@@ -139,6 +158,7 @@ def test_reupload_happy_path_purges_old_content_and_ingests_new_file(client: Tes
 
     _wire["jobmanager"].delete_job.assert_not_awaited()
     _wire["vector_db"].adelete.assert_awaited_once()
+    _wire["storage"].release_datasource.assert_awaited_once()
     _wire["ingestor"].ingest_documents.assert_awaited_once()
     _, ingest_kwargs = _wire["ingestor"].ingest_documents.call_args
     assert ingest_kwargs["datasource_id"] == "primary-ds"

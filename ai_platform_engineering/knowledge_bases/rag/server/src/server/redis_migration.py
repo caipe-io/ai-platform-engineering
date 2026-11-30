@@ -1,0 +1,242 @@
+"""Administrative migration of retained legacy Redis state into RAG MongoDB."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+from datetime import timedelta
+from typing import Any
+from uuid import uuid4
+
+from bson import ObjectId
+from gridfs import AsyncGridFSBucket
+from gridfs.errors import GridFSError, NoFile
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
+
+from common.migrations.redis_to_mongo import Redis, import_snapshot, require_drained_jobs, snapshot_redis, verify_snapshot
+from common.mongo_storage import MongoStorage, utcnow
+
+REDIS_MIGRATION_PATH = "/v1/admin/migrations/redis-to-mongo"
+MIGRATION_ID = "redis-to-mongo"
+IMPORT_SOURCE = "admin_ui"
+LEASE_SECONDS = 120
+FREEZE_SECONDS = 1800
+logger = logging.getLogger(__name__)
+
+
+class MigrationFailure(RuntimeError):
+  """Report an allowlisted failure without returning backend details."""
+
+
+class RedisMigration:
+  """Coordinate the one cutover for this database across RAG server workers."""
+
+  def __init__(self, storage: MongoStorage) -> None:
+    self.storage = storage
+    self.runs = storage.db.rag_migration_runs
+    self.states = storage.db.rag_migration_state
+    self.tasks: set[asyncio.Task[None]] = set()
+
+  async def status(self) -> dict[str, Any]:
+    writes_paused = os.getenv("RAG_WRITES_PAUSED", "").lower() == "true"
+    result: dict[str, Any] = {"writes_paused": writes_paused}
+    migration = await self.states.find_one({"_id": MIGRATION_ID}) or {}
+    phase = migration.get("phase")
+    if phase in {"verified", "live"}:
+      if not migration.get("digest"):
+        return {**result, "state": "not_needed"}
+      result["state"] = phase
+      if "verified_records" in migration:
+        result["verified_records"] = migration["verified_records"]
+      if "verified_at" in migration:
+        result["verified_at"] = migration["verified_at"].isoformat()
+      return result
+    if os.getenv("RAG_REDIS_MIGRATION_ENABLED", "").lower() != "true":
+      return {**result, "state": "unconfigured", "reason": "migration_disabled"}
+    if not os.getenv("RAG_LEGACY_REDIS_URL") or Redis is None:
+      return {**result, "state": "unconfigured", "reason": "source_unconfigured"}
+    if not writes_paused:
+      return {**result, "state": "blocked", "reason": "writes_not_paused"}
+
+    run = await self.runs.find_one({"_id": MIGRATION_ID}) or {}
+    if phase in {"importing", "imported"}:
+      if migration.get("import_source") != IMPORT_SOURCE or not run.get("snapshot_id"):
+        return {**result, "state": "blocked", "reason": "external_snapshot_required"}
+      if run.get("failure_code") == "snapshot_unavailable":
+        return {**result, "state": "blocked", "reason": "snapshot_unavailable"}
+    if "stage" in run:
+      result["stage"] = run["stage"]
+    deadline = run.get("lease_until")
+    if deadline:
+      if deadline > utcnow():
+        return {**result, "state": "running"}
+      return {**result, "state": "failed", "failure_code": "interrupted"}
+    if "failure_code" in run:
+      return {**result, "state": "failed", "failure_code": run["failure_code"]}
+    return {**result, "state": "ready"}
+
+  async def start(self, actor: str) -> dict[str, Any]:
+    result = await self.status()
+    if result["state"] not in {"ready", "failed"}:
+      return result
+    now = utcnow()
+    token = uuid4().hex
+    try:
+      run = await self.runs.find_one_and_update(
+        {"_id": MIGRATION_ID, "$or": [{"lease_until": {"$exists": False}}, {"lease_until": {"$lte": now}}]},
+        {"$set": {"owner": token, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "actor_subject": actor, "started_at": now},
+         "$setOnInsert": {"created_at": now}, "$unset": {"failure_code": ""}},
+        upsert=True, return_document=ReturnDocument.AFTER,
+      )
+    except DuplicateKeyError:
+      return await self.status()
+    task = asyncio.create_task(self._run(run), name="rag-redis-migration")
+    self.tasks.add(task)
+    task.add_done_callback(self.tasks.discard)
+    return {"state": "running", "writes_paused": True, "stage": run.get("stage", "snapshot")}
+
+  async def close(self) -> None:
+    for task in self.tasks:
+      task.cancel()
+    await asyncio.gather(*self.tasks, return_exceptions=True)
+
+  async def _update(self, token: str, **fields: Any) -> None:
+    now = utcnow()
+    query = {"_id": MIGRATION_ID, "owner": token, "lease_until": {"$gt": now}}
+    if fields:
+      current = (await self.runs.update_one(query, {"$set": fields})).matched_count == 1
+    else:
+      current = bool(await self.runs.find_one(query, {"_id": 1}))
+    if not current:
+      raise MigrationFailure("interrupted")
+
+  async def _read_legacy(self) -> list[dict[str, Any]]:
+    legacy = None
+    pause_requested = False
+    try:
+      legacy = Redis.from_url(os.environ["RAG_LEGACY_REDIS_URL"], decode_responses=True, socket_connect_timeout=5, socket_timeout=15)
+      start = asyncio.get_running_loop().time()
+      pause_requested = True
+      await legacy.execute_command("CLIENT", "PAUSE", FREEZE_SECONDS * 1000, "WRITE")
+      records = await snapshot_redis(legacy)
+      if asyncio.get_running_loop().time() - start >= FREEZE_SECONDS:
+        raise MigrationFailure("legacy_source_unavailable")
+    except ValueError as error:
+      raise MigrationFailure("snapshot_invalid") from error
+    except MigrationFailure:
+      raise
+    except Exception as error:
+      raise MigrationFailure("legacy_source_unavailable") from error
+    finally:
+      if legacy is not None:
+        if pause_requested:
+          try:
+            await legacy.execute_command("CLIENT", "UNPAUSE")
+          except Exception as error:
+            logger.warning("Could not release legacy RAG Redis write pause (%s)", type(error).__name__)
+        await legacy.aclose()
+    if not records:
+      raise MigrationFailure("legacy_source_empty")
+    try:
+      require_drained_jobs(records)
+    except ValueError as error:
+      raise MigrationFailure("active_legacy_jobs") from error
+    return records
+
+  async def _snapshot(self, run: dict[str, Any], staged: bool) -> list[dict[str, Any]]:
+    token = run["owner"]
+    snapshot_id = run.get("snapshot_id")
+    snapshots = AsyncGridFSBucket(self.storage.db, bucket_name="rag_migration_snapshots")
+    if snapshot_id:
+      try:
+        async with await snapshots.open_download_stream(snapshot_id) as snapshot:
+          payload = await snapshot.read()
+          if hashlib.sha256(payload).hexdigest() != snapshot.metadata.get("digest"):
+            raise MigrationFailure("snapshot_unavailable")
+          return await asyncio.to_thread(json.loads, payload)
+      except NoFile:
+        if staged:
+          raise MigrationFailure("snapshot_unavailable") from None
+        # A previous attempt stopped before GridFS sealed its upload. The
+        # recorded id also identifies its partial chunks for bounded cleanup.
+        try:
+          await snapshots.delete(snapshot_id)
+        except NoFile:
+        # GridFS removes orphaned chunks even when the file record is absent.
+          pass
+      except (GridFSError, ValueError) as error:
+        raise MigrationFailure("snapshot_unavailable") from error
+    if staged:
+      raise MigrationFailure("snapshot_unavailable")
+
+    await self._update(token, stage="snapshot")
+    records = await self._read_legacy()
+    payload = await asyncio.to_thread(lambda: json.dumps(records, sort_keys=True, separators=(",", ":")).encode())
+    snapshot_id = ObjectId()
+    await self._update(token, snapshot_id=snapshot_id)
+    await snapshots.upload_from_stream_with_id(
+      snapshot_id, "legacy-rag-state.json", payload, metadata={"digest": hashlib.sha256(payload).hexdigest()}
+    )
+    return records
+
+  async def _run(self, run: dict[str, Any]) -> None:
+    token = run["owner"]
+    stage = "snapshot"
+    failure = None
+    owner = asyncio.current_task()
+    assert owner is not None
+
+    async def renew() -> None:
+      try:
+        while True:
+          await asyncio.sleep(LEASE_SECONDS / 3)
+          await self._update(token, lease_until=utcnow() + timedelta(seconds=LEASE_SECONDS))
+      except (MigrationFailure, PyMongoError):
+        owner.cancel()
+
+    async def check_owner() -> None:
+      await self._update(token)
+
+    heartbeat = asyncio.create_task(renew())
+    try:
+      migration = await self.states.find_one({"_id": MIGRATION_ID}) or {}
+      phase = migration.get("phase")
+      if phase in {"verified", "live"}:
+        return
+      if migration and migration.get("import_source") != IMPORT_SOURCE:
+        raise MigrationFailure("destination_unavailable")
+      records = await self._snapshot(run, bool(migration))
+      if phase != "imported":
+        stage = "import"
+        await self._update(token, stage=stage)
+        try:
+          await import_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner)
+        except ValueError as error:
+          raise MigrationFailure("destination_unavailable") from error
+      stage = "verify"
+      await self._update(token, stage=stage)
+      try:
+        await verify_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner)
+      except ValueError as error:
+        raise MigrationFailure("verification_failed") from error
+    except asyncio.CancelledError:
+      failure = "interrupted"
+      raise
+    except MigrationFailure as error:
+      failure = str(error)
+    except Exception as error:
+      logger.warning("RAG Redis migration failed at %s (%s)", stage, type(error).__name__)
+      failure = "migration_failed"
+    finally:
+      heartbeat.cancel()
+      await asyncio.gather(heartbeat, return_exceptions=True)
+      fields = {"finished_at": utcnow()}
+      if failure:
+        fields["failure_code"] = failure
+      try:
+        await self.runs.update_one({"_id": MIGRATION_ID, "owner": token}, {"$set": fields, "$unset": {"owner": "", "lease_until": ""}})
+      except PyMongoError:
+        logger.warning("RAG Redis migration lease release unavailable")
