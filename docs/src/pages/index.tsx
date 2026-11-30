@@ -235,8 +235,8 @@ function HeroSection() {
       <div className={styles.heroInner}>
         <div className={styles.heroContent}>
           <Heading as="h1" className={styles.heroTitle}>
-            An Open-Source Platform for{' '}
-            <span className={styles.heroAccent}>AI Agents</span>
+            One Platform for{' '}
+            <span className={styles.heroAccent}>AI Agents and Workflows</span>
           </Heading>
           <div className={styles.heroBadges}>
             <a
@@ -279,8 +279,8 @@ function HeroSection() {
         {/* Stats row */}
         <div className={styles.heroStats}>
           <div className={styles.heroStat}>
-            <span className={styles.heroStatNumber}>OSS</span>
-            <span className={styles.heroStatLabel}>Apache 2.0</span>
+            <span className={styles.heroStatNumber}>Apache 2.0</span>
+            <span className={styles.heroStatLabel}>License</span>
           </div>
           <a
             href="https://github.com/caipe-io/ai-platform-engineering"
@@ -456,7 +456,7 @@ function VisionSection() {
           <strong className={styles.visionHighlight}>
             any team can run and trust
           </strong>
-          . Open source, self-hosted, and secure from day one.
+          . Run it on your own infrastructure with built-in access controls.
         </p>
       </div>
     </section>
@@ -493,6 +493,9 @@ function ProductTourSection({ onOpenTour }: { onOpenTour: () => void }) {
 }
 
 function DemoLightbox({ onClose }: { onClose: () => void }) {
+  const {siteConfig} = useDocusaurusContext();
+  const currentDocsPrefix = siteConfig.customFields?.currentDocsPrefix ?? '/docs';
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -526,7 +529,7 @@ function DemoLightbox({ onClose }: { onClose: () => void }) {
           </Heading>
           <Link
             className={styles.heroPrimary}
-            to="/docs/getting-started#watch-the-full-demo"
+            to={`${currentDocsPrefix}/getting-started#watch-the-full-demo`}
           >
             Watch the full demo
           </Link>

@@ -198,15 +198,10 @@ const config: Config = {
         }] : []),
         {
           href: 'https://github.com/caipe-io/ai-platform-engineering',
-          label: '⭐ Star Repo',
           position: 'right',
-          className: 'navbar-star-btn',
-        },
-        {
-          href: 'https://github.com/caipe-io/ai-platform-engineering',
-          position: 'right',
+          label: 'GitHub',
           className: 'header-github-link',
-          'aria-label': 'GitHub repository',
+          'aria-label': 'GitHub repository (opens in a new tab)',
         },
       ],
     },

@@ -1,12 +1,20 @@
-# 🤖 CAIPE: AI Agents on an Open-Source Platform
+# CAIPE: One Platform for AI Agents and Workflows
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/caipe-io/ai-platform-engineering?label=Release)](https://github.com/caipe-io/ai-platform-engineering/releases/latest)
+[![CAIPE UI tests](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/caipe-ui-tests.yml/badge.svg?branch=main)](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/caipe-ui-tests.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/caipe-io/ai-platform-engineering?logo=github&label=Stars)](https://github.com/caipe-io/ai-platform-engineering/stargazers)
+[![Join the CAIPE Slack channel](https://img.shields.io/badge/Slack-CAIPE-4A154B?logo=slack)](https://cloud-native.slack.com/archives/C08N0AKR52S)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/caipe-io/ai-platform-engineering)
+[![OpenSSF Baseline Level 1](https://www.bestpractices.dev/projects/16518/baseline)](https://www.bestpractices.dev/en/projects/16518/baseline-1)
 
-🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
+---
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced like *cape* 🦸) is an open-source platform to build, deploy, govern, and run AI agents, skills, and workflows in one place, with built-in access controls, observability, knowledge bases, and MCP integrations.
+**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, Webex, or the CLI.
+
+🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
 
 ### 🗓️ Weekly Meetings
 
