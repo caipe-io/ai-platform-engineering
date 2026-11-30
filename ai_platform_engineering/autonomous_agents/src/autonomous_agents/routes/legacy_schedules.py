@@ -4,10 +4,11 @@ These endpoints operate exclusively on Autonomous tasks. No legacy scheduler,
 Kubernetes API, shared scheduler token, or second execution engine is involved.
 """
 
+import json
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from autonomous_agents.models import CronTrigger, TaskCreate, TaskDefinition
 from autonomous_agents.routes import tasks
@@ -60,7 +61,8 @@ async def list_schedules(request: Request, agent_id: str | None = None) -> dict:
         "items": [
             schedule_payload(task)
             for task in await tasks.list_tasks(request)
-            if task["trigger"]["type"] == "cron" and (not agent_id or task["dynamic_agent_id"] == agent_id)
+            if task["trigger"]["type"] == "cron"
+            and (not agent_id or task["dynamic_agent_id"] == agent_id)
             and (caller_email is None or task["owner_id"] == caller_email)
         ]
     }
@@ -68,14 +70,17 @@ async def list_schedules(request: Request, agent_id: str | None = None) -> dict:
 
 @router.post("/schedules", status_code=201)
 async def create_schedule(payload: ScheduleCreate, request: Request) -> dict:
-    task = TaskCreate(
-        name=payload.title,
-        dynamic_agent_id=payload.agent_id,
-        prompt=payload.message_template,
-        trigger=CronTrigger(schedule=payload.cron, timezone=payload.tz, semantics="unix"),
-        attributes=payload.attributes,
-        edit_agent_id=payload.edit_agent_id,
-    )
+    try:
+        task = TaskCreate(
+            name=payload.title,
+            dynamic_agent_id=payload.agent_id,
+            prompt=payload.message_template,
+            trigger=CronTrigger(schedule=payload.cron, timezone=payload.tz, semantics="unix"),
+            attributes=payload.attributes,
+            edit_agent_id=payload.edit_agent_id,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=json.loads(exc.json(include_url=False))) from exc
     return schedule_payload(await tasks.create_task(task, request))
 
 
@@ -101,7 +106,11 @@ async def patch_schedule(task_id: str, payload: SchedulePatch, request: Request)
             "schedule": fields.get("cron", getattr(task.trigger, "schedule", "")),
             "timezone": fields.get("tz", getattr(task.trigger, "timezone", "UTC")),
         }
-    return schedule_payload(await tasks.update_task(task_id, TaskDefinition.model_validate(updated), request))
+    try:
+        definition = TaskDefinition.model_validate(updated)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=json.loads(exc.json(include_url=False))) from exc
+    return schedule_payload(await tasks.update_task(task_id, definition, request))
 
 
 @router.delete("/schedules/{task_id}")
@@ -125,6 +134,8 @@ async def create_schedule_one_off(task_id: str, payload: DelayedRunCreate, reque
 
 
 @router.get("/schedules/{task_id}/one-off-runs")
-async def list_schedule_one_offs(task_id: str, request: Request, status: list[str] | None = Query(default=None)) -> dict:
+async def list_schedule_one_offs(
+    task_id: str, request: Request, status: list[str] | None = Query(default=None)
+) -> dict:
     await _owned_schedule(task_id, request)
     return await get_one_off_runs(task_id, request, status)

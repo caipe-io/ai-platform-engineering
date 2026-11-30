@@ -119,6 +119,8 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
             await mongo.create_task(task, schedule_from=settings.scheduler_migration_cutover_at)
             migrated += 1
         except TaskAlreadyExistsError:
+            # Resume a validated migration after interruption. One-off copying
+            # and source fencing must still finish for an existing definition.
             pass
         async for original in one_offs.find({"schedule_id": task.id}):
             doc = {key: value for key, value in original.items() if key != "_id"}

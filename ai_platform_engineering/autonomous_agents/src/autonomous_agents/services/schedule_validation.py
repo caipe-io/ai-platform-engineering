@@ -39,6 +39,8 @@ def _validate_unix_cron_frequency(schedule: str, minimum_seconds: int) -> None:
             first = first or fire
             previous = fire
     except CroniterBadDateError:
+        # No further matching date exists in the search window. The checks
+        # below reject an empty cycle and validate the wraparound gap.
         pass
     if first is None or previous is None:
         raise ValueError("Cron schedule does not produce any run times")
