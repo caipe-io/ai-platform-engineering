@@ -11,7 +11,7 @@ TopCreatorsCard,
 VisibilityBreakdown,
 } from "@/components/admin/insights/SkillMetricsCards";
 import { AsyncStatsCard } from "@/components/admin/insights/AsyncStatsCard";
-import { AppUsageCards } from "@/components/admin/insights/AppUsageCards";
+import { ActiveTeamsCard } from "@/components/admin/insights/ActiveTeamsCard";
 import { InsightsSourcePicker, type InsightsSource } from "@/components/admin/insights/InsightsSourcePicker";
 import { AutonomousTeamAccessPanel } from "@/components/admin/autonomous/AutonomousTeamAccessPanel";
 import { ReviewConfigsTab } from "@/components/admin/settings/ReviewConfigsTab";
@@ -2550,7 +2550,7 @@ function AdminPage() {
                       </AsyncStatsCard>
                     </div>
 
-                    {!isSimulationActive && effectiveOrganizationAdmin && <AppUsageCards />}
+                    {!isSimulationActive && effectiveOrganizationAdmin && <ActiveTeamsCard />}
 
                     {/* Top Agents and Feedback */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

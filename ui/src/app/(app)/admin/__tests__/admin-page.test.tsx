@@ -396,15 +396,6 @@ function setupFetchMock(overrides: {
         }),
       });
     }
-    if (url === '/api/admin/stats/app-usage') {
-      return Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve({
-          success: true,
-          data: { enabled: overrides.usageEnabled ?? false, retention_days: 30, total_loads: 12, daily: [] },
-        }),
-      });
-    }
     if (url.startsWith('/api/admin/stats/active-teams?')) {
       return Promise.resolve({
         ok: true,
@@ -1815,30 +1806,29 @@ describe('Admin Dashboard Page', () => {
       expect(screen.queryByText('NaN')).not.toBeInTheDocument();
     });
 
-    it('shows both usage cards with the configured app name below the Top Users leaderboards', async () => {
+    it('shows a half-width Active Teams card below Top Users with the configured app name', async () => {
       mockIsAdmin = true;
-      setupFetchMock({ usageEnabled: true });
+      const fetchMock = setupFetchMock({ usageEnabled: true });
       render(<AdminPage />);
 
-      const row = await screen.findByTestId('stats-app-usage-row');
+      const card = await screen.findByTestId('stats-card-active-teams');
       const leaderboard = await screen.findByText('Top Users by Messages');
-      expect(leaderboard.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(row).toHaveClass('lg:grid-cols-2');
-      expect(await within(row).findByText('Active Teams')).toBeInTheDocument();
-      expect(within(row).getByText('Example App Opens')).toBeInTheDocument();
-      expect(within(row).getByText(/Daily team activity in Example App/)).toBeInTheDocument();
-      expect(within(row).getByText('12')).toBeInTheDocument();
+      expect(leaderboard.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(card).toHaveClass('lg:grid-cols-2');
+      expect(within(card).getByText('Active Teams')).toBeInTheDocument();
+      expect(within(card).getByText(/Daily team activity in Example App/)).toBeInTheDocument();
+      expect(screen.queryByText('Example App Opens')).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => url === '/api/admin/stats/app-usage')).toBe(false);
     });
 
-    it('hides the usage row when tracking is disabled', async () => {
+    it('hides Active Teams when tracking is disabled', async () => {
       mockIsAdmin = true;
       const fetchMock = setupFetchMock();
       render(<AdminPage />);
 
       await screen.findByText('Top Users by Messages');
-      expect(fetchMock).toHaveBeenCalledWith('/api/admin/stats/app-usage', { signal: expect.any(AbortSignal) });
-      expect(screen.queryByTestId('stats-app-usage-row')).not.toBeInTheDocument();
-      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/admin/stats/active-teams?'))).toBe(false);
+      expect(fetchMock).toHaveBeenCalledWith('/api/admin/stats/active-teams?days=30', { signal: expect.any(AbortSignal) });
+      expect(screen.queryByTestId('stats-card-active-teams')).not.toBeInTheDocument();
     });
 
     it('does not refresh the default 30-day stats after entering Statistics', async () => {

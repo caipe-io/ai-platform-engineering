@@ -5,36 +5,34 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SimpleLineChart } from "@/components/admin/shared/SimpleLineChart";
 import type { ActiveTeamUsage } from "@/lib/active-team-usage";
-import { AsyncStatsCard } from "./AsyncStatsCard";
+import { getConfig } from "@/lib/config";
 
-export function ActiveTeamsCard({ appName }: { appName: string }) {
+export function ActiveTeamsCard() {
+  const appName = getConfig("appName");
   const [data, setData] = useState<ActiveTeamUsage | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
         const response = await fetch("/api/admin/stats/active-teams?days=30", { signal: controller.signal });
+        if (response.status === 401 || response.status === 403) return;
         const body = await response.json();
         if (!response.ok || !body.success) throw new Error("Active team statistics are unavailable.");
-        if (!controller.signal.aborted) setData(body.data as ActiveTeamUsage);
-      } catch {
-        if (!controller.signal.aborted) setError("Active team statistics are unavailable.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && body.data?.enabled === true) setData(body.data);
+      } catch (error) {
+        if (!controller.signal.aborted) console.error("[Admin] Failed to load active team statistics:", error);
       }
     })();
     return () => controller.abort();
   }, []);
 
-  if (data?.enabled === false) return null;
+  if (!data) return null;
 
-  const maximum = data?.by_team.reduce((max, team) => Math.max(max, team.active_users), 1) ?? 1;
+  const maximum = data.by_team.reduce((max, team) => Math.max(max, team.active_users), 1);
   return (
-    <AsyncStatsCard className="min-w-0" loading={loading} error={error} testId="stats-card-active-teams">
-      {data && <Card className="h-full">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="stats-card-active-teams">
+      <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Active Teams</CardTitle>
           <CardDescription>Daily team activity in {appName} · Last {data.retention_days} days (UTC)</CardDescription>
@@ -67,7 +65,7 @@ export function ActiveTeamsCard({ appName }: { appName: string }) {
             )}
           </div>
         </CardContent>
-      </Card>}
-    </AsyncStatsCard>
+      </Card>
+    </div>
   );
 }
