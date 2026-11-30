@@ -1,0 +1,199 @@
+"""Cutover preserves cron semantics, ownership, history and one-off admission."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+from mongomock_motor import AsyncMongoMockClient
+
+from autonomous_agents.config import Settings
+from autonomous_agents.models import CronTrigger, TaskDefinition, TaskRun, TaskStatus
+from autonomous_agents.services import delayed_runs, scheduler_migration
+from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter, TaskConflictError
+from autonomous_agents.services.schedule_validation import validate_trigger_frequency
+from autonomous_agents.services.unix_cron import UnixCronTrigger
+
+NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def mongo(monkeypatch: pytest.MonkeyPatch) -> MongoService:
+    service = MongoService(Settings(mongodb_database="test"))
+    service.connect_with_client(AsyncMongoMockClient(tz_aware=True), primary_db="test")
+    monkeypatch.setattr(delayed_runs, "get_mongo_service", lambda: service)
+    monkeypatch.setattr(delayed_runs, "get_task_store", lambda: MongoTaskStoreAdapter(service))
+    return service
+
+
+def source(schedule_id: str = "sched_example") -> dict:
+    return {
+        "schedule_id": schedule_id,
+        "title": "Weekly report",
+        "owner_sub": "owner-sub",
+        "owner_user_id": "owner@example.com",
+        "agent_id": "agent-example",
+        "cron": "0 9 * * 0",
+        "tz": "Europe/London",
+        "enabled": False,
+        "message_template": "Summarise changes",
+        "attributes": {"project": "example"},
+        "edit_agent_id": "agent-editor",
+        "created_at": NOW,
+        "updated_at": NOW,
+        "last_run": {"ts": NOW, "status": "ok"},
+        "version": 2,
+        "versions": [
+            {
+                "version": 1,
+                "superseded_at": NOW,
+                "agent_id": "agent-example",
+                "message_template": "Previous prompt",
+                "cron": "0 8 * * 0",
+                "tz": "UTC",
+            }
+        ],
+    }
+
+
+async def test_idempotent_migration_preserves_data_and_does_not_resurrect(mongo: MongoService) -> None:
+    db = mongo._require_primary()
+    await db.schedules.insert_one(source())
+    await db.schedule_one_off_runs.insert_one(
+        {
+            "one_off_run_id": "oneoff_example",
+            "schedule_id": "sched_example",
+            "run_at": NOW,
+            "owner_user_id": "owner@example.com",
+            "status": "pending",
+            "retry_num": 2,
+        }
+    )
+    assert await scheduler_migration.migrate_schedules(mongo) == 1
+    task = await mongo.get_task("sched_example")
+    assert task is not None and not task.enabled
+    assert task.owner_sub == "owner-sub" and task.owner_id == "owner@example.com"
+    assert task.trigger.semantics == "unix"
+    assert task.attributes == {"project": "example"}
+    assert task.edit_agent_id == "agent-editor"
+    assert task.versions[0]["definition"]["prompt"] == "Previous prompt"
+    assert task.migration["last_run"]["status"] == "ok"
+    assert len(await delayed_runs.list_delayed_runs(task.id)) == 1
+    changed = await mongo.update_task(task.id, task.model_copy(update={"prompt": "Updated"}))
+    assert changed.version == 3
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert (await mongo.get_task(task.id)).prompt == "Updated"
+    await mongo.delete_task(task.id)
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await mongo.get_task(task.id) is None
+    assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "cancelled"
+
+
+async def test_legacy_owner_resolves_verified_mapping_and_dry_run_is_read_only(mongo: MongoService) -> None:
+    db = mongo._require_primary()
+    doc = source()
+    doc.pop("owner_sub")
+    await db.schedules.insert_one(doc)
+    await db.users.insert_one({"email": doc["owner_user_id"], "metadata": {"keycloak_sub": "verified-owner"}})
+    assert await scheduler_migration.migrate_schedules(mongo, dry_run=True) == 1
+    assert await db.autonomous_tasks.count_documents({}) == 0
+    assert await scheduler_migration.migrate_schedules(mongo) == 1
+    assert (await mongo.get_task(doc["schedule_id"])).owner_sub == "verified-owner"
+    assert (await db.autonomous_migrations.find_one({"_id": "verified-owner"}))["task_ids"] == [doc["schedule_id"]]
+
+
+async def test_ambiguous_verified_subjects_block_migration(mongo: MongoService) -> None:
+    db = mongo._require_primary()
+    doc = source()
+    doc.pop("owner_sub")
+    await db.schedules.insert_one(doc)
+    await db.users.insert_many(
+        [
+            {"email": doc["owner_user_id"], "keycloak_sub": "primary-subject"},
+            {"email": doc["owner_user_id"], "keycloak_sub": "secondary-subject"},
+        ]
+    )
+    with pytest.raises(ValueError, match="verified owner"):
+        await scheduler_migration.migrate_schedules(mongo)
+    assert await db.autonomous_tasks.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("failure", ["owner", "inflight", "collision"])
+async def test_preflight_failure_writes_nothing(mongo: MongoService, failure: str) -> None:
+    db = mongo._require_primary()
+    first, second = source(), source("sched_secondary")
+    if failure == "owner":
+        second.pop("owner_sub")
+    if failure == "inflight":
+        await db.schedule_one_off_runs.insert_one({"status": "claimed"})
+    if failure == "collision":
+        await mongo.create_task(
+            TaskDefinition(
+                id=first["schedule_id"], name="Unrelated", prompt="hello", trigger=CronTrigger(schedule="0 9 * * *")
+            )
+        )
+    await db.schedules.insert_many([first, second])
+    with pytest.raises(ValueError):
+        await scheduler_migration.migrate_schedules(mongo)
+    assert await db.schedules.count_documents({"execution_backend": "autonomous"}) == 0
+    assert await db.autonomous_tasks.count_documents({"migration.source": "scheduler"}) == 0
+
+
+def test_imported_weekdays_and_restricted_day_union() -> None:
+    sunday = UnixCronTrigger("0 9 * * 0").get_next_fire_time(None, NOW)
+    assert sunday == datetime(2026, 12, 6, 9, tzinfo=timezone.utc)
+    # The first of the month is Tuesday. Unix OR fires then, without waiting
+    # for a first-of-month that is also Sunday.
+    union = UnixCronTrigger("0 9 1 * 0").get_next_fire_time(None, NOW)
+    assert union == datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    validate_trigger_frequency(CronTrigger(schedule="0 9 * * 7", semantics="unix"), 1800)
+    with pytest.raises(ValueError, match="minimum"):
+        validate_trigger_frequency(CronTrigger(schedule="*/5 * * * *", semantics="unix"), 1800)
+
+
+async def test_version_compare_and_swap_rejects_lost_edits(mongo: MongoService) -> None:
+    original = scheduler_migration.convert_schedule(source())
+    await mongo.create_task(original)
+    await mongo.update_task(original.id, original.model_copy(update={"prompt": "First edit"}))
+    with pytest.raises(TaskConflictError):
+        await mongo.update_task(original.id, original.model_copy(update={"prompt": "Lost edit"}))
+    assert (await mongo.get_task(original.id)).prompt == "First edit"
+
+
+async def test_due_one_off_runs_once_on_paused_parent(mongo: MongoService, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = scheduler_migration.convert_schedule(source())
+    await mongo.create_task(task)
+    execute = AsyncMock(
+        return_value=TaskRun(run_id="run", task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS)
+    )
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    created = await delayed_runs.create_delayed_run(
+        task,
+        delayed_runs.DelayedRunCreate(
+            run_at=NOW - timedelta(seconds=1),
+            message_template="Run-specific prompt",
+            retry_num=2,
+        ),
+    )
+    await asyncio.gather(delayed_runs.dispatch_due_runs(), delayed_runs.dispatch_due_runs())
+    assert execute.await_count == 1
+    assert execute.call_args.args[0].prompt == "Run-specific prompt"
+    assert execute.call_args.kwargs["run_id"] == created["one_off_run_id"]
+    assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "succeeded"
+
+
+async def test_interrupted_one_off_is_visible_without_replay(
+    mongo: MongoService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = scheduler_migration.convert_schedule(source())
+    await mongo.create_task(task)
+    created = await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+    await delayed_runs.collection().update_one(
+        {"one_off_run_id": created["one_off_run_id"]}, {"$set": {"status": "claimed"}}
+    )
+    execute = AsyncMock()
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    await delayed_runs.recover_interrupted_runs()
+    await delayed_runs.dispatch_due_runs()
+    execute.assert_not_awaited()
+    assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "failed"

@@ -34,3 +34,19 @@ Dynamic Agents forwards the caller JWT through AgentGateway on
 caipe-scheduler. The scheduler service validates the JWT, derives `owner_sub`,
 and scopes every list, read, update, one-off, and delete operation to that owner.
 Ownership is never accepted as an MCP tool argument.
+## Autonomous task management
+
+Set `AUTONOMOUS_API_URL` to the CAIPE UI's `/api/autonomous` endpoint to use
+Autonomous Agents. The umbrella chart sets this automatically when Autonomous
+is enabled. This mode requires the caller JWT in `X-CAIPE-Caller-Token` and
+forwards it to the authenticated UI boundary. It does not use the scheduler
+service or a shared scheduler token.
+
+Native tools: `create_task`, `list_tasks`, `list_agents`, `get_task`,
+`update_task`, `delete_task`, `run_task`, `list_task_runs`, and
+`restore_task_version`. Existing scheduler tools remain compatibility aliases.
+Cron, interval and signed webhook task definitions use the Autonomous API
+schema. Set cron `semantics` to `unix` for standard Unix weekday/day matching.
+
+Keep tool grants in the agent's normal `allowed_tools` configuration. The UI
+checks user eligibility and agent use, and the task service enforces ownership.

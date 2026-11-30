@@ -505,6 +505,15 @@ async function resolveConfiguredScheduleEditorAgentId(): Promise<string | null> 
 
 export default function SchedulesPage() {
   const router = useRouter();
+  const autonomousEnabled = getConfig("autonomousAgentsEnabled");
+  useEffect(() => {
+    if (autonomousEnabled) router.replace("/autonomous");
+  }, [autonomousEnabled, router]);
+  return autonomousEnabled ? null : <LegacySchedulesPage />;
+}
+
+function LegacySchedulesPage() {
+  const router = useRouter();
   const createConversation = useChatStore((state) => state.createConversation);
   const setPendingMessage = useChatStore((state) => state.setPendingMessage);
   const [items, setItems] = useState<ScheduleItem[]>([]);

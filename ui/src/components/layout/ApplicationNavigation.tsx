@@ -339,6 +339,7 @@ function ApplicationNavigationContents({
     storageMode === "mongodb"
       && config.dynamicAgentsEnabled
       && platformFeatures.schedules.enabled
+      && !config.autonomousAgentsEnabled
       && (!config.schedulerAdminOnly || isAdmin) && {
         key: "schedules",
         href: "/schedules",

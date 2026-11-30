@@ -28,6 +28,12 @@ tags:
   autonomous-agents: true
   caipe-ui: true  # The UI hosts the admin-gated proxy in front of the service
 
+# For a scheduler cutover, first follow architecture/scheduler-migration.
+# Do not run both engines after migrating the same schedule records.
+global:
+  scheduler:
+    enabled: false
+
 ######### Autonomous Agents Configuration #########
 autonomous-agents:
   # Optional deployment allowlist. Omit providers users must not configure.
@@ -48,6 +54,8 @@ autonomous-agents:
       key: "KC_SCHEDULER_CLIENT_SECRET"
 
   config:
+    # Enable only after backing up and draining legacy scheduler runners.
+    SCHEDULER_MIGRATION_ENABLED: "false"
     # Defaults track the in-release supervisor; override for an external one.
     # SUPERVISOR_URL: "http://external-supervisor-agent:8000"
     MONGODB_DATABASE: "caipe"

@@ -2,12 +2,13 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, Pencil, Play, Trash2, MessageSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Play, Pause, Trash2, MessageSquare } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { RunHistory } from "./RunHistory";
+import { TaskScheduleDetails } from "./TaskScheduleDetails";
 import { WebhookHookPath } from "./WebhookHookPath";
 import {
   ackBadgeFor,
@@ -30,6 +31,9 @@ interface AgentTaskAccordionProps {
   onEdit: (task: AutonomousTask) => void;
   onDelete: (task: AutonomousTask) => void;
   onTrigger: (task: AutonomousTask) => void;
+  onToggle?: (task: AutonomousTask) => void;
+  onChat?: (task: AutonomousTask) => void;
+  onChange?: () => void;
 }
 
 /**
@@ -45,6 +49,9 @@ export function AgentTaskAccordion({
   onEdit,
   onDelete,
   onTrigger,
+  onToggle,
+  onChat,
+  onChange,
 }: AgentTaskAccordionProps) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(defaultExpandedId ? [defaultExpandedId] : []),
@@ -151,6 +158,13 @@ export function AgentTaskAccordion({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
+                  {onToggle && <Button type="button" variant="ghost" size="sm" onClick={() => onToggle(task)} disabled={isBusy}>
+                    {task.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    <span className="ml-1 text-xs">{task.enabled ? "Pause" : "Resume"}</span>
+                  </Button>}
+                  {onChat && <Button type="button" variant="ghost" size="sm" onClick={() => onChat(task)} disabled={isBusy}>
+                    <MessageSquare className="h-3.5 w-3.5" /><span className="ml-1 text-xs">Chat with agent</span>
+                  </Button>}
                   <Button
                     type="button"
                     variant="ghost"
@@ -204,6 +218,8 @@ export function AgentTaskAccordion({
                   </Button>
                 </div>
 
+                {task.last_run && <p className="text-xs text-muted-foreground">Last run: {task.last_run.status}{task.last_run.started_at ? ` · ${new Date(task.last_run.started_at).toLocaleString()}` : ""}{task.last_run.error ? ` · ${task.last_run.error}` : ""}</p>}
+                {onChange && <TaskScheduleDetails task={task} onChange={onChange} />}
                 <RunHistory
                   taskId={task.id}
                   triggerType={task.trigger.type}

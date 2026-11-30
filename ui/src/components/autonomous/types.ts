@@ -14,6 +14,7 @@ export type TriggerType = 'cron' | 'interval' | 'webhook';
 export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
 
 export interface AutonomousRuntimeSettings {
+  migrated_schedule_count?: number;
   minimum_schedule_interval_seconds: number;
   enabled_webhook_providers: WebhookProvider[];
 }
@@ -23,6 +24,7 @@ export type WebhookProvider = 'github' | 'jira' | 'slack' | 'pagerduty';
 export interface CronTrigger {
   type: 'cron';
   schedule: string;
+  semantics?: 'apscheduler' | 'unix';
   /** IANA time zone; absent legacy tasks are interpreted as UTC. */
   timezone?: string;
 }
@@ -153,6 +155,29 @@ export interface AutonomousTask {
    * was exposed on the wire.
    */
   owner_sub?: string | null;
+  attributes?: Record<string, unknown>;
+  edit_agent_id?: string | null;
+  metadata?: Record<string, unknown>;
+  version?: number;
+  misfire_grace_seconds?: number;
+  retry_limit?: number;
+  versions?: Array<{ version: number; superseded_at: string; changed_fields: string[]; definition: Partial<AutonomousTask> }>;
+  created_at?: string;
+  updated_at?: string;
+  migration?: { source: string; schedule_id: string; migrated_at: string; last_run?: Record<string, unknown>; events?: Record<string, unknown>[] } | null;
+  last_run?: { status?: string; started_at?: string; finished_at?: string; error?: string } | null;
+}
+
+export interface DelayedRun {
+  one_off_run_id: string;
+  run_at: string;
+  status: string;
+  reason?: string | null;
+  message_template?: string | null;
+  metadata?: Record<string, unknown>;
+  retry_num?: number | null;
+  retry_limit?: number | null;
+  error?: string | null;
 }
 
 /** A mutation result kept separate so one-time secrets never enter task state. */

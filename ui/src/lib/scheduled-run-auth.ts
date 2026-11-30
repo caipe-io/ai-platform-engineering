@@ -94,6 +94,7 @@ export function isSchedulerTokenConfigured(): boolean {
 }
 
 interface ScheduleRunDoc {
+  execution_backend?: string;
   schedule_id: string;
   owner_sub?: string;
   owner_user_id?: string;
@@ -127,7 +128,7 @@ export async function resolveScheduledRunContext(
 
   const schedules = await getCollection<ScheduleRunDoc>("schedules");
   const doc = await schedules.findOne({ schedule_id: scheduleId });
-  if (!doc) {
+  if (!doc || doc.execution_backend === "autonomous") {
     console.error(`[scheduled-run-auth] schedule not found: ${scheduleId}`);
     return null;
   }

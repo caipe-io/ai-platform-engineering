@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import os
 import sys
 from typing import Literal
 
@@ -11,6 +12,7 @@ from mcp_agent_auth.middleware import MCPAuthMiddleware
 from starlette.middleware import Middleware
 
 from .mcp_server import register_tools
+from .autonomous import register_autonomous_tools
 
 InputTransport = Literal["stdio", "sse", "http", "streamable-http"]
 RuntimeTransport = Literal["stdio", "sse", "streamable-http"]
@@ -47,8 +49,11 @@ def main(verbose: int, transport: InputTransport, port: int, host: str) -> None:
     selected = transport  # type: ignore[assignment]
 
   log_level: Literal["INFO", "DEBUG"] = "DEBUG" if level == logging.DEBUG else "INFO"
-  server = FastMCP("scheduler")
+  autonomous_enabled = bool(os.environ.get("AUTONOMOUS_API_URL"))
+  server = FastMCP("autonomous" if autonomous_enabled else "scheduler")
   register_tools(server)
+  if autonomous_enabled:
+    register_autonomous_tools(server)
   if selected == "stdio":
     server.run(transport=selected)
   else:

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.models import (
@@ -38,6 +39,7 @@ from autonomous_agents.services.mongo import (
     TaskNotFoundError,
     TaskStore,
 )
+from autonomous_agents.services.schedule_triggers import new_cursor
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
 from autonomous_agents.services.scheduler import (
     get_scheduler,
@@ -111,6 +113,9 @@ def validate_task_for_runtime(task: TaskDefinition) -> None:
             task.trigger,
             get_settings().minimum_schedule_interval_seconds,
         )
+        cursor = new_cursor(task, datetime.now(timezone.utc))
+        if cursor is None or cursor["due_at"] is None:
+            raise ValueError("Schedule does not produce any run times")
 
 
 def detach_task_from_runtime(task_id: str) -> None:

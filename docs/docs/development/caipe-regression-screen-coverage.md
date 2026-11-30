@@ -80,7 +80,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, IDN-01, IDN-02, SVC-01, POL-01 | Every registered admin destination and subview deep-links | Unknown destinations and privileged direct API requests are denied |
 | SCR-039 | `/agentic-app-routes/[appId]/[...path]` | APP-03, APP-05, APP-06 | Owned host route resolves to installed app with query state | Route collision, disabled app and traversal cannot bypass gateway |
 | SCR-040 | `/apps/[appId]/[[...path]]` | APP-01, APP-02, APP-06 | Each installed app virtual route survives refresh/back; sidebar disclosure follows APP-01.01 | Unauthorized nested route and foreign resource ID fail safely |
-| SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 | Owned tasks/triggers/runs and pause/delete work | Foreign task, invalid webhook and disabled automation cannot run |
+| SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04, AUTO-05 | Owned tasks/triggers/runs, migration notice, pause/resume, one-offs, version restore and editor chat work | Foreign task, invalid webhook and disabled automation cannot run |
 | SCR-042 | `/chat/webhooks/[taskId]` | AUTO-02, AUTO-04 | Authorized webhook conversation preserves task identity | Missing/foreign task or run does not disclose history |
 | SCR-043 | `/credentials/[section]` | CRED-04, IDN-03 | Supported connection sections deep-link and preserve state | Unknown section, expired state and foreign identity cannot connect |
 | SCR-044 | `/knowledge-bases/collections` | KB-04, KB-06, POL-02 | Permitted collections, details and publication state work | Foreign/private collection and stale approval cannot publish/search |
@@ -114,7 +114,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-007 | `/api/audit` | OBS-02 |
 | APIF-008 | `/api/auth` | SEC-01, SEC-03, IDN-03 |
 | APIF-009 | `/api/authz` | FGA-01, RBAC-01 |
-| APIF-010 | `/api/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 |
+| APIF-010 | `/api/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04, AUTO-05 |
 | APIF-011 | `/api/catalog-api-keys` | SKL-04 |
 | APIF-012 | `/api/changelog` | SET-02, QUAL-01 |
 | APIF-013 | `/api/chat` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, RUN-01, RUN-02, RUN-03, RUN-04 |

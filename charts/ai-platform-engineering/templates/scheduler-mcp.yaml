@@ -1,6 +1,7 @@
 {{- $schedulerEnabled := dig "scheduler" "enabled" false (.Values.global | default dict) -}}
+{{- $autonomousEnabled := index (.Values.tags | default dict) "autonomous-agents" | default false -}}
 {{- $mcp := .Values.schedulerMcp | default dict -}}
-{{- if and $schedulerEnabled ($mcp.enabled | default false) -}}
+{{- if and (or $schedulerEnabled $autonomousEnabled) ($mcp.enabled | default false) -}}
 {{- $name := $mcp.nameOverride | default "mcp-scheduler" -}}
 {{- $image := $mcp.image | default dict -}}
 {{- $service := $mcp.service | default dict -}}
@@ -88,11 +89,16 @@ spec:
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- if $autonomousEnabled }}
+            - name: AUTONOMOUS_API_URL
+              value: {{ printf "http://%s-caipe-ui:3000/api/autonomous" .Release.Name | quote }}
+            {{- else }}
             - name: SCHEDULER_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ $tokenSecretName | quote }}
                   key: {{ $tokenSecretKey | quote }}
+            {{- end }}
             - name: MCP_AUTH_MODE
               value: {{ $auth.mode | default "none" | quote }}
             - name: JWKS_URI

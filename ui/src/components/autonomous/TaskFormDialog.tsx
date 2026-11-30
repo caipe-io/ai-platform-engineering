@@ -220,7 +220,13 @@ export function TaskFormDialog({
     }
     setSubmitting(true);
     try {
-      const saved = await onSubmit(result.task);
+      const saved = await onSubmit({
+        ...task,
+        ...result.task,
+        trigger: result.task.trigger.type === 'cron'
+          ? { ...result.task.trigger, semantics: task?.trigger.type === 'cron' ? (task.trigger.semantics ?? 'apscheduler') : 'unix' }
+          : result.task.trigger,
+      });
       if (saved.task.trigger.type === "webhook" && (!isEdit || saved.webhookSetupRequired)) {
         setWebhookSetup({ task: saved.task, generatedSecret: saved.webhookSetupSecret });
       } else {

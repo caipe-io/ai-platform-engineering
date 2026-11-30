@@ -4,6 +4,9 @@ sidebar_position: 8
 
 # Autonomous Agents
 
+For scheduler feature parity, MCP task management and migration, see
+[Move Scheduler jobs to Autonomous](./scheduler-migration.md).
+
 Autonomous Agents run Dynamic Agent tasks without a live user request. A task
 can fire from a cron schedule, fixed interval, manual request, or signed
 webhook. The service records every run for the task owner.
@@ -26,7 +29,10 @@ flowchart LR
   Provider[GitHub / Jira / Slack / PagerDuty] -->|signed POST| Hook[Webhook receiver]
   Hook --> FIFO[Process-local per-task FIFO]
 
-  APS[APScheduler<br/>cron and interval] --> Runner[Task runner]
+  APS[APScheduler<br/>cron and interval] --> Admission[Durable scheduled admission]
+  Admission --> Queue[(MongoDB run queue)]
+  Queue --> Dispatcher[Bounded dispatcher]
+  Dispatcher --> Runner[Task runner]
   FIFO --> Runner
   API -->|manual run| Runner
   Runner -->|owner identity + SSE| Dynamic[Dynamic Agents]
@@ -100,8 +106,10 @@ re-enable it. Tasks created before `owner_sub` was persisted must be recreated.
 
 ## Scheduling
 
-Cron and interval tasks are registered directly with APScheduler and execute
-in the service process; they do not use the webhook FIFO.
+Cron and interval tasks are registered with APScheduler. Scheduled fires are
+persisted in MongoDB before the bounded dispatcher executes them in the service
+process. They do not use the webhook FIFO. A periodic recovery tick resumes
+persisted scheduling cursors within each task's missed-fire window.
 
 - Cron uses a standard five-field expression. Its IANA timezone defaults to
   `UTC`; zones such as `Europe/London` automatically follow GMT/BST changes.
@@ -114,6 +122,8 @@ in the service process; they do not use the webhook FIFO.
   startup. Manual and webhook runs are exempt.
 - Creating, editing, disabling, or deleting a task updates APScheduler without
   restarting the service.
+- Recurring admission forbids overlapping recurring slots for the same task.
+  One-off requests remain independent of the recurring enablement state.
 
 ## Webhook setup
 

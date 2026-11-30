@@ -14,9 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.error_handlers import webhook_secret_encryption_error_handler
-from autonomous_agents.routes import health, tasks, webex, webhooks
+from autonomous_agents.routes import health, legacy_schedules, scheduling, tasks, webex, webhooks
 from autonomous_agents.routes.webex import set_bot_person_id, set_webex_client
 from autonomous_agents.services.chat_history import NoopChatHistoryPublisher
+from autonomous_agents.services.delayed_runs import dispatch_due_runs, recover_interrupted_runs
+from autonomous_agents.services.durable_schedule import dispatch_due_schedules
 from autonomous_agents.services.mongo import (
     MongoChatHistoryPublisherAdapter,
     MongoRunStoreAdapter,
@@ -29,6 +31,7 @@ from autonomous_agents.services.scheduler import (
     get_scheduler,
     register_scheduler_tasks,
 )
+from autonomous_agents.services.scheduler_migration import migrate_schedules
 from autonomous_agents.services.secret_encryption import WebhookSecretEncryptionError
 from autonomous_agents.services.task_lifecycle import set_task_store
 from autonomous_agents.services.task_runner import (
@@ -137,6 +140,10 @@ async def lifespan(app: FastAPI):
     set_task_store(task_store)
     set_run_store(run_store)
     set_chat_history_publisher(chat_publisher)
+    if settings.scheduler_migration_enabled:
+        migrated = await migrate_schedules(mongo)
+        logger.info("Migrated %d scheduler job(s) to Autonomous", migrated)
+    await recover_interrupted_runs()
 
     # Webex thread map: lets the scheduler record (messageId -> run_id)
     # for every Webex post_message tool call on a successful run, so a
@@ -161,6 +168,9 @@ async def lifespan(app: FastAPI):
     logger.info("Loaded %d persisted task(s) from MongoDB", len(runtime_tasks))
     register_webhook_tasks(runtime_tasks)
     register_scheduler_tasks(runtime_tasks)
+    await dispatch_due_schedules()
+    get_scheduler().add_job(dispatch_due_schedules, "interval", seconds=5, id="_schedule-recovery", max_instances=1)
+    get_scheduler().add_job(dispatch_due_runs, "interval", seconds=5, id="_delayed-run-dispatch", max_instances=1)
 
     # ------------------------------------------------------------------
     # Webex inbound: register the Webex webhook + initialise the client.
@@ -294,6 +304,8 @@ def create_app() -> FastAPI:
     # Mount API routes.
     app.include_router(health.router)
     app.include_router(tasks.router, prefix="/api/v1")
+    app.include_router(scheduling.router, prefix="/api/v1")
+    app.include_router(legacy_schedules.router, prefix="/api/v1")
     app.include_router(webex.router, prefix="/api/v1")
     app.include_router(webhooks.router, prefix="/api/v1")
 

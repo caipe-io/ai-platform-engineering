@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 
 def _scheduler_url() -> str:
+  autonomous = os.environ.get("AUTONOMOUS_API_URL", "").rstrip("/")
+  if autonomous:
+    return autonomous
   url = os.environ.get("SCHEDULER_URL", "").rstrip("/")
   if not url:
     raise McpError(
@@ -35,7 +38,7 @@ def _scheduler_url() -> str:
         message="SCHEDULER_URL is not set on mcp_scheduler.",
       )
     )
-  return url
+  return f"{url}/v1"
 
 
 def _scheduler_token() -> str:
@@ -66,10 +69,10 @@ def _caller_token() -> str:
 
 
 def _headers() -> dict[str, str]:
-  return {
-    "Authorization": f"Bearer {_caller_token()}",
-    "X-Scheduler-Token": _scheduler_token(),
-  }
+  headers = {"Authorization": f"Bearer {_caller_token()}"}
+  if not os.environ.get("AUTONOMOUS_API_URL"):
+    headers["X-Scheduler-Token"] = _scheduler_token()
+  return headers
 
 
 def _handle_errors(func):
@@ -239,7 +242,7 @@ def register_tools(server) -> None:
   ) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.patch(
-        f"{_scheduler_url()}/v1/schedules/{schedule_id}",
+        f"{_scheduler_url()}/schedules/{schedule_id}",
         headers=_headers(),
         json=body,
       )
@@ -262,7 +265,7 @@ def register_tools(server) -> None:
     body = args.model_dump(exclude_none=True)
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.post(
-        f"{_scheduler_url()}/v1/schedules",
+        f"{_scheduler_url()}/schedules",
         headers=_headers(),
         json=body,
       )
@@ -280,7 +283,7 @@ def register_tools(server) -> None:
       params["agent_id"] = args.agent_id
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.get(
-        f"{_scheduler_url()}/v1/schedules",
+        f"{_scheduler_url()}/schedules",
         headers=_headers(),
         params=params,
       )
@@ -295,7 +298,7 @@ def register_tools(server) -> None:
   async def get_schedule(args: GetScheduleArgs) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=timeout) as client:
       response = await client.get(
-        f"{_scheduler_url()}/v1/schedules/{args.schedule_id}",
+        f"{_scheduler_url()}/schedules/{args.schedule_id}",
         headers=_headers(),
       )
       response.raise_for_status()
@@ -303,7 +306,7 @@ def register_tools(server) -> None:
 
   @server.tool(
     name="update_schedule",
-    description=("Patch a schedule. Pass only the fields you want to change. Setting `enabled=false` suspends the underlying CronJob without deleting it."),
+    description=("Patch a schedule. Pass only the fields you want to change. Setting `enabled=false` pauses recurring execution without deleting the task."),
   )
   @_handle_errors
   async def update_schedule(args: PatchScheduleArgs) -> dict[str, Any]:
@@ -347,12 +350,11 @@ def register_tools(server) -> None:
     name="schedule_one_off",
     description=(
       "Create a delayed one-off fire for an existing recurring schedule. "
-      "The scheduler stores the request in Mongo, then creates a normal "
-      "Kubernetes Job from the parent CronJob's jobTemplate when due. Pass "
+      "The request is stored durably and dispatched when due. Pass "
       "exactly one of run_at or delay_minutes. Use retry_num/retry_limit for "
       "domain retries such as upstream_not_ready. One-offs are independent "
       "of the parent schedule enabled state and still run if the recurring "
-      "CronJob is paused, as long as the parent schedule/CronJob template exists."
+      "task is paused, as long as the parent task exists."
     ),
   )
   @_handle_errors
@@ -365,7 +367,7 @@ def register_tools(server) -> None:
     )
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.post(
-        f"{_scheduler_url()}/v1/schedules/{args.schedule_id}/one-off-runs",
+        f"{_scheduler_url()}/schedules/{args.schedule_id}/one-off-runs",
         headers=_headers(),
         json=body,
       )
@@ -383,7 +385,7 @@ def register_tools(server) -> None:
       params.append(("status", status))
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.get(
-        f"{_scheduler_url()}/v1/schedules/{args.schedule_id}/one-off-runs",
+        f"{_scheduler_url()}/schedules/{args.schedule_id}/one-off-runs",
         headers=_headers(),
         params=params,
       )
@@ -392,13 +394,13 @@ def register_tools(server) -> None:
 
   @server.tool(
     name="delete_schedule",
-    description="Permanently delete a schedule (Mongo doc + underlying CronJob).",
+    description="Delete a schedule and cancel its pending one-off runs.",
   )
   @_handle_errors
   async def delete_schedule(args: DeleteScheduleArgs) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=timeout) as client:
       r = await client.delete(
-        f"{_scheduler_url()}/v1/schedules/{args.schedule_id}",
+        f"{_scheduler_url()}/schedules/{args.schedule_id}",
         headers=_headers(),
       )
       r.raise_for_status()
