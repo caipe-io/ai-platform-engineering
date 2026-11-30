@@ -64,6 +64,17 @@ describe("External Apps deployment config", () => {
     },
   );
 
+  it.each(["https://other.example/api/access", "/api/../access", "/api/access?mode=write"])(
+    "rejects an unsafe sidebar visibility path %s",
+    (visibilityPath) => {
+      const sections = [{ label: "Settings", href: "/example/settings", visibility: { path: visibilityPath, field: "canManage" } }];
+      const overrides = JSON.stringify({ sections });
+      withConfig(validConfig().replace("      installed: true", `      navigation_overrides: ${overrides}\n      installed: true`), (path) => {
+        expect(() => loadConfiguredAgenticApps(path)).toThrow(/visibility requires an app API path/);
+      });
+    },
+  );
+
   it("requires an origin for a feedback-only app without runtime or API mounts", () => {
     withConfig(validConfig(), path => {
       const manifest = { ...loadConfiguredAgenticApps(path)[0].manifest, version: "1.0.0",
