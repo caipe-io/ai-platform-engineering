@@ -1,9 +1,5 @@
-<!-- Create or update a feature spec from a description -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/specify.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.specify
 description: Create or update a feature spec from a description
 handoffs: 
   - label: Build Technical Plan
