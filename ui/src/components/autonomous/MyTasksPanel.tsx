@@ -299,7 +299,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         Your scheduled jobs have moved to Autonomous. Their schedules, paused states, pending one-off runs and history have been preserved. Manage them here.
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>{tasks.length} tasks · {tasks.filter((task) => task.enabled).length} enabled · {tasks.filter((task) => !task.enabled).length} paused · {tasks.filter((task) => task.last_run?.status === "failed").length} failed last runs · {tasks.reduce((count, task) => count + (task.active_one_off_count ?? 0), 0)} active one-offs</span>
+        <span>Tasks: {tasks.length} · Enabled: {tasks.filter((task) => task.enabled).length} · Paused: {tasks.filter((task) => !task.enabled).length} · Failed last runs: {tasks.filter((task) => task.last_run?.status === "failed").length} · Active one-offs: {tasks.reduce((count, task) => count + (task.active_one_off_count ?? 0), 0)}</span>
         <Button variant="outline" size="sm" onClick={refreshTasks} disabled={loading}>Refresh</Button>
       </div>
       {sections.map(({ agent, tasks: agentTasks, available }) => {

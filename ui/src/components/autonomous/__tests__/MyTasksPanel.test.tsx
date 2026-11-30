@@ -61,8 +61,8 @@ it("counts active one-offs only for the current user's tasks", async () => {
     { ...task("other", "deploy-agent", "other@example.com"), active_one_off_count: 9 },
   ]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByText(/2 active one-offs/)).toBeInTheDocument();
-  expect(screen.queryByText(/11 active one-offs/)).not.toBeInTheDocument();
+  expect(await screen.findByText(/Active one-offs: 2/)).toBeInTheDocument();
+  expect(screen.queryByText(/Active one-offs: 11/)).not.toBeInTheDocument();
 });
 
 it("renders a section for every schedulable agent, including empty ones", async () => {
