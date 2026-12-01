@@ -123,6 +123,9 @@ export function parseNotificationEventRequest(
   if (probe.ok === false) return { ok: false, error: probe.error };
 
   const { resource, type } = probe.envelope;
+  if (resource.type === "conversation" || resource.type === "workflow") {
+    return { ok: false, error: "chat and workflow lifecycle events use their owning server paths" };
+  }
   if (isNotificationFollowType(resource.type)) {
     if (!supportsFollowEvent(resource.type, type) || includeOrgAdmins) {
       return { ok: false, error: "invalid event or audience for a followed resource" };

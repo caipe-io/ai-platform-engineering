@@ -1,5 +1,6 @@
 "use client";
 
+import { ResourceFollowButton, useResourceFollows } from "@/components/notifications/ResourceFollowButton";
 import { ChatPanel } from "@/components/chat/DynamicAgentChatPanel";
 import { useAppAssistantPresentation, useAssistantComposerOptions } from "@/components/agentic-apps/AssistantComposerOptions";
 import { DynamicAgentContext } from "@/components/dynamic-agents/DynamicAgentContext";
@@ -25,8 +26,18 @@ interface ChatViewProps {
   readOnlyReason?: "admin_audit" | "shared_readonly";
   /** Whether this conversation is also used by an API client. */
   apiConversation?: boolean;
+  canNotify?: boolean;
   /** Whether messages are still loading (show skeleton) */
   isLoadingMessages?: boolean;
+}
+
+function ChatNotificationToggle({ conversationId }: { conversationId: string }) {
+  const follows = useResourceFollows("conversation");
+  return (
+    <div className="flex shrink-0 justify-end border-b px-4 py-1">
+      <ResourceFollowButton follows={follows} id={conversationId} name="this chat" notifyLabel />
+    </div>
+  );
 }
 
 /**
@@ -42,6 +53,7 @@ export function ChatView({
   readOnly,
   readOnlyReason,
   apiConversation,
+  canNotify,
   isLoadingMessages,
 }: ChatViewProps) {
   const [contextPanelCollapsed, setContextPanelCollapsed] = useState(true);
@@ -76,6 +88,7 @@ export function ChatView({
       {/* Chat Panel */}
       <ResizablePanel minSize={40}>
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden h-full">
+          {canNotify && <ChatNotificationToggle conversationId={conversationId} />}
           <ChatPanel
             conversationId={conversationId}
             readOnly={readOnly || isDisabled}

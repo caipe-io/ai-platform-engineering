@@ -408,6 +408,10 @@ export function ChatContainer() {
       readOnly={isReadOnly}
       readOnlyReason={readOnlyReason}
       apiConversation={isApiConversation}
+      canNotify={storageMode === "mongodb" && conversation?.source !== "autonomous" &&
+        (accessLevel === "owner" ||
+          (!accessLevel && !!session?.user?.email &&
+            conversation?.owner_id?.toLowerCase() === session.user.email.toLowerCase()))}
       isLoadingMessages={isLoadingMessages}
     />
   );

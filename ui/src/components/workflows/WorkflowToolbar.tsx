@@ -1,5 +1,6 @@
 "use client";
 
+import { ResourceFollowButton, useResourceFollows } from "@/components/notifications/ResourceFollowButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TeamMultiPicker, type TeamPickerOption } from "@/components/ui/team-picker";
@@ -18,6 +19,7 @@ interface Team {
 
 interface WorkflowToolbarProps {
   name: string;
+  workflowId?: string;
   description: string;
   onNameChange: (name: string) => void;
   onDescriptionChange: (description: string) => void;
@@ -42,6 +44,11 @@ interface WorkflowToolbarProps {
   sharedWithTeams: string[];
   onSharedWithTeamsChange: (teams: string[]) => void;
   teams: Team[];
+}
+
+function WorkflowFollowButton({ id, name }: { id: string; name: string }) {
+  const follows = useResourceFollows("workflow");
+  return <ResourceFollowButton follows={follows} id={id} name={name || "workflow"} />;
 }
 
 const VISIBILITY_CONFIG: Record<WorkflowConfigVisibility, {
@@ -219,6 +226,7 @@ function VisibilityPopover({
 
 export function WorkflowToolbar({
   name,
+  workflowId,
   description,
   onNameChange,
   onDescriptionChange,
@@ -380,6 +388,8 @@ export function WorkflowToolbar({
               Delete
             </Button>
           )}
+
+          {workflowId && <WorkflowFollowButton id={workflowId} name={name} />}
 
           {onRun && isEditing && (
             <Button

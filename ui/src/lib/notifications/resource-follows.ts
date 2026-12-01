@@ -1,6 +1,16 @@
 import type { NotificationEventType } from "./taxonomy";
 
 export const NOTIFICATION_FOLLOW_RESOURCES = {
+  workflow: {
+    href: "/workflows",
+    label: "Workflows",
+    events: ["workflow.started", "workflow.completed", "workflow.failed", "workflow.requires_input"],
+  },
+  conversation: {
+    href: "/chat",
+    label: "Chats",
+    events: ["agent.completed", "agent.failed", "agent.requires_input"],
+  },
   ingestion_source: {
     href: "/knowledge-bases/ingestion-sources",
     label: "Ingestion sources",

@@ -10,6 +10,13 @@ import { useChatStore } from "@/store/chat-store";
 import type { ChatMessage } from "@/types/a2a";
 import { useEffect,useRef } from "react";
 
+function chatAlertEvent(message: ChatMessage) {
+  if (message.turnStatus === "waiting_for_input") return "input_required";
+  if (message.error && message.turnStatus !== "cancelled") return "failed";
+  if (message.turnStatus === "done" && message.isFinal !== false) return "completed";
+  return undefined;
+}
+
 function latestAssistantMessage(messages: ChatMessage[]): ChatMessage | undefined {
   return [...messages].reverse().find((message) => message.role === "assistant");
 }
@@ -56,7 +63,23 @@ export function AgentCompletionNotifier(): null {
       if (currentStreamingIds.has(conversationId)) continue;
       const conversation = conversations.find((item) => item.id === conversationId);
       const message = conversation ? latestAssistantMessage(conversation.messages) : undefined;
-      if (!conversation || !message || message.turnStatus !== "done" || message.isFinal === false) continue;
+      if (!conversation || !message) continue;
+      const eventType = chatAlertEvent(message);
+      // The endpoint checks ownership and the current opt-in before it queues anything.
+      if (eventType && conversation.accessLevel !== "shared" &&
+          conversation.accessLevel !== "shared_readonly" && conversation.accessLevel !== "admin_audit" &&
+          conversation.source !== "autonomous") {
+        void fetch("/api/notifications/agent-events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversation_id: conversationId,
+            event_id: `web:${message.id}:${eventType}`,
+            event_type: eventType,
+          }),
+        }).catch(() => undefined);
+      }
+      if (message.turnStatus !== "done" || message.isFinal === false) continue;
 
       void deliverAgentCompletionAlert({
         agentName: message.agentName,

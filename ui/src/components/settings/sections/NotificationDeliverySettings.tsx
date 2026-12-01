@@ -432,7 +432,7 @@ export function NotificationDeliverySettings({
               <div className="space-y-2">
                 <p className="text-sm font-medium">Followed resources</p>
                 <p className="text-sm text-muted-foreground">
-                  Follow individual sources or agents to get completion and failure alerts.
+                  Choose which workflows, chats, ingestion sources, and autonomous agents can notify you.
                 </p>
                 <div className="flex flex-wrap gap-4">
                   {Object.values(NOTIFICATION_FOLLOW_RESOURCES).map(({ href, label }) => (

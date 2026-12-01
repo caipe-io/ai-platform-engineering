@@ -3,6 +3,10 @@ import { authorize } from "@/lib/authz";
 import { getCollection } from "@/lib/mongodb";
 import { caipeOrgKey } from "@/lib/rbac/organization";
 import { filterResourcesByPermission, requireResourcePermission } from "@/lib/rbac/resource-authz";
+import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
+import { resolveUserIdentitiesBySubject } from "@/lib/rbac/user-identity-directory";
+import { assertCanViewWorkflowRunsForConfigId } from "@/lib/rbac/workflow-run-access";
+import type { Conversation } from "@/types/mongodb";
 import type { IngestionSourceConfig } from "@/types/ingestion-source";
 import type { NotificationFollowResource, NotificationFollowType } from "./resource-follows";
 
@@ -27,11 +31,35 @@ interface ResourceFollow extends NotificationFollowResource {
   followedAt: Date;
 }
 
-/** Use the same permissions as Ingestion Sources and My Tasks. */
+async function requireOwnedChat(subject: string, id: string, email: string): Promise<void> {
+  const chat = await (await getCollection<Conversation>("conversations")).findOne(
+    { _id: id },
+    { projection: { owner_id: 1, owner_subject: 1, deleted_at: 1 } },
+  );
+  if (!chat || chat.deleted_at || !isImplicitConversationOwner({ sub: subject }, email, chat)) {
+    throw new ApiError("Conversation unavailable", 404);
+  }
+}
+
+async function userEmail(subject: string): Promise<string> {
+  const identity = (await resolveUserIdentitiesBySubject([subject])).get(subject);
+  if (!identity?.email) throw new ApiError("Notification recipient unavailable", 404);
+  return identity.email;
+}
+
+/** Use the same permissions as the resource's normal entry point. */
 export async function requireNotificationResourceAccess(
   subject: string,
   { type, id }: NotificationFollowResource,
 ): Promise<void> {
+  if (type === "workflow") {
+    await assertCanViewWorkflowRunsForConfigId({ sub: subject }, id, await userEmail(subject));
+    return;
+  }
+  if (type === "conversation") {
+    await requireOwnedChat(subject, id, await userEmail(subject));
+    return;
+  }
   if (type === "ingestion_source") {
     const session = { sub: subject };
     const options = { bypassForOrgAdmin: true };
@@ -135,6 +163,7 @@ export async function visibleNotificationResources(subject: string): Promise<Not
   const rows = await collection.find({ subject }).map(({ type, id }) => ({ type, id })).toArray();
   const sources = rows.filter(({ type }) => type === "ingestion_source");
   const agents = rows.filter(({ type }) => type === "autonomous_agent");
+  const other = rows.filter(({ type }) => type === "workflow" || type === "conversation");
   const options = { bypassForOrgAdmin: true };
   const id = (row: NotificationFollowResource) => row.id;
   const checks = await Promise.allSettled([
@@ -144,6 +173,11 @@ export async function visibleNotificationResources(subject: string): Promise<Not
     sources.length ? filterResourcesByPermission(
       { sub: subject }, sources, { type: "ingestion_source", action: "read", id }, options,
     ) : [],
+    other.length ? Promise.allSettled(other.map(async (resource) =>
+      (await canReadNotificationResource(subject, resource)) ? resource : null,
+    )).then((results) => results.flatMap((result) =>
+      result.status === "fulfilled" && result.value ? [result.value] : [],
+    )) : [],
     agents.length && await canAutomate(subject).catch(() => false)
       ? filterResourcesByPermission({ sub: subject }, agents, { type: "agent", action: "use", id })
       : [],

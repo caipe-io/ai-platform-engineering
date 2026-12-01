@@ -65,15 +65,16 @@ export function useResourceFollows(type: NotificationFollowType) {
 }
 
 export function ResourceFollowButton({
-  follows, id, name, compact = false,
+  follows, id, name, compact = false, notifyLabel = false,
 }: {
   follows: ReturnType<typeof useResourceFollows>;
   id: string;
   name: string;
   compact?: boolean;
+  notifyLabel?: boolean;
 }) {
   const following = follows.ids?.has(id) ?? false;
-  const label = following ? `Unfollow ${name}` : `Follow ${name}`;
+  const label = notifyLabel ? `Notify me about ${name}` : following ? `Unfollow ${name}` : `Follow ${name}`;
   const Icon = following ? BellRing : Bell;
   return (
     <Button
@@ -91,7 +92,7 @@ export function ResourceFollowButton({
       }}
     >
       <Icon aria-hidden="true" className="h-4 w-4" />
-      {!compact && (following ? "Following" : "Follow")}
+      {!compact && (notifyLabel ? "Notify me" : following ? "Following" : "Follow")}
     </Button>
   );
 }
