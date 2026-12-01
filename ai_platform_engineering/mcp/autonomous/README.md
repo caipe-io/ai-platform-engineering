@@ -98,8 +98,9 @@ task-ownership permissions still apply.
 are preserved; supply a complete `trigger` when changing its schedule. Concurrent
 edits are checked against the task revision. The MCP rereads and reapplies your
 changes on conflicts, with at most three attempts; repeated conflicts return an error.
-Set `enabled=false` to pause or `enabled=true` to resume. A task must be
-enabled before `run_task` can execute it.
+Set `enabled=false` to pause or `enabled=true` to resume. `run_task` executes
+the saved task once without changing its schedule or enabled state, so a
+paused recurring schedule stays paused.
 
 Cron follows the existing Autonomous/APScheduler dialect: Monday is `0`,
 Sunday is `6`, and restricted day-of-month and weekday fields both apply.

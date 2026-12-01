@@ -165,3 +165,13 @@ async def test_repeated_conflicts_stop_after_three_attempts(api: ApiFixture, mon
   assert result.is_error
   assert "HTTP 409" in result.content[0].text
   assert len(requests) == 6
+
+
+@pytest.mark.asyncio
+async def test_manual_run_does_not_resume_a_paused_schedule(api: ApiFixture) -> None:
+  server, calls, task = api
+  assert task["enabled"] is False
+  async with Client(server) as client:
+    await client.call_tool("run_task", {"args": {"task_id": "example"}})
+  assert task["enabled"] is False
+  assert [(request.method, request.url.path) for request in calls] == [("POST", "/api/autonomous/tasks/example/run")]

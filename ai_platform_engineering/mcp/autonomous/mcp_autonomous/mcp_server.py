@@ -159,7 +159,7 @@ def register_tools(server: FastMCP) -> None:
   async def delete_task(args: TaskIdArgs) -> dict[str, Any]:
     return await _call("DELETE", _task_path(args.task_id))
 
-  @server.tool(description="Run an enabled Autonomous task now. Resume a paused task before running it.")
+  @server.tool(description="Run an Autonomous task once now without changing its schedule or enabled state. A paused recurring schedule stays paused.")
   @_handle_errors
   async def run_task(args: TaskIdArgs) -> dict[str, Any]:
     return await _call("POST", f"{_task_path(args.task_id)}/run")
