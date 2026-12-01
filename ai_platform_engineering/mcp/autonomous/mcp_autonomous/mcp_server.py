@@ -117,7 +117,7 @@ def register_tools(server: FastMCP) -> None:
     "Create a new Autonomous task for the authenticated user. "
     "Check list_tasks for an existing match first; requests to change an existing task use update_task, not create_task. "
     "Supports cron, interval and signed webhook triggers. "
-    "Scheduled results appear in a separate task chat, not the setup conversation; "
+    "If chat-history publication is enabled, results appear in a separate task chat; otherwise use list_task_runs. "
     "use the returned chat_url exactly as provided rather than inventing a hostname. "
     "Webhook signing credentials are returned once for sender setup."
   ))
@@ -144,8 +144,15 @@ def register_tools(server: FastMCP) -> None:
   @_handle_errors
   async def update_task(args: UpdateTaskArgs) -> dict[str, Any]:
     path = _task_path(args.task_id)
-    current = await _call("GET", path)
-    return _with_chat_url(await _call("PUT", path, {**current, **args.changes, "id": args.task_id}))
+    for attempt in range(3):
+      current = await _call("GET", path)
+      payload = {**current, **args.changes, "id": args.task_id, "revision": current["revision"]}
+      try:
+        return _with_chat_url(await _call("PUT", path, payload))
+      except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 409 or attempt == 2:
+          raise
+    raise RuntimeError("Task update retry limit exhausted")
 
   @server.tool(description="Delete an Autonomous task owned by the authenticated user.")
   @_handle_errors

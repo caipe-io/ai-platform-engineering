@@ -49,6 +49,10 @@ settings. The MCP calls the authenticated UI API; its default API URL follows
 the Helm release name. It needs no separate Scheduler service token or
 service-account credential.
 
+To publish results in task chats, also set
+`autonomous-agents.env.CHAT_HISTORY_PUBLISH_ENABLED: "true"`. This is a
+separate opt-in.
+
 To use Autonomous only through its UI, leave `tags.mcp-autonomous` false.
 The MCP gateway route is `/mcp/autonomous`.
 
@@ -91,7 +95,9 @@ task-ownership permissions still apply.
 `delete_task`, `run_task`, `list_task_runs`.
 
 `update_task` accepts `task_id` and `changes`. Unspecified top-level fields
-are preserved; supply a complete `trigger` when changing its schedule.
+are preserved; supply a complete `trigger` when changing its schedule. Concurrent
+edits are checked against the task revision. The MCP rereads and reapplies your
+changes on conflicts, with at most three attempts; repeated conflicts return an error.
 Set `enabled=false` to pause or `enabled=true` to resume. A task must be
 enabled before `run_task` can execute it.
 
@@ -100,9 +106,11 @@ Sunday is `6`, and restricted day-of-month and weekday fields both apply.
 Use named weekdays such as `MON-FRI` or `FRI` to avoid Unix cron numbering.
 Write the task prompt as the work to perform at each run, with enough context
 for the agent to act without the setup conversation.
-Scheduled results appear in the task's own chat, linked by the returned
-`chat_url`, separately from the chat used to create it. This is a relative UI
-link, so agents can use it without guessing a deployment hostname.
+Scheduled results appear in the task's own chat when the Autonomous service
+sets `CHAT_HISTORY_PUBLISH_ENABLED=true` (`autonomous-agents.env.CHAT_HISTORY_PUBLISH_ENABLED`
+in Helm). Otherwise, inspect execution results with `list_task_runs` or the
+Autonomous run history. The returned `chat_url` is a relative UI link to the
+task chat, separate from the setup conversation; it does not enable publication.
 
 ## Connection
 

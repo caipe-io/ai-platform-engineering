@@ -105,6 +105,8 @@ export interface Acknowledgement {
 
 export interface AutonomousTask {
   id: string;
+  /** Echo the last read revision to reject concurrent edits. */
+  revision?: number;
   name: string;
   description?: string | null;
   agent: string | null;

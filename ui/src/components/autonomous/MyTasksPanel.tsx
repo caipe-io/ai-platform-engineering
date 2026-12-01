@@ -159,7 +159,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
 
   const handleSubmitTask = async (task: AutonomousTask): Promise<TaskSaveResult> => {
     if (editingTask) {
-      const saved = await autonomousApi.updateTask(editingTask.id, task);
+      const saved = await autonomousApi.updateTask(editingTask.id, { ...task, revision: editingTask.revision });
       const updated = saved.task;
       setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       toast(`Task "${updated.name}" updated.`, "success");

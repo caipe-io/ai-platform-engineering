@@ -571,6 +571,7 @@ mcp-autonomous:
   agentSecrets:
     requiresSecret: false
   mcp:
+    templateEnv: true
     image:
       repository: "ghcr.io/caipe-io/mcp-autonomous"
       tag: ""

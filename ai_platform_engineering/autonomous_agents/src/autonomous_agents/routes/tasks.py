@@ -29,6 +29,7 @@ from autonomous_agents.models import (
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
 )
 from autonomous_agents.services.task_id import generate_task_id
@@ -280,7 +281,7 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
 
     # The server owns the id. Whatever the client sent is discarded
 
-    task = payload.model_copy(update={"id": generate_task_id(payload.name)})
+    task = payload.model_copy(update={"id": generate_task_id(payload.name), "revision": 0})
 
     # The service, never the create payload, owns initial webhook credentials.
     # This guarantees every newly-created webhook is signed and prevents a
@@ -510,6 +511,8 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
 
     try:
         updated = await store.update(task_id, task)
+    except TaskConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

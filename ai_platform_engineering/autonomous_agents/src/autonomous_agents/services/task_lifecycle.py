@@ -35,6 +35,7 @@ from autonomous_agents.models import (
 )
 from autonomous_agents.services.dynamic_agents_client import preflight_dynamic_agent
 from autonomous_agents.services.mongo import (
+    TaskConflictError,
     TaskNotFoundError,
     TaskStore,
 )
@@ -194,8 +195,8 @@ async def _run_preflight_and_persist(task_id: str) -> None:
     refreshed_with_ack = refreshed.model_copy(update={"last_ack": ack})
     try:
         await store.update(task_id, refreshed_with_ack)
-    except TaskNotFoundError:
-        # Race with delete; ignore.
+    except (TaskNotFoundError, TaskConflictError):
+        # A concurrent edit or deletion takes precedence over this acknowledgement.
         return
     logger.info(
         "[%s] Preflight ack persisted: status=%s routed_to=%s",

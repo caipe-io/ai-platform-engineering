@@ -18,7 +18,7 @@ ApiFixture = tuple[FastMCP, list[httpx.Request], dict[str, Any]]
 @pytest.fixture
 def api(monkeypatch: pytest.MonkeyPatch) -> ApiFixture:
   calls = []
-  task = {"id": "example", "name": "Status", "prompt": "Read status", "enabled": False, "dynamic_agent_id": "example-agent", "trigger": {"type": "cron", "schedule": "0 9 * * MON", "timezone": "UTC"}}
+  task = {"revision": 0, "id": "example", "name": "Status", "prompt": "Read status", "enabled": False, "dynamic_agent_id": "example-agent", "trigger": {"type": "cron", "schedule": "0 9 * * MON", "timezone": "UTC"}}
 
   def respond(request: httpx.Request) -> httpx.Response:
     calls.append(request)
@@ -122,3 +122,46 @@ async def test_task_results_include_relative_chat_links_without_forwarding_them(
     result = await client.call_tool("list_tasks", {})
     assert result.data[0]["chat_url"] == "/chat/task%20chat"
   assert all("chat_url" not in json.loads(call.content) for call in calls if call.method in {"POST", "PUT"})
+
+
+@pytest.mark.asyncio
+async def test_edit_retries_conflict_without_undoing_concurrent_pause(api: ApiFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+  server, _, task = api
+  requests = []
+
+  def respond(request: httpx.Request) -> httpx.Response:
+    requests.append(request)
+    if request.method == "GET":
+      return httpx.Response(200, json=task.copy())
+    payload = json.loads(request.content)
+    if len(requests) == 2:
+      task.update(enabled=False, revision=1)
+      return httpx.Response(409, json={"detail": "Task changed"})
+    assert payload["revision"] == task["revision"]
+    task.update(payload, revision=task["revision"] + 1)
+    return httpx.Response(200, json=task)
+
+  task["enabled"] = True
+  monkeypatch.setattr(mcp_server.httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=httpx.MockTransport(respond), **kwargs))
+  async with Client(server) as client:
+    result = await client.call_tool("update_task", {"args": {"task_id": "example", "changes": {"name": "Renamed", "revision": 999}}})
+  assert result.data["name"] == "Renamed"
+  assert result.data["enabled"] is False
+  assert [request.method for request in requests] == ["GET", "PUT", "GET", "PUT"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_conflicts_stop_after_three_attempts(api: ApiFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+  server, _, task = api
+  requests = []
+
+  def respond(request: httpx.Request) -> httpx.Response:
+    requests.append(request)
+    return httpx.Response(200, json=task) if request.method == "GET" else httpx.Response(409, json={"detail": "Task changed"})
+
+  monkeypatch.setattr(mcp_server.httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=httpx.MockTransport(respond), **kwargs))
+  async with Client(server) as client:
+    result = await client.call_tool("update_task", {"args": {"task_id": "example", "changes": {"name": "Renamed"}}}, raise_on_error=False)
+  assert result.is_error
+  assert "HTTP 409" in result.content[0].text
+  assert len(requests) == 6

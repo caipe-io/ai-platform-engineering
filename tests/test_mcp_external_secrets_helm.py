@@ -165,3 +165,30 @@ def test_autonomous_uses_shared_mcp_chart_and_gateway(parent_chart: Path, enable
     assert len(native) == int(enabled)
     if enabled:
         assert native[0]["backends"][0]["mcp"]["targets"][0]["mcp"]["host"] == "http://example-mcp-autonomous-mcp.default.svc.cluster.local:8000/mcp"
+
+
+@pytest.mark.parametrize("templated", [False, True])
+def test_environment_templating_is_explicit(chart: tuple[Path, str], tmp_path: Path, templated: bool) -> None:
+    _, prefix = chart
+    values = {"mcp": {"templateEnv": templated, "env": {"EXAMPLE": "{{ .Release.Name }}"}}}
+    if prefix:
+        values = {prefix.rstrip("."): values}
+    path = tmp_path / "env-values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    resources = render(chart, values_file=path)
+    deployment = next(doc for doc in resources if doc["kind"] == "Deployment")
+    env = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert next(item["value"] for item in env if item["name"] == "EXAMPLE") == ("example" if templated else "{{ .Release.Name }}")
+
+
+def test_literal_environment_does_not_parse_template_syntax(chart: tuple[Path, str], tmp_path: Path) -> None:
+    _, prefix = chart
+    values = {"mcp": {"env": {"EXAMPLE": "{{ invalid template syntax"}}}
+    if prefix:
+        values = {prefix.rstrip("."): values}
+    path = tmp_path / "literal-values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    resources = render(chart, values_file=path)
+    deployment = next(doc for doc in resources if doc["kind"] == "Deployment")
+    env = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert next(item["value"] for item in env if item["name"] == "EXAMPLE") == "{{ invalid template syntax"

@@ -80,7 +80,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, IDN-01, IDN-02, SVC-01, POL-01, KB-05, OBS-03 | Every registered admin destination and subview deep-links, including the Feedback and Statistics filters | Unknown destinations and privileged direct API requests are denied |
 | SCR-039 | `/agentic-app-routes/[appId]/[...path]` | APP-03, APP-05, APP-06 | Owned host route resolves to installed app with query state | Route collision, disabled app and traversal cannot bypass gateway |
 | SCR-040 | `/apps/[appId]/[[...path]]` | APP-01, APP-02, APP-06 | Each installed app virtual route survives refresh/back; sidebar disclosure follows APP-01.01 | Unauthorized nested route and foreign resource ID fail safely |
-| SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 | Owned tasks/triggers/runs and direct pause/resume work | Foreign task, invalid webhook and disabled automation cannot run |
+| SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 | Owned tasks/triggers/runs and direct pause/resume work; concurrent edits preserve the latest pause | Foreign task, invalid webhook and disabled automation cannot run |
 | SCR-042 | `/chat/webhooks/[taskId]` | AUTO-02, AUTO-04 | Authorized webhook conversation preserves task identity | Missing/foreign task or run does not disclose history |
 | SCR-043 | `/credentials/[section]` | CRED-04, IDN-03 | Supported connection sections deep-link and preserve state | Unknown section, expired state and foreign identity cannot connect |
 | SCR-044 | `/knowledge-bases/collections` | KB-04, KB-06, POL-02 | Permitted collections, details and publication state work | Foreign/private collection and stale approval cannot publish/search |
@@ -259,6 +259,7 @@ Do not renumber existing children when inserting a new assertion.
 | SLACK-04.02 | Populate Redis with a complete Slack directory snapshot; restart one bot replica, race two refreshes, then interrupt the provider or Redis | A restarted replica uses the complete snapshot. Competing forced refreshes wait for new data. A partial provider result does not replace a complete snapshot and a Redis interruption uses bounded fallback. Record snapshot generation and provider calls |
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
+| AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
 
 Record adapter gaps explicitly. This register and inventory do not restore the old
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port

@@ -42,12 +42,14 @@ from autonomous_agents.services import task_lifecycle, webhook_runtime
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
     TaskStore,
 )
 from autonomous_agents.services.scheduler import get_scheduler
 from autonomous_agents.services.task_lifecycle import (
     _run_preflight_and_persist,
+    get_task_store,
     set_task_store,
 )
 
@@ -1664,3 +1666,14 @@ class TestManualRunContext:
                 headers={**_user_headers("owner@example.com"), "Content-Type": "application/json"})
             assert response.status_code == 422
             dispatch.assert_not_called()
+
+
+def test_update_conflict_does_not_resync_runtime(client: TestClient):
+    tid = _create_task(client, _cron_task("conflict"))
+    with patch.object(get_task_store(), "update", new=AsyncMock(side_effect=TaskConflictError(tid))), patch(
+        "autonomous_agents.routes.tasks.sync_task_to_runtime", new=AsyncMock()
+    ) as sync:
+        response = client.put(f"/api/v1/tasks/{tid}", json=_cron_task("conflict"))
+    assert response.status_code == 409
+    assert "reload" in response.json()["detail"]
+    sync.assert_not_awaited()
