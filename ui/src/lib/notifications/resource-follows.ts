@@ -29,6 +29,11 @@ export interface NotificationFollowResource {
   id: string;
 }
 
+export interface FollowedNotificationResource {
+  id: string;
+  name: string;
+}
+
 export function isNotificationFollowType(value: unknown): value is NotificationFollowType {
   return typeof value === "string" && Object.hasOwn(NOTIFICATION_FOLLOW_RESOURCES, value);
 }

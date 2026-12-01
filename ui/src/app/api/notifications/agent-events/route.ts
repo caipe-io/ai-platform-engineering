@@ -8,10 +8,12 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
+import { quietHoursEnd, subscriptionMuted } from "@/lib/notifications/channels";
 import { publishNotificationRequest } from "@/lib/notifications/fanout.server";
 import { readNotificationJson } from "@/lib/notifications/http.server";
 import { consumeNotificationQuota } from "@/lib/notifications/limits.server";
 import { resourceFollowAllowsDelivery } from "@/lib/notifications/resource-follows.server";
+import { readSourceSubscriptions } from "@/lib/notifications/subscriptions.server";
 import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
 import type { Conversation } from "@/types/mongodb";
 
@@ -88,5 +90,22 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   const queued = (result.results.queued ?? 0) + (result.results.delivered ?? 0);
   // Queued is not a delivery receipt. Preferences can also intentionally skip it.
-  return successResponse({ status: queued ? "queued" : "disabled", event_type: event.type }, queued ? 202 : 200);
+  const browserAlert = queued && eventType === "input_required"
+    ? await readSourceSubscriptions(subject, "platform", [event.type])
+        .then(({ global, source, events }) => {
+          const now = Date.now();
+          return ![global, source, events.get(event.type) ?? null].some(
+            (subscription) => subscriptionMuted(subscription, now),
+          ) && !quietHoursEnd(source?.quietHours ? source : global, now);
+        })
+        .catch((error: unknown) => {
+          console.warn("[agent-events] Browser alert preferences unavailable", error instanceof Error ? error.name : "unknown");
+          return false;
+        })
+    : false;
+  return successResponse({
+    status: queued ? "queued" : "disabled",
+    event_type: event.type,
+    ...(browserAlert ? { browser_alert: true } : {}),
+  }, queued ? 202 : 200);
 });

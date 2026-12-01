@@ -82,6 +82,13 @@ export function isPaused(
   return Boolean(value?.pausedUntil && Date.parse(value.pausedUntil) > now);
 }
 
+export function subscriptionMuted(
+  value: NotificationSubscription | null,
+  now = Date.now(),
+): boolean {
+  return value?.enabled === false || isPaused(value, now);
+}
+
 export function channelEnabled(
   channel: NotificationChannel,
   global: NotificationSubscription | null,
@@ -90,11 +97,7 @@ export function channelEnabled(
   sourceDefault = true,
   now = Date.now(),
 ): boolean {
-  if (
-    [global, source, event].some(
-      (setting) => isPaused(setting, now) || setting?.enabled === false,
-    )
-  )
+  if ([global, source, event].some((setting) => subscriptionMuted(setting, now)))
     return false;
   if (!sourceDefault && source?.enabled !== true) return false;
   const globallyEnabled =

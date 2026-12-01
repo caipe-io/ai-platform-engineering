@@ -17,7 +17,7 @@ import {
   requestBrowserNotificationPermission,
   type BrowserNotificationCapability,
 } from "@/lib/agent-completion-notifications";
-import { BellRing,ChevronsDownUp,ChevronsUpDown,Loader2 } from "lucide-react";
+import { BellRing,Loader2 } from "lucide-react";
 import { useEffect,useRef,useState } from "react";
 
 type NotificationKey = "release-notes" | "browser-completions" | "completion-chime" | "platform-health";
@@ -71,9 +71,6 @@ function permissionDescription(capability: BrowserNotificationCapability): strin
 
 export function NotificationsSettings(): React.ReactElement {
   const { isAdmin } = useAdminRole();
-  const visibleSections: NotificationSection[] = isAdmin
-    ? NOTIFICATION_SECTIONS
-    : ["agent-completions","release-notes"];
   const [preferences,setPreferences] = useState<NotificationPreferences>({
     browserEnabled: false,
     chimeEnabled: false,
@@ -263,10 +260,6 @@ export function NotificationsSettings(): React.ReactElement {
       return next;
     });
   };
-  const expandedVisibleSections = visibleSections.filter((section) => expandedSections.has(section));
-  const allExpanded = expandedVisibleSections.length === visibleSections.length;
-  const allCollapsed = expandedVisibleSections.length === 0;
-
   if (loading) {
     return (
       <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
@@ -276,40 +269,7 @@ export function NotificationsSettings(): React.ReactElement {
     );
   }
 
-  return (
-    <div className="space-y-4">
-      <NotificationDeliverySettings />
-      {loadError ? (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          {loadError}
-        </div>
-      ) : null}
-
-      <div className="flex justify-end gap-2">
-        <Button
-          disabled={allExpanded}
-          onClick={() => setExpandedSections((current) => new Set([...current,...visibleSections]))}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <ChevronsUpDown className="mr-2 h-4 w-4" />Expand all
-        </Button>
-        <Button
-          disabled={allCollapsed}
-          onClick={() => setExpandedSections((current) => {
-            const next = new Set(current);
-            visibleSections.forEach((section) => next.delete(section));
-            return next;
-          })}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <ChevronsDownUp className="mr-2 h-4 w-4" />Collapse all
-        </Button>
-      </div>
-
+  const deliveryOptions = (
       <NotificationSettingsSection
         collapsibleLabel="Agent completions"
         description="Get a quiet signal when a background agent turn finishes. No message content is included in the desktop alert."
@@ -375,6 +335,10 @@ export function NotificationsSettings(): React.ReactElement {
         </div>
       </NotificationSettingsSection>
 
+  );
+
+  const eventsOptions = (
+    <>
       <NotificationSettingsSection
         collapsibleLabel="Release notes"
         description="Choose whether CAIPE announces a new release after you sign in."
@@ -432,6 +396,13 @@ export function NotificationsSettings(): React.ReactElement {
           />
         </div>
       </NotificationSettingsSection> : null}
+    </>
+  );
+
+  return (
+    <div className="space-y-4">
+      {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
+      <NotificationDeliverySettings eventsOptions={eventsOptions} deliveryOptions={deliveryOptions} />
     </div>
   );
 }

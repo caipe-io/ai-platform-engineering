@@ -104,7 +104,7 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
   "agent.requires_input": {
     type: "agent.requires_input",
     category: "agent",
-    defaultEnabled: false,
+    defaultEnabled: true,
     severity: "warning",
   },
   "service.degraded": {

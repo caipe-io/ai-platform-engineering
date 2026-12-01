@@ -2,6 +2,7 @@
 
 import {
   deliverAgentCompletionAlert,
+  deliverAgentInputBrowserAlert,
   loadAgentCompletionPreferences,
   prepareBrowserNotificationDelivery,
   primeCompletionChime,
@@ -77,6 +78,12 @@ export function AgentCompletionNotifier(): null {
             event_id: `web:${message.id}:${eventType}`,
             event_type: eventType,
           }),
+        }).then(async (response) => {
+          if (eventType !== "input_required" || !response.ok) return;
+          const result = await response.json();
+          if (result.data?.browser_alert === true) {
+            await deliverAgentInputBrowserAlert({ conversationId, messageId: message.id });
+          }
         }).catch(() => undefined);
       }
       if (message.turnStatus !== "done" || message.isFinal === false) continue;

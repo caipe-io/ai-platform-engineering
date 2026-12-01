@@ -7,6 +7,7 @@ const mockFind = jest.fn();
 const mockPublish = jest.fn();
 const mockQuota = jest.fn();
 const mockFollows = jest.fn();
+const mockReadSubscriptions = jest.fn();
 jest.mock("@/lib/api-middleware", () => ({
   ApiError: jest.requireActual("@/lib/api-error").ApiError,
   getAuthFromBearerOrSession: (...args: unknown[]) => mockAuth(...args),
@@ -22,6 +23,7 @@ jest.mock("@/lib/api-middleware", () => ({
 jest.mock("@/lib/mongodb", () => ({ getCollection: jest.fn(async () => ({ findOne: mockFind })) }));
 jest.mock("@/lib/notifications/fanout.server", () => ({ publishNotificationRequest: (...args: unknown[]) => mockPublish(...args) }));
 jest.mock("@/lib/notifications/resource-follows.server", () => ({ resourceFollowAllowsDelivery: (...args: unknown[]) => mockFollows(...args) }));
+jest.mock("@/lib/notifications/subscriptions.server", () => ({ readSourceSubscriptions: (...args: unknown[]) => mockReadSubscriptions(...args) }));
 jest.mock("@/lib/notifications/limits.server", () => ({ consumeNotificationQuota: (...args: unknown[]) => mockQuota(...args) }));
 // Exercise the canonical ownership helper; its explicit-permission functions
 // are not used by this owner-only endpoint.
@@ -42,13 +44,14 @@ beforeEach(() => {
   mockFind.mockResolvedValue({ _id: "example-chat", owner_id: "test-user@example.test", owner_subject: "example-user" });
   mockQuota.mockResolvedValue(undefined);
   mockFollows.mockResolvedValue(true);
+  mockReadSubscriptions.mockResolvedValue({ global: null, source: null, events: new Map() });
   mockPublish.mockResolvedValue({ recipients: 1, skipped: 0, rejected: 0, results: { queued: 1 } });
 });
 
 it("publishes registered generic input-required copy to the authenticated user only", async () => {
   const response = await post();
   expect(response.status).toBe(202);
-  expect(await response.json()).toMatchObject({ data: { status: "queued", event_type: "agent.requires_input" } });
+  expect(await response.json()).toMatchObject({ data: { status: "queued", event_type: "agent.requires_input", browser_alert: true } });
   const request = mockPublish.mock.calls[0][0];
   expect(request).toMatchObject({
     recipients: [{ subject: "example-user" }], includeOrgAdmins: false,
@@ -57,6 +60,17 @@ it("publishes registered generic input-required copy to the authenticated user o
   });
   expect(mockQuota).toHaveBeenCalledWith("recipient:example-user", 20);
   expect(parseNotificationEnvelope({ ...request.base, recipient_subject: "example-user", recipient_email: "test-user@example.test" }).ok).toBe(true);
+});
+
+it("queues the event without authorizing a browser alert when notifications are paused", async () => {
+  mockReadSubscriptions.mockResolvedValue({
+    global: { pausedUntil: new Date(Date.now() + 60_000).toISOString() },
+    source: null,
+    events: new Map(),
+  });
+  const response = await post();
+  expect(response.status).toBe(202);
+  expect((await response.json()).data).not.toHaveProperty("browser_alert");
 });
 
 it("keeps retries stable while separating later pauses and conversations", async () => {
