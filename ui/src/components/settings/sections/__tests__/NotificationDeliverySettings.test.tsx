@@ -1,4 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { ToastProvider } from "@/components/ui/toast";
 
 import { NotificationDeliverySettings } from "../NotificationDeliverySettings";
 
@@ -41,12 +44,6 @@ describe("notification delivery settings", () => {
     expect(
       await screen.findByRole("switch", { name: "Subscribe to Example app" }),
     ).toHaveAttribute("aria-checked", "false");
-    expect(
-      screen.getByRole("switch", { name: "Enable Slack" }),
-    ).toHaveAttribute("aria-checked", "false");
-    expect(
-      screen.getByRole("switch", { name: "Enable Browser web push" }),
-    ).toBeDisabled();
     expect(screen.getByText("What you follow")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("switch", { name: "Subscribe to Example app" }),
@@ -60,9 +57,12 @@ describe("notification delivery settings", () => {
         }),
       ),
     );
+    await userEvent.click(screen.getByRole("tab", { name: "Delivery" }));
+    expect(screen.getByRole("switch", { name: "Enable Slack" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Enable Browser web push" })).toBeDisabled();
   });
   it("keeps event overrides behind the row disclosure", async () => {
-    render(<NotificationDeliverySettings section="apps" />);
+    render(<NotificationDeliverySettings />);
     const disclosure = await screen.findByRole("button", { name: "Delivery channels for Report ready" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("checkbox", { name: "Report ready: In-app inbox" })).toBeNull();
@@ -94,7 +94,8 @@ describe("notification delivery settings", () => {
       if (String(url).endsWith("/channels")) return response({ in_app: true }) as Response;
       return response({ ...view, global: { ...view.global, quietHours } }) as Response;
     });
-    render(<NotificationDeliverySettings section="delivery" />);
+    render(<NotificationDeliverySettings />);
+    await userEvent.click(screen.getByRole("tab", { name: "Delivery" }));
     const start = await screen.findByLabelText("Quiet hours start");
     expect(start).toHaveValue("21:00");
     fireEvent.change(start, { target: { value: "23:00" } });
@@ -119,7 +120,8 @@ describe("notification delivery settings", () => {
       if (String(url).endsWith("/channels")) return response({ in_app: true, slack: false }) as Response;
       return response({ ...view, global: { channels: { ...view.global.channels, slack: true } } }) as Response;
     });
-    render(<NotificationDeliverySettings section="delivery" />);
+    render(<NotificationDeliverySettings />);
+    await userEvent.click(screen.getByRole("tab", { name: "Delivery" }));
     const channel = await screen.findByRole("switch", { name: "Enable Slack" });
     expect(channel).toHaveAttribute("aria-checked", "true");
     expect(channel).toBeEnabled();
@@ -129,6 +131,32 @@ describe("notification delivery settings", () => {
       method: "PATCH",
       body: JSON.stringify({ channels: { slack: false } }),
     }));
+  });
+
+  it("lists named follows by resource type and removes a follow with the shared bell", async () => {
+    const fetchMock = jest.mocked(fetch);
+    fetchMock.mockImplementation(async (url, options) => {
+      const resourceType = new URL(String(url), "https://example.test").searchParams.get("type");
+      if (resourceType) {
+        return response({ resources: resourceType === "workflow" ? [{ id: "example-flow", name: "Example workflow" }] : [] }) as Response;
+      }
+      if (options?.method === "PATCH") return response({ enabled: false }) as Response;
+      if (String(url).endsWith("/channels")) return response({ in_app: true }) as Response;
+      return response(view) as Response;
+    });
+    render(<ToastProvider><NotificationDeliverySettings /></ToastProvider>);
+    expect(screen.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "Following" }));
+    const workflows = screen.getByRole("region", { name: "Workflows" });
+    expect(await within(workflows).findByRole("link", { name: "Example workflow" })).toHaveAttribute("href", "/workflows?workflow=example-flow");
+    const bell = within(workflows).getByRole("button", { name: "Notifications for Example workflow" });
+    expect(bell).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(bell);
+    expect(await within(workflows).findByText("None followed")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/notifications/follows", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ type: "workflow", id: "example-flow", enabled: false }),
+    }));
+    expect(screen.getByRole("button", { name: "Pause for 1 hour" })).toBeInTheDocument();
   });
 
   it("pauses updates without changing channel choices", async () => {

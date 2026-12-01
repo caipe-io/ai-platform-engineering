@@ -8,6 +8,8 @@ const mockDeliverAgentCompletionAlert = jest.fn(async () => ({
   chimePlayed: false,
   notificationShown: true,
 }));
+const mockDeliverAgentInputBrowserAlert = jest.fn(async () => true);
+const mockFetch = jest.fn(async () => ({ ok: true, json: async () => ({ data: { browser_alert: true } }) }));
 const mockLoadPreferences = jest.fn(async () => ({
   browserEnabled: true,
   chimeEnabled: false,
@@ -20,6 +22,7 @@ let mockChatState: {
 
 jest.mock("@/lib/agent-completion-notifications",() => ({
   deliverAgentCompletionAlert: (...args: unknown[]) => mockDeliverAgentCompletionAlert(...args),
+  deliverAgentInputBrowserAlert: (...args: unknown[]) => mockDeliverAgentInputBrowserAlert(...args),
   loadAgentCompletionPreferences: () => mockLoadPreferences(),
   prepareBrowserNotificationDelivery: jest.fn(async () => true),
   primeCompletionChime: jest.fn(async () => true),
@@ -47,8 +50,14 @@ function conversation(turnStatus: "done" | "interrupted" | "waiting_for_input") 
 }
 
 describe("AgentCompletionNotifier",() => {
+  const fetchBeforeTests = global.fetch;
+  afterAll(() => {
+    global.fetch = fetchBeforeTests;
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
+    global.fetch = mockFetch as unknown as typeof fetch;
     mockChatState = {
       conversations: [conversation("done")],
       streamingConversations: new Map([["conversation-primary",{}]]),
@@ -72,10 +81,17 @@ describe("AgentCompletionNotifier",() => {
       });
     });
     expect(mockDeliverAgentCompletionAlert).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledWith("/api/notifications/agent-events", expect.objectContaining({
+      body: JSON.stringify({
+        conversation_id: "conversation-primary",
+        event_id: "web:message-primary:completed",
+        event_type: "completed",
+      }),
+    }));
   });
 
   it.each(["interrupted","waiting_for_input"] as const)(
-    "does not alert for a %s turn",
+    "does not send a completion alert for a %s turn",
     async (turnStatus) => {
       const view = render(<AgentCompletionNotifier />);
 
@@ -87,6 +103,17 @@ describe("AgentCompletionNotifier",() => {
 
       await Promise.resolve();
       expect(mockDeliverAgentCompletionAlert).not.toHaveBeenCalled();
+      if (turnStatus === "waiting_for_input") {
+        expect(mockFetch).toHaveBeenCalledWith("/api/notifications/agent-events", expect.objectContaining({
+          body: expect.stringContaining('"event_type":"input_required"'),
+        }));
+        await waitFor(() => expect(mockDeliverAgentInputBrowserAlert).toHaveBeenCalledWith({
+          conversationId: "conversation-primary",
+          messageId: "message-primary",
+        }));
+      } else {
+        expect(mockFetch).not.toHaveBeenCalled();
+      }
     },
   );
 });

@@ -882,6 +882,7 @@ function WorkflowCanvasInner({
     <div className="flex flex-col h-full">
       <WorkflowToolbar
         name={name}
+        workflowId={existingConfig?._id}
         description={description}
         onNameChange={handleNameChange}
         onDescriptionChange={handleDescriptionChange}

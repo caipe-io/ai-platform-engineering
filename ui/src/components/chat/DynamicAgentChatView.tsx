@@ -1,5 +1,6 @@
 "use client";
 
+import { ResourceFollowButton, useResourceFollows } from "@/components/notifications/ResourceFollowButton";
 import { ChatPanel } from "@/components/chat/DynamicAgentChatPanel";
 import { useAppAssistantPresentation, useAssistantComposerOptions } from "@/components/agentic-apps/AssistantComposerOptions";
 import { DynamicAgentContext } from "@/components/dynamic-agents/DynamicAgentContext";
@@ -25,8 +26,14 @@ interface ChatViewProps {
   readOnlyReason?: "admin_audit" | "shared_readonly";
   /** Whether this conversation is also used by an API client. */
   apiConversation?: boolean;
+  canNotify?: boolean;
   /** Whether messages are still loading (show skeleton) */
   isLoadingMessages?: boolean;
+}
+
+function ChatNotificationToggle({ conversationId }: { conversationId: string }) {
+  const follows = useResourceFollows("conversation");
+  return <ResourceFollowButton follows={follows} id={conversationId} name="this chat" />;
 }
 
 /**
@@ -42,6 +49,7 @@ export function ChatView({
   readOnly,
   readOnlyReason,
   apiConversation,
+  canNotify,
   isLoadingMessages,
 }: ChatViewProps) {
   const [contextPanelCollapsed, setContextPanelCollapsed] = useState(true);
@@ -84,6 +92,7 @@ export function ChatView({
             agentId={selectedAgentId}
             agent={agent}
             isLoadingMessages={isLoadingMessages}
+            headerActions={canNotify ? <ChatNotificationToggle conversationId={conversationId} /> : undefined}
             requestOptions={app ? requestOptions : undefined}
             composerHeader={composerHeader}
             placeholder={options?.presentation?.placeholder ?? (assistantLabel ? `${assistantLabel}…` : undefined)}

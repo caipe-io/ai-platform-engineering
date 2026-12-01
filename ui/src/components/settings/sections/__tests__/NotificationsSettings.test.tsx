@@ -3,6 +3,7 @@
  */
 
 import { act,fireEvent,render,screen,waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { NotificationsSettings } from "../NotificationsSettings";
 import { PlatformAnnouncementsSettings } from "../PlatformAnnouncementsSettings";
@@ -62,6 +63,7 @@ describe("NotificationsSettings",() => {
     global.fetch = fetchMock;
     render(<NotificationsSettings />);
 
+    await userEvent.click(await screen.findByRole("tab", { name: "Delivery" }));
     fireEvent.click(await screen.findByRole("switch",{
       name: "Browser notifications for agent completions",
     }));
@@ -83,6 +85,7 @@ describe("NotificationsSettings",() => {
     global.fetch = jest.fn(async () => jsonResponse({ success: true,data: {} }));
     render(<NotificationsSettings />);
 
+    await userEvent.click(await screen.findByRole("tab", { name: "Delivery" }));
     fireEvent.click(await screen.findByRole("switch",{
       name: "Browser notifications for agent completions",
     }));
@@ -102,6 +105,7 @@ describe("NotificationsSettings",() => {
     global.fetch = fetchMock;
     render(<NotificationsSettings />);
 
+    await userEvent.click(await screen.findByRole("tab", { name: "Delivery" }));
     fireEvent.click(await screen.findByRole("switch",{ name: "Completion chime" }));
 
     await waitFor(() => {
@@ -129,25 +133,17 @@ describe("NotificationsSettings",() => {
     );
   });
 
-  it("expands and collapses notification sections individually or together",async () => {
-    global.fetch = jest.fn(async () => jsonResponse({ success: true,data: {} }));
+  it("keeps event preferences and agent completion controls in their respective tabs", async () => {
+    global.fetch = jest.fn(async () => jsonResponse({ success: true, data: {} }));
     render(<NotificationsSettings />);
 
-    await screen.findByRole("switch",{ name: "Browser notifications for agent completions" });
-    fireEvent.click(screen.getByRole("button",{ name: "Collapse Agent completions" }));
-    expect(screen.queryByRole("switch",{
-      name: "Browser notifications for agent completions",
-    })).not.toBeInTheDocument();
-    expect(screen.getByRole("switch",{ name: "Notify me about new releases" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button",{ name: "Collapse all" }));
-    expect(screen.queryByRole("switch",{ name: "Notify me about new releases" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button",{ name: "Expand all" }));
-    expect(screen.getByRole("switch",{
-      name: "Browser notifications for agent completions",
-    })).toBeInTheDocument();
-    expect(screen.getByRole("switch",{ name: "Notify me about new releases" })).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Notify me about new releases" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Completion chime" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Delivery" }));
+    expect(screen.getByRole("switch", { name: "Completion chime" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Notify me about new releases" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Agent completions" }));
+    expect(screen.queryByRole("switch", { name: "Completion chime" })).not.toBeInTheDocument();
   });
 
   it("auto-saves the personal preference without a Save button",async () => {

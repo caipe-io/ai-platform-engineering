@@ -5,12 +5,16 @@ import { MAX_NOTIFICATION_ID_LENGTH } from "@/lib/notifications/envelope";
 import { readNotificationJson } from "@/lib/notifications/http.server";
 import { notificationUser } from "@/lib/notifications/request-user.server";
 import { isNotificationFollowType } from "@/lib/notifications/resource-follows";
-import { listFollowedResourceIds, setResourceFollow } from "@/lib/notifications/resource-follows.server";
+import { listFollowedResourceIds, listFollowedResources, setResourceFollow } from "@/lib/notifications/resource-follows.server";
 
 export const GET = withErrorHandler(async (request: NextRequest) => {
-  const { subject } = await notificationUser(request);
+  const { subject, user } = await notificationUser(request);
   const type = request.nextUrl.searchParams.get("type");
   if (!isNotificationFollowType(type)) throw new ApiError("Unknown follow resource type", 400);
+  if (request.nextUrl.searchParams.get("details") === "true") {
+    const resources = await listFollowedResources(subject, type, user.email);
+    return successResponse({ resources });
+  }
   const ids = await listFollowedResourceIds(subject, type);
   return successResponse({ ids });
 });

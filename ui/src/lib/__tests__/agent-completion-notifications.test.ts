@@ -5,6 +5,7 @@
 import {
   cacheAgentCompletionPreferences,
   deliverAgentCompletionAlert,
+  deliverAgentInputBrowserAlert,
   loadAgentCompletionPreferences,
   readCachedAgentCompletionPreferences,
   resetAgentCompletionPreferenceLoad,
@@ -119,6 +120,20 @@ describe("agent completion notifications",() => {
       body: "Your response is ready.",
       tag: "caipe-agent-completion-conversation-primary-message-primary",
     });
+  });
+
+  it("shows a content-safe browser alert for an input request with permission", async () => {
+    const alert = { conversationId: "conversation-primary", messageId: "message-primary" };
+    await expect(deliverAgentInputBrowserAlert(alert)).resolves.toBe(true);
+    expect(notifications[0]).toMatchObject({
+      title: "Agent needs your input",
+      body: "Open the conversation to continue.",
+      data: expect.objectContaining({ href: "/chat/conversation-primary" }),
+    });
+
+    MockNotification.permission = "denied";
+    await expect(deliverAgentInputBrowserAlert(alert)).resolves.toBe(false);
+    expect(notifications).toHaveLength(1);
   });
 
   it("uses an explicit internal destination for a test notification",async () => {

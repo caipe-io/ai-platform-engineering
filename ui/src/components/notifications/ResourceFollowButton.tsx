@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
-import type { NotificationFollowType } from "@/lib/notifications/resource-follows";
+import type { FollowedNotificationResource, NotificationFollowType } from "@/lib/notifications/resource-follows";
 
 const ENDPOINT = "/api/notifications/follows";
 
-export function useResourceFollows(type: NotificationFollowType) {
+export function useResourceFollows(type: NotificationFollowType, details = false) {
   const { toast } = useToast();
   const [ids, setIds] = useState<Set<string> | null>(null);
+  const [resources, setResources] = useState<FollowedNotificationResource[]>([]);
   const [pending, setPending] = useState(new Set<string>());
   const [failedToLoad, setFailedToLoad] = useState(false);
 
@@ -21,18 +22,25 @@ export function useResourceFollows(type: NotificationFollowType) {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`${ENDPOINT}?type=${type}`, { signal: controller.signal });
+        const response = await fetch(`${ENDPOINT}?type=${type}${details ? "&details=true" : ""}`, { signal: controller.signal });
         const result = await response.json();
-        if (!response.ok || !result.success || !Array.isArray(result.data?.ids)) {
+        if (!response.ok || !result.success) throw new Error("Could not load followed resources");
+        if (controller.signal.aborted) return;
+        if (details && Array.isArray(result.data?.resources)) {
+          const items = result.data.resources as FollowedNotificationResource[];
+          setResources(items);
+          setIds(new Set(items.map(({ id }) => id)));
+        } else if (!details && Array.isArray(result.data?.ids)) {
+          setIds(new Set(result.data.ids));
+        } else {
           throw new Error("Could not load followed resources");
         }
-        if (!controller.signal.aborted) setIds(new Set(result.data.ids));
       } catch {
         if (!controller.signal.aborted) setFailedToLoad(true);
       }
     })();
     return () => controller.abort();
-  }, [type]);
+  }, [details, type]);
 
   async function change(id: string, enabled: boolean) {
     setPending((current) => new Set(current).add(id));
@@ -63,13 +71,13 @@ export function useResourceFollows(type: NotificationFollowType) {
     }
   }
 
-  return { ids, pending, failedToLoad, change };
+  return { ids, resources, pending, failedToLoad, change };
 }
 
 export function ResourceFollowButton({
   follows, id, name,
 }: {
-  follows: ReturnType<typeof useResourceFollows>;
+  follows: Pick<ReturnType<typeof useResourceFollows>, "ids" | "pending" | "failedToLoad" | "change">;
   id: string;
   name: string;
 }) {

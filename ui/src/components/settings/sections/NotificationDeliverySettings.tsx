@@ -4,11 +4,16 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronDown, Pause, Play, Send } from "lucide-react";
 
 import { NotificationPreferenceSwitch } from "@/components/notifications/NotificationPreferenceSwitch";
-import { NOTIFICATION_FOLLOW_RESOURCES } from "@/lib/notifications/resource-follows";
+import { NotificationFollowingSettings } from "./NotificationFollowingSettings";
 import { NotificationSettingsSection } from "@/components/notifications/NotificationSettingsSection";
 import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  getBrowserNotificationCapability,
+  requestBrowserNotificationPermission,
+} from "@/lib/agent-completion-notifications";
 import { NOTIFICATION_CATEGORY_LABELS } from "@/lib/notifications/copy";
 import {
   NOTIFICATION_CATEGORIES,
@@ -32,11 +37,9 @@ const LABELS: Record<NotificationChannel, string> = {
   webex: "Webex",
   slack: "Slack",
 };
-export type NotificationSettingsTab = "delivery" | "apps" | "platform" | "status";
 interface DeliveryView {
   global: NotificationSubscription;
   sources: NotificationSourceView[];
-  webPushPublicKey: string | null;
 }
 
 type SourceEvent = NotificationSourceView["events"][number];
@@ -49,6 +52,28 @@ function eventGroups(source: NotificationSourceView): { title: string; events: S
       isNotificationEventType(id) && NOTIFICATION_EVENT_CATALOG[id].category === category,
     ),
   })).filter(({ events }) => events.length > 0);
+}
+
+function AgentInputBrowserPermission() {
+  const [permission, setPermission] = useState(getBrowserNotificationCapability);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      <span>Browser alerts while CAIPE is open in the background.</span>
+      {permission === "default" ? (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs"
+          onClick={() => void requestBrowserNotificationPermission().then(setPermission)}
+        >
+          Allow browser alerts
+        </Button>
+      ) : (
+        <span>{permission === "granted" ? "Allowed" : permission === "denied" ? "Blocked by this browser" : "Unavailable in this browser"}</span>
+      )}
+    </div>
+  );
 }
 
 function EventPreferenceRow({
@@ -118,6 +143,9 @@ function EventPreferenceRow({
             ))}
           </fieldset>
         )}
+        {expanded && source.id === "platform" && event.id === "agent.requires_input" && (
+          <AgentInputBrowserPermission />
+        )}
       </div>
     </li>
   );
@@ -141,30 +169,21 @@ async function jsonRequest(path: string, body?: unknown, method = "PATCH") {
 }
 
 export function NotificationDeliverySettings({
-  section = "all",
-  chimeOption,
-  expandedSections,
-  onSectionChange,
-  onSectionsLoaded,
+  eventsOptions,
+  deliveryOptions,
 }: {
-  section?: NotificationSettingsTab | "all";
-  chimeOption?: ReactNode;
-  expandedSections?: ReadonlySet<string>;
-  onSectionChange?: (id: string, expanded: boolean) => void;
-  onSectionsLoaded?: (ids: string[]) => void;
+  eventsOptions?: ReactNode;
+  deliveryOptions?: ReactNode;
 } = {}) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const expanded = (id: string) =>
-    expandedSections ? expandedSections.has(id) : !collapsed.has(id);
+  const expanded = (id: string) => !collapsed.has(id);
   const changeSection = (id: string, open: boolean) => {
-    if (onSectionChange) onSectionChange(id, open);
-    else
-      setCollapsed((current) => {
-        const next = new Set(current);
-        if (open) next.delete(id);
-        else next.add(id);
-        return next;
-      });
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (open) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
   const [view, setView] = useState<DeliveryView | null>(null);
   const [available, setAvailable] = useState<ChannelChoices>({ in_app: true });
@@ -179,15 +198,6 @@ export function NotificationDeliverySettings({
     end: "07:00",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  const sourceIds = view?.sources.map((source) => source.id).join(",") ?? "";
-  useEffect(() => {
-    onSectionsLoaded?.([
-        "delivery:channels",
-        "delivery:status",
-        ...sourceIds.split(",").filter(Boolean).map((id) => `delivery:${id}`),
-      ]);
-  }, [sourceIds, onSectionsLoaded]);
-
   const load = useCallback(async () => {
     const result = (await jsonRequest(
       "/api/notifications/subscriptions",
@@ -250,23 +260,12 @@ export function NotificationDeliverySettings({
     }
   }
 
-  if (!view && section !== "status")
-    return (
-      <div className="space-y-4">
-      <p role="status" className="text-sm text-muted-foreground">
-        {error ?? "Loading notification delivery…"}
-      </p>
-      {(section === "all" || section === "delivery") && expanded("delivery:channels") && chimeOption}
-      </div>
-    );
   const globallyPaused = isPaused(view?.global ?? null);
   const channels = {
     ...DEFAULT_NOTIFICATION_CHANNELS,
     ...view?.global.channels,
   };
-  const sources = (view?.sources ?? []).filter((source) => section === "all" ||
-    (section === "platform" && source.id === "platform") ||
-    (section === "apps" && source.id.startsWith("app:")));
+  const sources = view?.sources ?? [];
   return (
     <div className="space-y-4">
       {error && (
@@ -279,252 +278,252 @@ export function NotificationDeliverySettings({
           {message}
         </p>
       )}
-      {view && (section === "all" || section === "delivery") && <NotificationSettingsSection
-        collapsibleLabel="Notification delivery"
-        expanded={expanded("delivery:channels")}
-        onExpandedChange={(open) => changeSection("delivery:channels", open)}
-        title="Notification delivery"
-        description="Choose where updates arrive. External channels are off until you enable them."
-      >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm">
-              {globallyPaused
-                ? "All notifications are paused."
-                : "Notifications are active."}
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={saving}
-              onClick={() =>
-                void save({
-                  pausedUntil: globallyPaused
-                    ? null
-                    : new Date(Date.now() + 3600_000).toISOString(),
-                })
+      {view && (
+        <div className="flex items-center justify-between gap-3 rounded-md border border-border/50 px-3 py-2">
+          <p className="text-sm">
+            {globallyPaused
+              ? "All notifications are paused."
+              : "Notifications are active."}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={() =>
+              void save({
+                pausedUntil: globallyPaused
+                  ? null
+                  : new Date(Date.now() + 3600_000).toISOString(),
+              })
+            }
+          >
+            {globallyPaused ? (
+              <Play className="mr-2 h-4 w-4" />
+            ) : (
+              <Pause className="mr-2 h-4 w-4" />
+            )}
+            {globallyPaused ? "Resume" : "Pause for 1 hour"}
+          </Button>
+        </div>
+      )}
+      <Tabs defaultValue="events">
+        <TabsList aria-label="Notification settings" className="max-w-full">
+          <TabsTrigger value="events">Events</TabsTrigger>
+          <TabsTrigger value="following">Following</TabsTrigger>
+          <TabsTrigger value="delivery">Delivery</TabsTrigger>
+        </TabsList>
+        <TabsContent value="following" className="mt-4">
+          <NotificationFollowingSettings />
+        </TabsContent>
+        <TabsContent value="delivery" className="mt-4 space-y-4">
+          {view && <NotificationSettingsSection
+            collapsibleLabel="Notification delivery"
+            expanded={expanded("delivery:channels")}
+            onExpandedChange={(open) => changeSection("delivery:channels", open)}
+            title="Notification delivery"
+            description="Choose where updates arrive. External channels are off until you enable them."
+          >
+            <div className="space-y-4">
+              <ul aria-label="Notification channels" className="divide-y divide-border/50">
+                {NOTIFICATION_CHANNELS.map((channel) => (
+                  <li key={channel} className="flex min-h-11 items-center gap-2">
+                    <div className="min-w-0 flex-1 py-1">
+                      <p className="text-sm font-medium">{LABELS[channel]}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {channel === "web_push"
+                          ? "Receive a private alert on subscribed browsers, including when the page is closed."
+                          : channel === "slack" || channel === "webex"
+                            ? available[channel]
+                              ? "Messages go to your linked account."
+                              : "Requires an enabled bot and a linked account in Account & access."
+                            : "Read updates in the notification bell."}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!channels[channel] || !available[channel]}
+                      onClick={() => void test(channel)}
+                    >
+                      <Send aria-hidden="true" className="mr-1 h-3 w-3" />
+                      Test
+                    </Button>
+                    <SettingsSwitch
+                      label={`Enable ${LABELS[channel]}`}
+                      checked={channels[channel]}
+                      disabled={
+                        saving ||
+                        (!channels[channel] &&
+                          (!available[channel] || (channel === "web_push" && !browserReady)))
+                      }
+                      onCheckedChange={(enabled) =>
+                        void toggleChannel(channel, enabled)
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+              <div className="space-y-2 border-t border-border/50 pt-2">
+                <NotificationPreferenceSwitch
+                  label="Quiet hours for external channels"
+                  checked={quiet.enabled}
+                  disabled={saving}
+                  onCheckedChange={(enabled) =>
+                    setQuietDraft({ ...quiet, enabled })
+                  }
+                />
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="text-xs">
+                    From
+                    <Input
+                      aria-label="Quiet hours start"
+                      type="time"
+                      value={quiet.start}
+                      onChange={(event) =>
+                        setQuietDraft({ ...quiet, start: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="text-xs">
+                    To
+                    <Input
+                      aria-label="Quiet hours end"
+                      type="time"
+                      value={quiet.end}
+                      onChange={(event) =>
+                        setQuietDraft({ ...quiet, end: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="text-xs">
+                    Time zone
+                    <Input
+                      aria-label="Quiet hours time zone"
+                      value={quiet.timeZone}
+                      onChange={(event) =>
+                        setQuietDraft({ ...quiet, timeZone: event.target.value })
+                      }
+                    />
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void saveQuietHours()}
+                  >
+                    Save quiet hours
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Web push, Webex, and Slack wait until quiet hours end. Your inbox
+                  continues to collect updates.
+                </p>
+              </div>
+            </div>
+          </NotificationSettingsSection>}
+          {sources.length > 0 && <NotificationSettingsSection
+            collapsibleLabel="Delivery by source"
+            expanded={expanded("delivery:sources")}
+            onExpandedChange={(open) => changeSection("delivery:sources", open)}
+            title="Delivery by source"
+          >
+            <div className="space-y-3">
+              {sources.map((source) => (
+                <fieldset key={source.id} className="flex flex-wrap gap-x-4 gap-y-2">
+                  <legend className="mb-1 text-sm font-medium">{source.label}</legend>
+                  {NOTIFICATION_CHANNELS.map((channel) => (
+                    <label key={channel} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        aria-label={`${source.label}: ${LABELS[channel]}`}
+                        checked={channels[channel] && (source.subscription.channels?.[channel] ?? true)}
+                        disabled={saving || !channels[channel] || source.subscription.enabled === false}
+                        onChange={(event) => void save({ sourceId: source.id, channels: { [channel]: event.target.checked } })}
+                      />
+                      {LABELS[channel]}
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
+            </div>
+          </NotificationSettingsSection>}
+          {deliveryOptions}
+        </TabsContent>
+        <TabsContent value="events" className="mt-4 space-y-4">
+          {!view && !error && <p role="status" className="text-sm text-muted-foreground">Loading notification events…</p>}
+          {sources.map((source) => (
+            <NotificationSettingsSection
+              key={source.id}
+              title={source.label}
+              collapsibleLabel={source.label}
+              expanded={expanded(`events:${source.id}`)}
+              onExpandedChange={(open) =>
+                changeSection(`events:${source.id}`, open)
+              }
+              description={
+                source.id === "platform"
+                  ? "Workflow, ingestion, agent, and platform updates."
+                  : "Updates published by this installed app."
               }
             >
-              {globallyPaused ? (
-                <Play className="mr-2 h-4 w-4" />
-              ) : (
-                <Pause className="mr-2 h-4 w-4" />
-              )}
-              {globallyPaused ? "Resume" : "Pause for 1 hour"}
-            </Button>
-          </div>
-          <ul aria-label="Notification channels" className="divide-y divide-border/50">
-            {NOTIFICATION_CHANNELS.map((channel) => (
-              <li key={channel} className="flex min-h-11 items-center gap-2">
-                <div className="min-w-0 flex-1 py-1">
-                  <p className="text-sm font-medium">{LABELS[channel]}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {channel === "web_push"
-                      ? "Receive a private alert on subscribed browsers, including when the page is closed."
-                      : channel === "slack" || channel === "webex"
-                        ? available[channel]
-                          ? "Messages go to your linked account."
-                          : "Requires an enabled bot and a linked account in Account & access."
-                        : "Read updates in the notification bell."}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!channels[channel] || !available[channel]}
-                  onClick={() => void test(channel)}
-                >
-                  <Send aria-hidden="true" className="mr-1 h-3 w-3" />
-                  Test
-                </Button>
-                <SettingsSwitch
-                  label={`Enable ${LABELS[channel]}`}
-                  checked={channels[channel]}
-                  disabled={
-                    saving ||
-                    (!channels[channel] &&
-                      (!available[channel] || (channel === "web_push" && !browserReady)))
-                  }
-                  onCheckedChange={(enabled) =>
-                    void toggleChannel(channel, enabled)
-                  }
-                />
-              </li>
-            ))}
-          </ul>
-          {chimeOption}
-          <div className="space-y-2 border-t border-border/50 pt-2">
-            <NotificationPreferenceSwitch
-              label="Quiet hours for external channels"
-              checked={quiet.enabled}
-              disabled={saving}
-              onCheckedChange={(enabled) =>
-                setQuietDraft({ ...quiet, enabled })
-              }
-            />
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="text-xs">
-                From
-                <Input
-                  aria-label="Quiet hours start"
-                  type="time"
-                  value={quiet.start}
-                  onChange={(event) =>
-                    setQuietDraft({ ...quiet, start: event.target.value })
-                  }
-                />
-              </label>
-              <label className="text-xs">
-                To
-                <Input
-                  aria-label="Quiet hours end"
-                  type="time"
-                  value={quiet.end}
-                  onChange={(event) =>
-                    setQuietDraft({ ...quiet, end: event.target.value })
-                  }
-                />
-              </label>
-              <label className="text-xs">
-                Time zone
-                <Input
-                  aria-label="Quiet hours time zone"
-                  value={quiet.timeZone}
-                  onChange={(event) =>
-                    setQuietDraft({ ...quiet, timeZone: event.target.value })
-                  }
-                />
-              </label>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={saving}
-                onClick={() => void saveQuietHours()}
-              >
-                Save quiet hours
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Web push, Webex, and Slack wait until quiet hours end. Your inbox
-              continues to collect updates.
-            </p>
-          </div>
-        </div>
-      </NotificationSettingsSection>}
-      {section === "apps" && sources.length === 0 && <p className="text-sm text-muted-foreground">No apps have registered notifications yet.</p>}
-      {sources.map((source) => (
-        <NotificationSettingsSection
-          key={source.id}
-          title={source.label}
-          collapsibleLabel={source.label}
-          expanded={expanded(`delivery:${source.id}`)}
-          onExpandedChange={(open) =>
-            changeSection(`delivery:${source.id}`, open)
-          }
-          description={
-            source.id === "platform"
-              ? "Workflow, ingestion, agent, and platform updates."
-              : "Updates published by this installed app."
-          }
-        >
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <NotificationPreferenceSwitch
-                label={`Subscribe to ${source.label}`}
-                visibleLabel={`Send me ${source.label} notifications`}
-                checked={source.subscription.enabled !== false}
-                disabled={saving}
-                onCheckedChange={(enabled) =>
-                  void save({ sourceId: source.id, enabled })
-                }
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={saving}
-                onClick={() =>
-                  void save({
-                    sourceId: source.id,
-                    pausedUntil: isPaused(source.subscription)
-                      ? null
-                      : new Date(Date.now() + 3600_000).toISOString(),
-                  })
-                }
-              >
-                {isPaused(source.subscription)
-                  ? "Resume notifications"
-                  : "Pause for 1 hour"}
-              </Button>
-            </div>
-            <div className="space-y-2">
-              {eventGroups(source).map(({ title, events }) => (
-                <div key={title}>
-                  <h3 className="border-b border-border/50 pb-1 text-xs font-semibold text-muted-foreground">{title}</h3>
-                  <ul aria-label={title} className="divide-y divide-border/50">
-                    {events.map((event) => (
-                      <EventPreferenceRow key={event.id} {...{ event, source, channels, saving, save }} />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-            {source.id === "platform" && (
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Followed resources</p>
-                <p className="text-sm text-muted-foreground">
-                  Follow individual sources or agents to get completion and failure alerts.
-                </p>
-                <div className="flex flex-wrap gap-4">
-                  {Object.values(NOTIFICATION_FOLLOW_RESOURCES).map(({ href, label }) => (
-                    <a key={href} className="text-sm text-primary underline" href={href}>{label}</a>
-                  ))}
-                </div>
-              </div>
-            )}
-            {source.id.startsWith("app:") && (
-              <div>
-                <p className="text-sm font-medium">What you follow</p>
-                <a
-                  className="text-sm text-primary underline"
-                  href={`/apps/${encodeURIComponent(source.id.slice(4))}`}
-                >
-                  Manage followed resources in {source.label}
-                </a>
-              </div>
-            )}
-            <p className="text-sm font-medium">Where to send</p>
-            <div className="flex flex-wrap gap-4">
-              {NOTIFICATION_CHANNELS.map((channel) => (
-                <label
-                  key={channel}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={`${source.label}: ${LABELS[channel]}`}
-                    checked={
-                      channels[channel] &&
-                      (source.subscription.channels?.[channel] ?? true)
-                    }
-                    disabled={
-                      saving ||
-                      !channels[channel] ||
-                      source.subscription.enabled === false
-                    }
-                    onChange={(change) =>
-                      void save({
-                        sourceId: source.id,
-                        channels: { [channel]: change.target.checked },
-                      })
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <NotificationPreferenceSwitch
+                    label={`Subscribe to ${source.label}`}
+                    visibleLabel={`Send me ${source.label} notifications`}
+                    checked={source.subscription.enabled !== false}
+                    disabled={saving}
+                    onCheckedChange={(enabled) =>
+                      void save({ sourceId: source.id, enabled })
                     }
                   />
-                  {LABELS[channel]}
-                </label>
-              ))}
-            </div>
-          </div>
-        </NotificationSettingsSection>
-      ))}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={saving}
+                    onClick={() =>
+                      void save({
+                        sourceId: source.id,
+                        pausedUntil: isPaused(source.subscription)
+                          ? null
+                          : new Date(Date.now() + 3600_000).toISOString(),
+                      })
+                    }
+                  >
+                    {isPaused(source.subscription)
+                      ? `Resume ${source.label} notifications`
+                      : `Pause ${source.label} for 1 hour`}
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  {eventGroups(source).map(({ title, events }) => (
+                    <div key={title}>
+                      <h3 className="border-b border-border/50 pb-1 text-xs font-semibold text-muted-foreground">{title}</h3>
+                      <ul aria-label={title} className="divide-y divide-border/50">
+                        {events.map((event) => (
+                          <EventPreferenceRow key={event.id} {...{ event, source, channels, saving, save }} />
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                {source.id.startsWith("app:") && (
+                  <div>
+                    <p className="text-sm font-medium">What you follow</p>
+                    <a
+                      className="text-sm text-primary underline"
+                      href={`/apps/${encodeURIComponent(source.id.slice(4))}`}
+                    >
+                      Manage followed resources in {source.label}
+                    </a>
+                  </div>
+                )}
+              </div>
+            </NotificationSettingsSection>
+          ))}
+          {eventsOptions}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

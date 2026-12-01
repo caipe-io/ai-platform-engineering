@@ -235,6 +235,38 @@ describeIfMongo("notification persistence against MongoDB", () => {
     expect(hidden.notifications.some((entry) => entry.event_type === "ingestion.completed")).toBe(false);
   });
 
+  it.each([
+    ["workflow", "workflow.completed", "workflow_configs"],
+    ["conversation", "agent.completed", "conversations"],
+  ] as const)("delivers a %s event only for the individual followed resource", async (type, eventType, collectionName) => {
+    const followed = { type, id: `${PREFIX}${type}-followed` } as const;
+    const control = { type, id: `${PREFIX}${type}-control` } as const;
+    const resources = await getCollection<{ _id: string; owner_id: string; visibility: string }>(collectionName);
+    await resources.insertMany([followed, control].map(({ id }) => ({
+      _id: id,
+      owner_id: EMAIL,
+      visibility: "private",
+    })));
+    const completion = (attempt: string, resource: typeof followed | typeof control) => ({
+      ...envelope(attempt),
+      type: eventType,
+      resource,
+      occurred_at: new Date().toISOString(),
+    });
+    const inbox = await getCollection<InAppNotificationDocument>("in_app_notifications");
+    try {
+      await setResourceFollow(SUBJECT, followed, true);
+      await expect(publishAndRun(completion(`${type}-followed`, followed))).resolves.toBe("queued");
+      await expect(publishAndRun(completion(`${type}-control`, control))).resolves.toBe("disabled");
+      expect(await inbox.countDocuments({ "resource_follow.id": followed.id })).toBe(1);
+      expect(await inbox.countDocuments({ "resource_follow.id": control.id })).toBe(0);
+      await setResourceFollow(SUBJECT, followed, false);
+      await expect(publishAndRun(completion(`${type}-after-unfollow`, followed))).resolves.toBe("disabled");
+    } finally {
+      await resources.deleteMany({ _id: { $in: [followed.id, control.id] } });
+    }
+  });
+
   describe("concurrent preference edits", () => {
     const RACE_EMAIL = "test-verify-race@example.com";
     const EVENT_TYPES = [

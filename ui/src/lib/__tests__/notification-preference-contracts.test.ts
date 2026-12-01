@@ -5,6 +5,8 @@ describe("notification preference resolution", () => {
   it("uses the catalog default when no preference is stored", () => {
     expect(isNotificationEnabled("service.degraded", null)).toBe(true);
     expect(isNotificationEnabled("workflow.completed", null)).toBe(false);
+    expect(isNotificationEnabled("agent.requires_input", null)).toBe(true);
+    expect(isNotificationEnabled("agent.requires_input", null, { "agent.requires_input": false })).toBe(false);
   });
 
   it("lets a category override the default", () => {

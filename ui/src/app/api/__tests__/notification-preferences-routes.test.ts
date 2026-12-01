@@ -73,6 +73,7 @@ describe("GET /api/settings/notification-preferences", () => {
     expect(data.events).toHaveLength(13);
     expect(data.events.every((event) => event.explicit === false)).toBe(true);
     expect(data.events.filter((event) => event.enabled).map((event) => event.type)).toEqual([
+      "agent.requires_input",
       "service.degraded",
       "service.recovered",
     ]);

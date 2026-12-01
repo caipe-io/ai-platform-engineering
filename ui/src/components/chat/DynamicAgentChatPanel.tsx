@@ -124,6 +124,7 @@ interface ChatPanelProps {
   onComposerDraftApplied?: (id: string) => void;
   requestOptions?: Record<string, unknown>;
   composerHeader?: React.ReactNode;
+  headerActions?: React.ReactNode;
   /** App suggestions only fill the composer; sending remains an explicit user action. */
   suggestedPrompts?: string[];
   placeholder?: string;
@@ -146,7 +147,7 @@ export function ChatPanel({
   clientContext: suppliedClientContext,
   composerDraft,
   onComposerDraftApplied,
-  requestOptions, composerHeader, suggestedPrompts, placeholder, emptyStateTitle, showAgentHeader = true, showAuditNotice = true, feedbackPrompt,
+  requestOptions, composerHeader, headerActions, suggestedPrompts, placeholder, emptyStateTitle, showAgentHeader = true, showAuditNotice = true, feedbackPrompt,
 }: ChatPanelProps) {
   // Derive display values from agent object
   const agentGradient = agent?.ui?.gradient_theme ?? null;
@@ -2478,6 +2479,7 @@ export function ChatPanel({
     : !conversation?.messages.length && ["claude_code_acp", "claude_code_cli_acp"].includes(agent?.execution_harness_id ?? ""));
   const headerControls = (
     <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
+      {headerActions}
       {apiConversation && <ApiConversationIndicator readOnly={panelReadOnly} />}
       <ConversationViewers conversationId={conversationId ?? activeConversationId} />
       {showClaudeSession ? (

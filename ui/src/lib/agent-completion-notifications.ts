@@ -177,15 +177,18 @@ export function shouldAlertForCurrentPage(): boolean {
   return document.hidden || !document.hasFocus();
 }
 
-async function showBrowserNotification(alert: AgentCompletionAlert): Promise<boolean> {
+async function showBrowserNotification(
+  alert: AgentCompletionAlert,
+  kind: "completion" | "input" = "completion",
+): Promise<boolean> {
   if (getBrowserNotificationCapability() !== "granted") return false;
 
   const agentLabel = alert.agentName?.trim() || "Agent";
-  const title = `${agentLabel} finished`;
+  const title = kind === "input" ? "Agent needs your input" : `${agentLabel} finished`;
   // `renotify` is supported by Chromium's Notification API but is not yet
   // included in every TypeScript DOM library version.
   const options: NotificationOptions & { renotify?: boolean } = {
-    body: "Your response is ready.",
+    body: kind === "input" ? "Open the conversation to continue." : "Your response is ready.",
     data: {
       conversationId: alert.conversationId,
       href: notificationTargetPath(alert),
@@ -194,7 +197,7 @@ async function showBrowserNotification(alert: AgentCompletionAlert): Promise<boo
     icon: "/icon.ico",
     // Each completed message must have its own identity. Reusing only the
     // conversation ID lets Chrome silently replace the prior notification.
-    tag: `caipe-agent-completion-${alert.conversationId}-${alert.messageId}`,
+    tag: `caipe-agent-${kind}-${alert.conversationId}-${alert.messageId}`,
     renotify: true,
     requireInteraction: true,
     silent: false,
@@ -223,6 +226,10 @@ async function showBrowserNotification(alert: AgentCompletionAlert): Promise<boo
     // notably several mobile implementations. The in-app response still works.
     return false;
   }
+}
+
+export async function deliverAgentInputBrowserAlert(alert: AgentCompletionAlert): Promise<boolean> {
+  return shouldAlertForCurrentPage() && showBrowserNotification(alert, "input");
 }
 
 export async function deliverAgentCompletionAlert(
