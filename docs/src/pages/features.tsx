@@ -54,16 +54,7 @@ export default function FeaturesPage() {
       <main className={`${layout.page} ${styles.page}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE features</Heading>
-          <nav className={layout.links} aria-label="Product pages">
-            <Link to="/roadmap">Roadmap</Link>
-            <Link to="/roadmap#recently-released">Recently released</Link>
-            <Link to="/releases">Release notes</Link>
-          </nav>
         </header>
-
-        <nav className={layout.links} aria-label="Features by version">
-          {sections.map(({id, label}) => <a key={id} href={`#${id}`}>{label}</a>)}
-        </nav>
 
         {sections.map(({id, label, features}) => (
           <section key={id} className={styles.section} aria-labelledby={id}>
