@@ -29,7 +29,8 @@ Use named weekdays such as `MON-FRI` or `FRI` to avoid Unix cron numbering.
 Write the task prompt as the work to perform at each run, with enough context
 for the agent to act without the setup conversation.
 Scheduled results appear in the task's own chat, linked by the returned
-`chat_conversation_id`, separately from the chat used to create it.
+`chat_url`, separately from the chat used to create it. This is a relative UI
+link, so agents can use it without guessing a deployment hostname.
 
 ## Connection
 

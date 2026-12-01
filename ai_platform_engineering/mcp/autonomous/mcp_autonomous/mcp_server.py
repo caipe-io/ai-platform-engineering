@@ -43,7 +43,7 @@ class CreateTaskArgs(BaseModel):
 
 
 class TaskIdArgs(BaseModel):
-  task_id: str
+  task_id: str = Field(description="Existing task ID returned by create_task or list_tasks. If the user refers to a task by name, call list_tasks to resolve its ID before changing it.")
 
 
 class UpdateTaskArgs(TaskIdArgs):
@@ -105,21 +105,30 @@ def _task_path(task_id: str) -> str:
   return f"tasks/{quote(task_id, safe='')}"
 
 
+def _with_chat_url(task: dict[str, Any]) -> dict[str, Any]:
+  chat_id = task.get("chat_conversation_id")
+  if not chat_id:
+    return task
+  return {**task, "chat_url": f"/chat/{quote(str(chat_id), safe='')}"}
+
+
 def register_tools(server: FastMCP) -> None:
   @server.tool(description=(
-    "Create an Autonomous task for the authenticated user. Supports cron, interval and signed webhook triggers. "
+    "Create a new Autonomous task for the authenticated user. "
+    "Check list_tasks for an existing match first; requests to change an existing task use update_task, not create_task. "
+    "Supports cron, interval and signed webhook triggers. "
     "Scheduled results appear in a separate task chat, not the setup conversation; "
-    "use the returned chat_conversation_id to link to /chat/{chat_conversation_id}. "
+    "use the returned chat_url exactly as provided rather than inventing a hostname. "
     "Webhook signing credentials are returned once for sender setup."
   ))
   @_handle_errors
   async def create_task(args: CreateTaskArgs) -> dict[str, Any]:
-    return await _call("POST", "tasks", args.task)
+    return _with_chat_url(await _call("POST", "tasks", args.task))
 
-  @server.tool(description="List the authenticated user's Autonomous tasks and schedules.")
+  @server.tool(description="List the authenticated user's Autonomous tasks and schedules. Use this to resolve task names to IDs before edits, pause/resume, or status requests; do not create a replacement task.")
   @_handle_errors
   async def list_tasks() -> list[dict[str, Any]]:
-    return await _call("GET", "tasks")
+    return [_with_chat_url(task) for task in await _call("GET", "tasks")]
 
   @server.tool(description="Discover agents the authenticated user can automate, with their IDs and names.")
   @_handle_errors
@@ -129,14 +138,14 @@ def register_tools(server: FastMCP) -> None:
   @server.tool(description="Read an Autonomous task's current configuration before editing it.")
   @_handle_errors
   async def get_task(args: TaskIdArgs) -> dict[str, Any]:
-    return await _call("GET", _task_path(args.task_id))
+    return _with_chat_url(await _call("GET", _task_path(args.task_id)))
 
   @server.tool(description="Edit an Autonomous task's name, prompt or schedule, or pause/resume it with enabled. Preserves unspecified fields and immutable ownership.")
   @_handle_errors
   async def update_task(args: UpdateTaskArgs) -> dict[str, Any]:
     path = _task_path(args.task_id)
     current = await _call("GET", path)
-    return await _call("PUT", path, {**current, **args.changes, "id": args.task_id})
+    return _with_chat_url(await _call("PUT", path, {**current, **args.changes, "id": args.task_id}))
 
   @server.tool(description="Delete an Autonomous task owned by the authenticated user.")
   @_handle_errors

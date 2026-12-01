@@ -105,3 +105,20 @@ async def test_missing_caller_token_fails_before_network(api: ApiFixture, monkey
   assert result.is_error
   assert "authenticated caller token" in result.content[0].text
   assert not calls
+
+
+@pytest.mark.asyncio
+async def test_task_results_include_relative_chat_links_without_forwarding_them(api: ApiFixture) -> None:
+  server, calls, task = api
+  task["chat_conversation_id"] = "task chat"
+  async with Client(server) as client:
+    for name, args in [
+      ("create_task", {"task": task.copy()}),
+      ("get_task", {"task_id": "example"}),
+      ("update_task", {"task_id": "example", "changes": {"enabled": True}}),
+    ]:
+      result = await client.call_tool(name, {"args": args})
+      assert result.data["chat_url"] == "/chat/task%20chat"
+    result = await client.call_tool("list_tasks", {})
+    assert result.data[0]["chat_url"] == "/chat/task%20chat"
+  assert all("chat_url" not in json.loads(call.content) for call in calls if call.method in {"POST", "PUT"})
