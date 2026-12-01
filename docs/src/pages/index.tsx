@@ -10,8 +10,6 @@ import styles from './index.module.css';
 const CURL_CMD = 'bash <(curl -fsSL https://raw.githubusercontent.com/caipe-io/ai-platform-engineering/main/setup-caipe.sh)';
 const HELM_CMD = 'helm upgrade --install ai-platform-engineering \\\n    oci://ghcr.io/caipe-io/charts/ai-platform-engineering \\\n    --version 1.4.0 -f your-values.yaml';
 const DEMO_GIF = 'https://raw.githubusercontent.com/wiki/caipe-io/ai-platform-engineering/caipe-product-tour.gif';
-const DEMO_VIDCAST_URL = 'https://app.vidcast.io/share/b46e063b-6530-4d04-90b6-064dbbcdc613';
-const DEMO_VIDCAST_EMBED_URL = 'https://app.vidcast.io/share/embed/b46e063b-6530-4d04-90b6-064dbbcdc613?disableAMA=1';
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -218,7 +216,7 @@ function TypewriterAudience() {
   );
 }
 
-function HeroSection({ onOpenTour }: { onOpenTour: () => void }) {
+function HeroSection() {
   const cncfIcon = useBaseUrl('/img/foundation/cncf-icon-white.svg');
   const [stars, setStars] = useState<string | null>(null);
   useEffect(() => {
@@ -235,80 +233,54 @@ function HeroSection({ onOpenTour }: { onOpenTour: () => void }) {
   return (
     <section className={styles.hero}>
       <div className={styles.heroInner}>
-        <div className={styles.heroGrid}>
-          {/* Left: copy + CTAs */}
-          <div className={styles.heroLeft}>
-            <Heading as="h1" className={styles.heroTitle}>
-              Open Source AI Platform for{' '}
-              <span className={styles.heroAccent}>All</span>
-            </Heading>
-            <div className={styles.heroBadges}>
-              <a
-                href="https://landscape.cncf.io/?group=projects-and-products&view-mode=card&item=provisioning--automation-configuration--caipe#artificial-intelligence--machine-learning"
-                target="_blank"
-                rel="noopener noreferrer"
-                className={styles.heroBadge}
-              >
-                <img src={cncfIcon} alt="" width={20} height={20} />
-                <span>A CNCF Sandbox Project</span>
-                <span aria-hidden="true">↗</span>
-              </a>
-              <Link href="https://www.bestpractices.dev/en/projects/16518/baseline-1">
-                <img
-                  src="https://www.bestpractices.dev/projects/16518/baseline"
-                  alt="OpenSSF Security Baseline status"
-                  className={styles.heroBaselineBadge}
-                  width={213}
-                  height={20}
-                />
-              </Link>
-            </div>
-            <p className={styles.heroSubtitle}>
-              Build, govern, and operate secure AI agents and workflows for <TypewriterAudience />
-            </p>
-            <p className={styles.heroPronunciation}>
-              <span className={styles.heroLine}>
-                💡 Pronounced <strong>cape</strong> 🦸 — just as a cape empowers a superhero,
-              </span>{' '}
-              <span className={styles.heroLine}>
-                CAIPE empowers teams with 🤖 agentic AI automation.
-              </span>
-            </p>
-            <div className={styles.heroButtons}>
-              <Link className={styles.heroPrimary} to="/docs/getting-started/quick-start">
-                Get Started →
-              </Link>
-              <Link className={styles.heroSecondary} href={DEMO_VIDCAST_URL}>
-                Watch a Demo ▶
-              </Link>
-              <Link className={styles.heroSecondary} href="https://github.com/caipe-io/ai-platform-engineering">
-                GitHub ↗
-              </Link>
-            </div>
-
-            <InstallWidget />
+        <div className={styles.heroContent}>
+          <Heading as="h1" className={styles.heroTitle}>
+            An Open-Source Platform for{' '}
+            <span className={styles.heroAccent}>AI Agents</span>
+          </Heading>
+          <div className={styles.heroBadges}>
+            <a
+              href="https://landscape.cncf.io/?group=projects-and-products&view-mode=card&item=provisioning--automation-configuration--caipe#artificial-intelligence--machine-learning"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.heroBadge}
+            >
+              <img src={cncfIcon} alt="" width={20} height={20} />
+              <span>A CNCF Sandbox Project</span>
+              <span aria-hidden="true">↗</span>
+            </a>
           </div>
-          <button
-            aria-label="Expand the CAIPE product tour"
-            className={styles.heroDemo}
-            onClick={onOpenTour}
-            type="button"
-          >
-            <img
-              alt="CAIPE product tour showing chat, skills, knowledge bases, autonomous agents, credentials, and admin settings"
-              className={styles.heroDemoGif}
-              decoding="async"
-              src={DEMO_GIF}
-            />
-            <span className={styles.heroDemoHint}>Click to expand product tour</span>
-          </button>
+          <p className={styles.heroSubtitle}>
+            Build, govern, and operate secure AI agents and workflows for <TypewriterAudience />
+          </p>
+          <p className={styles.heroPronunciation}>
+            <span className={styles.heroLine}>
+              💡 Pronounced <strong>cape</strong> 🦸 — just as a cape empowers a superhero,
+            </span>{' '}
+            <span className={styles.heroLine}>
+              CAIPE empowers teams with AI.
+            </span>
+          </p>
+          <div className={styles.heroButtons}>
+            <Link className={styles.heroPrimary} to="/docs/getting-started/quick-start">
+              Get Started →
+            </Link>
+            <Link className={styles.heroSecondary} to="#product-tour">
+              Take the Product Tour
+            </Link>
+            <Link className={styles.heroSecondary} href="https://github.com/caipe-io/ai-platform-engineering">
+              GitHub ↗
+            </Link>
+          </div>
+
+          <InstallWidget />
         </div>
 
         {/* Stats row */}
         <div className={styles.heroStats}>
           <div className={styles.heroStat}>
-            <span className={styles.heroStatNumber}>OSS</span>
-            <span className={styles.heroStatLabel}>Apache 2.0</span>
+            <span className={styles.heroStatNumber}>Apache 2.0</span>
+            <span className={styles.heroStatLabel}>License</span>
           </div>
           <a
             href="https://github.com/caipe-io/ai-platform-engineering"
@@ -484,7 +456,7 @@ function VisionSection() {
           <strong className={styles.visionHighlight}>
             any team can run and trust
           </strong>
-          . Open source, self-hosted, and secure from day one.
+          . Run it on your own infrastructure with built-in access controls.
         </p>
       </div>
     </section>
@@ -492,49 +464,38 @@ function VisionSection() {
 }
 
 
-function VideoSection({ onOpenTour }: { onOpenTour: () => void }) {
+function ProductTourSection({ onOpenTour }: { onOpenTour: () => void }) {
   return (
-    <section className={styles.quickstart}>
-      <div className={styles.quickstartInner}>
-        <div className={styles.sectionHeader} style={{marginBottom: '1.5rem'}}>
-          <p className={styles.sectionLabel}>See It In Action</p>
-          <Heading as="h2" className={styles.sectionTitle}>
-            Watch the demo
+    <section className={styles.productTour} aria-labelledby="product-tour">
+      <div className={styles.productTourInner}>
+        <div className={styles.sectionHeader}>
+          <Heading as="h2" className={styles.sectionTitle} id="product-tour">
+            Product Tour
           </Heading>
         </div>
-        <div className={styles.demoFrame}>
-          <div className={styles.demoEmbed}>
-            <iframe
-              src={DEMO_VIDCAST_EMBED_URL}
-              title="CAIPE.io Demo"
-              loading="lazy"
-              allow="fullscreen *;autoplay *;clipboard-write *;"
-              allowFullScreen
-            />
-          </div>
-        </div>
-        <div className={styles.demoFooter}>
-          <span>Explore the platform in action.</span>
-          <div className={styles.demoActions}>
-            <button className={styles.demoLink} onClick={onOpenTour} type="button">
-              Watch the full demo ↗
-            </button>
-            <Link
-              className={styles.demoLink}
-              href={DEMO_VIDCAST_URL}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Watch on Vidcast ↗
-            </Link>
-          </div>
-        </div>
+        <button
+          aria-label="Expand the CAIPE product tour"
+          className={styles.tourPreview}
+          onClick={onOpenTour}
+          type="button"
+        >
+          <img
+            alt="CAIPE product tour showing chat, skills, knowledge bases, autonomous agents, credentials, and admin settings"
+            className={styles.tourPreviewGif}
+            decoding="async"
+            src={DEMO_GIF}
+          />
+          <span className={styles.tourPreviewHint}>Expand product tour</span>
+        </button>
       </div>
     </section>
   );
 }
 
 function DemoLightbox({ onClose }: { onClose: () => void }) {
+  const {siteConfig} = useDocusaurusContext();
+  const currentDocsPrefix = siteConfig.customFields?.currentDocsPrefix ?? '/docs';
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -568,11 +529,9 @@ function DemoLightbox({ onClose }: { onClose: () => void }) {
           </Heading>
           <Link
             className={styles.heroPrimary}
-            href={DEMO_VIDCAST_URL}
-            rel="noopener noreferrer"
-            target="_blank"
+            to={`${currentDocsPrefix}/getting-started#watch-the-full-demo`}
           >
-            Watch the full demo on Vidcast ↗
+            Watch the full demo
           </Link>
         </div>
       </div>
@@ -630,11 +589,11 @@ export default function Home() {
   return (
     <Layout
       title={siteConfig.title}
-      description="Open Source AI Platform for All. Build, govern, and operate secure AI agents and agentic workflows for enterprises and individuals."
+      description="Build, govern, and run AI agents, skills, and workflows in one place."
     >
       <main>
-        <HeroSection onOpenTour={() => setIsTourOpen(true)} />
-        <VideoSection onOpenTour={() => setIsTourOpen(true)} />
+        <HeroSection />
+        <ProductTourSection onOpenTour={() => setIsTourOpen(true)} />
         <InTheWildSection />
         <VisionSection />
         <FeaturesSection />
