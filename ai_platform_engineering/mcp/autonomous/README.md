@@ -23,6 +23,14 @@ are preserved; supply a complete `trigger` when changing its schedule.
 Set `enabled=false` to pause or `enabled=true` to resume. A task must be
 enabled before `run_task` can execute it.
 
+Cron follows the existing Autonomous/APScheduler dialect: Monday is `0`,
+Sunday is `6`, and restricted day-of-month and weekday fields both apply.
+Use named weekdays such as `MON-FRI` or `FRI` to avoid Unix cron numbering.
+Write the task prompt as the work to perform at each run, with enough context
+for the agent to act without the setup conversation.
+Scheduled results appear in the task's own chat, linked by the returned
+`chat_conversation_id`, separately from the chat used to create it.
+
 ## Connection
 
 Run `mcp-server-autonomous --transport streamable-http --port 8000`.

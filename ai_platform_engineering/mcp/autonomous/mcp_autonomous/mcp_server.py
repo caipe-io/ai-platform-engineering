@@ -20,10 +20,25 @@ logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
 
+_CRON_HELP = (
+  "Cron uses Autonomous/APScheduler syntax: weekday 0 is Monday and 6 is Sunday. "
+  "Use named weekdays such as MON-FRI or FRI to avoid Unix cron numbering. "
+  "Day-of-month and weekday restrictions both apply."
+)
+
 
 class CreateTaskArgs(BaseModel):
   task: dict[str, Any] = Field(
-    description="Task definition: name, dynamic_agent_id, prompt, trigger and enabled. A cron trigger has type=cron, schedule (five fields) and timezone (IANA name). An interval trigger has type=interval and seconds. Use list_agents for target IDs. The server assigns the task ID and owner."
+    description=(
+      "Task definition: name, dynamic_agent_id, prompt, trigger and enabled. "
+      "The prompt is the work to perform immediately at each scheduled run, "
+      "not a request to create another schedule. Make it self-contained so the target agent "
+      "can act without the setup conversation or asking when to run. "
+      "A cron trigger has type=cron, schedule (five fields) and timezone (IANA name). "
+      + _CRON_HELP
+      + " An interval trigger has type=interval and seconds. Use list_agents for target IDs. "
+      "The server assigns the task ID and owner."
+    )
   )
 
 
@@ -32,7 +47,11 @@ class TaskIdArgs(BaseModel):
 
 
 class UpdateTaskArgs(TaskIdArgs):
-  changes: dict[str, Any] = Field(description="Fields to replace, such as name, prompt, trigger or enabled. Unspecified fields are preserved. Set enabled=false to pause or true to resume. To change a trigger, supply its complete configuration.")
+  changes: dict[str, Any] = Field(description=(
+    "Fields to replace, such as name, prompt, trigger or enabled. Unspecified fields are preserved. "
+    "Set enabled=false to pause or true to resume. To change a trigger, supply its complete configuration. "
+    + _CRON_HELP
+  ))
 
 
 def _caller_token() -> str:
@@ -87,7 +106,12 @@ def _task_path(task_id: str) -> str:
 
 
 def register_tools(server: FastMCP) -> None:
-  @server.tool(description="Create an Autonomous task for the authenticated user. Supports cron, interval and signed webhook triggers. Webhook signing credentials are returned once for sender setup.")
+  @server.tool(description=(
+    "Create an Autonomous task for the authenticated user. Supports cron, interval and signed webhook triggers. "
+    "Scheduled results appear in a separate task chat, not the setup conversation; "
+    "use the returned chat_conversation_id to link to /chat/{chat_conversation_id}. "
+    "Webhook signing credentials are returned once for sender setup."
+  ))
   @_handle_errors
   async def create_task(args: CreateTaskArgs) -> dict[str, Any]:
     return await _call("POST", "tasks", args.task)
