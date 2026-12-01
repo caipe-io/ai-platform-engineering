@@ -69,12 +69,19 @@ Fetch full PR bodies and authors for every merged PR in the range:
 gh pr view <number> --json title,body,author,labels,files,mergedAt
 ```
 
-List the human commit authors as a cross-check. Merge commits and co-authored work can
-otherwise hide a contributor:
+Generate the byline from the full release range with Git history, Node.js, and
+authenticated `gh` access. Use the same from/to refs as the release notes:
 
 ```bash
-git log <from>..<to> --format='%aN <%aE>%x09%s'
+node scripts/release-contributors.mjs <from> <to> --write
 ```
+
+This prints the `authors` frontmatter and adds new contributors to
+`docs/releases/authors.yml`. For a draft, use the intended release commit as
+`<to>` and regenerate the byline from the published tag before merging. If the
+script cannot run, use the full Git range including `Co-authored-by` trailers to
+build the author list manually, or flag the credits as pending if that history
+is unavailable.
 
 ### 2b — Helm values diff
 
@@ -130,9 +137,12 @@ the release range. For each PR, record one of two outcomes:
 - omitted because it is release automation, internal cleanup, tests, or another change
   with no user-visible or upgrade impact.
 
-Do not publish the scratch checklist. Use it to catch missing work, then add every human
-whose included work shipped in the release to the frontmatter `authors` list. Verify each
-author key exists in `docs/releases/authors.yml` and keep bots out of the byline.
+Use the scratch checklist to catch gaps in the release narrative. For the
+frontmatter `authors` list, credit every human commit author and co-author in
+the range, including contributors whose work is omitted from the narrative.
+Review the generated keys for duplicate identities and automation accounts.
+Use verified public profiles when available and commit display names otherwise.
+Commit any new `docs/releases/authors.yml` entries with the post.
 
 Related PRs can share a section, but do not compress separate outcomes so far that a
 meaningful contribution disappears.
