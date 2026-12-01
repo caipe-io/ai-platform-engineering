@@ -20,6 +20,7 @@ import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
+from mongomock_motor import AsyncMongoMockClient
 from starlette.requests import Request
 
 from autonomous_agents.models import (
@@ -41,6 +42,8 @@ from autonomous_agents.routes.tasks import (
 from autonomous_agents.services import task_lifecycle, webhook_runtime
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
+    MongoService,
+    MongoTaskStoreAdapter,
     TaskAlreadyExistsError,
     TaskConflictError,
     TaskNotFoundError,
@@ -1677,3 +1680,28 @@ def test_update_conflict_does_not_resync_runtime(client: TestClient):
     assert response.status_code == 409
     assert "reload" in response.json()["detail"]
     sync.assert_not_awaited()
+
+
+def test_repeated_api_edits_round_trip_persisted_revision(client: TestClient):
+    service = MongoService()
+    service.connect_with_client(AsyncMongoMockClient())
+    set_task_store(MongoTaskStoreAdapter(service))
+    with patch("autonomous_agents.routes.tasks.schedule_preflight"):
+        created = client.post("/api/v1/tasks", json=_cron_task("revision")).json()
+        assert created["revision"] == 0
+        path = f"/api/v1/tasks/{created['id']}"
+        current = client.get(path).json()
+        assert current["revision"] == created["revision"]
+        paused = client.put(path, json={**current, "enabled": False})
+        assert paused.status_code == 200
+        assert paused.json()["revision"] == current["revision"] + 1
+        stale = client.put(path, json={**current, "name": "Stale edit"})
+        assert stale.status_code == 409
+        latest = client.get(path).json()
+        assert latest["revision"] == paused.json()["revision"]
+        assert latest["enabled"] is False
+        assert client.get("/api/v1/tasks").json()[0]["revision"] == latest["revision"]
+        renamed = client.put(path, json={**latest, "name": "Renamed"})
+        assert renamed.status_code == 200
+        assert renamed.json()["revision"] == latest["revision"] + 1
+        assert renamed.json()["enabled"] is False

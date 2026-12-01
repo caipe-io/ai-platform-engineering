@@ -192,6 +192,7 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
     return {
         "manual_run_context_version": 1,
         "id": task.id,
+        "revision": task.revision,
         "name": task.name,
         "description": task.description,
         "agent": task.agent,
