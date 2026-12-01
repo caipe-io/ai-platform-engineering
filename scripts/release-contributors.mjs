@@ -77,6 +77,8 @@ for (const [email, {name}] of identities) {
   const noreplyLogin = email.match(/^(?:\d+\+)?([a-z\d-]+)@users\.noreply\.github\.com$/i)?.[1];
   const login = user?.login ?? noreplyLogin;
   if (login && isAutomation(login, email)) continue;
+  // A default machine account provides no contributor identity.
+  if (!login && /^ubuntu$/i.test(name)) continue;
   const displayName = user?.name?.trim() || name;
   // Git identities without a linked account still receive a byline.
   const identity = login?.toLowerCase() ?? displayName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
