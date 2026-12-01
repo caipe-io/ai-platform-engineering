@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from agent_telemetry import otlp as otlp_module
 from agent_telemetry import scope as scope_module
 from agent_telemetry.scope import scope_session
 from deepagents import create_deep_agent
@@ -34,7 +35,7 @@ def test_backends_are_independently_optional(monkeypatch: pytest.MonkeyPatch, la
     monkeypatch.setattr(TracingManager, '_instance', None)
     monkeypatch.setattr(TracingManager, '_initialized', False)
     exporter = Mock(return_value=InMemorySpanExporter())
-    monkeypatch.setattr(scope_module, 'OTLPSpanExporter', exporter)
+    monkeypatch.setattr(otlp_module, 'OTLPSpanExporter', exporter)
     scope_module._provider.cache_clear()
     try:
         manager = TracingManager()
@@ -83,6 +84,8 @@ async def test_scope_callbacks_capture_usage_without_content(monkeypatch: pytest
         model = next(s for s in spans if s.name == 'model-primary.chat')
         assert model.attributes['gen_ai.usage.input_tokens'] == 3
         assert model.attributes['gen_ai.usage.output_tokens'] == 2
+        assert model.attributes['gen_ai.operation.name'] == 'chat'
+        assert model.attributes['gen_ai.conversation.id'] == model.attributes['session.id']
         for name in ('lookup.tool', 'wrapped_lookup.tool'):
             span = next(s for s in spans if s.name == name)
             assert span.attributes['execution.success'] is False
@@ -138,6 +141,7 @@ def test_delegates_keep_separate_model_and_tool_ownership(monkeypatch: pytest.Mo
             assert child.parent.span_id == owner.context.span_id
             assert child.attributes['agent_id'] == owner.attributes['agent_id']
             assert child.attributes['ioa_observe.agent.span_id'] == format(owner.context.span_id, '016x')
+            assert child.attributes['ioa_observe.agent.trace_id'] == format(owner.context.trace_id, '032x')
         assert {s.attributes['session.id'] for s in spans.values()} == {'run-primary'}
         assert not any('private-' in str(s.attributes) for s in spans.values())
     finally:

@@ -1,9 +1,10 @@
 [project]
 name = "agent-telemetry"
 version = "0.1.0"
-description = "Optional metadata-only Scope instrumentation for agent runtimes"
+description = "OpenTelemetry export and backend adapters for CAIPE agent runtimes"
 requires-python = ">=3.13,<4.0"
 dependencies = [
+    "ioa-observe-sdk==1.1.3",
     "opentelemetry-sdk==1.45.2",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "requests==2.34.2",

@@ -14,6 +14,10 @@ Both flags default to off. Set either flag or both. Scope appends `/v1/traces`
 to the collector's OTLP/HTTP base URL. `SCOPE_SERVICE_NAME` sets the Scope
 application ID and defaults to `agent-runtime`.
 
+Existing Langfuse deployments can keep their environment settings. When both
+backends are enabled, Langfuse uses its existing callback and credentials, and
+Scope sends its own spans to the configured collector.
+
 With the umbrella Helm chart, set the Scope variables under
 `harnessEngine.engine.env` for Harness Engine runs and under
 `dynamic-agents.config` for standalone Dynamic Agents turns. Use a collector
@@ -27,9 +31,16 @@ from shared OTLP header and resource settings.
 
 ## Exported metadata
 
-Scope uses a private OpenTelemetry tracer provider. The Harness Engine owns the
-Scope session for detached runs and an in-process Dynamic Agents runtime shares
-that session. Standalone turns own their own sessions.
+The `agent-telemetry` package contains reusable OTLP/HTTP transport and a
+Scope adapter. The adapter uses the Observe SDK's span schema and normalizer
+to emit Scope attributes and standard OpenTelemetry GenAI fields. It loads the
+SDK on the first enabled run and keeps its tracer provider private. Langfuse
+and other application spans stay on their existing provider.
+
+The Harness Engine owns the Scope session for detached runs and an in-process
+Dynamic Agents runtime shares that session. Standalone turns own their own
+sessions. Scope starts its own trace unless the caller provides a traceparent
+for explicit correlation.
 
 Scope exports agent and tool names, model names, token counts when available,
 execution outcomes, and delegation relationships. Harness adapters contribute

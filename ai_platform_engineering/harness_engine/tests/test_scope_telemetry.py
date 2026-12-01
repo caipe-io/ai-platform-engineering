@@ -5,6 +5,7 @@ from threading import Thread
 from unittest.mock import Mock
 
 import pytest
+from agent_telemetry import otlp as otlp_module
 from agent_telemetry import scope as scope_module
 from agent_telemetry.scope import current_scope_run, scope_session
 from opentelemetry import trace
@@ -27,7 +28,7 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
 def test_disabled_does_not_construct_exporter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv('SCOPE_TRACING_ENABLED', raising=False)
     exporter = Mock(side_effect=AssertionError('exporter must not be constructed'))
-    monkeypatch.setattr(scope_module, 'OTLPSpanExporter', exporter)
+    monkeypatch.setattr(otlp_module, 'OTLPSpanExporter', exporter)
     scope_module._provider.cache_clear()
     try:
         with scope_session('primary', 'conversation-primary') as run:
@@ -63,7 +64,12 @@ def test_session_tool_linkage_nested_deduplication_and_payload_exclusion(capture
     tool = next(s for s in spans if s.name == 'lookup.tool')
     assert tool.parent.span_id == agent.context.span_id
     assert tool.attributes['ioa_observe.agent.span_id'] == format(agent.context.span_id, '016x')
+    assert tool.attributes['gen_ai.operation.name'] == 'execute_tool'
+    assert tool.attributes['gen_ai.tool.name'] == 'lookup'
+    assert agent.attributes['gen_ai.operation.name'] == 'invoke_agent'
+    assert agent.attributes['gen_ai.agent.name'] == 'primary'
     assert {s.attributes['session.id'] for s in spans} == {'run-primary'}
+    assert {s.attributes['gen_ai.conversation.id'] for s in spans} == {'run-primary'}
     assert not any('private-' in str(s.attributes) for s in spans)
     assert current_scope_run() is None
     assert trace.get_tracer_provider() is global_provider
@@ -123,6 +129,19 @@ def test_incoming_trace_context_is_continued(capture: InMemorySpanExporter) -> N
     agent = next(s for s in capture.get_finished_spans() if s.name == 'primary.agent')
     assert agent.context.trace_id == int('1' * 32, 16)
     assert agent.parent.span_id == int('2' * 16, 16)
+
+
+def test_scope_uses_only_explicit_incoming_trace_context(capture: InMemorySpanExporter) -> None:
+    other_provider = TracerProvider()
+    try:
+        with other_provider.get_tracer('other-backend').start_as_current_span('other-backend-span') as ambient:
+            with scope_session('primary', 'conversation-primary'):
+                assert trace.get_current_span() is ambient
+        agent = next(s for s in capture.get_finished_spans() if s.name == 'primary.agent')
+        assert agent.parent is None
+        assert agent.context.trace_id != ambient.get_span_context().trace_id
+    finally:
+        other_provider.shutdown()
 
 
 def test_scope_export_configuration_is_independent(monkeypatch: pytest.MonkeyPatch) -> None:
