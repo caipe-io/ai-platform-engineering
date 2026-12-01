@@ -157,6 +157,17 @@ describe("/api/platform/health", () => {
     });
   });
 
+  it("keeps failed readiness visible when the runtime diagnostic succeeds", async () => {
+    (global.fetch as jest.Mock) = jest.fn(async (url: string) => {
+      if (String(url).endsWith("/healthz") && String(url).includes("dynamic-agents")) return jsonResponse({ status: "unhealthy" });
+      if (String(url).includes("/v1/audit/status")) return jsonResponse(healthyAuditServiceStatus);
+      return jsonResponse({});
+    });
+    const { GET } = await import("../route");
+    const body = await (await GET(new Request("http://localhost/api/platform/health?diagnostics=1") as never)).json();
+    expect(body.components.find((item: { id: string }) => item.id === "caipe-agent-harness")).toMatchObject({ status: "down" });
+  });
+
   it("returns 503 when the enabled dynamic agents capability fails", async () => {
     process.env.RAG_ENABLED = "false";
     (global.fetch as jest.Mock) = jest.fn(async (url: string) => {
@@ -201,6 +212,21 @@ describe("/api/platform/health", () => {
       status: "degraded",
       group: "messaging",
     });
+  });
+
+  it("reports Slack healthy using bot status without a UI Slack token", async () => {
+    process.env.SLACK_INTEGRATION_ENABLED = "true";
+    process.env.SLACK_BOT_ADMIN_DEV_AUTH_ENABLED = "true";
+    process.env.SLACK_BOT_ADMIN_DEV_TOKEN = "example-admin-token";
+    process.env.DYNAMIC_AGENTS_ENABLED = "false";
+    (global.fetch as jest.Mock) = jest.fn(async (url: string) => {
+      if (url.includes("/v1/audit/status")) return jsonResponse(healthyAuditServiceStatus);
+      if (url.endsWith("/admin/slack/directory/status")) return jsonResponse({ configured: true });
+      return jsonResponse({});
+    });
+    const { GET } = await import("../route");
+    const body = await (await GET(request() as never)).json();
+    expect(body.capabilities.find((capability: { id: string }) => capability.id === "slack-integration")).toMatchObject({ status: "healthy", detail: "Slack ready" });
   });
 
   it("degrades when audit-service reports queue worker problems", async () => {

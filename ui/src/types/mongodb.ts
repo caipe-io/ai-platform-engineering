@@ -1,6 +1,9 @@
 // MongoDB collection type definitions
 
+import type { NotificationPreferences } from "@/lib/notifications/preferences";
 import type { StreamEvent } from "@/lib/streaming/types";
+import type { ProductTourId } from "@/lib/product-tour-catalog";
+import type { ProductTourState } from "@/lib/product-tour";
 import type { TimelineSegment } from "@/types/dynamic-agent-timeline";
 import { ObjectId } from "mongodb";
 
@@ -177,6 +180,7 @@ export interface Message {
     kind?: string;
     execution_context_id?: string;
     parent_run_id?: string;
+    execution_error_code?: "HARNESS_AGENT_NOT_READY";
     turn_status?: string;
     is_interrupted?: boolean;
     // Integration linking metadata supports scoped stats and source deep links.
@@ -280,6 +284,12 @@ export interface UserSettings {
     home_experience?: "new" | "classic";
     /** Favorite app IDs shown in the Apps catalog. */
     favorite_agentic_apps?: string[];
+    /** Server-backed progress for the post-install end-user product tour. */
+    product_tour?: ProductTourState;
+    /** Personal opt-out; operator availability is enforced separately. */
+    caipe_tour_enabled?: boolean;
+    llm_provider_secrets?: import("@/lib/llm-provider-credentials").ProviderSecretBindings;
+    task_tours?: Partial<Record<Exclude<ProductTourId, "workspace">, ProductTourState>>;
   };
   notifications: {
     email_enabled: boolean;
@@ -294,6 +304,10 @@ export interface UserSettings {
     // this off never changes or resolves the underlying platform incident.
     platform_health: boolean;
   };
+  /** Per-category and per-event overrides for event notifications. Missing keys use catalog defaults. */
+  notification_preferences?: NotificationPreferences;
+  /** Increments on every write. Guards concurrent preference edits. */
+  notification_preferences_rev?: number;
   defaults: {
     default_model: string;
     default_agent_mode: string;
@@ -369,6 +383,7 @@ export interface SharingAccess {
   granted_at: Date;
   accessed_at?: Date;
   revoked_at?: Date;
+  revoked_by?: string;
 }
 
 // ============================================================================
@@ -447,6 +462,7 @@ export interface AddMessageRequest {
     // same label. Ignored when agent_name is provided directly.
     agent_id?: string;
     is_final?: boolean;
+    execution_error_code?: "HARNESS_AGENT_NOT_READY";
     turn_status?: string; // "done" | "interrupted" | "waiting_for_input" | "cancelled"
     is_interrupted?: boolean;
     task_id?: string;

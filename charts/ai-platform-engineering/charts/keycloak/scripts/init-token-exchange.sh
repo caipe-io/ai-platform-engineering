@@ -121,6 +121,13 @@ curl -sf -X PUT -H "${AUTH}" -H "Content-Type: application/json" \
   echo "${TAG}   ${REALM} realm sslRequired=${SSL_REQ}" || \
   echo "${TAG}   WARNING: could not update ${REALM} realm."
 
+if [ "${SLACK_DIRECTORY_RECONCILE_ENABLED:-false}" = "true" ]; then
+  SLACK_DIRECTORY_HELPER="${SLACK_DIRECTORY_HELPER_PATH:-$(dirname "$0")/reconcile-slack-directory.sh}"
+  # shellcheck source=./reconcile-slack-directory.sh
+  . "${SLACK_DIRECTORY_HELPER}"
+  _ensure_caipe_ui_slack_admin_client_credentials
+fi
+
 # ------------------------------------------------------------------
 # 2. Configure user profile: unmanagedAttributePolicy + slack_user_id
 # ------------------------------------------------------------------

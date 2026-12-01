@@ -1,9 +1,5 @@
-<!-- Sync with upstream repo-template updates -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/sync-template.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.sync-template
 description: Sync with upstream repo-template updates
 scripts:
   sh: scripts/bash/sync-template.sh "$ARGUMENTS"

@@ -67,10 +67,20 @@ class RunCoordinator:
         owner_subject: str,
         traceparent: str | None = None,
         identity: ExecutionIdentity | None = None,
+        *, parent_run_id: str | None = None,
     ) -> RunRecord:
+        if parent_run_id:
+            parent = await self._repository.get_run(parent_run_id)
+            parent_version = await self._repository.get_agent_version(parent.agent_id, parent.agent_version) if parent else None
+            if (parent is None or parent.owner_subject != owner_subject or parent.harness_id != "dynamic_agents"
+                    or parent.parent_run_id or parent.status != RunStatus.RUNNING or parent.cancellation_requested
+                    or parent_version is None or request.agent_id not in parent_version.blueprint.delegation.agents):
+                raise RunAdmissionError("Child admission requires an active authorized parent and selected child")
         if request.client_request_id:
             existing = await self._repository.find_run_request(owner_subject, request.agent_id, request.conversation_id, request.client_request_id)
             if existing is not None:
+                if existing.parent_run_id != parent_run_id:
+                    raise RunAdmissionError("Request ID belongs to another delegation")
                 if request.agent_version is not None and request.agent_version != existing.agent_version:
                     raise RunAdmissionError("Request ID was already used with a different agent version")
                 fingerprint = hashlib.sha256(request.model_copy(update={"agent_version": existing.agent_version}).model_dump_json().encode()).hexdigest()
@@ -88,6 +98,7 @@ class RunCoordinator:
             validate_resume_response(binding.pending_interrupt, request.resume_data or {})
         run = RunRecord(
             run_id=f"run-{uuid4().hex}",
+            parent_run_id=parent_run_id,
             owner_subject=owner_subject,
             agent_id=request.agent_id,
             agent_version=version.version,
@@ -112,8 +123,8 @@ class RunCoordinator:
 
     def _launch(self, run: RunRecord, request: CreateRunRequest, version: AgentVersion,
                 binding: SessionBinding, identity: ExecutionIdentity | None,
-                prepared_prompt: RenderedPrompt | None = None) -> None:
-        task = asyncio.create_task(self._pump(run, request, version, binding, identity, prepared_prompt),
+                prepared_prompt: RenderedPrompt | None = None, operator_model: str | None = None) -> None:
+        task = asyncio.create_task(self._pump(run, request, version, binding, identity, prepared_prompt, operator_model),
                                    name=f"harness-run:{run.run_id}")
         self._tasks[run.run_id] = task
         self._run_bindings[run.run_id] = binding.binding_id
@@ -126,7 +137,7 @@ class RunCoordinator:
 
     async def start_context(self, context: RunContext) -> RunRecord:
         """Admit a trusted worker request using the same producer fence and pump."""
-        fingerprint = hashlib.sha256(context.model_dump_json().encode()).hexdigest()
+        fingerprint = hashlib.sha256(context.model_dump_json(exclude={"operator_model"} if context.operator_model is None else set()).encode()).hexdigest()
         prior = await self._repository.get_run(context.turn.run_id)
         if prior is not None:
             if prior.owner_subject != context.binding.owner_subject or prior.request_fingerprint != fingerprint:
@@ -150,7 +161,7 @@ class RunCoordinator:
                 blueprint=context.blueprint, config_fingerprint=fingerprint, catalog_revision="worker-context")
             request = CreateRunRequest(agent_id=binding.agent_id, conversation_id=binding.conversation_id,
                                        **context.turn.model_dump(exclude={"run_id", "traceparent"}))
-            self._launch(run, request, version, binding, context.identity, context.prompt)
+            self._launch(run, request, version, binding, context.identity, context.prompt, context.operator_model)
         return run
 
     async def _watch_cancellation(self, run: RunRecord, producer: asyncio.Task[None]) -> None:
@@ -174,16 +185,21 @@ class RunCoordinator:
 
     async def _pump(
         self, run: RunRecord, request: CreateRunRequest, version: AgentVersion, binding: SessionBinding,
-        identity: ExecutionIdentity | None = None, prepared_prompt: RenderedPrompt | None = None,
+        identity: ExecutionIdentity | None = None,
+        prepared_prompt: RenderedPrompt | None = None,
+        operator_model: str | None = None,
     ) -> None:
         with scope_session(run.agent_id, run.conversation_id, run.run_id, run.traceparent,
                            canonical_tools=run.harness_id != "dynamic_agents") as telemetry:
-            await self._pump_impl(run, request, version, binding, identity, prepared_prompt, telemetry)
+            await self._pump_impl(
+                run, request, version, binding, identity, prepared_prompt, operator_model, telemetry
+            )
 
     async def _pump_impl(
         self, run: RunRecord, request: CreateRunRequest, version: AgentVersion, binding: SessionBinding,
         identity: ExecutionIdentity | None = None,
         prepared_prompt: RenderedPrompt | None = None,
+        operator_model: str | None = None,
         telemetry: ScopeRun | None = None,
     ) -> None:
         producer = asyncio.current_task()
@@ -204,6 +220,7 @@ class RunCoordinator:
                     }
                 )
             context = RunContext(
+                operator_model=operator_model,
                 blueprint=version.blueprint,
                 binding=binding,
                 prompt=rendered_prompt,
@@ -327,17 +344,24 @@ class RunCoordinator:
 
     async def cancel(self, run_id: str) -> RunRecord | None:
         run = await self._repository.request_cancellation(run_id)
-        if run is None or run.status in TERMINAL_RUN_STATUSES:
+        if run is None:
             return run
         task = self._tasks.get(run_id)
+        # Terminal status is persisted before the producer releases its session.
+        if run.status in TERMINAL_RUN_STATUSES and task is None:
+            return run
         if task:
             binding = await self._repository.get_session(run.binding_id)
-            if not task.done() and not task.cancelling() and (binding is None or not binding.dispatch_started):
+            if run.status not in TERMINAL_RUN_STATUSES and not task.done() and not task.cancelling() and (binding is None or not binding.dispatch_started):
                 task.cancel()
             try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
-            except TimeoutError:
-                return await self._repository.get_run(run_id)
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
+                except TimeoutError:
+                    run = await self._repository.get_run(run_id)
+                    if run is None or run.status not in TERMINAL_RUN_STATUSES:
+                        return run
+                    await asyncio.shield(task)
             except asyncio.CancelledError:
                 if not task.done():
                     raise

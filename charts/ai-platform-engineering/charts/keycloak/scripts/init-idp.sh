@@ -769,98 +769,9 @@ if ! _assert_dev_placeholders_rejected; then
   exit 1
 fi
 
-# The Web UI BFF calls the Slack bot admin API with a Keycloak
-# client_credentials token. The same caipe-ui confidential client is used for
-# NextAuth's browser sign-in flow, so patch it idempotently rather than relying
-# on a destructive realm re-import. The Slack bot verifies the token via JWKS
-# and expects the configured admin audience.
-_ensure_caipe_ui_slack_admin_client_credentials() {
-  local BFF_CLIENT_ID="${OIDC_CLIENT_ID:-caipe-ui}"
-  local SLACK_ADMIN_AUDIENCE="${SLACK_BOT_ADMIN_AUDIENCE:-caipe-slack-bot-admin}"
-  local AUDIENCE_MAPPER_NAME="slack-bot-admin-audience"
-
-  echo "[init-idp] Ensuring ${BFF_CLIENT_ID} supports client_credentials for Slack bot admin API ..."
-  if [ -z "${AUTH:-}" ]; then
-    local _tok
-    _tok=$(curl -sf -X POST "${KC_URL}/realms/master/protocol/openid-connect/token" \
-      -d "grant_type=password&client_id=admin-cli&username=${KEYCLOAK_ADMIN:-admin}&password=${KEYCLOAK_ADMIN_PASSWORD:-admin}" 2>/dev/null \
-      | grep -o '"access_token" *: *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
-    if [ -z "${_tok}" ]; then
-      echo "[init-idp]   WARNING: could not acquire admin token — skipping ${BFF_CLIENT_ID} client_credentials setup."
-      return 0
-    fi
-    AUTH="Authorization: Bearer ${_tok}"
-  fi
-
-  local UI_CLIENT_UUID
-  UI_CLIENT_UUID=$(curl -sf -H "${AUTH}" \
-    "${KC_URL}/admin/realms/${REALM}/clients?clientId=${BFF_CLIENT_ID}" 2>/dev/null \
-    | grep -o '"id" *: *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"/\1/')
-
-  if [ -z "${UI_CLIENT_UUID}" ]; then
-    echo "[init-idp]   WARNING: client ${BFF_CLIENT_ID} not found — skipping Slack bot admin client_credentials setup."
-    return 0
-  fi
-
-  local UI_CLIENT_JSON
-  UI_CLIENT_JSON=$(curl -sf -H "${AUTH}" \
-    "${KC_URL}/admin/realms/${REALM}/clients/${UI_CLIENT_UUID}" 2>/dev/null || echo "")
-  if [ -z "${UI_CLIENT_JSON}" ]; then
-    echo "[init-idp]   WARNING: could not fetch client ${BFF_CLIENT_ID} — skipping Slack bot admin client_credentials setup."
-    return 0
-  fi
-
-  local UPDATED_UI_CLIENT_JSON
-  UPDATED_UI_CLIENT_JSON=$(printf '%s' "${UI_CLIENT_JSON}" | \
-    SLACK_ADMIN_AUDIENCE="${SLACK_ADMIN_AUDIENCE}" \
-    AUDIENCE_MAPPER_NAME="${AUDIENCE_MAPPER_NAME}" \
-    python3 -c '
-import json
-import os
-import sys
-
-client = json.load(sys.stdin)
-client["serviceAccountsEnabled"] = True
-client["publicClient"] = False
-client["bearerOnly"] = False
-client.setdefault("protocol", "openid-connect")
-
-mapper_name = os.environ["AUDIENCE_MAPPER_NAME"]
-audience = os.environ["SLACK_ADMIN_AUDIENCE"]
-mappers = client.setdefault("protocolMappers", [])
-mapper = next((item for item in mappers if item.get("name") == mapper_name), None)
-mapper_payload = {
-    "name": mapper_name,
-    "protocol": "openid-connect",
-    "protocolMapper": "oidc-audience-mapper",
-    "consentRequired": False,
-    "config": {
-        "included.custom.audience": audience,
-        "id.token.claim": "false",
-        "access.token.claim": "true",
-        "introspection.token.claim": "true",
-    },
-}
-if mapper is None:
-    mappers.append(mapper_payload)
-else:
-    mapper.update(mapper_payload)
-
-json.dump(client, sys.stdout)
-' 2>/dev/null)
-
-  if [ -z "${UPDATED_UI_CLIENT_JSON}" ]; then
-    echo "[init-idp]   WARNING: failed to patch ${BFF_CLIENT_ID} client JSON."
-    return 0
-  fi
-
-  curl -sf -X PUT -H "${AUTH}" -H "Content-Type: application/json" \
-    "${KC_URL}/admin/realms/${REALM}/clients/${UI_CLIENT_UUID}" \
-    -d "${UPDATED_UI_CLIENT_JSON}" && \
-    echo "[init-idp]   ${BFF_CLIENT_ID} service account and ${AUDIENCE_MAPPER_NAME} mapper are ready." || \
-    echo "[init-idp]   WARNING: failed to update ${BFF_CLIENT_ID} for Slack bot admin client_credentials."
-}
-
+SLACK_DIRECTORY_HELPER="${SLACK_DIRECTORY_HELPER_PATH:-$(dirname "$0")/reconcile-slack-directory.sh}"
+# shellcheck source=./reconcile-slack-directory.sh
+. "${SLACK_DIRECTORY_HELPER}"
 _ensure_caipe_ui_slack_admin_client_credentials
 
 # Web UI BFF → Webex bot admin API (parallel to Slack; audience caipe-webex-bot-admin).
@@ -1565,6 +1476,70 @@ if [ -n "${PROFILE_SCOPE_ID}" ]; then
 else
   echo "[init-idp]   WARNING: profile client scope not found."
 fi
+
+# Forward fresh broker profile claims through session notes. IMPORT stays in
+# place for persistent user attributes; the BFF fills only missing name fields.
+# curl uses a complete header; urllib receives only the header value.
+echo "[init-idp] Reconciling broker profile session-note mappers ..."
+PROFILE_KC_URL="${KC_URL}" PROFILE_REALM="${REALM}" PROFILE_IDP_ALIAS="${ALIAS}" \
+PROFILE_AUTH="${AUTH#Authorization: }" PROFILE_UI_CLIENT_ID="${KEYCLOAK_UI_CLIENT_ID:-${OIDC_CLIENT_ID:-caipe-ui}}" \
+python3 - <<'PY_PROFILE_NAMES'
+import json
+import os
+from typing import Any
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+base = os.environ["PROFILE_KC_URL"].rstrip("/") + "/admin/realms/" + quote(os.environ["PROFILE_REALM"], safe="")
+auth = os.environ["PROFILE_AUTH"]
+alias = os.environ["PROFILE_IDP_ALIAS"]
+client_id = os.environ["PROFILE_UI_CLIENT_ID"]
+claims = ("given_name", "family_name", "firstname", "lastname")
+
+
+def request(path: str, method: str = "GET", body: object | None = None) -> Any:
+    payload = None if body is None else json.dumps(body).encode()
+    req = Request(base + path, data=payload, method=method,
+                  headers={"Authorization": auth, "Content-Type": "application/json"})
+    with urlopen(req, timeout=10) as response:
+        data = response.read()
+        return json.loads(data) if data else None
+
+
+def reconcile(path: str, desired: dict[str, Any]) -> None:
+    rows = request(path)
+    matches = [row for row in rows if row.get("name") == desired["name"]]
+    if len(matches) > 1:
+        raise RuntimeError("Duplicate profile mapper: " + desired["name"])
+    if not matches:
+        request(path, "POST", desired)
+    elif any(matches[0].get(key) != value for key, value in desired.items()):
+        mapper_id = matches[0]["id"]
+        request(path + "/" + quote(mapper_id, safe=""), "PUT", {**desired, "id": mapper_id})
+
+
+clients = request("/clients?" + urlencode({"clientId": client_id}))
+if len(clients) != 1:
+    raise RuntimeError("Expected one UI client for broker profile mappers")
+reconcile("/identity-provider/instances/" + quote(alias, safe="") + "/mappers", {
+    "name": alias + "-profile-session-notes",
+    "identityProviderAlias": alias,
+    "identityProviderMapper": "oidc-user-session-note-idp-mapper",
+    "config": {"syncMode": "FORCE", "are.claim.values.regex": "true",
+               "claims": json.dumps([{"key": claim, "value": ".+"} for claim in claims])},
+})
+for claim in claims:
+    reconcile("/clients/" + quote(clients[0]["id"], safe="") + "/protocol-mappers/models", {
+        "name": "idp-profile-" + claim,
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-usersessionmodel-note-mapper",
+        "config": {"user.session.note": claim, "claim.name": "caipe_idp_" + claim,
+                   "jsonType.label": "String", "id.token.claim": "true",
+                   "access.token.claim": "false", "userinfo.token.claim": "false",
+                   "introspection.token.claim": "false"},
+    })
+print("[init-idp] Broker profile session-note mappers reconciled.")
+PY_PROFILE_NAMES
 
 # --- disable "Review Profile" in first broker login flow ---
 # Prevents Keycloak from showing the "Update Account Information" page

@@ -1,6 +1,7 @@
 import json
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from dynamic_agents.services.mcp_client import wrap_tools_with_error_handling
 from dynamic_agents.services.scope_tracing import ScopeCallbackHandler
 from dynamic_agents.services.tracing import TracingManager
 
@@ -23,13 +25,17 @@ def test_backends_are_independently_optional(monkeypatch: pytest.MonkeyPatch, la
     monkeypatch.setenv('ENABLE_TRACING', str(langfuse_enabled))
     monkeypatch.setenv('LANGFUSE_PUBLIC_KEY', 'public-example')
     monkeypatch.setenv('LANGFUSE_SECRET_KEY', 'secret-example')
+    monkeypatch.setenv('SCOPE_TRACING_ENABLED', str(scope_enabled))
+    monkeypatch.setenv('SCOPE_OTLP_ENDPOINT', 'http://collector.example.test:4318')
     langfuse_handler = object()
-    monkeypatch.setitem(sys.modules, 'langfuse', SimpleNamespace(get_client=lambda: object()))
+    langfuse_client = Mock()
+    monkeypatch.setitem(sys.modules, 'langfuse', SimpleNamespace(Langfuse=langfuse_client, is_langfuse_span=Mock()))
     monkeypatch.setitem(sys.modules, 'langfuse.langchain', SimpleNamespace(CallbackHandler=lambda: langfuse_handler))
     monkeypatch.setattr(TracingManager, '_instance', None)
     monkeypatch.setattr(TracingManager, '_initialized', False)
-    provider = TracerProvider() if scope_enabled else None
-    monkeypatch.setattr(scope_module, '_provider', lambda: provider)
+    exporter = Mock(return_value=InMemorySpanExporter())
+    monkeypatch.setattr(scope_module, 'OTLPSpanExporter', exporter)
+    scope_module._provider.cache_clear()
     try:
         manager = TracingManager()
         with scope_session('primary', 'conversation-primary'):
@@ -39,30 +45,47 @@ def test_backends_are_independently_optional(monkeypatch: pytest.MonkeyPatch, la
             assert any(isinstance(c, ScopeCallbackHandler) for c in callbacks) is scope_enabled
             assert config['configurable']['thread_id'] == 'thread-primary'
         assert manager.is_enabled is langfuse_enabled
+        assert langfuse_client.called is langfuse_enabled
+        assert exporter.called is scope_enabled
     finally:
-        if provider:
+        if (provider := scope_module._provider()) is not None:
             provider.shutdown()
+        scope_module._provider.cache_clear()
 
 
-def test_scope_callbacks_capture_usage_without_content(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_scope_callbacks_capture_usage_without_content(monkeypatch: pytest.MonkeyPatch) -> None:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     monkeypatch.setattr(scope_module, '_provider', lambda: provider)
     handler = ScopeCallbackHandler()
     model_run, tool_run = uuid4(), uuid4()
+
+    @tool
+    async def wrapped_lookup(query: str) -> str:
+        """Look up an example record."""
+        raise ValueError('private-wrapped-error')
+
+    wrapped = wrap_tools_with_error_handling([wrapped_lookup])[0]
     try:
         with scope_session('primary', 'conversation-primary'):
             handler.on_chat_model_start({}, 'private-prompt', run_id=model_run, invocation_params={'model': 'model-primary'})
             handler.on_llm_end(SimpleNamespace(llm_output={'token_usage': {'prompt_tokens': 3, 'completion_tokens': 2}}, generations=[]), run_id=model_run)
             handler.on_tool_start({'name': 'lookup'}, 'private-input', run_id=tool_run)
             handler.on_tool_error(ValueError('private-error'), run_id=tool_run)
+            result = await wrapped.ainvoke(
+                {'type': 'tool_call', 'name': wrapped.name, 'id': 'test-call', 'args': {'query': 'private-input'}},
+                config={'callbacks': [handler]},
+            )
+            assert result.content.startswith('ERROR: ')
         spans = exporter.get_finished_spans()
         model = next(s for s in spans if s.name == 'model-primary.chat')
         assert model.attributes['gen_ai.usage.input_tokens'] == 3
         assert model.attributes['gen_ai.usage.output_tokens'] == 2
-        tool = next(s for s in spans if s.name == 'lookup.tool')
-        assert tool.attributes['execution.success'] is False
+        for name in ('lookup.tool', 'wrapped_lookup.tool'):
+            span = next(s for s in spans if s.name == name)
+            assert span.attributes['execution.success'] is False
         assert not any('private-' in str(s.attributes) for s in spans)
     finally:
         provider.shutdown()

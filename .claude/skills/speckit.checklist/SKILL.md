@@ -1,9 +1,5 @@
-<!-- Generate a custom checklist for the current feature based on user requirements. -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/checklist.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.checklist
 description: Generate a custom checklist for the current feature based on user requirements.
 ---
 

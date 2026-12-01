@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.4.12)'
+        description: 'Stable release version (e.g. 0.4.12)'
         required: true
         type: string
 
@@ -18,13 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
           egress-policy: audit
 
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ secrets.CI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CI_RELEASE_APP_PRIVATE_KEY }}
@@ -46,12 +46,25 @@ jobs:
         run: |
           NEW_VERSION="${NEW_VERSION#v}"
 
-          PREV_VERSION=$(git tag --sort=-version:refname \
-            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            | grep -v "^${NEW_VERSION}$" \
-            | head -1)
+          if ! [[ "$NEW_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "❌ Release posts require a stable version (x.y.z); received $NEW_VERSION"
+            exit 1
+          fi
 
-          TAG_DATE=$(git log -1 --format=%cs "refs/tags/${NEW_VERSION}" 2>/dev/null || date +%Y-%m-%d)
+          PREV_VERSION=$(git tag --sort=-version:refname \
+            | awk -v version="$NEW_VERSION" '
+                /^[0-9]+\.[0-9]+\.[0-9]+$/ {
+                  if (found && !previous) previous = $0
+                  if ($0 == version) found = 1
+                }
+                END { print previous }
+              ')
+          if [[ -z "$PREV_VERSION" ]]; then
+            echo "Release tag $NEW_VERSION and a preceding stable tag are required."
+            exit 1
+          fi
+
+          TAG_DATE=$(git log -1 --format=%cs "refs/tags/${NEW_VERSION}")
           SLUG=$(echo "$NEW_VERSION" | tr '.' '-')
           BLOG_FILE="docs/releases/${TAG_DATE}-release-${SLUG}.md"
 
@@ -76,18 +89,19 @@ jobs:
 
       - name: Create skeleton blog post
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NEW_VERSION: ${{ steps.meta.outputs.new_version }}
           PREV_VERSION: ${{ steps.meta.outputs.prev_version }}
           TAG_DATE: ${{ steps.meta.outputs.tag_date }}
           BLOG_FILE: ${{ steps.meta.outputs.blog_file }}
         run: |
-          mkdir -p docs/releases
+          AUTHORS=$(node scripts/release-contributors.mjs "refs/tags/${PREV_VERSION}" "refs/tags/${NEW_VERSION}" --write)
           {
             echo "---"
-            echo "slug: release-${NEW_VERSION}"
+            echo "slug: release-${NEW_VERSION//./-}"
             echo "title: \"Release ${NEW_VERSION} — \""
             echo "date: ${TAG_DATE}"
-            echo "authors: [sriaradhyula]"
+            echo "$AUTHORS"
             echo "tags: [release]"
             echo "---"
             echo ""
@@ -152,7 +166,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
-          git add "$BLOG_FILE"
+          git add "$BLOG_FILE" docs/releases/authors.yml
           git commit -m "docs: skeleton release post for ${NEW_VERSION}"
           git push origin "$BRANCH"
 
@@ -181,6 +195,7 @@ jobs:
             echo "- [ ] Bug Fixes section complete"
             echo "- [ ] Breaking Changes accurate (or confirmed drop-in)"
             echo "- [ ] Upgrade Guide / Helm values diff verified"
+            echo "- [ ] Contributor byline and any new author entries verified"
           } > /tmp/pr-body.md
 
           gh pr create \

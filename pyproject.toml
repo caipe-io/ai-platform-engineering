@@ -1,6 +1,6 @@
 [project]
 name = "ai-platform-engineering"
-version = "1.4.0-rc.5"
+version = "1.5.0-rc.4"
 description = "Multi-Agent Collaboration & Workflow Automation - AI agents collaborating across tools and teams to deliver high quality results"
 authors = [
   {name = "CAIPE Contributors"}
@@ -22,7 +22,7 @@ dependencies = [
     "langchain==1.5.0",
     "langchain-core==1.8.0",
     "langchain-mcp-adapters==0.3.2",
-    "langfuse==3.15.0",
+    "langfuse==4.18.0",
     "langgraph==1.2.18",
     "langmem==0.0.30",
     "prometheus-client==0.26.0",
@@ -69,6 +69,10 @@ tag_format = "$version"
 version_scheme = "semver"
 version_provider = "uv"
 update_changelog_on_bump = true
+changelog_merge_prerelease = true
+changelog_incremental = true
+# Prerelease tags must not define changelog boundaries, even when HEAD is tagged.
+ignored_tag_formats = ["*-rc.*", "*-dev.*", "*-hotfix.*", "*-chart.*"]
 major_version_zero = true
 
 [dependency-groups]

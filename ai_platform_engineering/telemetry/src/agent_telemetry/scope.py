@@ -15,14 +15,26 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+from requests import PreparedRequest, Request, Session
 
 logger = logging.getLogger(__name__)
 _current: ContextVar[ScopeRun | None] = ContextVar("scope_run", default=None)
+
+
+class _ScopeHttpSession(Session):
+    def prepare_request(self, request: Request) -> PreparedRequest:
+        # The exporter merges global OTLP headers with explicit headers.
+        request.headers = {
+            "Content-Type": "application/x-protobuf",
+            "User-Agent": "agent-telemetry",
+        }
+        return super().prepare_request(request)
 
 
 @lru_cache(maxsize=1)
@@ -39,12 +51,18 @@ def _provider() -> TracerProvider | None:
         logger.warning("Scope tracing disabled: SCOPE_OTLP_ENDPOINT must be an HTTP(S) base URL without credentials")
         return None
     try:
-        provider = TracerProvider(resource=Resource.create({
+        session = _ScopeHttpSession()
+        session.trust_env = False
+        exporter = OTLPSpanExporter(
+            endpoint=f"{endpoint}/v1/traces", timeout=3,
+            compression=Compression.NoCompression, session=session,
+        )
+        # The exporter configures this session from shared OTLP TLS settings.
+        session.verify = True
+        session.cert = None
+        provider = TracerProvider(resource=Resource({
             "service.name": os.getenv("SCOPE_SERVICE_NAME", "agent-runtime").strip() or "agent-runtime",
         }))
-        # A non-empty explicit header map prevents inheriting another backend's
-        # OTEL_EXPORTER_OTLP_HEADERS. No Langfuse credentials are read here.
-        exporter = OTLPSpanExporter(endpoint=f"{endpoint}/v1/traces", headers={"User-Agent": "agent-telemetry"}, timeout=3)
         provider.add_span_processor(BatchSpanProcessor(exporter))
         return provider
     except Exception:  # Telemetry setup must not affect agent availability.
@@ -90,9 +108,10 @@ class ScopeRun:
                 parent = self._operations.get(parent_key) if parent_key else None
                 child_attributes = self.child_attributes
                 if parent is not None:
+                    parent_attributes = getattr(parent, "attributes", None) or {}
                     child_attributes = {
                         **self.child_attributes,
-                        "agent_id": str(parent.attributes["agent_id"]),
+                        "agent_id": str(parent_attributes.get("agent_id", self.attributes["agent_id"])),
                         "ioa_observe.agent.span_id": format(parent.get_span_context().span_id, "016x"),
                     }
                 self._operations[key] = self.tracer.start_span(f"{name}.{kind}",
@@ -161,10 +180,12 @@ def scope_session(agent_id: str, conversation_id: str, run_id: str | None = None
     try:
         yield run
     except (asyncio.CancelledError, GeneratorExit):
-        run.status = "cancelled"
+        if run.status != "unconfirmed":
+            run.status = "cancelled"
         raise
     except BaseException:
-        run.status = "failed"
+        if run.status != "unconfirmed":
+            run.status = "failed"
         raise
     finally:
         _current.reset(token)

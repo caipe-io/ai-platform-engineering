@@ -47,6 +47,15 @@ global:
     deepAgentsEnabled: false
     configurationRevision: ""
     tokenSecret: {name: "", key: HARNESS_ENGINE_INTERNAL_TOKEN}
+
+  # Optional notification producers. The same existing Secret must be available
+  # to the UI and producer pods. Disabled leaves existing deployments unchanged.
+  notifications:
+    enabled: false
+    tokenSecret:
+      name: ""
+      key: token
+
   # -- Global image tag override. When set, overrides the default appVersion-based
   # image tag for ALL subcharts (MCP servers, dynamic agents, UI, etc.) in a single place.
   # Individual subchart `image.tag` values still take highest precedence.
@@ -79,9 +88,23 @@ global:
     secretName: "llm-secret"
   externalSecrets:
     enabled: false
-    apiVersion: "v1beta1"  # API version for ExternalSecret resources. Options: "v1" or "v1beta1". Defaults to "v1beta1" if not specified.
+    # -- ExternalSecret API version: v1 or v1beta1. Empty uses global.llmSecrets.externalSecrets.apiVersion, then v1beta1. A nonempty value takes precedence over the legacy setting.
+    apiVersion: ""
   # RAG Stack configuration
   rag:
+    writesPaused: false
+    redisMigration:
+      enabled: false
+      # Set for an authenticated or differently named legacy Redis source.
+      existingSecret: ""
+      uriKey: "RAG_LEGACY_REDIS_URL"
+    mongodb:
+      # Reuse the application database URI Secret; never place credentials here.
+      existingSecret: ""
+      uriKey: "MONGODB_URI"
+      database: "caipe"
+      caConfigMap: ""
+      caKey: "global-bundle.pem"
     enableGraphRag: true
     openfga:
       httpUrl: ""
@@ -852,6 +875,9 @@ caipe-ui:
     # Dynamic Agents: set to "true" to enable custom agent creation and management
     # Requires admin role and MongoDB storage mode
     DYNAMIC_AGENTS_ENABLED: "false"
+    # Set "false" to suppress the setup checklist and automatic product tour.
+    # Admin setup and Settings tour replay remain available on request.
+    SETUP_WIZARD_ENABLED: "true"
     # Dynamic Agents service URL. Leave empty to use the chart default.
     # DYNAMIC_AGENTS_URL: ""
     # Scheduler service used by the Schedules page and scheduled-run BFF path.
@@ -1848,6 +1874,7 @@ rag-stack:
     enabled: true
 
   rag-redis:
+    # Keep until the MongoDB cutover and retained-volume backup are verified.
     enabled: true
     image:
       repository: "redis"
@@ -1857,6 +1884,39 @@ rag-stack:
       enabled: false
 
   milvus:
+    enabled: true
+
+# Optional evictable platform cache; use a new volume, separate from RAG state.
+caipe-redis:
+  enabled: false
+  image:
+    repository: redis
+    tag: "7.2-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    existingSecret:
+      name: ""
+      key: password
+  podAnnotations: {}
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    existingClaim: ""
+    retain: true
+  redis:
+    appendonly: "yes"
+    save: "60 1"
+    maxmemory: 512mb
+    maxmemoryPolicy: allkeys-lru
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  networkPolicy:
     enabled: true
 
 # Optional durable runtimes. Requires existing tokens, MongoDB and workspace storage.
@@ -1888,10 +1948,7 @@ harnessEngine:
     serviceAccountName: ''
     podLabels: {}
     sidecars: []
-    env:
-      SCOPE_TRACING_ENABLED: "false"
-      SCOPE_OTLP_ENDPOINT: ""
-      SCOPE_SERVICE_NAME: "agent-runtime"
+    env: {}
     secretEnv: {}
     envFromSecrets: []
     affinity: {}
@@ -1968,6 +2025,7 @@ harnessEngine:
       enabled: false
       # Requires Linux Landlock ABI 6+; never silently falls back to unisolated execution.
       # "disabled" is an explicit operator opt-out for a trusted single-user worker.
+      # "artifacts" requires research profiles with an empty native-tool allowlist.
       isolation: landlock
       image:
         repository: ghcr.io/caipe-io/caipe-claude-cli-acp-worker

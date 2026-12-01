@@ -68,10 +68,10 @@ class ScopeCallbackHandler(BaseCallbackHandler):
         if (run := current_scope_run()) is not None:
             run.end(str(run_id), error=True)
 
-    def on_tool_start(self, serialized: dict[str, Any], input_str: str, *, run_id: UUID, **kwargs: Any) -> None:
+    def on_tool_start(self, serialized: dict[str, Any] | None, input_str: str, *, run_id: UUID, **kwargs: Any) -> None:
         if (run := current_scope_run()) is not None and not run.canonical_tools:
             parent = self._parent_delegate(run_id, kwargs.get("parent_run_id"))
-            name = str(serialized.get("name") or "tool")
+            name = str((serialized or {}).get("name") or "tool")
             delegate = None
             if name == "task":
                 try:
@@ -91,7 +91,12 @@ class ScopeCallbackHandler(BaseCallbackHandler):
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
         if (run := current_scope_run()) is not None and not run.canonical_tools:
-            run.end(str(run_id), error=getattr(output, "status", None) == "error")
+            # MCP wrappers and built-ins may report errors as normal tool results.
+            content = getattr(output, "content", output)
+            error = getattr(output, "status", None) == "error" or (
+                isinstance(content, str) and content.startswith("ERROR: ")
+            )
+            run.end(str(run_id), error=error)
 
     def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         if (run := current_scope_run()) is not None and not run.canonical_tools:

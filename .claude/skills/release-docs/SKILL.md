@@ -2,8 +2,8 @@
 name: release-docs
 description: >
   Generate a combined release blog post for ai-platform-engineering.
-  Produces a single docs/releases/YYYY-MM-DD-release-X-Y-Z.md file containing
-  release notes and the upgrade guide (migration guide) inline.
+  Writes release notes and the inline upgrade guide in docs/releases/ and
+  updates the roadmap and feature links for public stable releases.
   Use when cutting a release, when a user asks "what changed in 0.4.x", or when
   upgrading their values.yaml to a new chart version.
 ---
@@ -16,8 +16,7 @@ Produce one combined blog post for an `ai-platform-engineering` release:
 (highlights, what's new, bug fixes, breaking changes) followed by the full
 upgrade guide (Helm values diff, step-by-step runbook) as an embedded section.
 
-The file is picked up by the Docusaurus `releases` blog plugin and published at
-`/blog/releases/release-X.Y.Z`.
+The Docusaurus `releases` blog plugin publishes the post at `/releases/<slug>`.
 
 ---
 
@@ -70,12 +69,19 @@ Fetch full PR bodies and authors for every merged PR in the range:
 gh pr view <number> --json title,body,author,labels,files,mergedAt
 ```
 
-List the human commit authors as a cross-check. Merge commits and co-authored work can
-otherwise hide a contributor:
+Generate the byline from the full release range with Git history, Node.js, and
+authenticated `gh` access. Use the same from/to refs as the release notes:
 
 ```bash
-git log <from>..<to> --format='%aN <%aE>%x09%s'
+node scripts/release-contributors.mjs <from> <to> --write
 ```
+
+This prints the `authors` frontmatter and adds new contributors to
+`docs/releases/authors.yml`. For a draft, use the intended release commit as
+`<to>` and regenerate the byline from the published tag before merging. If the
+script cannot run, use the full Git range including `Co-authored-by` trailers to
+build the author list manually, or flag the credits as pending if that history
+is unavailable.
 
 ### 2b — Helm values diff
 
@@ -131,9 +137,12 @@ the release range. For each PR, record one of two outcomes:
 - omitted because it is release automation, internal cleanup, tests, or another change
   with no user-visible or upgrade impact.
 
-Do not publish the scratch checklist. Use it to catch missing work, then add every human
-whose included work shipped in the release to the frontmatter `authors` list. Verify each
-author key exists in `docs/releases/authors.yml` and keep bots out of the byline.
+Use the scratch checklist to catch gaps in the release narrative. For the
+frontmatter `authors` list, credit every human commit author and co-author in
+the range, including contributors whose work is omitted from the narrative.
+Review the generated keys for duplicate identities and automation accounts.
+Use verified public profiles when available and commit display names otherwise.
+Commit any new `docs/releases/authors.yml` entries with the post.
 
 Related PRs can share a section, but do not compress separate outcomes so far that a
 meaningful contribution disappears.
@@ -142,11 +151,12 @@ meaningful contribution disappears.
 
 ## Step 4 — Write `docs/releases/YYYY-MM-DD-release-X-Y-Z.md`
 
-Use the date the tag was pushed (or today's date if cutting now).
+Use the UTC publication date from GitHub for a public release. Use the expected
+publication date for a draft post and reconcile it after publication.
 
 ````markdown
 ---
-slug: release-<to>
+slug: release-<to-with-hyphens>
 title: "Release <to>: <short subtitle capturing the biggest change>"
 date: <YYYY-MM-DD>
 authors: [<verified human contributor keys>]
@@ -272,36 +282,30 @@ EOF
 
 ---
 
-## Step 6 — Snapshot and prune Docusaurus versions (coding agent)
+## Step 6 — Update Recently released and Features
 
-After writing the blog post, snapshot the current `docs/` tree as the new version
-and prune old snapshots to stay within the retention policy.
-
-**Retention policy**:
-
-- Latest **5** releases from the current minor series (e.g. `0.4.7`–`0.4.11`)
-- Highest release from **each previous minor series** (e.g. `0.3.11`, `0.2.x`)
-
-Run from repo root:
-
-```bash
-NEW_VERSION=<to> node docs/scripts/snapshot-and-prune-versions.js
-```
-
-This script:
-
-1. Runs `docusaurus docs:version <to>` — snapshots `docs/` into `versioned_docs/version-<to>/`
-2. Prunes `versioned_docs/`, `versioned_sidebars/`, and `versions.json` to the retention policy
-3. Updates `docs/versions-config.json` — sets `lastVersion`, marks `<to>` as `(Latest)`, removes pruned entries
-
-Commit all release artifacts together:
-
-```bash
-git add docs/releases/<YYYY-MM-DD>-release-<X-Y-Z>.md
-git add docs/versioned_docs/ docs/versioned_sidebars/
-git add docs/versions.json docs/versions-config.json
-git commit -s -m "docs: release <to> — blog post, docs snapshot, version prune"
-```
+- Check `gh release view <to> --json isDraft,isPrerelease,publishedAt`. Add the
+  highlight once the public stable release has a publication date. If the post
+  is prepared before publication, record the pending update in the release
+  handoff and complete it after publication.
+- Add or update one entry for the version in
+  `docs/src/roadmap/recent-releases.json`, newest first. Use the UTC publication
+  date, a short user-facing title and outcome, and the post’s exact
+  `/releases/<slug>` route.
+  The timeline shows the five newest highlights. Keep older entries for their
+  links on the Features page and release posts.
+- Put the IDs for introduced or materially improved features in the entry’s
+  `features` array. Reuse stable IDs in `docs/src/features/catalog.json`.
+  Add a catalog entry with its first available version, documentation route,
+  and plain-language paragraphs when a new feature needs its own entry. Name the
+  technologies that matter to users. Leave the array empty when the release has
+  no relevant feature change.
+- Review `docs/src/roadmap/roadmap.json` against the shipped scope and GitHub
+  epics. Remove a priority once its full scope has shipped. Keep remaining
+  phases visible with updated descriptions and release targets.
+- Run the docs build and check round-trip links between `/roadmap#recently-released`,
+  the release post, and each referenced `/features#<id>`. The publishing workflow
+  generates versioned docs from tags.
 
 ---
 
