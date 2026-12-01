@@ -20,8 +20,8 @@ Audit every documentation surface in `ai-platform-engineering` and fix what is o
 |---|---------|-------------|
 | 1 | **Release blog posts** | A git tag exists with no matching `docs/releases/` file |
 | 2 | **Homepage version string** | Helm `--version` in `docs/src/pages/index.tsx` doesn't match latest git tag |
-| 3 | **Docusaurus version config** | `lastVersion` in `docusaurus.config.ts` doesn't match latest git tag |
-| 4 | **Docusaurus version snapshot** | A tag exists but no `versioned_docs/version-X.Y.Z/` snapshot |
+| 3 | **Published versions list** | The latest stable tag is missing from `docs/published-versions.json` |
+| 4 | **Docusaurus version snapshot** | The latest successful Pages deployment predates the version's inclusion in the published list |
 | 5 | **Features page** | `docs/src/features/catalog.json` entries don't reflect new feature docs in `docs/docs/features/` |
 | 6 | **Agent docs** | A directory under `ai_platform_engineering/agents/` has no matching `docs/docs/agents/<name>.md` |
 | 7 | **Sidebar completeness** | A directory under `docs/docs/` is not referenced in `docs/sidebars.ts` |
@@ -51,18 +51,19 @@ echo "Latest tag: $LATEST"
 git tag --sort=-version:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$'
 
 # Existing release blog posts (extract version from filename)
-ls docs/releases/*.md 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | tr '-' '.'
+ls docs/releases/*.md 2>/dev/null | sed -nE 's/.*-release-([0-9]+)-([0-9]+)-([0-9]+)\.md$/\1.\2.\3/p'
 
-# Current lastVersion in docusaurus config
-grep 'lastVersion' docs/docusaurus.config.ts
+# Versions configured for publishing
+cat docs/published-versions.json
 
 # Current Helm version string on homepage
 grep -o "'--version [0-9.]*'" docs/src/pages/index.tsx ||
   grep -o '"--version [0-9.]*"' docs/src/pages/index.tsx ||
   grep 'version' docs/src/pages/index.tsx | grep helm | head -3
 
-# Versioned snapshots
-ls docs/versioned_docs/
+# Latest successful Pages publication
+gh run list --workflow publish-gh-pages.yml --branch main --status success \
+  --limit 1 --json headSha,url
 
 # Agent implementation directories
 ls ai_platform_engineering/agents/
@@ -84,7 +85,7 @@ grep -E "^\s+'[a-z]" docs/sidebars.ts | head -40
 
 ## Step 2 — Run the audit
 
-For each check, produce a **PASS ✅** or **STALE ⚠️** result.
+For each check, produce a **PASS**, **STALE**, or **UNVERIFIED** result.
 
 ### Check 1 — Release blog posts
 
@@ -111,27 +112,34 @@ grep -n "$LATEST\|--version" docs/src/pages/index.tsx | head -5
 - If the Helm `--version` value ≠ `$LATEST` → **STALE**: update `HELM_CMD` constant and any hardcoded version strings in `index.tsx`.
 - Fix: replace every occurrence of the old version string with `$LATEST`.
 
-### Check 3 — Docusaurus `lastVersion`
+### Check 3 — Published versions list
 
 ```bash
-grep 'lastVersion' docs/docusaurus.config.ts
+jq -e --arg tag "$LATEST" 'index($tag) != null' docs/published-versions.json
 ```
 
-- If `lastVersion` ≠ `$LATEST` → **STALE**: update `lastVersion` in `docs/docusaurus.config.ts`.
+- If the latest stable tag is missing, check whether the tag-triggered
+  `docs-snapshot.yml` workflow has updated the list on main.
+- The generator derives `lastVersion` and the navbar labels from this list.
 
-### Check 4 — Versioned snapshot exists
+### Check 4 — Versioned snapshot was published
+
+Use the head SHA of the latest successful `publish-gh-pages.yml` run on main.
+That workflow generates versioned docs from release tags before deploying the site.
 
 ```bash
-ls docs/versioned_docs/
+PAGES_SHA=$(gh run list --workflow publish-gh-pages.yml --branch main --status success \
+  --limit 1 --json headSha --jq '.[0].headSha // empty')
+if [ -n "$PAGES_SHA" ]; then
+  git show "${PAGES_SHA}:docs/published-versions.json" | jq -e --arg tag "$LATEST" 'index($tag) != null'
+fi
 ```
 
-- If `versioned_docs/version-$LATEST/` does not exist → **STALE**: run:
-
-```bash
-cd docs && npm run docusaurus -- docs:version $LATEST
-```
-
-Then update `docusaurus.config.ts` to add the new version entry and set it as `lastVersion`.
+- Mark **PASS** when the successful deployment's version list contains the tag.
+  If the deployment predates the version list update, check the subsequent
+  publish run and report the pending deployment or failure.
+- If workflow evidence is unavailable, report the snapshot as unverified.
+  The generated snapshot files are ignored by Git.
 
 ### Check 5 — Features page vs feature docs
 
@@ -190,11 +198,10 @@ done
 
 ### Check 8 — Navbar version label
 
-```bash
-grep "label.*Latest" docs/docusaurus.config.ts
-```
-
-- If the label says `X.Y.Z (Latest)` but `$LATEST` ≠ X.Y.Z → **STALE**: update the label.
+- Inspect the published Docs version dropdown. Compare its latest label with
+  the highest version in the successfully deployed list from check 4.
+- If it differs, inspect `docs/scripts/generate-versioned-docs.js` and the
+  Pages deployment before changing the label.
 
 ---
 
@@ -203,8 +210,8 @@ grep "label.*Latest" docs/docusaurus.config.ts
 Apply fixes in this order (each is independent):
 
 1. **Homepage version** — find-replace the old version string in `docs/src/pages/index.tsx`
-2. **Docusaurus config** — update `lastVersion` and the version label
-3. **Version snapshot** — run `npm run docusaurus -- docs:version $LATEST` if missing
+2. **Published versions list** — diagnose missing stable tags in `docs-snapshot.yml`
+3. **Version snapshot and label** — diagnose generation or Pages deployment failures
 4. **Missing agent stubs** — scaffold from template for each uncovered agent
 5. **Sidebar gaps** — append missing dir entries to `docs/sidebars.ts`
 6. **Missing release posts** — delegate to `/release-docs` for each unposted tag
@@ -224,9 +231,9 @@ After all checks and fixes, produce a summary table:
 |-------|--------|--------------|
 | Release posts | ✅ / ⚠️ | Created N posts / N missing, run /release-docs for: X.Y.Z |
 | Homepage version | ✅ / ⚠️ | Updated X.Y.Z → A.B.C |
-| lastVersion config | ✅ / ⚠️ | Updated |
-| Version snapshot | ✅ / ⚠️ | Created versioned_docs/version-A.B.C |
-| Features page | ✅ / ⚠️ | N tiles match / N new features need tiles: [list] |
+| Published versions | ✅ / ⚠️ | Verified the tag in the version list |
+| Version snapshot | ✅ / ⚠️ | Verified Pages run / deployment pending or unverified |
+| Features page | ✅ / ⚠️ | N catalog entries match / N features need entries: [list] |
 | Agent docs | ✅ / ⚠️ | Scaffolded stubs for: [list] |
 | Sidebar | ✅ / ⚠️ | Added entries for: [list] |
 | Navbar label | ✅ / ⚠️ | Updated |
@@ -239,8 +246,7 @@ If nothing is stale, say so explicitly: "All docs surfaces are up to date."
 ## Guidelines
 
 - Never delete existing release posts, even for yanked versions.
-- Never auto-write features page tiles — copy must be human-approved.
+- Follow check 5 before adding a feature catalog entry.
 - Agent stubs are scaffolds only — flag them clearly with a `<!-- TODO: fill in capabilities -->` comment.
-- If `lastVersion` is updated, also update the version entry label (e.g. `0.4.9 (Latest)`).
 - All file writes must follow the project's conventional commit style; suggest a commit message.
 - If `git tag` shows no semver tags, report "no versioned releases found" and skip version checks.

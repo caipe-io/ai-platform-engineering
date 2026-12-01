@@ -1,5 +1,5 @@
 import {appendFileSync, readFileSync} from 'node:fs';
-import {api, issue, pages, repository, roadmap} from './github.mjs';
+import {api, issue, pages, parentIssue, repository, roadmap} from './github.mjs';
 import {classify} from './decision.mjs';
 
 const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH));
@@ -96,8 +96,9 @@ function apply({action, target}) {
   if (item.state !== 'open') return linked ? target : null;
   if (item.locked) return null;
   if (action === 'close') {
-    const parent = api(`${repoPath}/issues/${target}/parent`);
-    if (!isLeaf(item) || roadmapNumbers.has(target) || !roadmapNumbers.has(parent.number) || !isEpic(parent) ||
+    if (!isLeaf(item) || roadmapNumbers.has(target)) return null;
+    const parent = parentIssue(target);
+    if (!parent || !roadmapNumbers.has(parent.number) || !isEpic(parent) ||
         parent.repository_url !== item.repository_url || parent.state !== 'open') return null;
   }
   if (!linked) {
@@ -108,11 +109,19 @@ function apply({action, target}) {
   return target;
 }
 
+function finishCheckpoint(checkpoint, message) {
+  write(`issues/comments/${checkpoint.id}`, 'PATCH', {body: `${marker}:done -->\n\n${message}`});
+}
+
 async function main() {
   if (!['report', 'apply'].includes(mode)) return report('Roadmap tracking is disabled.');
   const checkpoint = pages(`issues/${pr.number}/comments?per_page=100`).find(ownComment);
   if (checkpoint?.body.startsWith(`${marker}:done`)) return report('This pull request was already processed.');
-  if (!checkpoint && alreadyClosesIssue()) return report('GitHub is already tracking an issue this pull request closes.');
+  if (alreadyClosesIssue()) {
+    const message = 'GitHub is already tracking an issue this pull request closes.';
+    if (mode === 'apply' && checkpoint) finishCheckpoint(checkpoint, message);
+    return report(message);
+  }
 
   let decision;
   if (checkpoint) {
@@ -135,9 +144,7 @@ async function main() {
     body: `${marker}:${action}:${target} -->\n\nRoadmap tracking is in progress.`,
   });
   const number = apply(decision);
-  write(`issues/comments/${plan.id}`, 'PATCH', {
-    body: `${marker}:done -->\n\n${number ? `Tracked roadmap work in #${number}.` : 'The target changed before the update could be applied.'}`,
-  });
+  finishCheckpoint(plan, number ? `Tracked roadmap work in #${number}.` : 'The target changed before the update could be applied.');
 }
 
 await main();

@@ -141,7 +141,8 @@ meaningful contribution disappears.
 
 ## Step 4 — Write `docs/releases/YYYY-MM-DD-release-X-Y-Z.md`
 
-Use the date the tag was pushed (or today's date if cutting now).
+Use the UTC publication date from GitHub for a public release. Use the expected
+publication date for a draft post and reconcile it after publication.
 
 ````markdown
 ---

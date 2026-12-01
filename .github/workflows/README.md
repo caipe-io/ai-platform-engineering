@@ -49,8 +49,8 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
   Each estimate points to the start of a window in `docs/src/pages/roadmap.tsx`.
   Each row has one progress issue. GitHub Pages reads its closed and total
   sub-issue counts and milestone due dates on every main publish and once a day.
-  GitHub dates take precedence over estimates. A failed fetch leaves the page
-  available with progress marked unavailable.
+  GitHub dates take precedence over estimates. If the refresh fails, the workflow
+  leaves the last successful site deployment in place.
 - Add dated highlights to `docs/src/roadmap/recent-releases.json`, newest first,
   with the release-notes route and feature IDs from `docs/src/features/catalog.json`.
   The roadmap, Features page, and release notes share those links.
@@ -65,8 +65,8 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 - In apply mode, an unambiguous match gets a PR reference on the issue. The bot can
   close a fully delivered leaf sub-issue of an active roadmap epic or record
   previously untracked, shipped work as a completed sub-issue. Existing GitHub
-  closing links take precedence. Reruns resume a pending update from the bot’s
-  PR comment and skip completed updates.
+  closing links take precedence, including links added before a retry. Reruns
+  resume a pending update from the bot’s PR comment and skip completed updates.
 
 ### Monitoring Workflows
 

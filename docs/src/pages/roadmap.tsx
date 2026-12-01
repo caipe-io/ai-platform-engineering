@@ -30,7 +30,7 @@ const roadmap: {
 
 const progress: {
   issues: Record<number, {total: number; completed: number}>;
-  milestones: Record<number, string | null>;
+  milestones: Partial<Record<number, string | null>>;
 } = snapshot;
 
 const dateFormat = new Intl.DateTimeFormat('en', {dateStyle: 'medium', timeZone: 'UTC'});
@@ -51,8 +51,9 @@ function getPeriod(date?: string) {
 }
 
 const groups = roadmap.map((group) => {
-  const due = group.milestone ? progress.milestones[group.milestone]?.slice(0, 10) : undefined;
-  return {...group, due, period: getPeriod(due ?? group.estimate)};
+  const milestoneDate = group.milestone ? progress.milestones[group.milestone] : undefined;
+  const due = milestoneDate?.slice(0, 10);
+  return {...group, due, period: getPeriod(due ?? group.estimate), dateUnavailable: milestoneDate === undefined};
 });
 const columns = [...new Map([...periods, ...groups.map(({period}) => period), unscheduled]
   .map((period) => [period.start, period])).values()].sort((a, b) => a.start.localeCompare(b.start));
@@ -153,6 +154,7 @@ export default function RoadmapPage() {
                       {group.due
                         ? <time dateTime={group.due}>{dateFormat.format(new Date(group.due))}</time>
                         : `${group.period.label} (estimate)`}
+                      {group.dateUnavailable && ' · GitHub date unavailable'}
                       {item.status === 'Under consideration' && ' · stretch proposal'}
                     </>
                   ) : 'No date yet'}

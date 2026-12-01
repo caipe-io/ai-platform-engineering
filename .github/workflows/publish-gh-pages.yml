@@ -62,8 +62,6 @@ jobs:
       - name: Generate versioned docs from release tags
         run: node docs/scripts/generate-versioned-docs.js
       - name: Refresh roadmap progress
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/roadmap/snapshot.mjs

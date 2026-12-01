@@ -20,3 +20,12 @@ export function pages(path) {
 export function issue(number) {
   return api(`repos/${repository}/issues/${number}`);
 }
+
+export function parentIssue(number) {
+  try {
+    return api(`repos/${repository}/issues/${number}/parent`);
+  } catch (error) {
+    if (error.status === 1 && /\bHTTP 404\b/.test(error.stderr ?? '')) return null;
+    throw error;
+  }
+}
