@@ -126,6 +126,7 @@ describe("AgentGateway MCP discovery", () => {
       expect(extractAgentGatewayMcpTargets(config).map((target) => target.id).sort()).toEqual(
         [
           "argocd",
+          "autonomous",
           "backstage",
           "confluence",
           "gitlab",
