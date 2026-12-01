@@ -351,6 +351,8 @@ async function createIndexes(db: Db): Promise<void> {
     defineIndex('feedback', { source: 1, created_at: -1 }),
     defineIndex('feedback', { rating: 1, created_at: -1 }),
     defineIndex('feedback', { channel_name: 1, created_at: -1 }),
+    defineIndex('feedback', { user_email: 1, created_at: -1 }),
+    defineIndex('feedback', { conversation_id: 1, created_at: -1 }),
     defineIndex('feedback', { trace_id: 1 }),
 
     // Turns collection (per-turn persistence decoupled from messages)

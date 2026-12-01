@@ -1,0 +1,1 @@
+../../charts/ai-platform-engineering/charts/keycloak/scripts/reconcile-slack-directory.sh

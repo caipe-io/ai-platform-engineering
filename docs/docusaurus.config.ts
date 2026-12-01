@@ -43,6 +43,7 @@ const currentReleaseSlugs = ['release-0.4.0', 'release-0.5.0', 'release-0.6.0', 
 const retiredReleaseSlugs: Record<string, string[]> = {
   'release-0.4.0': ['release-0.3.2', ...patchSlugs('0.4', 1, 18), ...legacyMigrationSlugs],
   'release-0.5.0': [...patchSlugs('0.5', 1, 69), 'release-0.5.52-upgrade-guide'],
+  'release-1-2-0': ['release-1.2.0'],
 };
 
 const releaseRedirects = [

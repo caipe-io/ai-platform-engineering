@@ -2025,6 +2025,17 @@ KC_URL=https://keycloak.example.com FORMAT=k8s \
 
 The Helm chart can wire this up as a post-install Job so fresh installs get the Secret populated without operator intervention. Rotation is the same call — the Secret is overwritten in place.
 
+## BFF → Slack provider directory
+
+The BFF authorizes each browser request before calling the Slack bot's internal
+directory API. The bot verifies the service token's issuer, audience and allowed
+client, the `slack:directory:read` scope, and the signed
+`slack-directory-service` client role. Keycloak grants that role only to the UI
+client's service-account user. A browser token from the same client cannot access
+the directory API without the service role. Slack provider credentials belong on
+the bot deployment. The BFF preserves busy responses and their `Retry-After`
+headers when discovery is still pending.
+
 ## Slack bot → Keycloak user directory (via the BFF)
 
 Separate from the OBO flow above. The Slack bot reads and writes Keycloak user
