@@ -26,7 +26,6 @@ import {
 import { cn } from "@/lib/utils";
 import {
   Bot,
-  CalendarClock,
   Compass,
   MessageSquare,
   Check,
@@ -159,7 +158,7 @@ const RECIPES = [
 ];
 
 
-type SetupFeatureKey = "workflows" | "schedules" | "autonomous_agents" | "apps";
+type SetupFeatureKey = "workflows" | "autonomous_agents" | "apps";
 
 const SETUP_FEATURES: Array<{
   key: SetupFeatureKey;
@@ -178,15 +177,6 @@ const SETUP_FEATURES: Array<{
     docs: "https://caipe.io/docs/features/workflows/",
     href: "/workflows",
     icon: Workflow,
-  },
-  {
-    key: "schedules",
-    label: "Schedules",
-    description: "Run an agent on a recurring schedule or trigger.",
-    deployment: "Requires the Scheduler deployment and SCHEDULER_ENABLED.",
-    docs: "https://caipe.io/docs/architecture/scheduler/#enable-the-scheduler",
-    href: "/schedules",
-    icon: CalendarClock,
   },
   {
     key: "autonomous_agents",
@@ -260,7 +250,6 @@ const SETUP_INTEGRATIONS = [
 function deploymentFeatureDefaults(): Record<SetupFeatureKey, boolean> {
   return {
     workflows: Boolean(getConfig("workflowsEnabled") && getConfig("workflowRunnerEnabled")),
-    schedules: Boolean(getConfig("schedulerEnabled")),
     autonomous_agents: Boolean(getConfig("autonomousAgentsEnabled")),
     apps: Boolean(getConfig("agenticAppsEnabled")),
   };

@@ -91,6 +91,21 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | autonomous-agents.image.tag | string | `""` |  |
 | autonomous-agents.nameOverride | string | `"autonomous-agents"` |  |
 | autonomous-agents.service.port | int | `8002` |  |
+| autonomousMcp.auth.audience | string | `"caipe-platform"` |  |
+| autonomousMcp.auth.issuer | string | `""` |  |
+| autonomousMcp.auth.jwksUri | string | `""` |  |
+| autonomousMcp.auth.mode | string | `"none"` |  |
+| autonomousMcp.command[0] | string | `"mcp-server-autonomous"` |  |
+| autonomousMcp.enabled | bool | `true` |  |
+| autonomousMcp.env.MCP_HOST | string | `"0.0.0.0"` |  |
+| autonomousMcp.env.MCP_MODE | string | `"streamable-http"` |  |
+| autonomousMcp.env.MCP_PORT | string | `"8000"` |  |
+| autonomousMcp.image.pullPolicy | string | `"IfNotPresent"` |  |
+| autonomousMcp.image.repository | string | `"ghcr.io/caipe-io/mcp-autonomous"` |  |
+| autonomousMcp.image.tag | string | `""` |  |
+| autonomousMcp.nameOverride | string | `"mcp-autonomous"` |  |
+| autonomousMcp.resources | object | `{}` |  |
+| autonomousMcp.service.port | int | `8000` |  |
 | caipe-ui.config.APP_NAME | string | `"CAIPE"` |  |
 | caipe-ui.config.CAIPE_CREDENTIALS_ENABLED | string | `"false"` |  |
 | caipe-ui.config.CAIPE_ORG_DISPLAY_NAME | string | `"CAIPE"` |  |
@@ -122,7 +137,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | caipe-ui.config.OPENFGA_HTTP | string | `""` |  |
 | caipe-ui.config.OPENFGA_RECONCILE_ENABLED | string | `"true"` |  |
 | caipe-ui.config.OPENFGA_STORE_NAME | string | `"caipe-openfga"` |  |
-| caipe-ui.config.SCHEDULER_URL | string | `"http://caipe-scheduler:8080"` |  |
 | caipe-ui.config.SHOW_POWERED_BY | string | `"false"` |  |
 | caipe-ui.config.SKILLS_DIR | string | `"/app/data/skills"` |  |
 | caipe-ui.config.SKILLS_HELPER_FILE | string | `"/app/data/skills-live-skills/caipe-skills.py"` |  |
@@ -186,9 +200,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | caipe-ui.oktaSync.oauth.clientId | string | `""` |  |
 | caipe-ui.oktaSync.oauth.keyId | string | `""` |  |
 | caipe-ui.oktaSync.orgUrl | string | `""` |  |
-| caipe-ui.schedulerRunnerClient.clientId | string | `"caipe-scheduler-runner"` |  |
-| caipe-ui.schedulerRunnerClient.secretKey | string | `"KC_SCHEDULER_CLIENT_SECRET"` |  |
-| caipe-ui.schedulerRunnerClient.secretName | string | `""` |  |
 | caipe-ui.service.port | int | `3000` |  |
 | caipe-ui.skills.enabled | bool | `true` |  |
 | caipe-ui.volumeMounts[0].mountPath | string | `"/app/data/skills"` |  |
@@ -300,9 +311,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | global.rag.ingestorOidc.jwksUrl | string | `"http://{{ .Release.Name }}-keycloak:8080/realms/caipe/protocol/openid-connect/certs"` |  |
 | global.rag.ingestorOidc.scope | string | `""` |  |
 | global.rag.openfga.httpUrl | string | `""` |  |
-| global.scheduler.enabled | bool | `false` |  |
-| global.scheduler.serviceTokenSecretKey | string | `"token"` |  |
-| global.scheduler.serviceTokenSecretName | string | `"caipe-scheduler-service-token"` |  |
 | global.storage | object | `{"s3":{"bucket":"","endpointUrl":"","region":""}}` | Shared object storage for CAIPE. Set the bucket ONCE here and every subchart that needs durable object storage derives from it:   * audit-service writes audit logs under its `audit` prefix   * dynamic-agents writes multimodal attachment blobs under `attachments` Same bucket/region, ambient (IRSA) credentials via each subchart's serviceAccount role-arn. A subchart's own storage value still wins when set. |
 | global.vpa.controlledResources[0] | string | `"cpu"` |  |
 | global.vpa.controlledResources[1] | string | `"memory"` |  |
@@ -672,41 +680,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | rag-stack.rag-server.image.pullPolicy | string | `"IfNotPresent"` |  |
 | rag-stack.rag-server.image.repository | string | `"ghcr.io/caipe-io/caipe-rag-server"` |  |
 | rag-stack.rag-server.image.tag | string | `""` |  |
-| scheduler.args | list | `[]` |  |
-| scheduler.caipe.apiUrl | string | `"http://{{ .Release.Name }}-caipe-ui:3000"` |  |
-| scheduler.caipe.chatPath | string | `"/api/v1/chat/invoke"` |  |
-| scheduler.command | list | `[]` |  |
-| scheduler.cronRunner.image.pullPolicy | string | `"IfNotPresent"` |  |
-| scheduler.cronRunner.image.repository | string | `"ghcr.io/caipe-io/caipe-cron-runner"` |  |
-| scheduler.cronRunner.image.tag | string | `""` |  |
-| scheduler.fullnameOverride | string | `"caipe-scheduler"` |  |
-| scheduler.image.pullPolicy | string | `"IfNotPresent"` |  |
-| scheduler.image.repository | string | `"ghcr.io/caipe-io/caipe-scheduler"` |  |
-| scheduler.image.tag | string | `""` |  |
-| scheduler.limits.minimumScheduleIntervalSeconds | int | `1800` | Minimum permitted gap, in seconds, between recurring cron fires. |
-| scheduler.mongo.database | string | `"caipe"` |  |
-| scheduler.mongo.existingSecret | string | `""` |  |
-| scheduler.mongo.existingSecretKey | string | `"uri"` |  |
-| scheduler.mongo.uri | string | `""` |  |
-| scheduler.serviceToken.existingSecret | string | `""` |  |
-| scheduler.serviceToken.existingSecretKey | string | `"token"` |  |
-| scheduler.serviceToken.value | string | `""` |  |
-| schedulerMcp.auth.audience | string | `"caipe-platform"` |  |
-| schedulerMcp.auth.issuer | string | `""` |  |
-| schedulerMcp.auth.jwksUri | string | `""` |  |
-| schedulerMcp.auth.mode | string | `"none"` |  |
-| schedulerMcp.command[0] | string | `"mcp-server-scheduler"` |  |
-| schedulerMcp.enabled | bool | `true` |  |
-| schedulerMcp.env.MCP_HOST | string | `"0.0.0.0"` |  |
-| schedulerMcp.env.MCP_MODE | string | `"streamable-http"` |  |
-| schedulerMcp.env.MCP_PORT | string | `"8000"` |  |
-| schedulerMcp.env.SCHEDULER_URL | string | `"http://caipe-scheduler:8080"` |  |
-| schedulerMcp.image.pullPolicy | string | `"IfNotPresent"` |  |
-| schedulerMcp.image.repository | string | `"ghcr.io/caipe-io/mcp-scheduler"` |  |
-| schedulerMcp.image.tag | string | `""` |  |
-| schedulerMcp.nameOverride | string | `"mcp-scheduler"` |  |
-| schedulerMcp.resources | object | `{}` |  |
-| schedulerMcp.service.port | int | `8000` |  |
 | skillsLiveSkills | string | `""` |  |
 | skillsLiveSkillsName | string | `""` | ------------------------------------------------------------------------- |
 | slack-bot.botConfig | object | `{}` | Per-channel configuration rendered as YAML and volume-mounted at /etc/caipe/bot-config.yaml. Only mounted when non-empty. |
@@ -806,7 +779,6 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | audit-service | `1.1.1` |  |
 | dynamic-agents | `1.1.1` | tags: dynamic-agents |
 | autonomous-agents | `1.1.1` | tags: autonomous-agents |
-| scheduler | `1.1.1` | `global.scheduler.enabled` |
 | mongodb (caipe-ui-mongodb) | `1.1.1` | `caipe-ui.mongodb.enabled` |
 | skill-scanner | `1.1.1` | `global.skillScanner.enabled` |
 | slack-bot | `1.1.1` | tags: slack-bot |

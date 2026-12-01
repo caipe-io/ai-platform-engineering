@@ -6,6 +6,7 @@ import type {
   AutonomousTask,
   TaskRun,
   TaskSaveResult,
+  DelayedRun,
 } from './types';
 // Note: ``TaskRun`` is exported because consumers like ``RunHistory``
 // type-narrow on it. Keep this barrel-style re-export below in mind
@@ -97,6 +98,12 @@ async function request<T>(
 }
 
 export const autonomousApi = {
+  listScheduledChats: (id: string): Promise<Array<{ id: string; title: string; created_at: string }>> => request(`/tasks/${encodeURIComponent(id)}/scheduled-chats`),
+  listDelayedRuns: (id: string): Promise<{ items: DelayedRun[] }> => request(`/tasks/${encodeURIComponent(id)}/one-off-runs`),
+  scheduleOneOff: (id: string, payload: { run_at: string; reason?: string; message_template?: string }): Promise<DelayedRun> =>
+    request(`/tasks/${encodeURIComponent(id)}/one-off-runs`, { method: 'POST', body: JSON.stringify(payload) }),
+  restoreVersion: (id: string, version: number): Promise<AutonomousTask> =>
+    request(`/tasks/${encodeURIComponent(id)}/restore/${version}`, { method: 'POST' }),
   getSettings: (): Promise<AutonomousRuntimeSettings> => request('/settings'),
   listTasks: (): Promise<AutonomousTask[]> => request('/tasks'),
   getTask: (id: string): Promise<AutonomousTask> => request(`/tasks/${encodeURIComponent(id)}`),

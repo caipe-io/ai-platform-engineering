@@ -184,10 +184,6 @@ dependencies:
     version: 1.5.0-rc.4 # Do NOT bump this. It will be updated automatically using the PR or release workflow
     tags:
       - autonomous-agents
-  # Scheduler service for Dynamic Agents scheduled jobs.
-  - name: scheduler
-    version: 1.5.0-rc.4 # Do NOT bump this. It will be updated automatically using the PR or release workflow
-    condition: global.scheduler.enabled
   # MongoDB for CAIPE UI persistence
   - name: caipe-ui-mongodb
     version: 1.5.0-rc.4

@@ -254,7 +254,7 @@ const sidebars: SidebarsConfig = {
       link: {
         type: 'generated-index',
         description:
-          'Solution architecture, gateway, identity federation, Slack authorization, scheduler, and streaming.',
+          'Solution architecture, gateway, identity federation, Slack authorization, Autonomous, and streaming.',
       },
       items: [
         { type: 'doc', id: 'architecture/index', label: 'Solution Architecture' },
@@ -262,7 +262,7 @@ const sidebars: SidebarsConfig = {
         { type: 'doc', id: 'architecture/gateway', label: 'AgentGateway' },
         { type: 'doc', id: 'architecture/claude-acp', label: 'Claude ACP' },
         { type: 'doc', id: 'architecture/notification-framework', label: 'Notification Framework' },
-        { type: 'doc', id: 'architecture/scheduler', label: 'Scheduler' },
+        { type: 'doc', id: 'architecture/scheduler-migration', label: 'Move Scheduler jobs to Autonomous' },
         { type: 'doc', id: 'architecture/autonomous-agents', label: 'Autonomous Agents' },
         {
           type: 'doc',

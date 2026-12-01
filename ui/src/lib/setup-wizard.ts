@@ -9,7 +9,6 @@ export type SetupWizardStatus =
 
 export interface SetupWizardFeatureFlags {
   workflows?: boolean;
-  schedules?: boolean;
   autonomous_agents?: boolean;
   apps?: boolean;
 }
@@ -33,7 +32,7 @@ export function setupSelectionsMatch(a?: SetupWizardSelection, b?: SetupWizardSe
       ...(value?.mcp_server_ids ?? []),
       ...(value?.enable_knowledge_base ? ["knowledge-base"] : []),
     ])].sort(),
-    enabled_features: ["workflows", "schedules", "autonomous_agents", "apps"].map(
+    enabled_features: ["workflows", "autonomous_agents", "apps"].map(
       (name) => value?.enabled_features?.[name as keyof SetupWizardFeatureFlags] ?? false,
     ),
   });
@@ -160,7 +159,7 @@ export function normalizeSetupWizardState(value: unknown): SetupWizardState {
       ...(selectionSource.enabled_features && typeof selectionSource.enabled_features === "object" && !Array.isArray(selectionSource.enabled_features)
         ? {
             enabled_features: Object.fromEntries(
-              ["workflows", "schedules", "autonomous_agents", "apps"].flatMap((key) =>
+              ["workflows", "autonomous_agents", "apps"].flatMap((key) =>
                 typeof (selectionSource.enabled_features as Record<string, unknown>)[key] === "boolean"
                   ? [[key, (selectionSource.enabled_features as Record<string, boolean>)[key]]]
                   : [],

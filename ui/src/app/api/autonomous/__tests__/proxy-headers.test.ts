@@ -93,7 +93,9 @@ describe('Autonomous proxy header injection', () => {
       role: 'admin',
       canViewAdmin: true,
     });
-    mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
+    mockCheckOpenFgaTuple.mockImplementation(async ({ relation }: { relation: string }) => ({
+      allowed: relation !== 'can_manage' || (await mockGetServerSession())?.role === 'admin',
+    }));
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify([]), {
         status: 200,

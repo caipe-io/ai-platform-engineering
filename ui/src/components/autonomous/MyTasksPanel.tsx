@@ -1,13 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock, RefreshCw } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useChatStore } from "@/store/chat-store";
+import { resolveScheduleEditorAgentId } from "@/lib/schedule-editor";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
-import { AgentTaskAccordion } from "./AgentTaskAccordion";
+import { AgentTaskTable } from "./AgentTaskTable";
 import { autonomousApi, AutonomousApiError } from "./api";
 import { isTaskOwnedByAgent } from "./taskOwnership";
 import {
@@ -37,6 +40,9 @@ interface MyTasksPanelProps {
  * answers "which agents can I automate?".
  */
 export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
+  const router = useRouter();
+  const createConversation = useChatStore((state) => state.createConversation);
+  const setPendingMessage = useChatStore((state) => state.setPendingMessage);
   const { toast } = useToast();
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,6 +53,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const [dialogAgentId, setDialogAgentId] = useState<string | null>(null);
   const [runHistoryRefreshKey, setRunHistoryRefreshKey] = useState(0);
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
+  const [migratedScheduleCount, setMigratedScheduleCount] = useState(0);
   const [minimumScheduleIntervalSeconds, setMinimumScheduleIntervalSeconds] = useState(
     DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS,
   );
@@ -87,6 +94,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     void autonomousApi
       .getSettings()
       .then((settings) => {
+        setMigratedScheduleCount(settings.migrated_schedule_count ?? 0);
         setMinimumScheduleIntervalSeconds(settings.minimum_schedule_interval_seconds);
         if (settings.enabled_webhook_providers?.length) {
         if (settings.enabled_webhook_providers.length > 0) {
@@ -100,25 +108,36 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       });
   }, []);
 
-  const hasPendingAck = useMemo(
-    () => tasks.some((task) => task.last_ack?.ack_status === "pending"),
+  const hasPendingWork = useMemo(
+    () => tasks.some((task) => task.last_ack?.ack_status === "pending" || (task.active_one_off_count ?? 0) > 0),
     [tasks],
   );
 
   useEffect(() => {
-    if (!hasPendingAck) return;
+    if (!hasPendingWork) return;
     const interval = setInterval(() => {
       void fetchTasks({ silent: true });
     }, 5000);
     return () => clearInterval(interval);
-  }, [hasPendingAck, fetchTasks]);
+  }, [hasPendingWork, fetchTasks]);
 
   // Agents with tasks first, then empty ones; alphabetical within each group.
   const sections = useMemo(() => {
     const byAgent = agents.map((agent) => ({
       agent,
       tasks: tasks.filter((t) => isTaskOwnedByAgent(t, agent.id)),
+      available: true,
     }));
+    for (const task of tasks) {
+      const id = task.dynamic_agent_id || task.id;
+      if (!byAgent.some((section) => section.agent.id === id)) {
+        byAgent.push({
+          agent: { id, name: `Unavailable agent (${id})`, owner_team_slug: null },
+          tasks: tasks.filter((candidate) => (candidate.dynamic_agent_id || candidate.id) === id),
+          available: false,
+        });
+      }
+    }
     return byAgent.sort((a, b) => {
       const aEmpty = a.tasks.length === 0 ? 1 : 0;
       const bEmpty = b.tasks.length === 0 ? 1 : 0;
@@ -230,6 +249,28 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     }
   };
 
+  const handleToggle = async (task: AutonomousTask) => {
+    markBusy(task.id, true);
+    try {
+      await autonomousApi.updateTask(task.id, { ...task, enabled: !task.enabled });
+      await fetchTasks({ silent: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not change task status.", "error");
+    } finally { markBusy(task.id, false); }
+  };
+  const refreshTasks = useCallback(() => { void fetchTasks({ silent: true }); }, [fetchTasks]);
+  const handleChat = async (task: AutonomousTask) => {
+    markBusy(task.id, true);
+    try {
+      const editor = await resolveScheduleEditorAgentId(task.edit_agent_id);
+      const conversationId = await createConversation(editor);
+      setPendingMessage(`Help me modify autonomous task "${task.name}" (task_id: ${task.id}). Fetch it first using get_task, verify it belongs to me, then help me make the change. The scheduler get_schedule and update_schedule tools also accept this task ID.`);
+      router.push(`/chat/${conversationId}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not open the editor agent.", "error");
+    } finally { markBusy(task.id, false); }
+  };
+
   if (loadError) {
     return (
       <div className="flex items-center gap-2 text-sm text-destructive">
@@ -241,21 +282,86 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     );
   }
 
-  if (agents.length === 0) {
+  if (agents.length === 0 && tasks.length === 0 && migratedScheduleCount === 0) {
     return (
       <div className="rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
         {/* Reached by any member of an autonomous-eligible team before their
             team admin has enabled any individual agent (Layer 2). The nav entry
             is deliberately visible in this state so the ask is discoverable. */}
-        No agents have autonomous turned on yet. Ask your team admin to turn on autonomous for the
-        agents your team uses.
+        No agents are available. Ask your team admin for access to an agent.
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      {sections.map(({ agent, tasks: agentTasks }) => {
+      {(migratedScheduleCount > 0 || tasks.some((task) => task.migration?.source === "scheduler")) && <div role="status" className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+        Your scheduled jobs have moved to Autonomous. Their schedules, paused states, pending one-off runs and history have been preserved. Manage them here.
+      </div>}
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <span>
+          {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={refreshTasks}
+          disabled={loading}
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          {
+            label: "Active",
+            value: tasks.filter((task) => task.enabled).length,
+            Icon: CheckCircle2,
+            tone: "text-green-500",
+          },
+          {
+            label: "Paused",
+            value: tasks.filter((task) => !task.enabled).length,
+            Icon: Clock,
+            tone: "text-amber-500",
+          },
+          {
+            label: "Failed last run",
+            value: tasks.filter((task) => task.last_run?.status === "failed")
+              .length,
+            Icon: AlertTriangle,
+            tone: "text-destructive",
+          },
+          {
+            label: "Active one-offs",
+            value: tasks.reduce(
+              (count, task) => count + (task.active_one_off_count ?? 0),
+              0,
+            ),
+            Icon: RefreshCw,
+            tone: "text-cyan-500",
+          },
+        ].map(({ label, value, Icon, tone }) => (
+          <div
+            key={label}
+            role="group"
+            aria-label={label}
+            className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3"
+          >
+            <div>
+              <dt className="text-xs uppercase text-muted-foreground">
+                {label}
+              </dt>
+              <dd className="mt-1 text-2xl font-semibold text-foreground">
+                {value}
+              </dd>
+            </div>
+            <Icon aria-hidden="true" className={`h-5 w-5 ${tone}`} />
+          </div>
+        ))}
+      </dl>
+      {sections.map(({ agent, tasks: agentTasks, available }) => {
         const isExpanded = expandedAgentIds.has(agent.id);
         return (
           <section key={agent.id} className="rounded-lg border border-border bg-card">
@@ -283,7 +389,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                   {agentTasks.length} {agentTasks.length === 1 ? "task" : "tasks"}
                 </span>
               </button>
-              <Button size="sm" variant="outline" onClick={() => handleCreate(agent.id)}>
+              <Button size="sm" variant="outline" onClick={() => handleCreate(agent.id)} disabled={!available}>
                 + New task
               </Button>
             </div>
@@ -295,14 +401,17 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     {loading ? "Loading…" : "No tasks yet — create one."}
                   </p>
                 ) : (
-                  <AgentTaskAccordion
+                  <AgentTaskTable
                     tasks={agentTasks}
                     busyIds={busyIds}
                     runHistoryRefreshKey={runHistoryRefreshKey}
-                    defaultExpandedId={lastCreatedId}
+                    defaultOpenTaskId={lastCreatedId}
                     onEdit={handleEdit}
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
+                    onToggle={handleToggle}
+                    onChat={handleChat}
+                    onChange={refreshTasks}
                   />
                 )}
               </div>

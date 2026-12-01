@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import {
-  withAuth,
+  getAuthFromBearerOrSession,
   withErrorHandler,
   ApiError,
   resolveKeycloakSubFromSession,
@@ -92,18 +92,12 @@ function buildTargetUrl(request: NextRequest, pathSegments: string[]): URL {
 }
 
 async function readBody(request: NextRequest): Promise<unknown> {
-  const contentLength = request.headers.get('content-length');
-  if (!contentLength || parseInt(contentLength, 10) === 0) {
-    return undefined;
-  }
+  const text = await request.text();
+  if (!text.trim()) return undefined;
   try {
-    return await request.json();
+    return JSON.parse(text);
   } catch {
-    // Some endpoints (manual trigger) accept an empty body; others
-    // would reject malformed JSON downstream. Either way, surfacing
-    // ``undefined`` here is correct -- we only forward a body if we
-    // managed to parse one.
-    return undefined;
+    throw new ApiError('Request body must be valid JSON', 400);
   }
 }
 
@@ -134,7 +128,7 @@ async function forward(
     );
   }
 
-  return await withAuth(request, async (_req, user, session) => {
+  const { user, session } = await getAuthFromBearerOrSession(request);
     const openFgaUser = subjectFromSession(session);
     if (!openFgaUser) {
       throw new ApiError('Autonomous access requires a resolvable user identity', 403);
@@ -153,6 +147,9 @@ async function forward(
 
     // Entitled callers reach the per-user backend, which enforces task ownership.
     const targetUrl = buildTargetUrl(request, pathSegments);
+    const adminDecision = await checkOpenFgaTuple({
+      user: openFgaUser, relation: 'can_manage', object: organizationObjectId(),
+    });
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       // Inject caller identity so the autonomous-agents service can stamp
@@ -161,7 +158,7 @@ async function forward(
       // FastAPI service trusts these headers because it is not publicly
       // reachable (internal service, no direct browser access).
       'X-Authenticated-User-Email': user.email,
-      'X-Authenticated-User-Is-Admin': String(session.role === 'admin'),
+      'X-Authenticated-User-Is-Admin': String(adminDecision.allowed),
     };
 
     // Also forward the caller's Keycloak subject (UUID). OpenFGA/CAS key
@@ -179,6 +176,12 @@ async function forward(
     if (method !== 'GET' && method !== 'DELETE') {
       const body = await readBody(request);
       if (body !== undefined) {
+        const candidate = body as Record<string, unknown>;
+        const agentId = candidate.dynamic_agent_id ?? candidate.agent_id;
+        if (typeof agentId === 'string') {
+          const access = await checkOpenFgaTuple({ user: openFgaUser, relation: 'can_use', object: `agent:${agentId}` });
+          if (!access.allowed) throw new ApiError('You cannot use this agent', 403);
+        }
         fetchOptions.body = JSON.stringify(body);
       }
     }
@@ -229,7 +232,6 @@ async function forward(
         502,
       );
     }
-  });
 }
 
 export const GET = withErrorHandler(async (

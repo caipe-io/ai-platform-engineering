@@ -194,6 +194,7 @@ describe("SetupWizardSettings", () => {
   });
 
   it("saves progress instead of completing after a completed model selection changes", async () => {
+    const onOpenChange = jest.fn();
     const originalFetch = global.fetch;
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -206,7 +207,7 @@ describe("SetupWizardSettings", () => {
       ] } });
       return originalFetch(input, init);
     }) as jest.Mock;
-    render(<SetupWizardDialog open onOpenChange={jest.fn()} />);
+    render(<SetupWizardDialog open onOpenChange={onOpenChange} />);
     await screen.findByRole("heading", { name: "Try your agent" });
     fireEvent.click(screen.getByRole("button", { name: "Choose a model" }));
     fireEvent.click(screen.getByText("Change model"));
@@ -219,6 +220,9 @@ describe("SetupWizardSettings", () => {
       return body.action === "progress" && body.selection?.model_id === "model-secondary";
     })).toBe(true));
     expect((global.fetch as jest.Mock).mock.calls.some(([, init]) => init?.method === "PATCH" && JSON.parse(String(init.body)).action === "complete")).toBe(false);
+    // Finish the minimize transition so its global event cannot reach a gate
+    // mounted by the next test while this dialog is still leaving.
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
   it("restarts from the checklist with exactly one reset request", async () => {

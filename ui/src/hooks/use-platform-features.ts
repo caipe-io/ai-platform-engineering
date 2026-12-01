@@ -3,7 +3,7 @@
 import { getConfig } from "@/lib/config";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type PlatformFeatureKey = "workflows" | "schedules" | "autonomous_agents" | "apps";
+export type PlatformFeatureKey = "workflows" | "autonomous_agents" | "apps";
 
 export interface PlatformFeatureState {
   deployed: boolean;
@@ -14,7 +14,6 @@ export type PlatformFeatures = Record<PlatformFeatureKey, PlatformFeatureState>;
 
 const FEATURE_KEYS: PlatformFeatureKey[] = [
   "workflows",
-  "schedules",
   "autonomous_agents",
   "apps",
 ];
@@ -24,10 +23,6 @@ function deploymentDefaults(): PlatformFeatures {
     workflows: {
       deployed: Boolean(getConfig("workflowsEnabled") && getConfig("workflowRunnerEnabled")),
       enabled: Boolean(getConfig("workflowsEnabled") && getConfig("workflowRunnerEnabled")),
-    },
-    schedules: {
-      deployed: Boolean(getConfig("schedulerEnabled")),
-      enabled: Boolean(getConfig("schedulerEnabled")),
     },
     autonomous_agents: {
       deployed: Boolean(getConfig("autonomousAgentsEnabled")),

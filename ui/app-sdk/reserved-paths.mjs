@@ -58,7 +58,6 @@ export const RESERVED_API_PATHS = [
   "/api/release-notes",
   "/api/remote-agents",
   "/api/review-configs",
-  "/api/schedules",
   "/api/settings",
   "/api/skill-hubs",
   "/api/skill-templates",

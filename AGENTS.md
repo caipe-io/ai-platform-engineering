@@ -9,8 +9,6 @@ ai_platform_engineering/   # Python backend
   integrations/            # Slack and Webex bot integrations
   autonomous_agents/       # Scheduled and event-driven autonomous tasks
   audit_service/           # Audit-event service
-  scheduler/               # Scheduler service
-  cron-runner/             # Cron job runner
   knowledge_bases/rag/     # RAG server, ingestors, graphrag, ontology
   skills_middleware/       # Skill scanning / catalog middleware
   utils/                   # Shared utilities

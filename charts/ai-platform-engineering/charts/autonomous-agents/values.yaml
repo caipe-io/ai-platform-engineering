@@ -219,6 +219,12 @@ dynamicAgentsAuth:
 #                           externally-reachable base URL of this service)
 existingSecret: ""
 
+# Reuse only the MongoDB URI from an existing Secret, without importing its
+# unrelated application credentials. Takes precedence over envFrom values.
+mongodbSecretRef:
+  name: ""
+  key: "MONGODB_URI"
+
 # LLM secret containing LLM_PROVIDER, API keys, and model configuration
 # This secret is typically shared across CAIPE components
 llmSecret: ""

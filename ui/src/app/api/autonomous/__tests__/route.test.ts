@@ -145,7 +145,9 @@ function okJsonResponse(body: unknown) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockAutonomousAgentsEnabled = true;
-  mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
+  mockCheckOpenFgaTuple.mockImplementation(async ({ relation }: { relation: string }) => ({
+    allowed: relation !== 'can_manage' || (await mockGetServerSession())?.role === 'admin',
+  }));
   mockAuthenticateRequest.mockResolvedValue({ email: 'user@example.com', bearerToken: 'test-token' });
   mockDynamicAgentsConfig.mockReturnValue({ dynamicAgentsUrl: 'http://runtime.example.test' });
   mockProxyRequest.mockImplementation(async () => NextResponse.json({ conversation_id: 'manual-chat' }));

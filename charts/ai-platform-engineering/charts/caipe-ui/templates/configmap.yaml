@@ -1,9 +1,3 @@
-{{- $schedulerEnabled := dig "scheduler" "enabled" false (.Values.global | default dict) -}}
-{{- $schedulerRunnerSecretName := .Values.schedulerRunnerClient.secretName | default "" -}}
-{{- if and $schedulerEnabled (not $schedulerRunnerSecretName) -}}
-{{- $schedulerRunnerBase := printf "%s-keycloak" .Release.Name | trunc 46 | trimSuffix "-" -}}
-{{- $schedulerRunnerSecretName = printf "%s-scheduler-runner" $schedulerRunnerBase -}}
-{{- end -}}
 {{- $oauthConnectors := .Values.oauthConnectors | default list -}}
 {{- $credentialSecretRefs := .Values.credentialSecretRefs | default list -}}
 {{- $_ := include "caipe-ui.validate.bootstrapConfig" . -}}
@@ -32,14 +26,6 @@ data:
          See values.yaml `keycloakAdminClient` for the full contract. */}}
   {{- if and .Values.keycloakAdminClient.secretName (not (hasKey .Values.config "KEYCLOAK_ADMIN_CLIENT_ID")) }}
   KEYCLOAK_ADMIN_CLIENT_ID: {{ .Values.keycloakAdminClient.clientId | default "caipe-platform" | quote }}
-  {{- end }}
-  {{- /* Scheduled-run minting client id. Its
-         client_secret is injected via secretKeyRef in deployment.yaml. */}}
-  {{- if and $schedulerRunnerSecretName (not (hasKey .Values.config "KEYCLOAK_SCHEDULER_CLIENT_ID")) }}
-  KEYCLOAK_SCHEDULER_CLIENT_ID: {{ .Values.schedulerRunnerClient.clientId | default "caipe-scheduler-runner" | quote }}
-  {{- end }}
-  {{- if and $schedulerEnabled (not (hasKey .Values.config "SCHEDULER_ENABLED")) }}
-  SCHEDULER_ENABLED: "true"
   {{- end }}
   {{- if and (gt (len $oauthConnectors) 0) (not (hasKey .Values.config "CREDENTIAL_BOOTSTRAP_OAUTH_CONNECTORS_JSON")) }}
   CREDENTIAL_BOOTSTRAP_OAUTH_CONNECTORS_JSON: {{ mustToJson $oauthConnectors | quote }}

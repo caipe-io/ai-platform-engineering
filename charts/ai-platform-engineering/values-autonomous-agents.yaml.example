@@ -2,7 +2,7 @@
 #
 # Autonomous Agents is a standalone scheduler that fires tasks
 # (cron / interval / webhook) at the CAIPE supervisor over A2A. Tasks and run
-# history are managed through the CAIPE UI's admin-gated /api/autonomous proxy
+# history are managed through the CAIPE UI's authorization-gated /api/autonomous proxy
 # and persisted to the same MongoDB the UI uses.
 #
 # Three pieces must be wired together (this file does all three):
@@ -26,7 +26,9 @@
 
 tags:
   autonomous-agents: true
-  caipe-ui: true  # The UI hosts the admin-gated proxy in front of the service
+  caipe-ui: true  # The UI hosts the authorization-gated proxy in front of the service
+
+# For existing Scheduler data, follow architecture/scheduler-migration.
 
 ######### Autonomous Agents Configuration #########
 autonomous-agents:
@@ -48,6 +50,8 @@ autonomous-agents:
       key: "KC_SCHEDULER_CLIENT_SECRET"
 
   config:
+    # Enable only after backing up and draining legacy scheduler runners.
+    SCHEDULER_MIGRATION_ENABLED: "false"
     # Defaults track the in-release supervisor; override for an external one.
     # SUPERVISOR_URL: "http://external-supervisor-agent:8000"
     MONGODB_DATABASE: "caipe"
@@ -96,7 +100,7 @@ autonomous-agents:
 ######### CAIPE UI Configuration #########
 caipe-ui:
   config:
-    # Show the Autonomous tab (admin-gated) and point the /api/autonomous
+    # Show the Autonomous tab (authorization-gated) and point the /api/autonomous
     # proxy at the in-release service. This example assumes a release named
     # "ai-platform-engineering"; change the hostname if your release differs.
     ENABLE_AUTONOMOUS_AGENTS: "true"

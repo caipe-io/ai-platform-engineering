@@ -140,7 +140,7 @@ const source = {
   ],
   nodes: [
     { id: "web-routes", x: 80, y: 230, w: 380, h: 160, title: "Public chat routes", body: "ui/src/app/api/v1/chat/\nstart · resume · cancel · invoke", fill: COLORS.blueFill, stroke: COLORS.blue },
-    { id: "channel-routes", x: 80, y: 460, w: 380, h: 180, title: "Channel entry points", body: "ui/src/app/api/integrations/\nSlack · Webex\nScheduler / invoke callers", fill: COLORS.blueFill, stroke: COLORS.blue },
+    { id: "channel-routes", x: 80, y: 460, w: 380, h: 180, title: "Channel entry points", body: "ui/src/app/api/integrations/\nSlack · Webex\nAPI invoke callers", fill: COLORS.blueFill, stroke: COLORS.blue },
     { id: "agent-ui", x: 80, y: 710, w: 380, h: 180, title: "Agent creation + chat UX", body: "DynamicAgentEditor.tsx\nHarnessOptionsForm.tsx\nAgentSelector.tsx + harness badges", fill: COLORS.tealFill, stroke: COLORS.teal },
 
     { id: "gateway-source", x: 580, y: 230, w: 520, h: 170, title: "ui/src/lib/harness-gateway.ts", body: "runtime resolution · detached run orchestration\ncanonical event → AG-UI translation", fill: COLORS.tealFill, stroke: COLORS.teal },

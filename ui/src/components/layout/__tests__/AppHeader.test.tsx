@@ -206,8 +206,6 @@ jest.mock('@/lib/config', () => ({
     get envBadge() { return mockEnvBadge },
     workflowsEnabled: false,
     dynamicAgentsEnabled: true,
-    schedulerEnabled: false,
-    schedulerAdminOnly: false,
     userConnectionsEnabled: true,
     feedbackEnabled: true,
     auditLogsEnabled: true,

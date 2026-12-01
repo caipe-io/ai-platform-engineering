@@ -91,7 +91,7 @@ describe("PlatformDefaultsSettings",() => {
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("option",{ name: "No default agent" }));
 
-    const schedulePicker = screen.getByRole("combobox",{ name: "Scheduler editor agent" });
+    const schedulePicker = screen.getByRole("combobox",{ name: "Schedule editor agent" });
     fireEvent.click(schedulePicker);
     expect(
       await screen.findByRole("option",{ name: "Use deployment/default chat agent" }),
@@ -117,7 +117,7 @@ describe("PlatformDefaultsSettings",() => {
     expect(
       await screen.findByRole("combobox",{ name: /Platform default agent for new chats/i }),
     ).toBeDisabled();
-    expect(screen.getByRole("combobox",{ name: "Scheduler editor agent" })).toBeDisabled();
+    expect(screen.getByRole("combobox",{ name: "Schedule editor agent" })).toBeDisabled();
   });
 
   it("opens confirmation as soon as a consequential selection is made",async () => {

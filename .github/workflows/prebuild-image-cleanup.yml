@@ -50,8 +50,6 @@ jobs:
                 "caipe-rag-agent-ontology",
                 "caipe-rag-ingestors",
                 "caipe-rag-server",
-                "caipe-scheduler",
-                "caipe-cron-runner",
                 "skill-scanner",
                 "caipe-slack-bot",
                 "caipe-webex-bot"

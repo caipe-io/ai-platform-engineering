@@ -21,7 +21,7 @@
     "litellm",
     "netutils",
     "pagerduty",
-    "scheduler",
+    "autonomous",
     "sharepoint",
     "splunk",
     "victorops",

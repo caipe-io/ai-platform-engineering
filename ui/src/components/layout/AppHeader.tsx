@@ -61,7 +61,6 @@ const APPLICATION_SECTION_LABELS: Record<string,string> = {
   "dynamic-agents": "Agents",
   insights: "Insights",
   "knowledge-bases": "Knowledge Bases",
-  schedules: "Schedules",
   settings: "Settings",
   skills: "Skills",
   workflows: "Workflows",

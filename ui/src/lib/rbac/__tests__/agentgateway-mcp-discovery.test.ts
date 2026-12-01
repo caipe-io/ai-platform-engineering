@@ -134,6 +134,7 @@ describe("AgentGateway MCP discovery", () => {
           "komodor",
           "netutils",
           "pagerduty",
+          "scheduler",
           "sharepoint",
           "slack",
           "splunk",

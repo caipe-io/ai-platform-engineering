@@ -373,10 +373,16 @@ update thread metadata such as `last_processed_ts` without a separate
   stored task owner, not webhook payloads. Dynamic Agents checks the owner's
   Autonomous eligibility (`organization:automate`) and agent access (`agent:use`)
   through CAS before execution; downstream tools receive that owner bearer.
-- The Helm credential wiring also applies when Autonomous is enabled but the
-  separate scheduler feature is disabled. This does not narrow Keycloak's
-  token-exchange policy: operators must restrict the client credential's access
-  and review the subjects/audiences it can impersonate.
+- Native MCP tools and installed scheduling tool aliases send the caller's
+  bearer to the authenticated `/api/autonomous` proxy. The proxy checks team
+  eligibility, task ownership and agent access before supplying trusted identity
+  headers to the internal service. Tools cannot select another task owner.
+- The Scheduler service, runner and `/api/schedules` routes have been removed.
+  Shared Scheduler tokens no longer provide an execution path through the chat
+  API. The existing `caipe-scheduler-runner` client identity and Secret remain
+  solely for Autonomous owner token exchange, preserving configured credentials.
+  Operators must restrict that credential and review the subjects and audiences
+  it can impersonate.
 - Private follow-up endpoints require a validated interactive-user bearer.
   Identity and admin flags from `X-User-Context` are ignored. A token without
   email uses the persisted subject-to-email directory; unresolved identities

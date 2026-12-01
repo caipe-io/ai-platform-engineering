@@ -108,6 +108,19 @@ def service() -> MongoService:
     return svc
 
 
+async def test_active_one_off_counts_exclude_recurring_and_finished_work(service: MongoService):
+    collection = service._require_primary()[service.settings.mongodb_delayed_runs_collection]
+    await collection.insert_many([
+        {"task_id": "one", "status": "pending"},
+        {"task_id": "one", "status": "claimed"},
+        {"task_id": "one", "status": "succeeded"},
+        {"task_id": "one", "status": "pending", "kind": "scheduled"},
+        {"task_id": "other", "status": "pending"},
+    ])
+    assert await service.active_one_off_counts(["one", "empty"]) == {"one": 2}
+    assert await service.active_one_off_counts([]) == {}
+
+
 def _task(
     task_id: str = "t1",
     *,
@@ -182,6 +195,14 @@ class TestLifecycle:
 
 
 class TestTaskCrud:
+    async def test_version_history_never_persists_webhook_signing_secret(self, service: MongoService):
+        task = _task("secret-history", trigger=WebhookTrigger(secret="signing-secret", provider="github"))
+        await service.create_task(task)
+        updated = await service.update_task(task.id, task.model_copy(update={"name": "Renamed webhook"}))
+        assert "secret" not in updated.versions[0]["definition"]["trigger"]
+        raw = await service._tasks().find_one({"_id": task.id})
+        assert "signing-secret" not in str(raw)
+
     """``create_task`` / ``get_task`` / ``list_tasks`` / ``update_task`` / ``delete_task``."""
 
     async def test_create_and_get_round_trip(self, service: MongoService):
@@ -223,7 +244,9 @@ class TestTaskCrud:
             enabled=False,
         )
         returned = await service.update_task("t1", new_version)
-        assert returned == new_version
+        assert returned.version == 2
+        assert returned.versions[0]["definition"]["name"] == "Task t1"
+        assert returned.prompt == new_version.prompt
 
         fetched = await service.get_task("t1")
         assert fetched is not None

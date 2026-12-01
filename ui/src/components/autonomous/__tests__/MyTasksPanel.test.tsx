@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 
 const mockListTasks = jest.fn();
 const mockGetSettings = jest.fn();
@@ -17,8 +18,8 @@ jest.mock("@/components/autonomous/api", () => ({
   },
   AutonomousApiError: class extends Error {},
 }));
-jest.mock("@/components/autonomous/AgentTaskAccordion", () => ({
-  AgentTaskAccordion: ({ tasks }: { tasks: Array<{ id: string }> }) => (
+jest.mock("@/components/autonomous/AgentTaskTable", () => ({
+  AgentTaskTable: ({ tasks }: { tasks: Array<{ id: string }> }) => (
     <div data-testid="accordion">{tasks.map((t) => t.id).join(",")}</div>
   ),
 }));
@@ -52,6 +53,16 @@ beforeEach(() => {
     minimum_schedule_interval_seconds: 1800,
     enabled_webhook_providers: ["github", "jira", "slack", "pagerduty"],
   });
+});
+
+it("counts active one-offs only for the current user's tasks", async () => {
+  mockListTasks.mockResolvedValue([
+    { ...task("mine", "deploy-agent", "test-user@example.com"), active_one_off_count: 2 },
+    { ...task("other", "deploy-agent", "other@example.com"), active_one_off_count: 9 },
+  ]);
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  await waitFor(() => expect(screen.getByRole("group", { name: "Active one-offs" })).toHaveTextContent("2"));
+  expect(screen.getByRole("group", { name: "Active one-offs" })).not.toHaveTextContent("11");
 });
 
 it("renders a section for every schedulable agent, including empty ones", async () => {
@@ -108,13 +119,32 @@ it("orders agents with tasks before empty agents", async () => {
 
 it("tells a member with no enabled agents to ask their team admin", async () => {
   render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByText(/ask your team admin to turn on autonomous/i)).toBeInTheDocument();
+  expect(await screen.findByText(/ask your team admin for access/i)).toBeInTheDocument();
 });
 
 it("shows a retry affordance when the task fetch fails", async () => {
   mockListTasks.mockRejectedValue(new Error("boom"));
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   expect(await screen.findByRole("button", { name: /retry/i })).toBeInTheDocument();
+});
+
+it("shows the migration notice only for the current owner's migrated tasks", async () => {
+  mockListTasks.mockResolvedValue([
+    { ...task("mine", "deploy-agent", "test-user@example.com"), migration: { source: "scheduler" } },
+    { ...task("foreign", "incident-agent", "other@example.com"), migration: { source: "scheduler" } },
+  ]);
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Your scheduled jobs have moved to Autonomous");
+  fireEvent.click(screen.getByText("Deploy Agent"));
+  expect(await screen.findByTestId("accordion")).toHaveTextContent("mine");
+  expect(screen.getByTestId("accordion")).not.toHaveTextContent("foreign");
+});
+
+it("keeps an owned task visible when its agent is no longer usable", async () => {
+  mockListTasks.mockResolvedValue([task("mine", "unavailable-agent", "test-user@example.com")]);
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  expect(await screen.findByText("Unavailable agent (unavailable-agent)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ New task" })).toBeDisabled();
 });
 
 describe("pending-ack polling", () => {

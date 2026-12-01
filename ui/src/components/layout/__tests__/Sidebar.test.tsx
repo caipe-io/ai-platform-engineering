@@ -171,11 +171,9 @@ jest.mock('@/lib/storage-config', () => ({
   getStorageModeDisplay: () => 'MongoDB',
 }))
 
-let mockSchedulerEnabled = true
 let mockAutonomousAgentsEnabled = true
 jest.mock('@/lib/config', () => ({
   getConfig: (key: string) => {
-    if (key === 'schedulerEnabled') return mockSchedulerEnabled
     if (key === 'autonomousAgentsEnabled') return mockAutonomousAgentsEnabled
     return undefined
   },
@@ -298,7 +296,6 @@ describe('Sidebar — Live Status Indicator', () => {
     ) as unknown as typeof fetch
     mockConversations = []
     mockActiveConversationId = null
-    mockSchedulerEnabled = true
     mockAutonomousAgentsEnabled = true
     mockConversationFilter = 'web'
     mockConversationHasMore = false
@@ -632,7 +629,6 @@ describe('Sidebar — Live Status Indicator', () => {
     })
 
     it('omits disabled automation options and does not fetch webhook tasks', () => {
-      mockSchedulerEnabled = false
       mockAutonomousAgentsEnabled = false
       window.localStorage.setItem('caipe-chat-history-filter', 'autonomous')
       render(<Sidebar {...defaultProps} />)

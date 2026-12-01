@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from pydantic import ValidationError
@@ -29,7 +30,9 @@ from autonomous_agents.models import (
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
+    get_mongo_service,
 )
 from autonomous_agents.services.task_id import generate_task_id
 from autonomous_agents.services.task_lifecycle import (
@@ -193,6 +196,17 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
         "id": task.id,
         "name": task.name,
         "description": task.description,
+        "attributes": task.attributes,
+        "edit_agent_id": task.edit_agent_id,
+        "metadata": task.metadata,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+        "version": task.version,
+        "versions": task.versions,
+        "migration": task.migration,
+        "last_run": task.last_run,
+        "misfire_grace_seconds": task.misfire_grace_seconds,
+        "retry_limit": task.retry_limit,
         "agent": task.agent,
         "dynamic_agent_id": getattr(task, "dynamic_agent_id", None),
         "prompt": task.prompt,
@@ -216,15 +230,20 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
 
 
 @router.get("/settings", response_model=dict)
-async def get_public_settings() -> dict:
+async def get_public_settings(request: Request) -> dict:
     """Return non-sensitive runtime constraints needed by the task form."""
     settings = get_settings()
-    return {
+    response = {
         "minimum_schedule_interval_seconds": (
             settings.minimum_schedule_interval_seconds
         ),
         "enabled_webhook_providers": settings.enabled_webhook_providers,
     }
+    if settings.scheduler_migration_enabled:
+        _, _, sub = _get_caller(request)
+        receipt = await get_mongo_service()._require_primary().autonomous_migrations.find_one({"_id": sub}) if sub else None
+        response["migrated_schedule_count"] = len(receipt.get("task_ids", [])) if receipt else 0
+    return response
 
 
 @router.get("/tasks", response_model=list[dict])
@@ -239,7 +258,8 @@ async def list_tasks(request: Request) -> list[dict]:
         tasks = await store.list_all()
     else:
         tasks = await store.list_by_owner(caller_email)
-    return [_serialize_task(t, next_run_iso_for(t.id)) for t in tasks]
+    counts = await store.active_one_off_counts([task.id for task in tasks])
+    return [{**_serialize_task(t, next_run_iso_for(t.id)), "active_one_off_count": counts.get(t.id, 0)} for t in tasks]
 
 
 @router.get("/tasks/{task_id}", response_model=dict)
@@ -250,7 +270,8 @@ async def get_task(task_id: str, request: Request) -> dict:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     caller_email, is_admin, _ = _get_caller(request)
     _assert_task_access(task, caller_email, is_admin)
-    return _serialize_task(task, next_run_iso_for(task_id))
+    counts = await get_task_store().active_one_off_counts([task_id])
+    return {**_serialize_task(task, next_run_iso_for(task_id)), "active_one_off_count": counts.get(task_id, 0)}
 
 _ID_GENERATION_ATTEMPTS = 5
 
@@ -280,7 +301,10 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
 
     # The server owns the id. Whatever the client sent is discarded
 
-    task = payload.model_copy(update={"id": generate_task_id(payload.name)})
+    task = payload.model_copy(update={
+        "id": generate_task_id(payload.name), "version": 1, "versions": [], "migration": None,
+        "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc), "last_run": None,
+    })
 
     # The service, never the create payload, owns initial webhook credentials.
     # This guarantees every newly-created webhook is signed and prevents a
@@ -335,6 +359,10 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
         elif task.owner_id is None:
             task = task.model_copy(update={"owner_id": caller_email, "owner_sub": caller_sub})
 
+    try:
+        validate_task_for_runtime(task)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Task definition could not be scheduled: {exc}") from exc
     store = get_task_store()
     created = None
     for _ in range(_ID_GENERATION_ATTEMPTS):
@@ -452,7 +480,11 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
         # it to None (which would drop the task into the per-owner-unauthorizable
         # path on its next run).
         task = task.model_copy(
-            update={"owner_id": existing.owner_id, "owner_sub": existing.owner_sub}
+            update={
+                "owner_id": existing.owner_id, "owner_sub": existing.owner_sub,
+                "migration": existing.migration, "created_at": existing.created_at,
+                "versions": existing.versions,
+            }
         )
 
     _assert_webhook_provider_enabled(task)
@@ -510,6 +542,8 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
 
     try:
         updated = await store.update(task_id, task)
+    except TaskConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -719,6 +753,8 @@ async def trigger_task_manually(
             "Admin %s acted on task %s (%r) owned by %s (action=%s)",
             caller_email, task_id, task.name, task.owner_id, "trigger",
         )
+    if not task.enabled:
+        raise HTTPException(status_code=409, detail="Enable the task before running it")
 
     raw = await read_limited_webhook_body(request, max_bytes=32768)
     try:

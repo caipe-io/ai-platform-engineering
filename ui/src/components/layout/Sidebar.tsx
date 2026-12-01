@@ -300,11 +300,10 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
   const [historyFilterHydrated, setHistoryFilterHydrated] = useState(false);
   const [webhooksExpanded, setWebhooksExpanded] = useState(false);
   const [webhookTasks, setWebhookTasks] = useState<AutonomousTask[]>([]);
-  const schedulerEnabled = getConfig("schedulerEnabled");
   const autonomousEnabled = getConfig("autonomousAgentsEnabled");
   const availableHistoryFilters = CONVERSATION_HISTORY_FILTERS.filter(
     (filter) =>
-      (filter.value !== "scheduled" || schedulerEnabled) &&
+      (filter.value !== "scheduled" || autonomousEnabled) &&
       (!["autonomous", "webhook"].includes(filter.value) || autonomousEnabled),
   );
   const conversationScrollViewportRef = useRef<HTMLDivElement>(null);
@@ -322,11 +321,11 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
     setSidebarWidth(storedWidth);
     const storedFilter = readStoredHistoryFilter();
     const unavailable =
-      (storedFilter === "scheduled" && !schedulerEnabled) ||
+      (storedFilter === "scheduled" && !autonomousEnabled) ||
       (["autonomous", "webhook"].includes(storedFilter) && !autonomousEnabled);
     setHistoryFilter(unavailable ? "all" : storedFilter);
     setHistoryFilterHydrated(true);
-  }, [schedulerEnabled, autonomousEnabled]);
+  }, [autonomousEnabled]);
 
   // Agent name lookup for dynamic agent conversations
   const [agentMap, setAgentMap] = useState<Record<string, SidebarAgent>>({});

@@ -3,6 +3,6 @@
   "position": 3,
   "link": {
     "type": "generated-index",
-    "description": "Solution architecture, gateway, identity federation, Slack authorization, scheduler, and streaming."
+    "description": "Solution architecture, gateway, identity federation, Slack authorization, Autonomous, and streaming."
   }
 }

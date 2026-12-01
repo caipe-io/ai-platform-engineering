@@ -79,15 +79,7 @@ spec:
           {{- $hasWorkflowConfigs := and .Values.appConfig.workflow_configs (gt (len .Values.appConfig.workflow_configs) 0) }}
           {{- $hasRagSources := and .Values.appConfig.rag_sources (gt (len .Values.appConfig.rag_sources) 0) }}
           {{- $hasAppConfig := or $hasModels $hasMcpServers $hasAgents $hasWorkflowConfigs $hasRagSources }}
-          {{- $schedulerEnabled := dig "scheduler" "enabled" false (.Values.global | default dict) }}
-          {{- $schedulerTokenSecretName := dig "scheduler" "serviceTokenSecretName" "caipe-scheduler-service-token" (.Values.global | default dict) }}
-          {{- $schedulerTokenSecretKey := dig "scheduler" "serviceTokenSecretKey" "token" (.Values.global | default dict) }}
-          {{- $schedulerRunnerSecretName := .Values.schedulerRunnerClient.secretName | default "" }}
           {{- $agenticAppsManagedMount := eq (include "caipe-ui.agenticApps.managedMount" .) "true" }}
-          {{- if and $schedulerEnabled (not $schedulerRunnerSecretName) }}
-          {{- $schedulerRunnerBase := printf "%s-keycloak" .Release.Name | trunc 46 | trimSuffix "-" }}
-          {{- $schedulerRunnerSecretName = printf "%s-scheduler-runner" $schedulerRunnerBase }}
-          {{- end }}
           env:
             {{- if .Values.cacheRedis.enabled }}
             - name: CAIPE_CACHE_REDIS_URL
@@ -118,27 +110,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.keycloakAdminClient.secretName | quote }}
                   key: {{ .Values.keycloakAdminClient.secretKey | default "OIDC_CLIENT_SECRET" | quote }}
-            {{- end }}
-            {{- /* Scheduled-run minting client secret
-                   Injected only when the operator wired
-                   schedulerRunnerClient.secretName; otherwise the BFF's
-                   scheduled-run token minting is disabled and cron fires fail
-                   closed at /api/v1/chat/invoke. */ -}}
-            {{- if $schedulerRunnerSecretName }}
-            - name: KEYCLOAK_SCHEDULER_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $schedulerRunnerSecretName | quote }}
-                  key: {{ .Values.schedulerRunnerClient.secretKey | default "KC_SCHEDULER_CLIENT_SECRET" | quote }}
-            {{- end }}
-            {{- if $schedulerEnabled }}
-            - name: SCHEDULER_SERVICE_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $schedulerTokenSecretName | quote }}
-                  key: {{ $schedulerTokenSecretKey | quote }}
-            - name: SCHEDULER_URL
-              value: {{ index .Values.config "SCHEDULER_URL" | default "http://caipe-scheduler:8080" | quote }}
             {{- end }}
             {{- $notificationGlobal := (default dict .Values.global).notifications | default dict }}
             {{- $notificationSecret := $notificationGlobal.tokenSecret | default dict }}
