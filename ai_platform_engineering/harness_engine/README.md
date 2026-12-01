@@ -251,8 +251,6 @@ for the full contract, UI flow, persistence model, and sandbox target architectu
 
 ## Configuration
 
-For Scope export, see [optional tracing configuration](../../docs/docs/architecture/optional-scope-tracing.md).
-
 Harness Engine variables use the `HARNESS_ENGINE_` prefix:
 
 - `HARNESS_ENGINE_INTERNAL_TOKEN`: required BFF-to-engine credential.
@@ -583,6 +581,11 @@ Quality gates:
 uv run ruff check src tests
 uv run pytest -q
 ```
+
+## Optional Scope tracing
+
+See [optional tracing configuration](../../docs/docs/architecture/optional-scope-tracing.md)
+for runtime variables, Helm configuration, and exported metadata.
 
 ## Opt-in Deep Agents integration
 
