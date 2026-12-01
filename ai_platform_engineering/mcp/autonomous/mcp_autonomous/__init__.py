@@ -12,18 +12,18 @@ from starlette.middleware import Middleware
 
 from .mcp_server import register_tools
 
-InputTransport = Literal["stdio", "sse", "http", "streamable-http"]
-RuntimeTransport = Literal["stdio", "sse", "streamable-http"]
+InputTransport = Literal["sse", "http", "streamable-http"]
+RuntimeTransport = Literal["sse", "streamable-http"]
 
 
 @click.command()
 @click.option("--port", default=8000, help="Port to listen on for HTTP/SSE", envvar="MCP_PORT")
 @click.option(
   "--transport",
-  type=click.Choice(["stdio", "sse", "http", "streamable-http"]),
+  type=click.Choice(["sse", "http", "streamable-http"]),
   default="streamable-http",
   envvar="MCP_MODE",
-  help="Transport (stdio, sse, http/streamable-http).",
+  help="HTTP transport (sse or http/streamable-http).",
 )
 @click.option("--host", default="0.0.0.0", help="Host interface to bind", envvar="MCP_HOST")
 @click.option("-v", "--verbose", count=True)
@@ -39,21 +39,15 @@ def main(verbose: int, transport: InputTransport, port: int, host: str) -> None:
     level = logging.DEBUG
   logging.basicConfig(level=level, stream=sys.stderr)
 
-  if transport == "http":
-    selected: RuntimeTransport = "streamable-http"
-  else:
-    selected = transport  # type: ignore[assignment]
+  selected: RuntimeTransport = "sse" if transport == "sse" else "streamable-http"
 
   log_level: Literal["INFO", "DEBUG"] = "DEBUG" if level == logging.DEBUG else "INFO"
   server = FastMCP("autonomous")
   register_tools(server)
-  if selected == "stdio":
-    server.run(transport=selected)
-  else:
-    server.run(
-      transport=selected,
-      host=host,
-      port=port,
-      log_level=log_level,
-      middleware=[Middleware(MCPAuthMiddleware)],
-    )
+  server.run(
+    transport=selected,
+    host=host,
+    port=port,
+    log_level=log_level,
+    middleware=[Middleware(MCPAuthMiddleware)],
+  )
