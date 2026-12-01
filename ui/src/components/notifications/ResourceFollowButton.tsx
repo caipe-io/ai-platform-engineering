@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, BellRing } from "lucide-react";
+import { BellOff, BellRing } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import type { NotificationFollowType } from "@/lib/notifications/resource-follows";
 
@@ -65,33 +67,38 @@ export function useResourceFollows(type: NotificationFollowType) {
 }
 
 export function ResourceFollowButton({
-  follows, id, name, compact = false,
+  follows, id, name,
 }: {
   follows: ReturnType<typeof useResourceFollows>;
   id: string;
   name: string;
-  compact?: boolean;
 }) {
   const following = follows.ids?.has(id) ?? false;
-  const label = following ? `Unfollow ${name}` : `Follow ${name}`;
-  const Icon = following ? BellRing : Bell;
+  const Icon = following ? BellRing : BellOff;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size={compact ? "icon" : "sm"}
-      className={compact ? "h-7 w-7 shrink-0" : "shrink-0 gap-1.5"}
-      aria-label={label}
-      aria-pressed={following}
-      title={follows.failedToLoad ? "Could not load followed resources" : label}
-      disabled={!follows.ids || follows.pending.has(id)}
-      onClick={(event) => {
-        event.stopPropagation();
-        void follows.change(id, !following);
-      }}
-    >
-      <Icon aria-hidden="true" className="h-4 w-4" />
-      {!compact && (following ? "Following" : "Follow")}
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            "h-8 w-8 shrink-0 text-muted-foreground",
+            following && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+          )}
+          aria-label={`Notifications for ${name}`}
+          aria-pressed={following}
+          title={follows.failedToLoad ? "Could not load followed resources" : undefined}
+          disabled={!follows.ids || follows.pending.has(id)}
+          onClick={(event) => {
+            event.stopPropagation();
+            void follows.change(id, !following);
+          }}
+        >
+          <Icon aria-hidden="true" className="h-4 w-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{following ? "Turn off notifications" : "Notify me"}</TooltipContent>
+    </Tooltip>
   );
 }

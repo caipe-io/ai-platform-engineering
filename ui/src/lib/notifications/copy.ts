@@ -1,4 +1,11 @@
-import type { NotificationEventType } from "./taxonomy";
+import type { NotificationCategory, NotificationEventType } from "./taxonomy";
+
+export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
+  ingestion: "Ingestion",
+  workflow: "Workflows",
+  agent: "Agents",
+  platform: "Service health",
+};
 
 export const NOTIFICATION_EVENT_COPY: Record<
   NotificationEventType,

@@ -2752,7 +2752,7 @@ export default function IngestView() {
                   <IngestionSourceCard
                     key={source.source_id}
                     source={source}
-                    followControl={<ResourceFollowButton follows={follows} id={source.source_id} name={source.name} compact />}
+                    followControl={<ResourceFollowButton follows={follows} id={source.source_id} name={source.name} />}
                     onEdit={(s) => {
                       setEditingSourceConfig(s);
                       setSourceDialogOpen(true);
@@ -3091,7 +3091,6 @@ export default function IngestView() {
                                   follows={follows}
                                   id={ds.datasource_id}
                                   name={displayName || ds.datasource_id}
-                                  compact
                                 />
                                 {canOpenDatasourceManager && (
                                   <Button
