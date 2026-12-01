@@ -83,8 +83,11 @@ class _DictTaskStore:
     ) -> TaskDefinition:
         if task_id not in self._tasks:
             raise TaskNotFoundError(task_id)
-        self._tasks[task_id] = task
-        return task
+        if task.revision != self._tasks[task_id].revision:
+            raise TaskConflictError(task_id)
+        updated = task.model_copy(update={"revision": task.revision + 1})
+        self._tasks[task_id] = updated
+        return updated
 
     async def delete(self, task_id: str) -> None:
         if task_id not in self._tasks:
@@ -278,7 +281,8 @@ def client():
     app = FastAPI()
     app.include_router(tasks_route.router, prefix="/api/v1")
 
-    with TestClient(app) as tc:
+    # Preflight persistence is exercised separately, including concurrent edits.
+    with TestClient(app) as tc, patch("autonomous_agents.routes.tasks.schedule_preflight"):
         yield tc
 
     if scheduler_mod._scheduler is not None and scheduler_mod._scheduler.running:
@@ -565,10 +569,12 @@ class TestUpdate:
     def test_re_enable_re_attaches_scheduler_job(self, client: TestClient):
         """Toggling enabled=false => true re-creates the APScheduler job."""
         tid = _create_task(client, _cron_task("t1"))
-        client.put(f"/api/v1/tasks/{tid}", json=_cron_task("t1", enabled=False))
+        current = client.get(f"/api/v1/tasks/{tid}").json()
+        paused = client.put(f"/api/v1/tasks/{tid}", json={**current, "enabled": False})
+        assert paused.status_code == 200
         assert get_scheduler().get_job(tid) is None
 
-        response = client.put(f"/api/v1/tasks/{tid}", json=_cron_task("t1", enabled=True))
+        response = client.put(f"/api/v1/tasks/{tid}", json={**paused.json(), "enabled": True})
         assert response.status_code == 200
         assert [j.id for j in get_scheduler().get_jobs()] == [tid]
 
