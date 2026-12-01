@@ -89,7 +89,7 @@ jobs:
           mkdir -p docs/releases
           {
             echo "---"
-            echo "slug: release-${NEW_VERSION}"
+            echo "slug: release-${NEW_VERSION//./-}"
             echo "title: \"Release ${NEW_VERSION} — \""
             echo "date: ${TAG_DATE}"
             echo "authors: [sriaradhyula]"

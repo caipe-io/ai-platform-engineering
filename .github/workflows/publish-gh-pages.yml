@@ -7,6 +7,10 @@ on:
   push:
     branches: ["main"]
 
+  # Refresh roadmap progress when issues change between merges.
+  schedule:
+    - cron: "27 8 * * *"
+
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
@@ -24,6 +28,9 @@ jobs:
   # Build job
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
     steps:
       - name: 🔒 harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
@@ -54,6 +61,10 @@ jobs:
           npm install
       - name: Generate versioned docs from release tags
         run: node docs/scripts/generate-versioned-docs.js
+      - name: Refresh roadmap progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/roadmap/snapshot.mjs
       - name: Build Docusaurus site
         env:
           NODE_OPTIONS: "--max-old-space-size=8192"
