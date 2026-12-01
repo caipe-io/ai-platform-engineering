@@ -181,22 +181,23 @@ async def _run_preflight_and_persist(task_id: str) -> None:
         logger.exception("[%s] Preflight raised unexpectedly", task_id)
         return
 
-    # TOCTOU defence: re-read the task after the (potentially slow)
-    # preflight call. The user may have deleted or replaced the task
-    # while we were waiting on the supervisor / dynamic-agents
-    # service. Do NOT collapse the two ``store.get`` calls into one
-    # cached read -- the race window matters.
-    refreshed = await store.get(task_id)
-    if refreshed is None:
-        return
-    # Mutating + re-saving keeps the in-memory and Mongo backends in
-    # sync; the TaskStore.update path is the same one the CRUD routes
-    # use so trigger registration is unaffected.
-    refreshed_with_ack = refreshed.model_copy(update={"last_ack": ack})
-    try:
-        await store.update(task_id, refreshed_with_ack)
-    except (TaskNotFoundError, TaskConflictError):
-        # A concurrent edit or deletion takes precedence over this acknowledgement.
+    # Re-read after preflight and after each conflicting write. Unrelated
+    # edits can keep the acknowledgement; a changed prompt or agent cannot.
+    for _ in range(3):
+        refreshed = await store.get(task_id)
+        if refreshed is None or ack_relevant_changed(task, refreshed):
+            return
+        try:
+            refreshed_with_ack = await store.update(
+                task_id, refreshed.model_copy(update={"last_ack": ack})
+            )
+        except TaskNotFoundError:
+            return
+        except TaskConflictError:
+            continue
+        break
+    else:
+        logger.warning("[%s] Preflight acknowledgement not saved after repeated concurrent edits", task_id)
         return
     logger.info(
         "[%s] Preflight ack persisted: status=%s routed_to=%s",

@@ -1710,3 +1710,48 @@ def test_repeated_api_edits_round_trip_persisted_revision(client: TestClient):
         saved = client.put(path, json=without_metadata)
         assert saved.status_code == 200
         assert saved.json()["metadata"] == {"category": "example"}
+
+
+@pytest.mark.parametrize("change", ["pause", "prompt", "agent", "delete", "busy"])
+async def test_preflight_conflict_preserves_only_acknowledgements_for_current_task(change: str):
+    service = MongoService()
+    service.connect_with_client(AsyncMongoMockClient())
+    set_task_store(MongoTaskStoreAdapter(service))
+    task = TaskDefinition(id="ack-race", name="Ack race", dynamic_agent_id="agent-x", prompt="Read status", trigger=CronTrigger(schedule="0 9 * * MON"))
+    await service.create_task(task)
+    original_update = service.update_task
+    attempts = 0
+
+    async def concurrent_update(task_id: str, incoming: TaskDefinition) -> TaskDefinition:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 or change == "busy":
+            if change == "delete":
+                await service.delete_task(task_id)
+            else:
+                current = await service.get_task(task_id)
+                assert current is not None
+                changes = {"enabled": False}
+                if change == "prompt":
+                    changes = {"prompt": "Read another status"}
+                elif change == "agent":
+                    changes = {"dynamic_agent_id": "agent-y"}
+                await original_update(task_id, current.model_copy(update=changes))
+        return await original_update(task_id, incoming)
+
+    with patch.object(service, "update_task", new=concurrent_update), patch(
+        "autonomous_agents.services.task_lifecycle.preflight_dynamic_agent", new=AsyncMock(return_value=_ok_ack())
+    ), patch("autonomous_agents.services.task_lifecycle._safe_publish_preflight_ack", new=AsyncMock()) as publish:
+        await _run_preflight_and_persist(task.id)
+
+    saved = await service.get_task(task.id)
+    if change == "pause":
+        assert saved is not None and saved.enabled is False
+        assert saved.last_ack is not None
+        assert attempts == 2
+        publish.assert_awaited_once()
+        assert publish.await_args.args[0].revision == saved.revision
+    else:
+        assert saved is None or saved.last_ack is None
+        assert attempts == (3 if change == "busy" else 1)
+        publish.assert_not_awaited()
