@@ -1,4 +1,4 @@
-# CAIPE: AI Agents on an Open-Source Platform
+# CAIPE: An Open-Source Platform for AI Agents
 
 [![Latest release](https://img.shields.io/github/v/release/caipe-io/ai-platform-engineering?label=Release)](https://github.com/caipe-io/ai-platform-engineering/releases/latest)
 [![CI status](https://img.shields.io/github/actions/workflow/status/caipe-io/ai-platform-engineering/caipe-ui-tests.yml?branch=main&label=CI)](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/caipe-ui-tests.yml)
