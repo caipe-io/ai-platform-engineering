@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Bell, Pause, Play, Send } from "lucide-react";
 
 import { NotificationPreferenceSwitch } from "@/components/notifications/NotificationPreferenceSwitch";
+import { NOTIFICATION_FOLLOW_RESOURCES } from "@/lib/notifications/resource-follows";
 import { SettingsCard } from "@/components/settings/shared/SettingsCard";
 import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
 import { Button } from "@/components/ui/button";
@@ -427,6 +428,19 @@ export function NotificationDeliverySettings({
                 </div>
               ))}
             </div>
+            {source.id === "platform" && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Followed resources</p>
+                <p className="text-sm text-muted-foreground">
+                  Follow individual sources or agents to get completion and failure alerts.
+                </p>
+                <div className="flex flex-wrap gap-4">
+                  {Object.values(NOTIFICATION_FOLLOW_RESOURCES).map(({ href, label }) => (
+                    <a key={href} className="text-sm text-primary underline" href={href}>{label}</a>
+                  ))}
+                </div>
+              </div>
+            )}
             {source.id.startsWith("app:") && (
               <div>
                 <p className="text-sm font-medium">What you follow</p>

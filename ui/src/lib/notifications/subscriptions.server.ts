@@ -16,6 +16,7 @@ import {
   listRealmRoleMappingsForUser,
 } from "@/lib/rbac/keycloak-admin";
 import { getCollection } from "@/lib/mongodb";
+import { loadNotificationDefaults } from "@/lib/notifications/defaults.server";
 import { NOTIFICATION_EVENT_TYPES } from "@/lib/notifications/taxonomy";
 import {
   NOTIFICATION_CHANNELS,
@@ -28,6 +29,8 @@ import {
 import type { User, UserSettings } from "@/types/mongodb";
 import { isNotificationEnabled } from "./preferences";
 import { isNotificationEventType } from "./taxonomy";
+import type { NotificationDispatch } from "./delivery-types";
+import { resourceFollowAllowsDelivery } from "./resource-follows.server";
 
 export interface SourceRegistration {
   _id: string;
@@ -290,14 +293,17 @@ export async function listNotificationSources(
     .limit(4000)
     .toArray();
   const byKey = new Map(documents.map((row) => [row._id, row]));
-  const settings = email
-    ? await (
-        await getCollection<UserSettings>("user_settings")
-      ).findOne(
-        { user_id: email },
-        { projection: { notification_preferences: 1 } },
-      )
-    : null;
+  const [settings, defaults] = await Promise.all([
+    email
+      ? getCollection<UserSettings>("user_settings").then((collection) =>
+          collection.findOne(
+            { user_id: email },
+            { projection: { notification_preferences: 1 } },
+          ),
+        )
+      : null,
+    loadNotificationDefaults(),
+  ]);
   return [platform!, ...registrations].map((source) => ({
     id: source._id,
     label: source.label,
@@ -315,6 +321,7 @@ export async function listNotificationSources(
                 enabled: subscription?.enabled !== false && isNotificationEnabled(
                   event.id,
                   settings?.notification_preferences,
+                  defaults,
                 ),
               }
             : {}),
@@ -329,6 +336,7 @@ export async function deliveryAllowed(
   sourceId: string,
   eventType: string,
   channel: NotificationChannel,
+  resourceFollow?: NotificationDispatch["resourceFollow"],
 ): Promise<boolean> {
   const { global, source, events } = await readSourceSubscriptions(
     subject,
@@ -372,7 +380,10 @@ export async function deliveryAllowed(
         })))
     )
       return false;
-    if (!isNotificationEnabled(eventType, settings?.notification_preferences))
+    if (resourceFollow && !(await resourceFollowAllowsDelivery(subject, resourceFollow, resourceFollow.occurredAt)))
+      return false;
+    const defaults = resourceFollow ? { [eventType]: true } : await loadNotificationDefaults();
+    if (!isNotificationEnabled(eventType, settings?.notification_preferences, defaults))
       return false;
   }
   if (sourceId !== "platform") {

@@ -8,6 +8,7 @@ import {
 } from "@/lib/rag-ingestor-limits";
 
 import { Badge } from "@/components/ui/badge";
+import { ResourceFollowButton, useResourceFollows } from "@/components/notifications/ResourceFollowButton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -290,6 +291,7 @@ const ProgressBar = ({
 };
 
 export default function IngestView() {
+  const follows = useResourceFollows("ingestion_source");
   const { hasPermission } = useRagPermissions();
   const canIngest = hasPermission(Permission.INGEST);
   const canDelete = hasPermission(Permission.DELETE);
@@ -2750,6 +2752,7 @@ export default function IngestView() {
                   <IngestionSourceCard
                     key={source.source_id}
                     source={source}
+                    followControl={<ResourceFollowButton follows={follows} id={source.source_id} name={source.name} compact />}
                     onEdit={(s) => {
                       setEditingSourceConfig(s);
                       setSourceDialogOpen(true);
@@ -3084,6 +3087,12 @@ export default function IngestView() {
                                     )}
                                   </>
                                 )}
+                                <ResourceFollowButton
+                                  follows={follows}
+                                  id={ds.datasource_id}
+                                  name={displayName || ds.datasource_id}
+                                  compact
+                                />
                                 {canOpenDatasourceManager && (
                                   <Button
                                     variant="ghost"

@@ -3,7 +3,8 @@ import {
   publishNotificationEvent,
   type NotificationPublishOutcome,
 } from "@/lib/notifications/consumer.server";
-import type { NotificationEventRequest } from "@/lib/notifications/request";
+import { MAX_REQUEST_RECIPIENTS, type NotificationEventRequest } from "@/lib/notifications/request";
+import { ingestionSourceName, listResourceFollowerSubjects } from "./resource-follows.server";
 
 export interface FanOutResult {
   /** Resolved recipients the event was offered to. */
@@ -32,32 +33,45 @@ export async function publishNotificationRequest(
     failed: 0,
   };
 
-  let audience;
+  const totals: FanOutResult = { recipients: 0, skipped: 0, rejected: 0, results };
   try {
-    audience = await resolveRecipients(request.recipients, {
-      includeOrgAdmins: request.includeOrgAdmins,
-    });
+    const recipients = request.resourceFollow?.type === "ingestion_source"
+      ? (await listResourceFollowerSubjects(
+          request.resourceFollow,
+          new Date(String(request.base.occurred_at)),
+        )).map((subject) => ({ subject }))
+      : request.recipients;
+    if (!recipients.length && !request.includeOrgAdmins) return totals;
+
+    let base = request.base;
+    if (request.resourceFollow?.type === "ingestion_source") {
+      const name = await ingestionSourceName(request.resourceFollow.id);
+      const data = request.base.data as Record<string, unknown>;
+      if (name) base = { ...base, data: { ...data, summary: `${name} · ${data.title}`.slice(0, 500) } };
+    }
+
+    // Include an empty batch for the existing organization-admin audience.
+    for (let start = 0; start < Math.max(recipients.length, 1); start += MAX_REQUEST_RECIPIENTS) {
+      const audience = await resolveRecipients(recipients.slice(start, start + MAX_REQUEST_RECIPIENTS), {
+        includeOrgAdmins: request.includeOrgAdmins && start === 0,
+      });
+      totals.recipients += audience.recipients.length;
+      totals.skipped += audience.skipped;
+      totals.rejected += audience.rejected;
+      const outcomes = await Promise.all(
+        audience.recipients.map((recipient) =>
+          publishNotificationEvent({
+            ...base,
+            recipient_subject: recipient.subject,
+            recipient_email: recipient.email,
+          }),
+        ),
+      );
+      for (const outcome of outcomes) results[outcome] += 1;
+    }
   } catch (error) {
     console.error("[notifications] could not resolve recipients", error);
     results.failed += 1;
-    return { recipients: 0, skipped: 0, rejected: 0, results };
   }
-
-  const outcomes = await Promise.all(
-    audience.recipients.map((recipient) =>
-      publishNotificationEvent({
-        ...request.base,
-        recipient_subject: recipient.subject,
-        recipient_email: recipient.email,
-      }),
-    ),
-  );
-  for (const outcome of outcomes) results[outcome] += 1;
-
-  return {
-    recipients: audience.recipients.length,
-    skipped: audience.skipped,
-    rejected: audience.rejected,
-    results,
-  };
+  return totals;
 }

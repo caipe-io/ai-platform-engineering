@@ -14,6 +14,11 @@ import { NOTIFICATION_EVENT_CATALOG } from "@/lib/notifications/taxonomy";
 
 const mockGetCollection = jest.fn();
 const mockEnqueueNotification = jest.fn();
+const mockFollowAllowsDelivery = jest.fn();
+
+jest.mock("@/lib/notifications/resource-follows.server", () => ({
+  resourceFollowAllowsDelivery: (...args: unknown[]) => mockFollowAllowsDelivery(...args),
+}));
 
 jest.mock("@/lib/mongodb", () => ({
   getCollection: (...args: unknown[]) => mockGetCollection(...args),
@@ -44,21 +49,25 @@ const validEnvelope = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockEnqueueNotification.mockResolvedValue(undefined);
-  mockGetCollection.mockResolvedValue({
-    findOne: jest.fn().mockResolvedValue(null),
-  });
+  mockGetCollection.mockImplementation(async (name: string) => ({
+    findOne: jest.fn().mockResolvedValue(
+      name === "platform_config"
+        ? { notification_defaults: { workflow: { completed: true } } }
+        : null,
+    ),
+  }));
 });
 
 describe("notification preference resolution", () => {
   it("uses the catalog default when no preference is stored", () => {
-    expect(isNotificationEnabled("workflow.completed", null)).toBe(true);
-    expect(isNotificationEnabled("workflow.started", null)).toBe(false);
+    expect(isNotificationEnabled("service.degraded", null)).toBe(true);
+    expect(isNotificationEnabled("workflow.completed", null)).toBe(false);
   });
 
   it("lets a category override the default", () => {
-    const prefs = { categories: { workflow: false } };
-    expect(isNotificationEnabled("workflow.completed", prefs)).toBe(false);
-    expect(isNotificationEnabled("agent.completed", prefs)).toBe(true);
+    const prefs = { categories: { workflow: true } };
+    expect(isNotificationEnabled("workflow.completed", prefs)).toBe(true);
+    expect(isNotificationEnabled("agent.completed", prefs)).toBe(false);
   });
 
   it("lets an explicit event setting win over its category", () => {
@@ -114,7 +123,7 @@ describe("preference merge", () => {
     const current = { events: { "workflow.completed": false } };
     const merged = mergeNotificationPreferences(current, { events: { "workflow.completed": null } });
     expect(merged.events).toEqual({});
-    expect(isNotificationEnabled("workflow.completed", merged)).toBe(true);
+    expect(isNotificationEnabled("workflow.completed", merged)).toBe(false);
     // The stored input is not mutated.
     expect(current.events).toEqual({ "workflow.completed": false });
   });
@@ -208,6 +217,12 @@ describe("event key", () => {
 });
 
 describe("publishNotificationEvent", () => {
+  it("does not queue a new event without an opt-in or an admin default", async () => {
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue(null) });
+    await expect(publishNotificationEvent(validEnvelope)).resolves.toBe("disabled");
+    expect(mockEnqueueNotification).not.toHaveBeenCalled();
+  });
+
   it("queues durable channel delivery using the catalog severity and a deterministic key", async () => {
     const outcome = await publishNotificationEvent(validEnvelope);
 
@@ -228,11 +243,13 @@ describe("publishNotificationEvent", () => {
   });
 
   it("skips delivery when the recipient turned the event off", async () => {
-    mockGetCollection.mockResolvedValue({
-      findOne: jest.fn().mockResolvedValue({
-        notification_preferences: { categories: { workflow: false } },
-      }),
-    });
+    mockGetCollection.mockImplementation(async (name: string) => ({
+      findOne: jest.fn().mockResolvedValue(
+        name === "platform_config"
+          ? { notification_defaults: { workflow: { completed: true } } }
+          : { notification_preferences: { categories: { workflow: false } } },
+      ),
+    }));
 
     const outcome = await publishNotificationEvent(validEnvelope);
 
@@ -253,7 +270,9 @@ describe("publishNotificationEvent", () => {
   });
 
   it("keys preferences by email and the inbox audience by subject", async () => {
-    const findOne = jest.fn().mockResolvedValue(null);
+    const findOne = jest.fn().mockResolvedValue({
+      notification_preferences: { events: { "workflow.completed": true } },
+    });
     mockGetCollection.mockResolvedValue({ findOne });
 
     await publishNotificationEvent(validEnvelope);
@@ -340,4 +359,34 @@ describe("notification retention", () => {
     await publishNotificationEvent(validEnvelope);
     expect(mockEnqueueNotification).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 7 }));
   });
+});
+
+it("requires a follow for owned autonomous runs, even when event defaults are on", async () => {
+  const agentRun = {
+    ...validEnvelope, type: "agent.completed", resource: { type: "autonomous_agent", id: "example-agent" },
+  };
+  mockGetCollection.mockResolvedValue({
+    findOne: jest.fn().mockResolvedValue({ notification_defaults: { agent: { completed: true } } }),
+  });
+  mockFollowAllowsDelivery.mockResolvedValue(false);
+
+  await expect(publishNotificationEvent(agentRun)).resolves.toBe("disabled");
+  expect(mockEnqueueNotification).not.toHaveBeenCalled();
+});
+
+it("queues a followed resource event when the catalog default is off, while honoring a personal mute", async () => {
+  const resource = { type: "ingestion_source", id: "example-source" };
+  const completed = { ...validEnvelope, type: "ingestion.completed", resource };
+  mockFollowAllowsDelivery.mockResolvedValue(true);
+
+  await expect(publishNotificationEvent(completed)).resolves.toBe("queued");
+  expect(mockEnqueueNotification).toHaveBeenCalledWith(expect.objectContaining({
+    resourceFollow: { ...resource, occurredAt: new Date(validEnvelope.occurred_at) },
+  }));
+
+  mockGetCollection.mockResolvedValue({
+    findOne: jest.fn().mockResolvedValue({ notification_preferences: { events: { "ingestion.completed": false } } }),
+  });
+  await expect(publishNotificationEvent(completed)).resolves.toBe("disabled");
+  expect(mockEnqueueNotification).toHaveBeenCalledTimes(1);
 });

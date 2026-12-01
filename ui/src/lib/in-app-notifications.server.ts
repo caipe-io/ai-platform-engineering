@@ -1,4 +1,5 @@
 import { notificationCallbackPath } from "@/lib/notifications/callback";
+import { NOTIFICATION_FOLLOW_RESOURCES, type NotificationFollowResource } from "@/lib/notifications/resource-follows";
 import { randomUUID } from "node:crypto";
 
 import { forwardAdminNotificationToSlack } from "@/lib/admin-notification-forwarding.server";
@@ -20,9 +21,14 @@ type InboxVisibilityOptions = {
   includePlatformNotifications?: boolean;
   allowedAppSourceIds?: string[];
   excludedEventTypes?: string[];
+  visibleResources?: NotificationFollowResource[];
 };
 
 const LEGACY_APP_EVENT_KEY = /^app:/;
+const LEGACY_PLATFORM_HEALTH_KEYS = {
+  "service.degraded": /^platform-health:.*:opened$/,
+  "service.recovered": /^platform-health:.*:opened:resolved$/,
+} as const;
 
 function legacyAppKeyPrefix(sourceId: string): RegExp {
   return new RegExp(`^${sourceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`);
@@ -91,10 +97,32 @@ async function notificationAudienceQuery(
   }
   if (options.excludedEventTypes?.length) {
     const eventType = { $in: options.excludedEventTypes };
+    const legacyHealthKeys = Object.entries(LEGACY_PLATFORM_HEALTH_KEYS)
+      .filter(([type]) => options.excludedEventTypes?.includes(type))
+      .map(([, key]) => key);
     visibility.push({
       $nor: [
         { source_id: "platform", event_type: eventType },
         { source_id: withoutSource, event_key: { $not: LEGACY_APP_EVENT_KEY }, event_type: eventType },
+        ...(legacyHealthKeys.length > 0
+          ? [{
+              category: "platform_health",
+              event_type: { $exists: false },
+              event_key: { $in: legacyHealthKeys },
+            }]
+          : []),
+      ],
+    });
+  }
+  const visibleResources = options.visibleResources;
+  if (visibleResources) {
+    visibility.push({
+      $or: [
+        { resource_follow: { $exists: false } },
+        ...Object.keys(NOTIFICATION_FOLLOW_RESOURCES).map((type) => ({
+          "resource_follow.type": type,
+          "resource_follow.id": { $in: visibleResources.filter((resource) => resource.type === type).map((resource) => resource.id) },
+        })),
       ],
     });
   }
@@ -131,6 +159,7 @@ export async function createInAppNotification(input: {
   sourceId?: string;
   correlationKey?: string;
   eventType?: string;
+  resourceFollow?: NotificationFollowResource;
   /** Keep the entry this many days, then let MongoDB delete it. Omit to keep it. */
   retentionDays?: number;
   lifecycleStatus?: InAppNotificationLifecycleStatus;
@@ -171,6 +200,7 @@ export async function createInAppNotification(input: {
         ...(input.sourceId ? { source_id: input.sourceId } : {}),
         ...(input.correlationKey ? { correlation_key: input.correlationKey } : {}),
         ...(input.eventType ? { event_type: input.eventType } : {}),
+        ...(input.resourceFollow ? { resource_follow: input.resourceFollow } : {}),
         ...(input.retentionDays && input.retentionDays > 0
           ? { expires_at: new Date(Date.now() + input.retentionDays * 24 * 60 * 60 * 1000) }
           : {}),

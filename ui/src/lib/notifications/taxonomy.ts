@@ -44,13 +44,13 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
   "ingestion.completed": {
     type: "ingestion.completed",
     category: "ingestion",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "success",
   },
   "ingestion.failed": {
     type: "ingestion.failed",
     category: "ingestion",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "error",
   },
   "ingestion.started": {
@@ -62,19 +62,19 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
   "workflow.completed": {
     type: "workflow.completed",
     category: "workflow",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "success",
   },
   "workflow.failed": {
     type: "workflow.failed",
     category: "workflow",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "error",
   },
   "workflow.requires_input": {
     type: "workflow.requires_input",
     category: "workflow",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "warning",
   },
   "workflow.started": {
@@ -86,13 +86,13 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
   "agent.completed": {
     type: "agent.completed",
     category: "agent",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "success",
   },
   "agent.failed": {
     type: "agent.failed",
     category: "agent",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "error",
   },
   "agent.started": {
@@ -104,7 +104,7 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
   "agent.requires_input": {
     type: "agent.requires_input",
     category: "agent",
-    defaultEnabled: true,
+    defaultEnabled: false,
     severity: "warning",
   },
   "service.degraded": {

@@ -64,6 +64,7 @@ it("opens one global Platform incident only after consecutive failures",async ()
     sourceLabel: "Platform",
     category: "platform_health",
     lifecycleStatus: "active",
+    eventType: "service.degraded",
     severity: "warning",
   }));
 });
@@ -81,6 +82,7 @@ it("automatically resolves an incident after consecutive healthy audits",async (
   expect(mockCreateNotification).toHaveBeenLastCalledWith(expect.objectContaining({
     recipientOrganizationAdmins: true,
     lifecycleStatus: "resolved",
+    eventType: "service.recovered",
     severity: "success",
     title: "Chat Runtime recovered",
   }));

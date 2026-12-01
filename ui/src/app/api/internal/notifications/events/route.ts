@@ -3,9 +3,9 @@
 // Service-to-service entry point for producers that run outside the UI server,
 // such as the Python ingestion and autonomous-agent services. Callers present
 // NOTIFICATIONS_INTERNAL_TOKEN as a bearer token. The request carries one event
-// plus its audience: explicit recipients, org admins, or both. The server
-// resolves each person's identifiers from its own user records and publishes one
-// event per recipient through the same path that in-process producers use.
+// plus its audience. For followed ingestion sources, the server derives the
+// audience from follows. Autonomous events name the task owner. The server
+// resolves recipients and publishes through the same path as other producers.
 //
 // Trust model: the token authenticates the calling service. Each recipient's
 // preferences are still applied before anything is written.

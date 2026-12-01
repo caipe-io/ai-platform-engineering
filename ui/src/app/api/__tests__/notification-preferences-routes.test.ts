@@ -9,10 +9,13 @@ import { createFakeUserSettings } from "@/lib/notifications/testing/fake-user-se
 const fake = createFakeUserSettings();
 const store = fake.docs;
 const mockPublish = jest.fn();
+let platformConfig: unknown;
 let currentUser: { email: string; sub: string } | null = null;
 
 jest.mock("@/lib/mongodb", () => ({
-  getCollection: async () => fake.collection,
+  getCollection: async (name: string) => name === "platform_config"
+    ? { findOne: async () => platformConfig }
+    : fake.collection,
 }));
 
 jest.mock("@/lib/notifications/consumer.server", () => ({
@@ -53,6 +56,7 @@ async function view(response: Response) {
 
 beforeEach(() => {
   store.clear();
+  platformConfig = null;
   jest.clearAllMocks();
   currentUser = { email: "alice@example.com", sub: "sub-alice" };
   mockPublish.mockResolvedValue("delivered");
@@ -67,10 +71,11 @@ describe("GET /api/settings/notification-preferences", () => {
   it("returns every catalog event with its default for a user with no settings", async () => {
     const data = await view(await GET(req("GET")));
     expect(data.events).toHaveLength(13);
-    expect(data.events.find((event) => event.type === "agent.requires_input")?.enabled).toBe(true);
     expect(data.events.every((event) => event.explicit === false)).toBe(true);
-    expect(data.events.find((e) => e.type === "workflow.completed")?.enabled).toBe(true);
-    expect(data.events.find((e) => e.type === "workflow.started")?.enabled).toBe(false);
+    expect(data.events.filter((event) => event.enabled).map((event) => event.type)).toEqual([
+      "service.degraded",
+      "service.recovered",
+    ]);
   });
 });
 
@@ -92,7 +97,7 @@ describe("PATCH /api/settings/notification-preferences", () => {
 
     currentUser = { email: "bob@example.com", sub: "sub-bob" };
     const bob = await view(await GET(req("GET")));
-    expect(bob.events.find((e) => e.type === "workflow.completed")?.enabled).toBe(true);
+    expect(bob.events.find((e) => e.type === "workflow.completed")?.enabled).toBe(false);
     expect(store.has("bob@example.com")).toBe(false);
     expect(store.has("alice@example.com")).toBe(true);
   });
@@ -118,8 +123,10 @@ describe("PATCH /api/settings/notification-preferences", () => {
     expect(data.preferences.events).toEqual({ "workflow.failed": false, "agent.failed": false });
   });
 
-  it("clears an override when the value is null", async () => {
-    await PATCH(req("PATCH", { events: { "workflow.failed": false } }));
+  it("inherits the admin default after a saved personal override is cleared", async () => {
+    platformConfig = { notification_defaults: { workflow: { failed: true } } };
+    const saved = await view(await PATCH(req("PATCH", { events: { "workflow.failed": false } })));
+    expect(saved.events.find((e) => e.type === "workflow.failed")).toMatchObject({ enabled: false, explicit: true });
     await PATCH(req("PATCH", { events: { "workflow.failed": null } }));
     const data = await view(await GET(req("GET")));
     expect(data.preferences.events).toEqual({});

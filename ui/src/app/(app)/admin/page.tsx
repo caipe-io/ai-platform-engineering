@@ -68,6 +68,7 @@ import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { PlatformAccessSettings } from "@/components/settings/sections/PlatformAccessSettings";
 import { ConnectionGuidanceSettings } from "@/components/agentic-apps/ConnectionGuidanceSettings";
 import { PlatformAnnouncementsSettings } from "@/components/settings/sections/PlatformAnnouncementsSettings";
+import { NotificationDefaultsSettings } from "@/components/admin/settings/NotificationDefaultsSettings";
 import { PlatformDefaultsSettings } from "@/components/settings/sections/PlatformDefaultsSettings";
 import { Button } from "@/components/ui/button";
 import {
@@ -1654,6 +1655,7 @@ function AdminPage() {
               {tabGateValues.platform_settings && (
                 <TabsContent value="defaults" className="space-y-4">
                   <PlatformDefaultsSettings readOnly={isSimulationActive} />
+                  <NotificationDefaultsSettings readOnly={isSimulationActive} />
                   <ConnectionGuidanceSettings readOnly={isSimulationActive} />
                 </TabsContent>
               )}

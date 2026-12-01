@@ -22,9 +22,9 @@
 <text x="778" y="200" fill="#465978" font-size="15" font-weight="500">when no event override is set</text>
 <rect x="760" y="285" width="264" height="110" rx="12" fill="#f5eafa" stroke="#783f92" stroke-width="1.4"/>
 <text x="778" y="306" fill="#783f92" font-size="12" font-weight="750">ACCESS CONTROL</text>
-<text x="778" y="334" fill="#172644" font-size="19" font-weight="720">3. Catalog default</text>
-<text x="778" y="361" fill="#465978" font-size="15" font-weight="500">Use the event default when</text>
-<text x="778" y="380" fill="#465978" font-size="15" font-weight="500">neither override is set</text>
+<text x="778" y="334" fill="#172644" font-size="19" font-weight="720">3. Event default</text>
+<text x="778" y="361" fill="#465978" font-size="15" font-weight="500">Use the admin setting or</text>
+<text x="778" y="380" fill="#465978" font-size="15" font-weight="500">the catalog fallback</text>
 <path d="M304,160 L400,160 M391.1,164.6 L400,160 L391.1,155.4" fill="none" stroke="#596b88" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="308" y="151" fill="#465978" font-size="12" font-weight="600">Look up event</text>
 <path d="M664,160 L760,160 M751.1,164.6 L760,160 L751.1,155.4" fill="none" stroke="#596b88" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>

@@ -20,6 +20,8 @@ from pymongo import AsyncMongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import DuplicateKeyError
 from pymongo.read_preferences import ReadPreference
 
+from common.notification_events import ingestion_notifications_configured, notify_ingestion_outcome
+
 CURRENT_CLAIM: ContextVar[dict[str, Any] | None] = ContextVar("rag_claim", default=None)
 LEASE_SECONDS = 120
 
@@ -394,7 +396,7 @@ class MongoStorage:
       {"$set": {"lease_until": utcnow(), "released": True}},
     )
     await self.db.rag_datasources.update_one({"_id": f"rag/datasource:{claim['_id']}", "claim_token": claim["token"]}, {"$set": {"claim_until": utcnow()}})
-    await self.db.rag_jobs.update_many({"claim_token": claim["token"], "status": {"$in": ["pending", "in_progress"]}}, {"$set": {"status": "failed", "message": "Ingestion stopped before completion; retry explicitly", "completed_at": int(utcnow().timestamp())}})
+    await self._fail_interrupted_jobs({"claim_token": claim["token"]}, "Ingestion stopped before completion; retry explicitly")
 
   async def assert_claim(self, datasource_id: str, token: str) -> None:
     if not await self.db.rag_datasource_claims.find_one({"_id": datasource_id, "token": token, "lease_until": {"$gt": utcnow()}}):
@@ -404,11 +406,27 @@ class MongoStorage:
     async for command in self.db.rag_commands.find({"state": "claimed", "lease_until": {"$lte": utcnow()}}):
       changed = await self.db.rag_commands.update_one({"_id": command["_id"], "token": command["token"], "state": "claimed", "lease_until": {"$lte": utcnow()}}, {"$set": {"state": "failed", "expires_at": utcnow() + timedelta(days=7)}})
       if changed.modified_count and command.get("job_id"):
-        await self.db.rag_jobs.update_one(
-          {"_id": command["job_id"], "status": {"$in": ["pending", "in_progress"]}},
-          {"$set": {"status": "failed", "message": "Command worker stopped; retry explicitly", "completed_at": int(utcnow().timestamp())}},
-        )
-    await self.db.rag_jobs.update_many(
-      {"status": {"$in": ["pending", "in_progress"]}, "claim_until": {"$lte": utcnow()}},
-      {"$set": {"status": "failed", "message": "Ingestor lease expired; retry explicitly", "completed_at": int(utcnow().timestamp())}},
-    )
+        await self._fail_interrupted_jobs({"_id": command["job_id"]}, "Command worker stopped; retry explicitly")
+    await self._fail_interrupted_jobs({"claim_until": {"$lte": utcnow()}}, "Ingestor lease expired; retry explicitly")
+
+  async def _fail_interrupted_jobs(self, match: dict[str, Any], message: str) -> None:
+    query = {**match, "status": {"$in": ["pending", "in_progress"]}}
+    occurred_at = utcnow()
+    update = {"$set": {"status": "failed", "message": message, "completed_at": int(occurred_at.timestamp())}}
+    jobs = self.db.rag_jobs
+    if not ingestion_notifications_configured():
+      await jobs.update_many(query, update)
+      return
+
+    # An expired worker and a recovery pass can reach the same job. Publish
+    # only for rows this pass actually transitioned to failed.
+    failed = []
+    async for candidate in jobs.find(query, {"_id": 1}):
+      previous = await jobs.find_one_and_update({**query, "_id": candidate["_id"]}, update, return_document=ReturnDocument.BEFORE)
+      if previous:
+        failed.append(previous)
+    for offset in range(0, len(failed), 8):
+      await asyncio.gather(*[
+        notify_ingestion_outcome(self, job.get("datasource_id"), job["_id"], "failed", occurred_at)
+        for job in failed[offset:offset + 8]
+      ])

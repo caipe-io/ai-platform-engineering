@@ -141,6 +141,7 @@ export async function runNotificationDeliveriesOnce(): Promise<number> {
           delivery.sourceId,
           delivery.eventType,
           delivery.channel,
+          ...(delivery.resourceFollow ? [delivery.resourceFollow] as const : []),
         );
         if (allowed && delivery.channel !== "in_app") {
           const [global, source] = await Promise.all([
@@ -178,6 +179,12 @@ export async function runNotificationDeliveriesOnce(): Promise<number> {
               sourceId: delivery.sourceId,
               correlationKey: delivery.correlationKey,
               eventType: delivery.eventType,
+              ...(delivery.resourceFollow ? {
+                resourceFollow: {
+                  type: delivery.resourceFollow.type,
+                  id: delivery.resourceFollow.id,
+                },
+              } : {}),
               retentionDays: delivery.retentionDays,
             });
           } else {

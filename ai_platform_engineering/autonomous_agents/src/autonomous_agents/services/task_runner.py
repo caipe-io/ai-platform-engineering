@@ -40,6 +40,7 @@ from autonomous_agents.services.dynamic_agents_client import (
     invoke_dynamic_agent_streaming,
 )
 from autonomous_agents.services.mongo import RunStore
+from autonomous_agents.services.notification_events import notify_autonomous_run
 from autonomous_agents.services.webex_threads import (
     WebexThreadEntry,
     WebexThreadMap,
@@ -506,6 +507,8 @@ async def execute_task(
         # trigger_instance_id). Done last so a flaky update never
         # masks a successful run; the helper is itself no-raise.
         await _attach_run_to_trigger_safely(trigger_instance_id, run_id)
+        if follow_up is None:
+            await notify_autonomous_run(task, run)
 
     return run
 

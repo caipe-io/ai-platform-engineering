@@ -8,9 +8,11 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
+import { loadNotificationDefaults } from "@/lib/notifications/defaults.server";
 import {
   isNotificationEnabled,
   parseNotificationPreferencePatch,
+  type NotificationDefaults,
   type NotificationPreferences,
 } from "@/lib/notifications/preferences";
 import {
@@ -22,13 +24,13 @@ import { updateNotificationPreferences } from "@/lib/notifications/preferences.s
 import type { UserSettings } from "@/types/mongodb";
 import { NextRequest } from "next/server";
 
-function effectiveView(preferences: NotificationPreferences | null) {
+function effectiveView(preferences: NotificationPreferences | null, defaults: NotificationDefaults) {
   return {
     categories: NOTIFICATION_CATEGORIES,
     events: NOTIFICATION_EVENT_TYPES.map((type) => ({
       type,
       category: NOTIFICATION_EVENT_CATALOG[type].category,
-      enabled: isNotificationEnabled(type, preferences),
+      enabled: isNotificationEnabled(type, preferences, defaults),
       explicit:
         preferences?.events?.[type] !== undefined ||
         preferences?.categories?.[NOTIFICATION_EVENT_CATALOG[type].category] !== undefined,
@@ -40,11 +42,14 @@ function effectiveView(preferences: NotificationPreferences | null) {
 export const GET = withErrorHandler(async (request: NextRequest) => {
   return withAuth(request, async (_req, user) => {
     const settings = await getCollection<UserSettings>("user_settings");
-    const doc = await settings.findOne(
-      { user_id: user.email },
-      { projection: { notification_preferences: 1 } },
-    );
-    return successResponse(effectiveView(doc?.notification_preferences ?? null));
+    const [doc, defaults] = await Promise.all([
+      settings.findOne(
+        { user_id: user.email },
+        { projection: { notification_preferences: 1 } },
+      ),
+      loadNotificationDefaults(),
+    ]);
+    return successResponse(effectiveView(doc?.notification_preferences ?? null, defaults));
   });
 });
 
@@ -62,8 +67,8 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       throw new ApiError(parsed.error, 400, "INVALID_PREFERENCES");
     }
 
+    const defaults = await loadNotificationDefaults();
     const merged = await updateNotificationPreferences(user.email, parsed.patch);
-
-    return successResponse(effectiveView(merged));
+    return successResponse(effectiveView(merged, defaults));
   });
 });

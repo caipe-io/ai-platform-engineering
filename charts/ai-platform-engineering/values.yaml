@@ -55,6 +55,8 @@ global:
     tokenSecret:
       name: ""
       key: token
+    # Internal UI base URL. Defaults to http://<release>-caipe-ui:3000.
+    publisherUrl: ""
 
   # -- Global image tag override. When set, overrides the default appVersion-based
   # image tag for ALL subcharts (MCP servers, dynamic agents, UI, etc.) in a single place.

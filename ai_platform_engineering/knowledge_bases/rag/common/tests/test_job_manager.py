@@ -9,8 +9,11 @@ pending" guard treats PENDING as blocking).
 """
 
 import time
+from unittest.mock import AsyncMock, MagicMock
 
-from common.job_manager import JobInfo, JobStatus, is_stale_pending_job
+import pytest
+
+from common.job_manager import JobInfo, JobManager, JobStatus, is_stale_pending_job
 
 
 def _job(status: JobStatus, age_seconds: int) -> JobInfo:
@@ -51,3 +54,22 @@ def test_non_pending_statuses_are_never_stale():
         JobStatus.FAILED,
     ):
         assert is_stale_pending_job(_job(status, age_seconds=99999)) is False
+
+@pytest.mark.asyncio
+async def test_terminal_transition_publishes_once(monkeypatch):
+  storage = MagicMock()
+  jobs = storage.db.rag_jobs
+  jobs.find_one = AsyncMock(return_value={"datasource_id": "example-source", "status": "in_progress"})
+  jobs.find_one_and_update = AsyncMock(side_effect=[
+    {"datasource_id": "example-source", "status": "in_progress"},
+    {"datasource_id": "example-source", "status": "completed"},
+  ])
+  notify = AsyncMock()
+  monkeypatch.setattr("common.job_manager.notify_ingestion_outcome", notify)
+  manager = JobManager(storage=storage)
+
+  assert await manager.upsert_job("example-job", status=JobStatus.COMPLETED)
+  assert await manager.upsert_job("example-job", status=JobStatus.COMPLETED)
+
+  notify.assert_awaited_once()
+  assert notify.await_args.args[1:4] == ("example-source", "example-job", "completed")

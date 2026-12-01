@@ -3,6 +3,7 @@ from typing import Dict, List, Optional
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from common.mongo_storage import CURRENT_CLAIM, MongoStorage, utcnow, live_filter
+from common.notification_events import notify_ingestion_outcome
 from common.utils import get_logger
 import time
 from pydantic import BaseModel, Field
@@ -17,6 +18,10 @@ class JobStatus(str, Enum):
   COMPLETED_WITH_ERRORS = "completed_with_errors"
   TERMINATED = "terminated"
   FAILED = "failed"
+
+
+_NOTIFIABLE_JOB_STATUSES = {JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_ERRORS, JobStatus.FAILED}
+_TERMINAL_JOB_STATUSES = _NOTIFIABLE_JOB_STATUSES | {JobStatus.TERMINATED}
 
 
 class JobInfo(BaseModel):
@@ -72,7 +77,7 @@ class JobManager:
 
   async def upsert_job(self, job_id: str, *, status: Optional[JobStatus] = None, message: Optional[str] = None, total: Optional[int] = None, datasource_id: Optional[str] = None) -> bool:
     updates = {key: value for key, value in {"status": status.value if status else None, "message": message, "total": total, "datasource_id": datasource_id}.items() if value is not None}
-    if status in {JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_ERRORS, JobStatus.FAILED, JobStatus.TERMINATED}:
+    if status in _TERMINAL_JOB_STATUSES:
       updates["completed_at"] = int(time.time())
     record = await self.jobs.find_one({"_id": job_id, **live_filter()})
     if record:
@@ -81,8 +86,7 @@ class JobManager:
         query = {"_id": job_id}
       if not updates:
         return bool(await self.jobs.find_one(query))
-      changed = await self.jobs.update_one(query, {"$set": updates})
-      return changed.matched_count == 1
+      return await self._update_job(job_id, query, updates, status)
     new = {"_id": job_id, "job_id": job_id, "status": "pending", "created_at": int(time.time()), "progress_counter": 0, "failed_counter": 0, "document_count": 0, "chunk_count": 0, "error_sequence": 0, **updates}
     claim = CURRENT_CLAIM.get()
     if claim:
@@ -91,6 +95,7 @@ class JobManager:
       await self.storage.assert_claim(claim["_id"], claim["token"])
       current = await self.storage.db.rag_datasource_claims.find_one({"_id": claim["_id"], "token": claim["token"]})
       new.update(claim_token=claim["token"], claim_until=current["lease_until"])
+    occurred_at = utcnow()
     try:
       await self.jobs.insert_one(new)
     except DuplicateKeyError:
@@ -98,11 +103,23 @@ class JobManager:
       # insert must neither resurrect them nor retry recursively.
       if not updates:
         return bool(await self.jobs.find_one(self._write_filter(job_id)))
-      changed = await self.jobs.update_one(self._write_filter(job_id), {"$set": updates})
-      return changed.matched_count == 1
+      return await self._update_job(job_id, self._write_filter(job_id), updates, status)
+    if status and status in _NOTIFIABLE_JOB_STATUSES:
+      await notify_ingestion_outcome(self.storage, datasource_id, job_id, status.value, occurred_at)
     if datasource_id:
       await self._cleanup_old_jobs_for_datasource(datasource_id)
     return True
+
+  async def _update_job(self, job_id: str, query: dict, updates: dict, status: JobStatus | None) -> bool:
+    if not status or status not in _NOTIFIABLE_JOB_STATUSES:
+      changed = await self.jobs.update_one(query, {"$set": updates})
+      return changed.matched_count == 1
+    occurred_at = utcnow()
+    previous = await self.jobs.find_one_and_update(query, {"$set": updates}, return_document=ReturnDocument.BEFORE)
+    if previous and previous.get("status") not in _TERMINAL_JOB_STATUSES:
+      datasource_id = updates.get("datasource_id", previous.get("datasource_id"))
+      await notify_ingestion_outcome(self.storage, datasource_id, job_id, status.value, occurred_at)
+    return previous is not None
 
   async def _increment(self, job_id: str, field: str, increment: int) -> int:
     record = await self.jobs.find_one_and_update(self._write_filter(job_id), {"$inc": {field: increment}}, return_document=ReturnDocument.AFTER)
@@ -141,11 +158,13 @@ class JobManager:
     command = await self.storage.db.rag_commands.find_one({"job_id": job_id, "state": {"$in": ["queued", "claimed"]}, **live_filter()})
     if command:
       return False
-    changed = await self.jobs.update_one(
-      {"_id": job_id, "status": "pending", "created_at": {"$lt": int(time.time()) - DEFAULT_STALE_PENDING_JOB_SECONDS}},
-      {"$set": {"status": "failed", "message": "No ingestor picked up this job before it went stale; marked as failed.", "completed_at": int(time.time())}},
+    now = int(time.time())
+    return await self._update_job(
+      job_id,
+      {"_id": job_id, "status": "pending", "created_at": {"$lt": now - DEFAULT_STALE_PENDING_JOB_SECONDS}},
+      {"status": JobStatus.FAILED.value, "message": "No ingestor picked up this job before it went stale; marked as failed.", "completed_at": now},
+      JobStatus.FAILED,
     )
-    return changed.modified_count == 1
 
   async def terminate_job(self, job_id: str) -> bool:
     return await self.upsert_job(job_id, status=JobStatus.TERMINATED)

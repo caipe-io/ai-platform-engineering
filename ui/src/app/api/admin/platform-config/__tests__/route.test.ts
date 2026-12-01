@@ -111,6 +111,69 @@ describe("admin platform-config route", () => {
     expect(mockGetCollection).not.toHaveBeenCalled();
   });
 
+  it("updates individual notification defaults and returns effective defaults on read", async () => {
+    const { GET, PATCH } = await import("../route");
+    const col = {
+      findOne: jest.fn().mockResolvedValue({
+        notification_defaults: { workflow: { completed: true }, service: { recovered: false } },
+      }),
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+    };
+    mockGetCollection.mockResolvedValue(col);
+
+    const response = await PATCH(request("/api/admin/platform-config", {
+      method: "PATCH",
+      body: JSON.stringify({ notification_defaults: { "workflow.completed": true, "service.recovered": false } }),
+    }));
+    expect((await response.json()).data.notification_defaults).toEqual({
+      "workflow.completed": true,
+      "service.recovered": false,
+    });
+    expect(col.updateOne).toHaveBeenCalledWith(
+      { _id: "platform_settings" },
+      {
+        $set: {
+          "notification_defaults.workflow.completed": true,
+          "notification_defaults.service.recovered": false,
+          updated_at: expect.any(Date),
+          updated_by: "admin@example.com",
+        },
+      },
+      { upsert: true },
+    );
+
+    const loaded = await GET(request("/api/admin/platform-config"));
+    const { data } = await loaded.json();
+    expect(data.notification_defaults).toMatchObject({
+      "workflow.completed": true,
+      "workflow.failed": false,
+      "service.degraded": true,
+      "service.recovered": false,
+    });
+  });
+
+  it.each([null, { "workflow.completed": "true" }, { "unknown.event": true }])(
+    "rejects invalid notification defaults: %p",
+    async (notification_defaults) => {
+      const { PATCH } = await import("../route");
+      await expect(PATCH(request("/api/admin/platform-config", {
+        method: "PATCH",
+        body: JSON.stringify({ notification_defaults }),
+      }))).rejects.toMatchObject({ statusCode: 400 });
+      expect(mockGetCollection).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requires platform configuration admin permission before saving notification defaults", async () => {
+    mockRequireResourcePermission.mockRejectedValueOnce(new Error("admin required"));
+    const { PATCH } = await import("../route");
+    await expect(PATCH(request("/api/admin/platform-config", {
+      method: "PATCH",
+      body: JSON.stringify({ notification_defaults: { "workflow.completed": true } }),
+    }))).rejects.toThrow("admin required");
+    expect(mockGetCollection).not.toHaveBeenCalled();
+  });
+
   it("requires system_config read access before returning platform config", async () => {
     const { GET } = await import("../route");
 

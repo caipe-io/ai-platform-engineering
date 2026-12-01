@@ -1,5 +1,6 @@
 import { enqueueNotification } from "@/lib/notifications/delivery.server";
 import { getCollection } from "@/lib/mongodb";
+import { loadNotificationDefaults } from "@/lib/notifications/defaults.server";
 import {
   notificationEventKey,
   parseNotificationEnvelope,
@@ -11,6 +12,8 @@ import {
 } from "@/lib/notifications/preferences";
 import { NOTIFICATION_EVENT_CATALOG } from "@/lib/notifications/taxonomy";
 import type { UserSettings } from "@/types/mongodb";
+import { isNotificationFollowType, supportsFollowEvent } from "./resource-follows";
+import { resourceFollowAllowsDelivery } from "./resource-follows.server";
 
 export type NotificationPublishOutcome =
   "delivered" | "disabled" | "invalid" | "failed" | "queued";
@@ -61,10 +64,21 @@ export async function publishNotificationEvent(
 export async function storeNotificationEnvelope(
   envelope: NotificationEnvelope,
 ): Promise<NotificationPublishOutcome> {
-  const preferences = await loadNotificationPreferences(
-    envelope.recipient_email,
-  );
-  if (!isNotificationEnabled(envelope.type, preferences)) {
+  const { resource, type } = envelope;
+  const resourceFollow = isNotificationFollowType(resource.type)
+    ? { type: resource.type, id: resource.id, occurredAt: new Date(envelope.occurred_at) }
+    : undefined;
+  if (resourceFollow &&
+    (!supportsFollowEvent(resourceFollow.type, type) ||
+      !(await resourceFollowAllowsDelivery(envelope.recipient_subject, resourceFollow, resourceFollow.occurredAt)))
+  ) return "disabled";
+
+  const [preferences, defaults] = await Promise.all([
+    loadNotificationPreferences(envelope.recipient_email),
+    // Following a resource is an explicit opt-in for its terminal events.
+    resourceFollow ? { [type]: true } : loadNotificationDefaults(),
+  ]);
+  if (!isNotificationEnabled(envelope.type, preferences, defaults)) {
     return "disabled";
   }
 
@@ -84,6 +98,7 @@ export async function storeNotificationEnvelope(
     severity: definition.severity,
     retentionDays: notificationRetentionDays(),
     correlationKey: envelope.correlation_id,
+    ...(resourceFollow ? { resourceFollow } : {}),
   });
   return "queued";
 }

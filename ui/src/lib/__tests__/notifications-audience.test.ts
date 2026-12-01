@@ -7,6 +7,12 @@ import { parseNotificationEventRequest } from "@/lib/notifications/request";
 const mockFind = jest.fn();
 const mockReadTuples = jest.fn();
 const mockPublishEvent = jest.fn();
+const mockFollowers = jest.fn();
+
+jest.mock("@/lib/notifications/resource-follows.server", () => ({
+  listResourceFollowerSubjects: (...args: unknown[]) => mockFollowers(...args),
+  ingestionSourceName: async () => "Example source",
+}));
 
 jest.mock("@/lib/mongodb", () => ({
   getCollection: async () => ({
@@ -363,4 +369,43 @@ describe("fan-out", () => {
     expect(mockPublishEvent).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
+});
+
+it("fans ingestion events out only to the source's followers", async () => {
+  mockFollowers.mockResolvedValue(["sub-bob"]);
+  const parsed = parseNotificationEventRequest({
+    ...baseEvent,
+    resource: { type: "ingestion_source", id: "example-source" },
+  });
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+
+  await expect(publishNotificationRequest(parsed.request)).resolves.toMatchObject({ recipients: 1 });
+  expect(mockFollowers).toHaveBeenCalledWith(
+    { type: "ingestion_source", id: "example-source" },
+    new Date(baseEvent.occurred_at),
+  );
+  expect(mockPublishEvent).toHaveBeenCalledTimes(1);
+  expect(mockPublishEvent).toHaveBeenCalledWith(expect.objectContaining({
+    recipient_subject: "sub-bob",
+    data: expect.objectContaining({ summary: "Example source · Ingestion finished" }),
+  }));
+});
+
+it("requires a single owner for autonomous events and forbids an explicit ingestion audience", () => {
+  const agent = {
+    ...baseEvent,
+    type: "agent.failed",
+    resource: { type: "autonomous_agent", id: "example-agent" },
+  };
+  expect(parseNotificationEventRequest(agent).ok).toBe(false);
+  expect(parseNotificationEventRequest({ ...agent, recipients: [{ subject: "sub-alice" }] }).ok).toBe(true);
+  expect(parseNotificationEventRequest({
+    ...agent, recipients: [{ subject: "sub-alice" }, { subject: "sub-bob" }],
+  }).ok).toBe(false);
+  expect(parseNotificationEventRequest({
+    ...baseEvent,
+    resource: { type: "ingestion_source", id: "example-source" },
+    include_org_admins: true,
+  }).ok).toBe(false);
 });

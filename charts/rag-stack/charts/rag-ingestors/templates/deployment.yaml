@@ -58,6 +58,17 @@ spec:
           {{- end }}
           env:
             {{- $global := $.Values.global | default dict }}
+            {{- $notifications := $global.notifications | default dict }}
+            {{- if $notifications.enabled }}
+            {{- $token := $notifications.tokenSecret | default dict }}
+            - name: NOTIFICATIONS_INTERNAL_URL
+              value: {{ $notifications.publisherUrl | default (printf "http://%s-caipe-ui:3000" $.Release.Name) | quote }}
+            - name: NOTIFICATIONS_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "global.notifications.tokenSecret.name is required when enabled" $token.name | quote }}
+                  key: {{ $token.key | default "token" | quote }}
+            {{- end }}
             {{- $rag := $global.rag | default dict }}
             {{- $oidc := $rag.ingestorOidc | default dict }}
             {{- $secretRef := $oidc.clientSecretRef | default dict }}

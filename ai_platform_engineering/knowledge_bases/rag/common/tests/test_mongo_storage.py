@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from datetime import timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -34,7 +35,11 @@ async def isolated(test):
     await storage.aclose()
 
 
-def test_claim_excludes_competing_workers_and_fences_expired_owner():
+def test_claim_excludes_competing_workers_and_fences_expired_owner(monkeypatch: pytest.MonkeyPatch):
+  publisher = AsyncMock()
+  monkeypatch.setattr("common.mongo_storage.ingestion_notifications_configured", lambda: True)
+  monkeypatch.setattr("common.mongo_storage.notify_ingestion_outcome", publisher)
+
   async def scenario(storage):
     metadata = MetadataStorage(storage)
     jobs = JobManager(storage=storage)
@@ -58,6 +63,9 @@ def test_claim_excludes_competing_workers_and_fences_expired_owner():
     CURRENT_CLAIM.reset(marker)
     await storage.recover_interrupted()
     assert (await jobs.get_job("first")).status == JobStatus.FAILED
+    await storage.recover_interrupted()
+    publisher.assert_awaited_once()
+    assert publisher.await_args.args[1:4] == ("primary", "first", "failed")
     marker = CURRENT_CLAIM.set(second)
     await metadata.store_datasource_info(source)
     assert await jobs.upsert_job("second", datasource_id="primary", status=JobStatus.IN_PROGRESS)
