@@ -57,6 +57,7 @@ type RawInstallation = {
   visible?: unknown;
   runtime_mount_path?: unknown;
   runtime_origin_override?: unknown;
+  token_signing_algorithm?: unknown;
   access_overrides?: unknown;
   host_route_claims?: unknown;
   navigation_overrides?: unknown;
@@ -183,12 +184,18 @@ export function loadConfiguredAgenticApps(
       throw new Error(`${path}.app_id must match manifest id "${manifest.id}"`);
     }
 
+    const tokenSigningAlgorithm = raw.token_signing_algorithm;
+    const validSigningAlgorithm = tokenSigningAlgorithm === "HS256" || tokenSigningAlgorithm === "RS256";
+    if (tokenSigningAlgorithm !== undefined && !validSigningAlgorithm) {
+      throw new Error(`${path}.token_signing_algorithm must be HS256 or RS256`);
+    }
     const installation: AgenticAppInstallation = {
       appId,
       packageId,
       installed: optionalBoolean(raw.installed, true, `${path}.installed`),
       enabled: optionalBoolean(raw.enabled, true, `${path}.enabled`),
       visible: optionalBoolean(raw.visible, true, `${path}.visible`),
+      ...(validSigningAlgorithm ? { tokenSigningAlgorithm } : {}),
       selectedUiProfile:
         raw.selected_ui_profile === undefined
           ? manifest.ui.profiles[0]?.id

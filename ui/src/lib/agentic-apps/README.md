@@ -1,5 +1,12 @@
 # Agentic Apps
 
+## App token signing
+
+The installation's `token_signing_algorithm` selects the gateway's signing
+profile for app bearer tokens and assistant proofs. Existing installations
+default to HS256. RS256 verifiers use CAIPE's public JWKS and a configured issuer.
+See the [signing configuration and rollout guide](../../../../docs/docs/features/agentic-apps.md#signing-profiles).
+
 ## Assistant connection guidance
 
 - Admin → Platform configuration → Defaults → Assistant connection guidance: choose an installed assistant app, add up to five channel guides, preview, and explicitly save.

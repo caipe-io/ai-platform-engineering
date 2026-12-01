@@ -111,9 +111,9 @@ The app-scoped JWT is the authoritative identity contract:
 | Claim | Meaning |
 | --- | --- |
 | `sub` | Stable subject from the authenticated OIDC session. Required. |
-| `aud` | `agentic-app:<app-id>`. Prevents accidental cross-app replay when verifiers enforce it. A holder of the shared signing secret can still forge another app's token. |
+| `aud` | `agentic-app:<app-id>`. Binds the token to the destination when the verifier checks it. |
 | `app_id` | Registered destination application. |
-| `iss` | Host issuer, `caipe-agentic-apps` unless configured otherwise. |
+| `iss` | Host issuer. HS256 defaults to `caipe-agentic-apps`. RS256 uses the deployment-specific issuer below. |
 | `scp` / `scope` | Scopes granted by the matched route policy. |
 | `name`, `email` | Optional display metadata. Never authorization keys. |
 | `decision_id`, `correlation_id`, `jti` | Per-request tracing identifiers. |
@@ -124,16 +124,93 @@ identity headers, all `X-CAIPE-*` headers, and destination-specific identity
 headers before adding its own values. `X-CAIPE-*` response/request hints are
 useful for logs, but an app must authorize only after verifying the Bearer JWT.
 
-The app-scoped signing key is symmetric in this first contract. Set a dedicated
-`AGENTIC_APP_TOKEN_SECRET` of at least 32 random bytes in both the CAIPE UI and
-each app using `app-scoped-token`. Do not reuse `NEXTAUTH_SECRET`. Because this first slice
-uses one verifier secret, every registered runtime that receives it is inside
-the same token-signing trust boundary. Per-app keys or host-only asymmetric
-signing with JWKS are required before treating runtimes as mutually untrusted.
+### Signing profiles
+
+Existing installations default to HS256. Set a dedicated
+`AGENTIC_APP_TOKEN_SECRET` of at least 32 random bytes on the host and each
+legacy verifier. Every holder of that secret has signing authority over legacy
+integrations on the instance. Use a key dedicated to Agentic Apps.
+
+For RS256, mount a dedicated RSA private key (at least 2048 bits, unencrypted
+PEM) as a read-only secret file available only to CAIPE. Configure these values
+on the host and use a dedicated signing key and issuer for each environment.
+
+```text
+AGENTIC_APP_TOKEN_RS256_ISSUER=https://host.example.test
+AGENTIC_APP_TOKEN_RS256_PRIVATE_KEY_FILE=/run/secrets/agentic-apps/signing.pem
+# Optional next or previous public key (SPKI PEM) during rotation.
+AGENTIC_APP_TOKEN_RS256_OVERLAP_PUBLIC_KEY_FILE=/run/config/agentic-apps/overlap.pem
+```
+
+The host serves the public keys at
+`https://host.example.test/api/agentic-apps/.well-known/jwks.json`. The route is
+available as soon as the signing key is configured and Agentic Apps are enabled.
+JWKS is public and contains only public keys. Each token has a `kid` derived
+from the public key. Keep the key files fixed for the lifetime of a replica and
+restart the host after changes.
+
+Set `token_signing_algorithm: RS256` on the selected catalog installation.
+The same algorithm applies to app-scoped bearer tokens and signed assistant
+proofs. Trusted user access-token forwarding still uses the OIDC access token
+as its bearer credential.
+
+### Migrate an app
+
+1. Deploy the host signing configuration and confirm the JWKS is reachable from
+   the app. Deploy verifier support with the exact issuer and JWKS URL from
+   trusted configuration.
+2. In an app-specific maintenance window, pause traffic and allow already issued
+   HS256 tokens to expire (five minutes by default, plus verifier clock skew).
+   Roll all host replicas with the app opted in and switch that app's verifier
+   to RS256. Resume traffic after a successful end-to-end request.
+3. Remove the shared secret from the migrated app. Keep the host's HS256 secret
+   only while legacy installations still need it. To roll back during migration,
+   pause that app again, restore HS256 on the issuer and app together, and resume
+   once all replicas agree.
+
+The app's verifier must require RS256, the configured issuer, the exact audience
+and app ID, a valid expiry, and a nonempty subject. Check the scopes for the
+operation. Resolve the key ID only against the configured JWKS and reject tokens
+if verification or key discovery fails. The following example uses `jose`.
+
+```js
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const issuer = "https://host.example.test";
+const appId = "example-app";
+const audience = `agentic-app:${appId}`;
+const keys = createRemoteJWKSet(
+  new URL("https://host.example.test/api/agentic-apps/.well-known/jwks.json"),
+  { cacheMaxAge: 60_000 },
+);
+
+async function verifyAppToken(token, requiredScope) {
+  const { payload, protectedHeader } = await jwtVerify(token, keys, {
+    algorithms: ["RS256"], issuer, audience, typ: "JWT",
+    requiredClaims: ["exp", "sub"],
+  });
+  if (!protectedHeader.kid || payload.aud !== audience || payload.app_id !== appId ||
+      typeof payload.sub !== "string" || !payload.sub.trim() || !Array.isArray(payload.scp) || !payload.scp.includes(requiredScope)) {
+    throw new Error("Invalid app token or scope");
+  }
+  return payload;
+}
+```
+
+### Rotate the RS256 key
+
+1. Publish the next public key as the overlap key with the current signer still
+   active. Wait until every replica serves both keys and verifier caches have
+   had time to refresh.
+2. Roll the next private key into use and configure the previous public key as
+   the overlap key. All replicas continue to publish both keys during this roll.
+3. After the last token signed with the previous key has expired, including
+   allowed clock skew, remove the overlap key and roll the host again. The old
+   key is fully retired after the JWKS cache window.
 
 ## Configure the host
 
-Enable the feature and mount one YAML file into the UI container:
+Enable the feature and mount one YAML file into the UI container. This example uses the legacy signing profile.
 
 ```text
 AGENTIC_APPS_INSTALL_ENABLED=true
@@ -218,6 +295,7 @@ agentic_apps:
   installations:
     - app_id: example-app
       package_id: example-app
+      # token_signing_algorithm: RS256  # Enable after deploying the verifier.
       installed: true
       enabled: true
       visible: true

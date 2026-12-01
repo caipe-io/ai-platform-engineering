@@ -1,4 +1,8 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { jwtVerify, SignJWT, type JWTVerifyGetKey } from "jose";
+
+import type { AgenticAppTokenSigningAlgorithm } from "@/types/agentic-app";
+import { getAsymmetricSigningConfig } from "./signing-keys";
 
 export type MintAgenticAppTokenInput = {
   appId: string;
@@ -26,8 +30,18 @@ export type VerifiedAgenticAppToken = Record<string, unknown> & {
 const DEFAULT_TTL_SECONDS = 5 * 60;
 
 /** Fail startup before exposing an enabled runtime with no signing key. */
-export function validateAgenticAppTokenConfiguration(): void {
-  tokenSecret();
+export async function validateAgenticAppTokenConfiguration(
+  algorithms: readonly AgenticAppTokenSigningAlgorithm[],
+): Promise<void> {
+  if (algorithms.includes("HS256")) tokenSecret();
+  const asymmetric = await getAsymmetricSigningConfig(tokenIssuer());
+  if (!asymmetric && algorithms.includes("RS256")) {
+    throw new Error("RS256 signing is not configured");
+  }
+}
+
+export async function getAgenticAppTokenJwks() {
+  return (await getAsymmetricSigningConfig(tokenIssuer()))?.jwks ?? null;
 }
 
 export function getAgenticAppTokenAudience(appId: string): string {
@@ -36,11 +50,15 @@ export function getAgenticAppTokenAudience(appId: string): string {
 
 export async function mintAgenticAppToken(
   input: MintAgenticAppTokenInput,
+  algorithm: AgenticAppTokenSigningAlgorithm = "HS256",
 ): Promise<{ token: string; expiresAt: string }> {
+  const legacyIssuer = tokenIssuer();
+  const asymmetric = algorithm === "RS256" ? await getAsymmetricSigningConfig(legacyIssuer) : null;
+  if (algorithm === "RS256" && !asymmetric) throw new Error("RS256 signing is not configured");
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = issuedAt + (input.ttlSeconds ?? DEFAULT_TTL_SECONDS);
   const payload = {
-    iss: tokenIssuer(),
+    iss: asymmetric?.issuer ?? legacyIssuer,
     aud: getAgenticAppTokenAudience(input.appId),
     sub: input.subject,
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
@@ -56,7 +74,11 @@ export async function mintAgenticAppToken(
     exp: expiresAt,
   };
   return {
-    token: signHs256(payload),
+    token: asymmetric
+      ? await new SignJWT(payload)
+          .setProtectedHeader({ alg: "RS256", typ: "JWT", kid: asymmetric.kid })
+          .sign(asymmetric.privateKey)
+      : signHs256(payload),
     expiresAt: new Date(expiresAt * 1000).toISOString(),
   };
 }
@@ -65,9 +87,16 @@ export async function mintAgenticAppToken(
 export async function verifyAgenticAppToken(
   token: string,
   appId: string,
+  asymmetric?: { issuer: string; jwks: JWTVerifyGetKey },
 ): Promise<VerifiedAgenticAppToken> {
-  const payload = verifyHs256(token);
-  if (payload.iss !== tokenIssuer()) throw new Error("invalid token issuer");
+  const issuer = asymmetric?.issuer ?? tokenIssuer();
+  const payload = asymmetric
+    ? (await jwtVerify(token, (header, jws) => {
+        if (!header.kid) throw new Error("missing token key id");
+        return asymmetric.jwks(header, jws);
+      }, { algorithms: ["RS256"], typ: "JWT", issuer })).payload
+    : verifyHs256(token);
+  if (payload.iss !== issuer) throw new Error("invalid token issuer");
   if (payload.aud !== getAgenticAppTokenAudience(appId)) {
     throw new Error("invalid token audience");
   }
