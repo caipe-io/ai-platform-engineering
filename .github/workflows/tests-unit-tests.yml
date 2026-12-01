@@ -189,6 +189,10 @@ jobs:
           /home/runner/.local/bin/uv sync --extra dev
           /home/runner/.local/bin/uv run pytest --cov=autonomous_agents --cov-report=xml -v
 
+      - name: Run Autonomous MCP tests
+        working-directory: ai_platform_engineering/mcp/autonomous
+        run: /home/runner/.local/bin/uv run --locked pytest -q
+
       - name: Upload coverage reports
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
