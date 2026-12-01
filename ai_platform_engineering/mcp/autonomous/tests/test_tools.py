@@ -36,7 +36,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> ApiFixture:
 
   real_client = AsyncClient
   monkeypatch.setenv("AUTONOMOUS_API_URL", "https://platform.example.test/api/autonomous/")
-  monkeypatch.setattr(mcp_server, "get_http_request", lambda: SimpleNamespace(headers={"x-caipe-caller-token": "Bearer caller-jwt"}))
+  monkeypatch.setattr(mcp_server, "get_http_request", lambda: SimpleNamespace(headers={"authorization": "Bearer caller-jwt"}))
   monkeypatch.setattr(mcp_server.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
   server = FastMCP("autonomous")
   mcp_server.register_tools(server)

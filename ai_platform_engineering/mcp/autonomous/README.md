@@ -3,7 +3,8 @@
 Manage Autonomous tasks as the authenticated caller. Scheduler remains a
 separate service with its existing tools.
 
-1. Enable Autonomous and `autonomousMcp.enabled` in Helm, or use the
+1. Enable `tags.autonomous-agents`, `tags.mcp-autonomous` and
+   `mcp-autonomous.mcp.agentgateway.enabled` in Helm, or use the
    `autonomous` Docker Compose profile.
 2. Give the relevant agent access to the Autonomous MCP server.
 3. Ask the agent to create or change a task. Use `list_agents` to discover
@@ -27,5 +28,5 @@ enabled before `run_task` can execute it.
 Run `mcp-server-autonomous --transport streamable-http --port 8000`.
 Set `AUTONOMOUS_API_URL` to the authenticated UI endpoint, such as
 `http://caipe-ui:3000/api/autonomous`. The gateway exposes `/mcp/autonomous`.
-The server relays `X-CAIPE-Caller-Token` as the API bearer token. It cannot
+The standard caller-token credential source supplies the API bearer token. It cannot
 select a different owner. No Scheduler service token is used.

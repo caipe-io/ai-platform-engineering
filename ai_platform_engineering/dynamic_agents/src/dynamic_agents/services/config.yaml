@@ -38,6 +38,17 @@ models:
 # Enable only for Kubernetes deployments where these services exist.
 
 mcp_servers:
+  - description: Create and manage Autonomous tasks for the caller
+    enabled: false
+    endpoint: ${AUTONOMOUS_MCP_URL:-http://mcp-autonomous:8000/mcp}
+    id: autonomous
+    name: Autonomous
+    transport: http
+    credential_sources:
+      - kind: caller_token
+        name: X-CAIPE-Provider-Token
+        target: header
+
   - description: GitHub repositories and pull requests
     enabled: true
     endpoint: ${GITHUB_MCP_URL:-http://localhost:8082}

@@ -271,6 +271,12 @@ describe("AgentGateway MCP discovery", () => {
     );
   });
 
+  it("forwards the Autonomous caller token without a service-account fallback", () => {
+    expect(builtinCredentialSourcesFor("autonomous")).toEqual([
+      { kind: "caller_token", name: "X-CAIPE-Provider-Token", target: "header" },
+    ]);
+  });
+
   it("attaches built-in caller_token credential source for the knowledge-base target", () => {
     const target: AgentGatewayMcpDiscoveryTarget = {
       id: "knowledge-base",

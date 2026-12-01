@@ -40,7 +40,7 @@ def _caller_token() -> str:
     request = get_http_request()
   except RuntimeError as exc:
     raise ValueError("Autonomous tools require an authenticated caller token") from exc
-  token = request.headers.get("x-caipe-caller-token", "").strip()
+  token = request.headers.get("authorization", "").strip()
   if token.lower().startswith("bearer "):
     token = token[7:].strip()
   if not token:

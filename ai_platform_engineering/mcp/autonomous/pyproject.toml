@@ -16,7 +16,6 @@ dependencies = [
     "mcp-agent-auth",
     "pydantic==2.13.4",
     "httpx==0.28.1",
-    "python-dotenv==1.2.2",
     "fastmcp==3.4.10",
 ]
 

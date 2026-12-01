@@ -349,7 +349,8 @@ scheduler lease, or a separate worker deployment.
 ## Manage tasks through MCP
 
 Enable Autonomous and its MCP server in Helm with `tags.autonomous-agents=true`
-and `autonomousMcp.enabled=true`. The gateway exposes `/mcp/autonomous`.
+and `tags.mcp-autonomous=true`. Set `mcp-autonomous.mcp.agentgateway.enabled=true`
+to expose `/mcp/autonomous` through the existing gateway integration.
 Docker Compose starts `mcp-autonomous` with the `autonomous` profile.
 
 Give an agent access to the **Autonomous** MCP server to create, inspect, edit,

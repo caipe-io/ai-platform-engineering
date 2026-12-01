@@ -19,6 +19,7 @@ tags:
   caipe-ui: false
   dynamic-agents: false
   autonomous-agents: false
+  mcp-autonomous: false
   mcp-argocd: false
   mcp-aws: false
   mcp-backstage: false
@@ -564,6 +565,24 @@ mcp-gitlab:
       # Note: execute_graphql is always blocked as it bypasses prefix-based permission controls
       #
       # GITLAB_DENIED_TOOLS_REGEX: "^(delete_|remove_|create_|fork_|new_|update_|edit_|merge_|push_|publish_|retry_|cancel_|play_|promote_|upload_|resolve_|bulk_)|^(execute_graphql)$"
+
+mcp-autonomous:
+  nameOverride: "mcp-autonomous"
+  agentSecrets:
+    requiresSecret: false
+  mcp:
+    image:
+      repository: "ghcr.io/caipe-io/mcp-autonomous"
+      tag: ""
+      pullPolicy: "IfNotPresent"
+    mode: "http"
+    port: 8000
+    agentgateway:
+      enabled: false
+      protocol: StreamableHTTP
+      providerTokenAuth: true
+    env:
+      AUTONOMOUS_API_URL: 'http://{{ .Release.Name }}-caipe-ui:3000/api/autonomous'
 
 mcp-jira:
   nameOverride: "mcp-jira"
@@ -1454,29 +1473,6 @@ autonomous-agents:
       #   remoteRef:
       #     key: dev/autonomous-agents
       #     property: WEBHOOK_SECRET
-
-# Native Autonomous task-management MCP, independent of Scheduler.
-# Enabled alongside Autonomous; AgentGateway and the UI enforce caller access.
-autonomousMcp:
-  enabled: true
-  nameOverride: "mcp-autonomous"
-  image:
-    repository: "ghcr.io/caipe-io/mcp-autonomous"
-    tag: ""
-    pullPolicy: "IfNotPresent"
-  command: ["mcp-server-autonomous"]
-  service:
-    port: 8000
-  env:
-    MCP_MODE: "streamable-http"
-    MCP_HOST: "0.0.0.0"
-    MCP_PORT: "8000"
-  auth:
-    mode: "none"
-    jwksUri: ""
-    issuer: ""
-    audience: "caipe-platform"
-  resources: {}
 
 ######### Scheduler service configuration #########
 # Enable with global.scheduler.enabled=true. Dynamic Agents and Keycloak are

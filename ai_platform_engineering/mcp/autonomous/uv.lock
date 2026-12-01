@@ -761,7 +761,6 @@ dependencies = [
     { name = "mcp" },
     { name = "mcp-agent-auth" },
     { name = "pydantic" },
-    { name = "python-dotenv" },
 ]
 
 [package.dev-dependencies]
@@ -781,7 +780,6 @@ requires-dist = [
     { name = "mcp", specifier = "==1.30.0" },
     { name = "mcp-agent-auth", editable = "../common/mcp-auth" },
     { name = "pydantic", specifier = "==2.13.4" },
-    { name = "python-dotenv", specifier = "==1.2.2" },
 ]
 
 [package.metadata.requires-dev]

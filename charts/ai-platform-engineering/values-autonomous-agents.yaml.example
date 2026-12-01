@@ -26,6 +26,7 @@
 
 tags:
   autonomous-agents: true
+  mcp-autonomous: true
   caipe-ui: true  # The UI hosts the admin-gated proxy in front of the service
 
 ######### Autonomous Agents Configuration #########
@@ -117,3 +118,9 @@ supervisor-agent:
     ENABLE_AUTONOMOUS_AGENTS: "true"
     AUTONOMOUS_AGENTS_URL: "http://ai-platform-engineering-autonomous-agents:8002"
     # AUTONOMOUS_AGENTS_PUBLIC_URL: "https://autonomous-hooks.example.com"
+
+# Route the shared MCP subchart through AgentGateway.
+mcp-autonomous:
+  mcp:
+    agentgateway:
+      enabled: true

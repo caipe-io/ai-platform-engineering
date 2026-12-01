@@ -161,7 +161,7 @@ binds:
         transformations:
           request:
             set:
-              x-caipe-caller-token: 'default(request.headers["x-caipe-caller-token"], "")'
+              authorization: '"Bearer " + default(request.headers["x-caipe-provider-token"], "")'
       backends:
       - mcp:
           targets:
