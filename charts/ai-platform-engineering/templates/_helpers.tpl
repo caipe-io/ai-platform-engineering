@@ -185,6 +185,12 @@ global.agentgateway.knowledgeBaseTarget, global.agentgateway.extraMcpTargets.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $autonomousEnabled := index ($root.Values.tags | default dict) "autonomous-agents" | default false -}}
+{{- $autonomousMcp := $root.Values.autonomousMcp | default dict -}}
+{{- if and $autonomousEnabled ($autonomousMcp.enabled | default false) -}}
+{{- $autonomousService := $autonomousMcp.service | default dict -}}
+{{- $targets = append $targets (dict "id" "autonomous" "pathPrefix" "/mcp/autonomous" "host" (printf "%s.%s.svc.cluster.local" ($autonomousMcp.nameOverride | default "mcp-autonomous") $ns) "port" ($autonomousService.port | default 8000) "protocol" "StreamableHTTP") -}}
+{{- end -}}
 {{- $schedulerEnabled := dig "scheduler" "enabled" false ($root.Values.global | default dict) -}}
 {{- $schedulerMcp := $root.Values.schedulerMcp | default dict -}}
 {{- if and $schedulerEnabled ($schedulerMcp.enabled | default false) -}}

@@ -1,0 +1,130 @@
+# Copyright CAIPE Contributors (https://caipe.io)
+# SPDX-License-Identifier: Apache-2.0
+"""Native task tools routed through the authenticated Autonomous API."""
+
+import functools
+from collections.abc import Awaitable, Callable
+import logging
+import os
+from typing import Any, ParamSpec, TypeVar
+from urllib.parse import quote
+
+import httpx
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_request
+from mcp.shared.exceptions import McpError
+from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, ErrorData
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+class CreateTaskArgs(BaseModel):
+  task: dict[str, Any] = Field(
+    description="Task definition: name, dynamic_agent_id, prompt, trigger and enabled. A cron trigger has type=cron, schedule (five fields) and timezone (IANA name). An interval trigger has type=interval and seconds. Use list_agents for target IDs. The server assigns the task ID and owner."
+  )
+
+
+class TaskIdArgs(BaseModel):
+  task_id: str
+
+
+class UpdateTaskArgs(TaskIdArgs):
+  changes: dict[str, Any] = Field(description="Fields to replace, such as name, prompt, trigger or enabled. Unspecified fields are preserved. Set enabled=false to pause or true to resume. To change a trigger, supply its complete configuration.")
+
+
+def _caller_token() -> str:
+  try:
+    request = get_http_request()
+  except RuntimeError as exc:
+    raise ValueError("Autonomous tools require an authenticated caller token") from exc
+  token = request.headers.get("x-caipe-caller-token", "").strip()
+  if token.lower().startswith("bearer "):
+    token = token[7:].strip()
+  if not token:
+    raise ValueError("Autonomous tools require an authenticated caller token")
+  return token
+
+
+def _handle_errors(func: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+  @functools.wraps(func)
+  async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+    try:
+      return await func(*args, **kwargs)
+    except McpError:
+      raise
+    except ValueError as exc:
+      raise McpError(ErrorData(code=INVALID_PARAMS, message=str(exc))) from exc
+    except httpx.HTTPStatusError as exc:
+      raise McpError(
+        ErrorData(
+          code=INTERNAL_ERROR,
+          message=f"Autonomous API returned HTTP {exc.response.status_code}: {exc.response.text[:300]}",
+        )
+      ) from exc
+    except httpx.RequestError as exc:
+      logger.warning("Autonomous API request failed: %s", type(exc).__name__)
+      raise McpError(ErrorData(code=INTERNAL_ERROR, message="Autonomous API is unavailable")) from exc
+
+  return wrapper
+
+
+async def _call(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+  base = os.environ.get("AUTONOMOUS_API_URL", "").rstrip("/")
+  if not base:
+    raise ValueError("AUTONOMOUS_API_URL must point to the authenticated Autonomous API")
+  headers = {"Authorization": f"Bearer {_caller_token()}"}
+  async with httpx.AsyncClient(timeout=float(os.environ.get("HTTP_TIMEOUT", "30"))) as client:
+    response = await client.request(method, f"{base}/{path}", headers=headers, json=body)
+    response.raise_for_status()
+    return response.json() if response.content else {"deleted": True}
+
+
+def _task_path(task_id: str) -> str:
+  return f"tasks/{quote(task_id, safe='')}"
+
+
+def register_tools(server: FastMCP) -> None:
+  @server.tool(description="Create an Autonomous task for the authenticated user. Supports cron, interval and signed webhook triggers. Webhook signing credentials are returned once for sender setup.")
+  @_handle_errors
+  async def create_task(args: CreateTaskArgs) -> dict[str, Any]:
+    return await _call("POST", "tasks", args.task)
+
+  @server.tool(description="List the authenticated user's Autonomous tasks and schedules.")
+  @_handle_errors
+  async def list_tasks() -> list[dict[str, Any]]:
+    return await _call("GET", "tasks")
+
+  @server.tool(description="Discover agents the authenticated user can automate, with their IDs and names.")
+  @_handle_errors
+  async def list_agents() -> dict[str, Any]:
+    return await _call("GET", "agents")
+
+  @server.tool(description="Read an Autonomous task's current configuration before editing it.")
+  @_handle_errors
+  async def get_task(args: TaskIdArgs) -> dict[str, Any]:
+    return await _call("GET", _task_path(args.task_id))
+
+  @server.tool(description="Edit an Autonomous task's name, prompt or schedule, or pause/resume it with enabled. Preserves unspecified fields and immutable ownership.")
+  @_handle_errors
+  async def update_task(args: UpdateTaskArgs) -> dict[str, Any]:
+    path = _task_path(args.task_id)
+    current = await _call("GET", path)
+    return await _call("PUT", path, {**current, **args.changes, "id": args.task_id})
+
+  @server.tool(description="Delete an Autonomous task owned by the authenticated user.")
+  @_handle_errors
+  async def delete_task(args: TaskIdArgs) -> dict[str, Any]:
+    return await _call("DELETE", _task_path(args.task_id))
+
+  @server.tool(description="Run an enabled Autonomous task now. Resume a paused task before running it.")
+  @_handle_errors
+  async def run_task(args: TaskIdArgs) -> dict[str, Any]:
+    return await _call("POST", f"{_task_path(args.task_id)}/run")
+
+  @server.tool(description="Read an Autonomous task's execution results and errors.")
+  @_handle_errors
+  async def list_task_runs(args: TaskIdArgs) -> list[dict[str, Any]]:
+    return await _call("GET", f"{_task_path(args.task_id)}/runs")

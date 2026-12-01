@@ -1455,6 +1455,29 @@ autonomous-agents:
       #     key: dev/autonomous-agents
       #     property: WEBHOOK_SECRET
 
+# Native Autonomous task-management MCP, independent of Scheduler.
+# Enabled alongside Autonomous; AgentGateway and the UI enforce caller access.
+autonomousMcp:
+  enabled: true
+  nameOverride: "mcp-autonomous"
+  image:
+    repository: "ghcr.io/caipe-io/mcp-autonomous"
+    tag: ""
+    pullPolicy: "IfNotPresent"
+  command: ["mcp-server-autonomous"]
+  service:
+    port: 8000
+  env:
+    MCP_MODE: "streamable-http"
+    MCP_HOST: "0.0.0.0"
+    MCP_PORT: "8000"
+  auth:
+    mode: "none"
+    jwksUri: ""
+    issuer: ""
+    audience: "caipe-platform"
+  resources: {}
+
 ######### Scheduler service configuration #########
 # Enable with global.scheduler.enabled=true. Dynamic Agents and Keycloak are
 # required separately for authenticated scheduled execution.

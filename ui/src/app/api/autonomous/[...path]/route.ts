@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import {
-  withAuth,
+  getAuthFromBearerOrSession,
   withErrorHandler,
   ApiError,
   resolveKeycloakSubFromSession,
@@ -27,8 +27,8 @@ import { subjectFromSession } from '@/lib/rbac/resource-authz';
  *   1. The autonomous-agents service binds to 8002 and isn't exposed
  *      publicly in any deployment topology -- the UI is the only
  *      sanctioned entry point.
- *   2. Auth lives at the Next.js boundary. We require a NextAuth
- *      session here and forward caller identity downstream via the
+ *   2. Auth lives at the Next.js boundary. We authenticate a bearer token or
+ *      browser session here and forward caller identity downstream via the
  *      `X-Authenticated-User-*` headers so the backend can apply
  *      per-task ownership rules without re-implementing OIDC.
  *   3. Centralising the URL keeps the React side decoupled -- code
@@ -92,18 +92,12 @@ function buildTargetUrl(request: NextRequest, pathSegments: string[]): URL {
 }
 
 async function readBody(request: NextRequest): Promise<unknown> {
-  const contentLength = request.headers.get('content-length');
-  if (!contentLength || parseInt(contentLength, 10) === 0) {
-    return undefined;
-  }
+  const text = await request.text();
+  if (!text.trim()) return undefined;
   try {
-    return await request.json();
+    return JSON.parse(text);
   } catch {
-    // Some endpoints (manual trigger) accept an empty body; others
-    // would reject malformed JSON downstream. Either way, surfacing
-    // ``undefined`` here is correct -- we only forward a body if we
-    // managed to parse one.
-    return undefined;
+    throw new ApiError('Request body must be valid JSON', 400);
   }
 }
 
@@ -134,102 +128,110 @@ async function forward(
     );
   }
 
-  return await withAuth(request, async (_req, user, session) => {
-    const openFgaUser = subjectFromSession(session);
-    if (!openFgaUser) {
-      throw new ApiError('Autonomous access requires a resolvable user identity', 403);
-    }
-    const entitlement = await checkOpenFgaTuple({
-      user: openFgaUser,
-      relation: 'can_automate',
-      object: organizationObjectId(),
-    });
-    if (!entitlement.allowed) {
-      throw new ApiError('Your team is not enabled for Autonomous', 403);
-    }
-    if (method === 'POST' && pathSegments.length === 5 && pathSegments[0] === 'tasks' && pathSegments[2] === 'runs' && pathSegments[4] === 'follow-up') {
-      throw new ApiError('Automated history is read-only. Open a manual follow-up chat to continue this run.', 409);
-    }
+  const { user, session } = await getAuthFromBearerOrSession(request);
+  const openFgaUser = subjectFromSession(session);
+  if (!openFgaUser) {
+    throw new ApiError('Autonomous access requires a resolvable user identity', 403);
+  }
+  const entitlement = await checkOpenFgaTuple({
+    user: openFgaUser,
+    relation: 'can_automate',
+    object: organizationObjectId(),
+  });
+  if (!entitlement.allowed) {
+    throw new ApiError('Your team is not enabled for Autonomous', 403);
+  }
+  if (method === 'POST' && pathSegments.length === 5 && pathSegments[0] === 'tasks' && pathSegments[2] === 'runs' && pathSegments[4] === 'follow-up') {
+    throw new ApiError('Automated history is read-only. Open a manual follow-up chat to continue this run.', 409);
+  }
 
-    // Entitled callers reach the per-user backend, which enforces task ownership.
-    const targetUrl = buildTargetUrl(request, pathSegments);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      // Inject caller identity so the autonomous-agents service can stamp
-      // owner_id on task creation and filter the task list per-user.
-      // The proxy has already enforced the NextAuth session above — the
-      // FastAPI service trusts these headers because it is not publicly
-      // reachable (internal service, no direct browser access).
-      'X-Authenticated-User-Email': user.email,
-      'X-Authenticated-User-Is-Admin': String(session.role === 'admin'),
-    };
+  // Entitled callers reach the per-user backend, which enforces task ownership.
+  const targetUrl = buildTargetUrl(request, pathSegments);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    // Inject caller identity so the autonomous-agents service can stamp
+    // owner_id on task creation and filter the task list per-user.
+    // The proxy has already authenticated the bearer token or session above. The
+    // FastAPI service trusts these headers because it is not publicly
+    // reachable (internal service, no direct browser access).
+    'X-Authenticated-User-Email': user.email,
+    'X-Authenticated-User-Is-Admin': String(session.role === 'admin'),
+  };
 
-    // Also forward the caller's Keycloak subject (UUID). OpenFGA/CAS key
-    // subjects by `sub`, not email, so the autonomous-agents service needs it
-    // to stamp owner_sub on the task — that is what the dynamic-agents runtime
-    // authorizes against when it later runs the task unattended on the owner's
-    // behalf. Omitted when the session carries no resolvable sub (the backend
-    // then treats the task as not authorizable per-owner).
-    const callerSub = resolveKeycloakSubFromSession(session);
-    if (callerSub) {
-      headers['X-Authenticated-User-Sub'] = callerSub;
-    }
+  // Also forward the caller's Keycloak subject (UUID). OpenFGA/CAS key
+  // subjects by `sub`, not email, so the autonomous-agents service needs it
+  // to stamp owner_sub on the task — that is what the dynamic-agents runtime
+  // authorizes against when it later runs the task unattended on the owner's
+  // behalf. Omitted when the session carries no resolvable sub (the backend
+  // then treats the task as not authorizable per-owner).
+  const callerSub = resolveKeycloakSubFromSession(session);
+  if (callerSub) {
+    headers['X-Authenticated-User-Sub'] = callerSub;
+  }
 
-    const fetchOptions: RequestInit = { method, headers };
-    if (method !== 'GET' && method !== 'DELETE') {
-      const body = await readBody(request);
-      if (body !== undefined) {
-        fetchOptions.body = JSON.stringify(body);
+  const fetchOptions: RequestInit = { method, headers };
+  if (method !== 'GET' && method !== 'DELETE') {
+    const body = await readBody(request);
+    if (body !== undefined) {
+      if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+        const agentId = (body as Record<string, unknown>).dynamic_agent_id;
+        if (typeof agentId === 'string') {
+          const access = await checkOpenFgaTuple({
+            user: openFgaUser, relation: 'can_use', object: `agent:${agentId}`,
+          });
+          if (!access.allowed) throw new ApiError('You cannot use this agent', 403);
+        }
       }
+      fetchOptions.body = JSON.stringify(body);
+    }
+  }
+
+  try {
+    const response = await fetch(targetUrl.toString(), fetchOptions);
+
+    // 204 No Content -- pass through verbatim so the UI sees a clean
+    // success without a body parse attempt.
+    if (response.status === 204) {
+      return new NextResponse(null, { status: 204 });
     }
 
+    // The autonomous-agents service always replies in JSON, but read
+    // as text first so we can surface a useful error envelope even if
+    // the upstream returned a non-JSON body (e.g. on a crash).
+    const text = await response.text();
+    if (!text) {
+      return new NextResponse(null, { status: response.status });
+    }
     try {
-      const response = await fetch(targetUrl.toString(), fetchOptions);
-
-      // 204 No Content -- pass through verbatim so the UI sees a clean
-      // success without a body parse attempt.
-      if (response.status === 204) {
-        return new NextResponse(null, { status: 204 });
-      }
-
-      // The autonomous-agents service always replies in JSON, but read
-      // as text first so we can surface a useful error envelope even if
-      // the upstream returned a non-JSON body (e.g. on a crash).
-      const text = await response.text();
-      if (!text) {
-        return new NextResponse(null, { status: response.status });
-      }
-      try {
-        const data = JSON.parse(text);
-        return NextResponse.json(data, { status: response.status });
-      } catch {
-        console.error(
-          `[Autonomous Proxy] ${method} ${targetUrl} returned non-JSON ` +
-            `(HTTP ${response.status}): ${text.slice(0, 500)}`,
-        );
-        return NextResponse.json(
-          {
-            detail:
-              `Autonomous Agents service returned an invalid response ` +
-              `(HTTP ${response.status}). Check the service logs.`,
-          },
-          { status: response.status },
-        );
-      }
-    } catch (error) {
-      console.error(`[Autonomous Proxy] ${method} ${targetUrl} failed:`, error);
-      // Map upstream connectivity failures to ``ApiError`` so they
-      // flow through the shared ``withErrorHandler`` envelope and we
-      // don't leak ``error.toString()`` shapes that vary by Node
-      // version.
-      throw new ApiError(
-        `Failed to reach autonomous-agents service: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        502,
+      const data = JSON.parse(text);
+      return NextResponse.json(data, { status: response.status });
+    } catch {
+      console.error(
+        `[Autonomous Proxy] ${method} ${targetUrl} returned non-JSON ` +
+          `(HTTP ${response.status}): ${text.slice(0, 500)}`,
+      );
+      return NextResponse.json(
+        {
+          detail:
+            `Autonomous Agents service returned an invalid response ` +
+            `(HTTP ${response.status}). Check the service logs.`,
+        },
+        { status: response.status },
       );
     }
-  });
+  } catch (error) {
+    console.error(`[Autonomous Proxy] ${method} ${targetUrl} failed:`, error);
+    // Map upstream connectivity failures to ``ApiError`` so they
+    // flow through the shared ``withErrorHandler`` envelope and we
+    // don't leak ``error.toString()`` shapes that vary by Node
+    // version.
+    throw new ApiError(
+      `Failed to reach autonomous-agents service: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      502,
+    );
+  }
 }
 
 export const GET = withErrorHandler(async (

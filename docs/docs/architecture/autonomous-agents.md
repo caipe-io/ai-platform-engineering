@@ -345,3 +345,15 @@ Keep `replicaCount: 1` with the current implementation. The chart uses a
 
 The current implementation does not use SQS, DynamoDB, a distributed
 scheduler lease, or a separate worker deployment.
+
+## Manage tasks through MCP
+
+Enable Autonomous and its MCP server in Helm with `tags.autonomous-agents=true`
+and `autonomousMcp.enabled=true`. The gateway exposes `/mcp/autonomous`.
+Docker Compose starts `mcp-autonomous` with the `autonomous` profile.
+
+Give an agent access to the **Autonomous** MCP server to create, inspect, edit,
+pause, resume, delete and run tasks for the caller. The tools use the UI's
+`/api/autonomous` API with the authenticated caller token. Existing Autonomous
+eligibility, agent-use and task-ownership checks apply. Scheduler remains
+available independently.

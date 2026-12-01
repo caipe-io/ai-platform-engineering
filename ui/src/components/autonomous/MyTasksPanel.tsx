@@ -196,6 +196,20 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     return updated;
   };
 
+  const handleToggleEnabled = async (task: AutonomousTask) => {
+    markBusy(task.id, true);
+    try {
+      const current = await autonomousApi.getTask(task.id);
+      const saved = await autonomousApi.updateTask(task.id, { ...current, enabled: !task.enabled });
+      setTasks((prev) => prev.map((existing) => existing.id === task.id ? saved.task : existing));
+      toast(`Task "${saved.task.name}" ${saved.task.enabled ? "resumed" : "paused"}.`, "success");
+    } catch (err) {
+      toast(err instanceof AutonomousApiError ? err.message : "Failed to update task", "error");
+    } finally {
+      markBusy(task.id, false);
+    }
+  };
+
   const handleDelete = async (task: AutonomousTask) => {
     if (!window.confirm(`Delete task "${task.name}"? This cannot be undone.`)) return;
     markBusy(task.id, true);
@@ -301,6 +315,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     runHistoryRefreshKey={runHistoryRefreshKey}
                     defaultExpandedId={lastCreatedId}
                     onEdit={handleEdit}
+                    onToggleEnabled={handleToggleEnabled}
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
                   />

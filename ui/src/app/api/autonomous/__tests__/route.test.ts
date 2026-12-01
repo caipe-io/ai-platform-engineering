@@ -28,6 +28,12 @@ import { NextRequest, NextResponse } from 'next/server';
 // Mocks
 // ---------------------------------------------------------------------------
 
+const mockValidateBearerJWT = jest.fn();
+jest.mock('@/lib/jwt-validation', () => ({
+  validateBearerJWT: (...args: unknown[]) => mockValidateBearerJWT(...args),
+  validateLocalSkillsJWT: jest.fn().mockResolvedValue(null),
+}));
+
 jest.mock('next-auth', () => ({ getServerSession: jest.fn() }));
 const mockGetServerSession = jest.requireMock<{ getServerSession: jest.Mock }>(
   'next-auth',
@@ -315,5 +321,49 @@ describe('POST /tasks/:id/run', () => {
     );
     expect(res.status).toBe(200);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('native MCP bearer callers', () => {
+  beforeEach(() => {
+    mockGetServerSession.mockResolvedValue(null);
+    mockValidateBearerJWT.mockResolvedValue({ email: 'caller@example.com', name: 'Caller', sub: 'caller-sub' });
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ id: 'example' }), { status: 200 }));
+  });
+
+  it('authenticates the bearer without a browser session and ignores caller identity headers', async () => {
+    const request = new NextRequest('https://platform.example.test/api/autonomous/tasks', {
+      method: 'POST', headers: { Authorization: 'Bearer caller-token', 'X-Authenticated-User-Email': 'foreign@example.com' },
+      body: JSON.stringify({ name: 'Status', dynamic_agent_id: 'example-agent' }),
+    });
+    const response = await POST(request, paramsFor('tasks'));
+    expect(response.status).toBe(200);
+    expect(mockValidateBearerJWT).toHaveBeenCalledWith('caller-token');
+    const options = mockFetch.mock.calls[0][1];
+    expect(options.headers['X-Authenticated-User-Email']).toBe('caller@example.com');
+    expect(options.headers['X-Authenticated-User-Sub']).toBe('caller-sub');
+    expect(options.headers['X-Authenticated-User-Is-Admin']).toBe('false');
+    expect(JSON.parse(options.body)).toEqual({ name: 'Status', dynamic_agent_id: 'example-agent' });
+    expect(mockCheckOpenFgaTuple).toHaveBeenCalledWith(expect.objectContaining({ relation: 'can_use', object: 'agent:example-agent' }));
+  });
+
+  it('rejects inaccessible target agents before forwarding a task mutation', async () => {
+    mockCheckOpenFgaTuple.mockImplementation(async ({ relation }: { relation: string }) => ({ allowed: relation !== 'can_use' }));
+    const request = new NextRequest('https://platform.example.test/api/autonomous/tasks', {
+      method: 'POST', headers: { Authorization: 'Bearer caller-token' },
+      body: JSON.stringify({ name: 'Status', dynamic_agent_id: 'foreign-agent' }),
+    });
+    const response = await POST(request, paramsFor('tasks'));
+    expect(response.status).toBe(403);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed JSON before forwarding', async () => {
+    const request = new NextRequest('https://platform.example.test/api/autonomous/tasks', {
+      method: 'POST', headers: { Authorization: 'Bearer caller-token' }, body: '{invalid',
+    });
+    const response = await POST(request, paramsFor('tasks'));
+    expect(response.status).toBe(400);
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });
