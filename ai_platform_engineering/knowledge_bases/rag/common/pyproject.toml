@@ -13,7 +13,7 @@ dependencies = [
     "neo4j==6.2.0",
     "pydantic==2.13.4",
     "python-dotenv==1.2.2",
-    "pymongo==4.16.0",
+    "pymongo==4.19.0",
     "tenacity==9.1.2",
     # Embedding providers - lightweight API-based (always included)
     "langchain-openai==1.2.2",
