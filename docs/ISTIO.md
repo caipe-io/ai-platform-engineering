@@ -22,16 +22,12 @@ rag-stack:
   rag-server:
     podAnnotations:
       traffic.sidecar.istio.io/excludeInboundPorts: "9446,9091,15020"
-      traffic.sidecar.istio.io/excludeOutboundPorts: "19530,2379,2380,9091,53100,21123,21124,22222,9000,7687,7474,6379,8098,8099,8000"
+      traffic.sidecar.istio.io/excludeOutboundPorts: "19530,2379,2380,9091,53100,21123,21124,22222,9000,7687,7474,8098,8099,8000"
 
   agent-ontology:
     podAnnotations:
       traffic.sidecar.istio.io/excludeInboundPorts: "8098,15020"
-      traffic.sidecar.istio.io/excludeOutboundPorts: "19530,2379,2380,9091,53100,21123,21124,22222,9000,7687,7474,6379"
-
-  rag-redis:
-    podAnnotations:
-      traffic.sidecar.istio.io/excludeInboundPorts: "6379,15020"
+      traffic.sidecar.istio.io/excludeOutboundPorts: "19530,2379,2380,9091,53100,21123,21124,22222,9000,7687,7474"
 
 ```
 

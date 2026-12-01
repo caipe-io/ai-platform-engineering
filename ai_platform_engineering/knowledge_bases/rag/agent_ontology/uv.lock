@@ -427,10 +427,9 @@ requires-dist = [
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pymongo", specifier = "==4.19.0" },
     { name = "python-dotenv", specifier = "==1.2.2" },
-    { name = "redis", marker = "extra == 'migration'", specifier = "==8.1.0" },
     { name = "tenacity", specifier = "==9.1.2" },
 ]
-provides-extras = ["migration", "huggingface"]
+provides-extras = ["huggingface"]
 
 [package.metadata.requires-dev]
 dev = [

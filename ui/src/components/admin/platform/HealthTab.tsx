@@ -94,7 +94,7 @@ const PROBE_GROUP_LABELS: Record<PlatformDiagnosticProbe["group"], string> = {
 const CAPABILITY_PROBES: Record<string, string[]> = {
   "chat-runtime": ["dynamic-agents-runtime", "agentgateway", "agentgateway-config-bridge", "caipe-mongodb"],
   "dynamic-agents": ["dynamic-agents-runtime", "agentgateway", "agentgateway-config-bridge", "caipe-mongodb"],
-  "knowledge-bases": ["rag-server", "rag-redis", "milvus", "milvus-minio", "etcd", "web-ingestor"],
+  "knowledge-bases": ["rag-server", "caipe-mongodb", "milvus", "milvus-minio", "etcd", "web-ingestor"],
   authentication: [
     "keycloak",
     "openfga",

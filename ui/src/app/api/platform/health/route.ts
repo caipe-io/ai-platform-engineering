@@ -11,11 +11,7 @@ import {
   isSlackIntegrationEnabled,
   isWebexIntegrationEnabled,
 } from "@/lib/integration-config";
-import {
-  createJsonResponseCacheStore,
-  envTtlMs,
-  withJsonResponseCache,
-} from "@/lib/server-response-cache";
+import { envTtlMs, withRouteResponseCache } from "@/lib/server-response-cache";
 import { callSlackBotAdmin } from "@/lib/slack-bot-admin";
 import { callWebexBotAdmin } from "@/lib/webex-bot-admin";
 
@@ -77,7 +73,6 @@ interface PlatformComponentResult {
 
 const HTTP_TIMEOUT_MS = 3000;
 const TCP_TIMEOUT_MS = 2000;
-const healthCache = createJsonResponseCacheStore();
 const DISABLED_VALUES = new Set(["0", "false", "no", "off"]);
 
 function envValue(name: string): string | null {
@@ -554,14 +549,14 @@ async function probeRebacMigrations(): Promise<DiagnosticProbeResult> {
   }
 }
 
-function webIngestorReadiness(ragServerHealthy: boolean, redisHealthy: boolean): DiagnosticProbeResult {
-  const status: DiagnosticProbeStatus = ragServerHealthy && redisHealthy ? "healthy" : "warning";
+function webIngestorReadiness(ragServerHealthy: boolean): DiagnosticProbeResult {
+  const status: DiagnosticProbeStatus = ragServerHealthy ? "healthy" : "warning";
   return {
     id: "web-ingestor",
     label: "Web Ingestor",
     group: "knowledge",
     status,
-    detail: status === "healthy" ? "Queue ready; worker liveness not exposed" : "Requires RAG server and Redis",
+    detail: status === "healthy" ? "RAG API reachable. Worker liveness is unavailable" : "Requires a reachable RAG server",
     target: "web-ingestor",
     latency_ms: null,
     remediation:
@@ -735,13 +730,6 @@ async function buildDiagnosticProbes(): Promise<DiagnosticProbeResult[]> {
         description: "Check RAG server dependencies and compose profile.",
       },
     }),
-    probeTcpDiagnostic({
-      id: "rag-redis",
-      label: "RAG Redis",
-      group: "knowledge",
-      host: envValue("RAG_REDIS_HOST") || "rag-redis",
-      port: envPort("RAG_REDIS_PORT", 6379),
-    }),
     probeHttpDiagnostic({
       id: "milvus",
       label: "Milvus",
@@ -768,13 +756,7 @@ async function buildDiagnosticProbes(): Promise<DiagnosticProbeResult[]> {
   ]);
 
   const ragServerProbe = probes.find((probe) => probe.id === "rag-server");
-  const ragRedisProbe = probes.find((probe) => probe.id === "rag-redis");
-  probes.push(
-    webIngestorReadiness(
-      ragServerProbe?.status === "healthy",
-      ragRedisProbe?.status === "healthy",
-    ),
-  );
+  probes.push(webIngestorReadiness(ragServerProbe?.status === "healthy"));
 
   return probes;
 }
@@ -1134,22 +1116,23 @@ async function probeWebexIntegration(): Promise<CapabilityResult | null> {
 }
 
 export async function GET(request: NextRequest): Promise<Response> {
-  return withJsonResponseCache(request, healthCache, () => getPlatformHealth(request), {
-    ttlMs: envTtlMs("PLATFORM_HEALTH_CACHE_TTL_MS", 5_000),
-    varyHeaders: [],
-    cacheableStatus: (status) => status === 200 || status === 503,
+  const includeDiagnostics = new URL(request.url).searchParams.get("diagnostics") === "1";
+  return withRouteResponseCache(request, {
+    namespace: "platform.health",
+    freshMs: envTtlMs("PLATFORM_HEALTH_CACHE_TTL_MS", 5_000),
     maxEntries: 4,
+  }, { includeDiagnostics, uiVersion: componentVersion("caipe-ui") }, () => getPlatformHealth(includeDiagnostics), {
+    cacheableStatus: (status) => status === 200 || status === 503,
   });
 }
 
-async function getPlatformHealth(request: NextRequest): Promise<NextResponse> {
+async function getPlatformHealth(includeDiagnostics: boolean): Promise<NextResponse> {
   const config = getServerConfig();
   const serverOnly = getServerOnlyConfig();
   const dynamicAgentsUrl = trimTrailingSlash(config.dynamicAgentsUrl);
   const ragServerUrl = trimTrailingSlash(
     envValue("RAG_SERVER_URL") || envValue("NEXT_PUBLIC_RAG_URL") || "http://rag-server:9446",
   );
-  const includeDiagnostics = new URL(request.url).searchParams.get("diagnostics") === "1";
   const capabilityResults = await Promise.all([
     probeHttpCapability({
       id: "chat-runtime",

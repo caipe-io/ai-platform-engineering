@@ -15,23 +15,21 @@ getAuthFromBearerOrSession,
 successResponse,
 withErrorHandler,
 } from "@/lib/api-middleware";
-import { getCollection } from "@/lib/mongodb";
+import { agenticAppUserContextFromSession } from "@/lib/agentic-apps/access";
 import { projectAgentAppIdentity } from "@/lib/agentic-apps/agent-catalog";
+import { getCollection } from "@/lib/mongodb";
 import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
 import { baselineBootstrapTuples,getBaselineFgaProfile } from "@/lib/rbac/baseline-access";
+import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
 import { writeOpenFgaTuples } from "@/lib/rbac/openfga";
-import { filterResourcesByPermission } from "@/lib/rbac/resource-authz";
-import {
-createJsonResponseCacheStore,
-envTtlMs,
-withJsonResponseCache,
-} from "@/lib/server-response-cache";
+import { filterResourcesByPermission, subjectFromSession } from "@/lib/rbac/resource-authz";
+import { envTtlMs, withRouteResponseCache } from "@/lib/server-response-cache";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { NextRequest } from "next/server";
 
 const COLLECTION_NAME = "dynamic_agents";
 const OPENFGA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~@|*+=,/-]{0,191}$/;
-const availableAgentsCache = createJsonResponseCacheStore();
+type AgentSession = Awaited<ReturnType<typeof getAuthFromBearerOrSession>>["session"];
 
 function normalizeDefaultAgentId(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -131,14 +129,32 @@ async function ensureAllUsersAgentGrants(
  * List dynamic agents available for the current user to chat with.
  */
 export const GET = withErrorHandler(async (request: NextRequest) => {
-  return withJsonResponseCache(request, availableAgentsCache, () => getAvailableAgents(request), {
-    ttlMs: envTtlMs("DYNAMIC_AGENTS_AVAILABLE_CACHE_TTL_MS", 10_000),
+  const { session } = await getAuthFromBearerOrSession(request);
+  const freshMs = envTtlMs("DYNAMIC_AGENTS_AVAILABLE_CACHE_TTL_MS", 10_000);
+  let cacheable = true;
+  const compute = () => getAvailableAgents(session, () => { cacheable = false; });
+  if (freshMs === 0 || isUnsafeRbacBypassEnabled()) return compute();
+  const subject = subjectFromSession(session);
+  if (!subject) return compute();
+  const { role, roles } = agenticAppUserContextFromSession(session);
+  return withRouteResponseCache(request, {
+    namespace: "dynamic-agents.available",
+    freshMs,
     maxEntries: 512,
-  });
+  }, {
+    subject,
+    role,
+    roles: [...roles].sort(),
+    org: session.org,
+    principalType: session.principalType,
+    authMethod: session.authMethod,
+    authorizedParty: session.authorizedParty,
+    serviceAccountClientId: session.serviceAccountClientId,
+    scopes: [...(session.authScopes ?? [])].sort(),
+  }, compute, { cacheableResponse: () => cacheable });
 });
 
-async function getAvailableAgents(request: NextRequest) {
-  const { session } = await getAuthFromBearerOrSession(request);
+async function getAvailableAgents(session: AgentSession, markUncacheable: () => void) {
   await ensureBaselineAccess(session);
 
   const collection = await getCollection<DynamicAgentConfig>(COLLECTION_NAME);
@@ -146,6 +162,7 @@ async function getAvailableAgents(request: NextRequest) {
   try {
     defaultAgentId = await resolveConfiguredDefaultAgentId();
   } catch (error) {
+    markUncacheable();
     console.warn(
       "[DynamicAgentsAvailable] Failed to resolve configured default agent:",
       error instanceof Error ? error.message : String(error),
@@ -170,6 +187,8 @@ async function getAvailableAgents(request: NextRequest) {
     action: "use",
     id: (agent) => String(agent._id),
   });
+  // Authorization adapters can fail closed with an empty set.
+  if (scopedAgents.length > 0 && visibleAgents.length === 0) markUncacheable();
 
   // Normalize legacy model_id/model_provider → model
   const normalizedAgents = projectAgentAppIdentity(visibleAgents, session, { availableOnly: true }).map((agent) => {

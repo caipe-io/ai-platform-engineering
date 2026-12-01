@@ -1451,8 +1451,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - RAG_LEGACY_REDIS_URL=${RAG_LEGACY_REDIS_URL:-redis://rag-redis:6379/0}
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
       - NEO4J_USERNAME=neo4j
@@ -1521,7 +1519,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
       - NEO4J_USERNAME=neo4j
@@ -1568,7 +1565,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - RAG_SERVER_URL=${RAG_SERVER_URL:-http://rag-server:9446}
       - SYNC_INTERVAL=${WEBLOADER_CHECK_INTERVAL:-86400}
       - EXIT_AFTER_FIRST_SYNC=${EXIT_AFTER_FIRST_SYNC:-false}
@@ -1611,7 +1607,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - BACKSTAGE_URL=${BACKSTAGE_URL}
       - BACKSTAGE_API_TOKEN=${BACKSTAGE_API_TOKEN}
       - RAG_SERVER_URL=${RAG_SERVER_URL:-http://rag-server:9446}
@@ -1643,7 +1638,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
@@ -1719,7 +1713,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - RAG_SERVER_URL=${RAG_SERVER_URL:-http://rag-server:9446}
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
       - INIT_DELAY_SECONDS=${INIT_DELAY_SECONDS:-0}
@@ -1757,7 +1750,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - RAG_SERVER_URL=${RAG_SERVER_URL:-http://rag-server:9446}
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
       - INIT_DELAY_SECONDS=${INIT_DELAY_SECONDS:-60}
@@ -1793,7 +1785,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - SERVER_URL=${SERVER_URL}
       - ARGOCD_AUTH_TOKEN=${ARGOCD_AUTH_TOKEN}
       - ARGOCD_VERIFY_SSL=${ARGOCD_VERIFY_SSL:-true}
@@ -1824,7 +1815,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       # Authentication: Use either PAT or GitHub App
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       # GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_INSTALLATION_ID for GitHub App auth
@@ -1906,7 +1896,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
       - RAG_SERVER_URL=${RAG_SERVER_URL:-http://rag-server:9446}
     env_file: [.env]
     restart: unless-stopped
@@ -1982,17 +1971,6 @@ services:
     profiles:
       - deps
       - caipe-cache
-
-  # The migration profile reuses the original RAG Redis volume.
-  rag-redis:
-    image: redis:7.2-alpine
-    container_name: rag-redis
-    volumes:
-      - rag_redis_data:/data
-    command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
-    restart: unless-stopped
-    profiles:
-      - rag-legacy-migration
 
   milvus-standalone:
     image: milvusdb/milvus:v2.6.0
@@ -2942,8 +2920,6 @@ volumes:
   langfuse_redis_data:
     driver: local
   caipe_cache_data:
-    driver: local
-  rag_redis_data:
     driver: local
   milvus_etcd:
     driver: local

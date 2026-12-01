@@ -1,4 +1,4 @@
-For database settings, the staged Redis cutover, and rollback, see [MongoDB persistence migration](MONGODB_MIGRATION.md).
+For database settings and upgrade prerequisites, see [RAG MongoDB persistence](MONGODB_MIGRATION.md).
 
 # 🚀 CAIPE RAG
 

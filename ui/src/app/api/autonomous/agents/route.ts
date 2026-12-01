@@ -8,18 +8,13 @@ import {
 } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
+import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
 import { checkOpenFgaTuple, listOpenFgaObjects } from "@/lib/rbac/openfga";
 import { organizationObjectId } from "@/lib/rbac/organization";
 import { subjectFromSession } from "@/lib/rbac/resource-authz";
-import {
-  createJsonResponseCacheStore,
-  envTtlMs,
-  withJsonResponseCache,
-} from "@/lib/server-response-cache";
+import { envTtlMs, withRouteResponseCache } from "@/lib/server-response-cache";
 
 export const dynamic = "force-dynamic";
-
-const summaryCache = createJsonResponseCacheStore();
 
 export interface AutonomousAgentSummary {
   id: string;
@@ -72,16 +67,6 @@ async function usableAgentIds(openFgaUser: string): Promise<string[]> {
 }
 
 export const GET = withErrorHandler(async (request: NextRequest) => {
-  if (request.nextUrl.searchParams.get("summary") !== "true") {
-    return resolveAgents(request);
-  }
-  return withJsonResponseCache(request, summaryCache, () => resolveAgents(request), {
-    ttlMs: envTtlMs("AUTONOMOUS_CAPABILITY_CACHE_TTL_MS", 10_000),
-    maxEntries: 512,
-  });
-});
-
-async function resolveAgents(request: NextRequest): Promise<NextResponse> {
   if (!getConfig("autonomousAgentsEnabled")) {
     throw new ApiError("Autonomous agents are disabled", 404);
   }
@@ -92,12 +77,28 @@ async function resolveAgents(request: NextRequest): Promise<NextResponse> {
     return successResponse({ schedulable: [], eligible: false });
   }
 
-  const summaryOnly = request.nextUrl.searchParams.get("summary") === "true";
+  if (request.nextUrl.searchParams.get("summary") === "true") {
+    try {
+      return await withRouteResponseCache(request, {
+        namespace: "autonomous.eligibility",
+        freshMs: isUnsafeRbacBypassEnabled() ? 0 : envTtlMs("AUTONOMOUS_CAPABILITY_CACHE_TTL_MS", 10_000),
+        maxEntries: 512,
+      }, { openFgaUser }, async () =>
+        successResponse({ schedulable: [], eligible: await isAutonomousEligible(openFgaUser) }));
+    } catch (error) {
+      console.warn("[autonomous/agents] authorization lookup failed:", error);
+      return successResponse({ schedulable: [], eligible: false });
+    }
+  }
+  return resolveAgents(openFgaUser);
+});
+
+async function resolveAgents(openFgaUser: string): Promise<NextResponse> {
   let eligible = false;
   let agentIds: string[] = [];
   try {
     eligible = await isAutonomousEligible(openFgaUser);
-    if (eligible && !summaryOnly) {
+    if (eligible) {
       agentIds = await usableAgentIds(openFgaUser);
     }
   } catch (error) {
@@ -105,7 +106,7 @@ async function resolveAgents(request: NextRequest): Promise<NextResponse> {
     return successResponse({ schedulable: [], eligible: false });
   }
 
-  if (summaryOnly || !eligible || agentIds.length === 0) {
+  if (!eligible || agentIds.length === 0) {
     return successResponse({ schedulable: [], eligible });
   }
 

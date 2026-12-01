@@ -147,11 +147,6 @@ const sidebars: SidebarsConfig = {
                     },
                     {
                       type: 'doc',
-                      id: 'installation/helm-charts/rag-stack/rag-redis-chart',
-                      label: 'rag-redis',
-                    },
-                    {
-                      type: 'doc',
                       id: 'installation/helm-charts/rag-stack/rag-ingestors-chart',
                       label: 'rag-ingestors',
                     },

@@ -4,13 +4,12 @@ import { getConfig } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { Activity, Bot, CalendarClock, Cloud, Network, Route, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
 import { useState } from "react";
-import { siKeycloak, siOpentelemetry, siMongodb, siPostgresql, siRedis, siMilvus, siMinio, siEtcd, type SimpleIcon } from "simple-icons";
+import { siKeycloak, siOpentelemetry, siMongodb, siPostgresql, siMilvus, siMinio, siEtcd, type SimpleIcon } from "simple-icons";
 
 const PLATFORM_COMPONENT_MARKS: Record<string, { icon: typeof Activity; className: string; logo?: SimpleIcon; logoUrl?: string }> = {
   "caipe-mongodb": { icon: Cloud, className: "text-emerald-500", logo: siMongodb },
   "keycloak-postgres": { icon: Cloud, className: "text-blue-400", logo: siPostgresql },
   "openfga-postgres": { icon: Cloud, className: "text-blue-400", logo: siPostgresql },
-  "rag-redis": { icon: Cloud, className: "text-red-400", logo: siRedis },
   milvus: { icon: Cloud, className: "text-cyan-400", logo: siMilvus },
   "milvus-minio": { icon: Cloud, className: "text-red-400", logo: siMinio },
   etcd: { icon: Cloud, className: "text-blue-400", logo: siEtcd },

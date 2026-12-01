@@ -271,7 +271,7 @@ class TestAutonomousAgentsDynamicAgentsAuth:
 def rag_server_container():
     docs = _helm_template(
         CHARTS / "rag-stack/charts/rag-server",
-        _GLOBAL_BASE,
+        {**_GLOBAL_BASE, "global.rag.mongodb.existingSecret": "example-mongodb"},
     )
     return _main_container(_deployments(docs)[0])
 
@@ -285,7 +285,7 @@ class TestRagServerProbes:
         assert _startup(rag_server_container)["failureThreshold"] == 30
 
     def test_liveness_path_is_health(self, rag_server_container):
-        # liveness must not check deps (pod restart cannot fix a down Milvus/Redis/Neo4j)
+        # liveness must not check deps (pod restart cannot fix a down Milvus/MongoDB/Neo4j)
         assert _liveness(rag_server_container)["httpGet"]["path"] == "/health"
 
     def test_readiness_path_is_healthz(self, rag_server_container):
@@ -301,64 +301,26 @@ class TestRagServerProbes:
 def agent_ontology_container():
     docs = _helm_template(
         CHARTS / "rag-stack/charts/agent-ontology",
-        _GLOBAL_BASE,
+        {**_GLOBAL_BASE, "global.rag.mongodb.existingSecret": "example-mongodb"},
     )
     return _main_container(_deployments(docs)[0])
 
 
 class TestAgentOntologyProbes:
-    def test_startup_path_is_status_endpoint(self, agent_ontology_container):
-        assert _startup(agent_ontology_container)["httpGet"]["path"] == "/v1/graph/ontology/agent/status"
+    def test_startup_path_is_health(self, agent_ontology_container):
+        assert _startup(agent_ontology_container)["httpGet"]["path"] == "/health"
 
     def test_startup_failure_threshold_is_30(self, agent_ontology_container):
         assert _startup(agent_ontology_container)["failureThreshold"] == 30
 
-    def test_liveness_path_is_status_endpoint(self, agent_ontology_container):
-        assert _liveness(agent_ontology_container)["httpGet"]["path"] == "/v1/graph/ontology/agent/status"
+    def test_liveness_path_is_health(self, agent_ontology_container):
+        assert _liveness(agent_ontology_container)["httpGet"]["path"] == "/health"
 
     def test_readiness_path_is_status_endpoint(self, agent_ontology_container):
         assert _readiness(agent_ontology_container)["httpGet"]["path"] == "/v1/graph/ontology/agent/status"
 
     def test_no_tcpsocket(self, agent_ontology_container):
         assert "tcpSocket" not in _startup(agent_ontology_container)
-
-
-# ---------------------------------------------------------------------------
-# rag-redis subchart
-# ---------------------------------------------------------------------------
-
-@pytest.fixture(scope="module")
-def rag_redis_container():
-    docs = _helm_template(
-        CHARTS / "rag-stack/charts/rag-redis",
-        {"global.image.tag": ""},
-    )
-    return _main_container(_deployments(docs)[0])
-
-
-class TestRagRedisProbes:
-    def test_startup_uses_exec(self, rag_redis_container):
-        assert "exec" in _startup(rag_redis_container)
-
-    def test_startup_command_is_redis_cli_ping(self, rag_redis_container):
-        cmd = _startup(rag_redis_container)["exec"]["command"]
-        assert "redis-cli" in cmd
-        assert "ping" in cmd
-
-    def test_startup_failure_threshold_is_12(self, rag_redis_container):
-        # Redis starts quickly (12×5s = 60s window is sufficient)
-        assert _startup(rag_redis_container)["failureThreshold"] == 12
-
-    def test_liveness_uses_exec(self, rag_redis_container):
-        assert "exec" in _liveness(rag_redis_container)
-
-    def test_readiness_uses_exec(self, rag_redis_container):
-        assert "exec" in _readiness(rag_redis_container)
-
-    def test_no_httpget(self, rag_redis_container):
-        assert "httpGet" not in _startup(rag_redis_container)
-        assert "httpGet" not in _liveness(rag_redis_container)
-        assert "httpGet" not in _readiness(rag_redis_container)
 
 
 # ---------------------------------------------------------------------------

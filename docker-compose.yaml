@@ -30,7 +30,7 @@ services:
       - mcp-servers
 
   mcp-backstage:
-    image: ghcr.io/caipe-io/mcp-backstage:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-backstage:${IMAGE_TAG:-1.5.0}
     container_name: mcp-backstage
     env_file: [.env]
     ports: ["18001:8000"]
@@ -52,7 +52,7 @@ services:
   # ArgoCD MCP
 
   mcp-argocd:
-    image: ghcr.io/caipe-io/mcp-argocd:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-argocd:${IMAGE_TAG:-1.5.0}
     container_name: mcp-argocd
     env_file: [.env]
     ports: ["18002:8000"]
@@ -90,7 +90,7 @@ services:
   # Jira MCP
 
   mcp-jira:
-    image: ghcr.io/caipe-io/mcp-jira:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-jira:${IMAGE_TAG:-1.5.0}
     container_name: mcp-jira
     env_file: [.env]
     ports: ["18004:8000"]
@@ -112,7 +112,7 @@ services:
   # Komodor MCP
 
   mcp-komodor:
-    image: ghcr.io/caipe-io/mcp-komodor:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-komodor:${IMAGE_TAG:-1.5.0}
     container_name: mcp-komodor
     env_file: [.env]
     ports: ["18005:8000"]
@@ -133,7 +133,7 @@ services:
   # PagerDuty MCP
 
   mcp-pagerduty:
-    image: ghcr.io/caipe-io/mcp-pagerduty:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-pagerduty:${IMAGE_TAG:-1.5.0}
     container_name: mcp-pagerduty
     env_file: [.env]
     ports: ["18006:8000"]
@@ -183,7 +183,7 @@ services:
   # Splunk
 
   mcp-splunk:
-    image: ghcr.io/caipe-io/mcp-splunk:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-splunk:${IMAGE_TAG:-1.5.0}
     container_name: mcp-splunk
     env_file: [.env]
     ports: ["18008:8000"]
@@ -205,7 +205,7 @@ services:
   # Webex
 
   mcp-webex:
-    image: ghcr.io/caipe-io/mcp-webex:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-webex:${IMAGE_TAG:-1.5.0}
     container_name: mcp-webex
     env_file: [.env]
     ports: ["18009:8000"]
@@ -227,7 +227,7 @@ services:
   # NetUtils MCP
 
   mcp-netutils:
-    image: ghcr.io/caipe-io/mcp-netutils:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-netutils:${IMAGE_TAG:-1.5.0}
     container_name: mcp-netutils
     env_file: [.env]
     ports: ["18011:8000"]
@@ -250,7 +250,7 @@ services:
   # site-specific Graph grant. It is intentionally excluded from mcp-servers so
   # the credential-free OSS first-install path remains runnable.
   mcp-sharepoint:
-    image: ghcr.io/caipe-io/mcp-sharepoint:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/mcp-sharepoint:${IMAGE_TAG:-1.5.0}
     container_name: mcp-sharepoint
     env_file: [.env]
     ports: ["18014:8000"]
@@ -364,7 +364,7 @@ services:
   #   - Configure via MONGODB_* environment variables
   #   - See mongodb service configuration above
   caipe-ui:
-    image: ghcr.io/caipe-io/caipe-ui:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-ui:${IMAGE_TAG:-1.5.0}
     container_name: caipe-ui
     ports: ["3000:3000"]
     env_file:
@@ -388,7 +388,7 @@ services:
       - NODE_ENV=production
       # Safe release metadata shown by System Health. A specific
       # PLATFORM_COMPONENT_VERSION_* value may override this shared tag.
-      - CAIPE_RELEASE_VERSION=${IMAGE_TAG:-1.3.6}
+      - CAIPE_RELEASE_VERSION=${IMAGE_TAG:-1.5.0}
       # Pass the active Compose profile set through to the UI so product
       # health can show profile-enabled integrations as degraded/down even
       # when their container crashes before serving traffic.
@@ -532,7 +532,7 @@ services:
     build:
       context: .
       dockerfile: build/Dockerfile.audit-service
-    image: ghcr.io/caipe-io/caipe-audit-service:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-audit-service:${IMAGE_TAG:-1.5.0}
     container_name: audit-service
     ports:
       - "127.0.0.1:${AUDIT_SERVICE_PORT:-8010}:8010"
@@ -583,7 +583,7 @@ services:
   #                                      RAG Services                                                #
   ####################################################################################################
   rag-server:
-    image: ghcr.io/caipe-io/caipe-rag-server:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-server:${IMAGE_TAG:-1.5.0}
     container_name: rag-server
     # Network alias keeps the legacy `rag_server` hostname working for any
     # client that still has it hardcoded. AGW's hickory-dns resolver rejects
@@ -603,9 +603,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - RAG_LEGACY_REDIS_URL=${RAG_LEGACY_REDIS_URL:-redis://rag-redis:6379/0}
-      - REDIS_URL=redis://rag-redis:6379/0
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
       - NEO4J_USERNAME=neo4j
@@ -631,8 +628,6 @@ services:
     restart: unless-stopped
     env_file: [.env]
     depends_on:
-      rag-redis:
-        condition: service_started
       caipe-mongodb:
         condition: service_healthy
         required: false
@@ -714,7 +709,7 @@ services:
     profiles: [dynamic-agents, harness-engine]
 
   dynamic-agents:
-    image: ghcr.io/caipe-io/caipe-dynamic-agents:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-dynamic-agents:${IMAGE_TAG:-1.5.0}
     container_name: dynamic-agents
     ports: ["8100:8001"]
     volumes:
@@ -821,7 +816,7 @@ services:
   # Ports:
   #   - 8002: Autonomous Agents API (proxied via UI at /api/autonomous, admin-only)
   autonomous-agents:
-    image: ghcr.io/caipe-io/caipe-autonomous-agents:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-autonomous-agents:${IMAGE_TAG:-1.5.0}
     container_name: autonomous-agents
     # Bind to loopback only -- the FastAPI service has no auth layer of
     # its own; auth and admin gating live in the UI's /api/autonomous
@@ -883,7 +878,7 @@ services:
       - autonomous-agents
 
   agent_ontology:
-    image: ghcr.io/caipe-io/caipe-rag-agent-ontology:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-agent-ontology:${IMAGE_TAG:-1.5.0}
     container_name: agent_ontology
     ports: ["8098:8098"]
     environment:
@@ -891,8 +886,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
       - NEO4J_USERNAME=neo4j
@@ -901,8 +894,6 @@ services:
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       neo4j:
@@ -920,7 +911,7 @@ services:
 
 
   web_ingestor:
-    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.5.0}
     container_name: web-ingestor
     environment:
       - INGESTOR_TYPE=webloader
@@ -928,8 +919,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - RAG_SERVER_URL=http://rag-server:9446
       - WEBLOADER_MAX_INGESTION_TASKS=${WEBLOADER_MAX_INGESTION_TASKS:-5}
       - WEBLOADER_CHECK_INTERVAL=${WEBLOADER_CHECK_INTERVAL:-86400}
@@ -937,8 +926,6 @@ services:
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       caipe-mongodb:
@@ -952,7 +939,7 @@ services:
       - web_ingestor
 
   jira_ingestor:
-    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.5.0}
     container_name: jira-ingestor
     environment:
       - INGESTOR_TYPE=jira
@@ -964,15 +951,11 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       caipe-mongodb:
@@ -985,7 +968,7 @@ services:
       - jira-ingestor
 
   confluence_ingestor:
-    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.5.0}
     container_name: confluence-ingestor
     environment:
       - INGESTOR_TYPE=confluence
@@ -1000,14 +983,10 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - RAG_SERVER_URL=http://rag-server:9446
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       caipe-mongodb:
@@ -1020,7 +999,7 @@ services:
       - confluence-ingestor
 
   slack_ingestor:
-    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.5.0}
     container_name: slack-ingestor
     environment:
       - INGESTOR_TYPE=slack
@@ -1032,8 +1011,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
       - INIT_DELAY_SECONDS=${INIT_DELAY_SECONDS:-0}
@@ -1042,8 +1019,6 @@ services:
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       caipe-mongodb:
@@ -1056,7 +1031,7 @@ services:
       - slack-ingestor
 
   webex_ingestor:
-    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-rag-ingestors:${IMAGE_TAG:-1.5.0}
     container_name: webex-ingestor
     environment:
       - INGESTOR_TYPE=webex
@@ -1067,8 +1042,6 @@ services:
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
-      - RAG_REDIS_MIGRATION_ENABLED=${RAG_REDIS_MIGRATION_ENABLED:-false}
-      - REDIS_URL=redis://rag-redis:6379/0
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
       - INIT_DELAY_SECONDS=${INIT_DELAY_SECONDS:-60}
@@ -1077,8 +1050,6 @@ services:
     env_file: [.env]
     restart: unless-stopped
     depends_on:
-      rag-redis:
-        condition: service_started
       rag-server:
         condition: service_started
       caipe-mongodb:
@@ -1089,19 +1060,6 @@ services:
         required: false
     profiles:
       - webex-ingestor
-
-  # Published pre-migration RAG images still require their legacy state store.
-  rag-redis:
-    image: redis
-    container_name: rag-redis
-    volumes:
-      - rag_redis_data:/data
-    command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
-    ports: [":6379"]
-    restart: unless-stopped
-    profiles:
-      - rag
-      - graph_rag
 
   # RAG Dependencies
   neo4j:
@@ -1393,7 +1351,7 @@ services:
     profiles: [caipe-cache]
 
   slack-bot:
-    image: ghcr.io/caipe-io/caipe-slack-bot:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-slack-bot:${IMAGE_TAG:-1.5.0}
     container_name: slack-bot
     env_file: [.env]
     ports: ["8030:3000"]
@@ -1432,7 +1390,7 @@ services:
   #                                 Webex Bot Integration                                            #
   ####################################################################################################
   webex-bot:
-    image: ghcr.io/caipe-io/caipe-webex-bot:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/caipe-webex-bot:${IMAGE_TAG:-1.5.0}
     container_name: webex-bot
     env_file: [.env]
     ports: ["8032:3002"]
@@ -1854,7 +1812,7 @@ services:
     build:
       context: ./deploy/agentgateway
       dockerfile: Dockerfile.config-bridge
-    image: ghcr.io/caipe-io/agentgateway-config-bridge:${IMAGE_TAG:-1.3.6}
+    image: ghcr.io/caipe-io/agentgateway-config-bridge:${IMAGE_TAG:-1.5.0}
     container_name: agentgateway-config-bridge
     restart: unless-stopped
     read_only: true
@@ -1968,8 +1926,6 @@ volumes:
   langfuse_redis_data:
     driver: local
   caipe_cache_data:
-    driver: local
-  rag_redis_data:
     driver: local
   milvus_etcd:
     driver: local

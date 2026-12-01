@@ -59,6 +59,7 @@ afterEach(() => {
 describe("admin platform-config route", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.replaceProperty(process, "env", { ...process.env, PLATFORM_CONFIG_CACHE_TTL_MS: "0" });
     process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES = "https://github.com/example/repository";
     delete process.env.DEFAULT_AGENT_ID;
     mockWithAuth.mockImplementation((_request, handler) =>
@@ -79,13 +80,15 @@ describe("admin platform-config route", () => {
     mockWriteOpenFgaTuples.mockResolvedValue({ enabled: true, writes: 1, deletes: 0 });
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   it("changes the runtime switch without overwriting selected tours", async () => {
     const { GET, PATCH } = await import("../route");
     const col = { updateOne: jest.fn().mockResolvedValue({ acknowledged: true }), findOne: jest.fn().mockResolvedValue({ caipe_tour: { enabled: false, enabled_tours: ["chat"] } }) };
     mockGetCollection.mockResolvedValue(col);
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ caipe_tour: { enabled: false } }) }));
     expect((await response.json()).data.caipe_tour).toEqual({ enabled: false });
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ "caipe_tour.enabled": false, updated_at: expect.any(Date), updated_by: "admin@example.com" });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ "caipe_tour.enabled": false, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String) });
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.caipe_tour).toEqual({ enabled: false, enabled_tours: ["chat"] });
   });
 
@@ -95,7 +98,7 @@ describe("admin platform-config route", () => {
     mockGetCollection.mockResolvedValue(col);
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ caipe_tour: { enabled_tours: [] } }) }));
     expect((await response.json()).data.caipe_tour.enabled_tours).toEqual([]);
-    expect(col.updateOne).toHaveBeenCalledWith({ _id: "platform_settings" }, { $set: { "caipe_tour.enabled_tours": [], updated_at: expect.any(Date), updated_by: "admin@example.com" } }, { upsert: true });
+    expect(col.updateOne).toHaveBeenCalledWith({ _id: "platform_settings" }, { $set: { "caipe_tour.enabled_tours": [], updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String) } }, { upsert: true });
   });
 
   it.each([null, {}, { enabled: "false" }, { enabled_tours: ["unknown"] }, { enabled_tours: ["__proto__"] }])("rejects an invalid tour policy: %p", async (policy) => {
@@ -130,6 +133,48 @@ describe("admin platform-config route", () => {
     await expect(GET(request("/api/admin/platform-config"))).rejects.toThrow("no read");
 
     expect(mockGetCollection).not.toHaveBeenCalled();
+  });
+
+  it("enforces current read permission and invalidates the cached response after a write", async () => {
+    process.env.PLATFORM_CONFIG_CACHE_TTL_MS = "10000";
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    let document = { schedule_editor_agent_id: "primary", bff_cache_revision: "initial" };
+    const findOne = jest.fn(async () => document);
+    const updateOne = jest.fn(async (_filter, update) => { document = { ...document, ...update.$set }; });
+    mockGetCollection.mockResolvedValue({ findOne, updateOne });
+    const { GET, PATCH } = await import("../route");
+    const path = "/api/admin/platform-config";
+
+    const first = await GET(request(path));
+    expect(first.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await first.json()).data.schedule_editor_agent_id).toBe("primary");
+    expect((await GET(request(path))).headers.get("x-caipe-cache")).toBe("hit");
+    expect(findOne).toHaveBeenCalledTimes(3);
+
+    mockRequireResourcePermission.mockRejectedValueOnce(new Error("access revoked"));
+    await expect(GET(request(path))).rejects.toThrow("access revoked");
+    expect(findOne).toHaveBeenCalledTimes(3);
+
+    await PATCH(request(path, { method: "PATCH", body: JSON.stringify({ schedule_editor_agent_id: "secondary" }) }));
+    const after = await GET(request(path));
+    expect(after.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await after.json()).data.schedule_editor_agent_id).toBe("secondary");
+  });
+
+  it("keeps deployment-specific defaults isolated for the same Mongo revision", async () => {
+    process.env.PLATFORM_CONFIG_CACHE_TTL_MS = "10000";
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    mockGetCollection.mockResolvedValue({ findOne: async () => ({ bff_cache_revision: "stable" }) });
+    const { GET } = await import("../route");
+    const read = () => GET(request("/api/admin/platform-config"));
+
+    process.env.DEFAULT_AGENT_ID = "primary";
+    expect((await (await read()).json()).data.default_agent_id).toBe("primary");
+
+    process.env.DEFAULT_AGENT_ID = "secondary";
+    const second = await read();
+    expect(second.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await second.json()).data.default_agent_id).toBe("secondary");
   });
 
   it("returns the env fallback when no DB default agent is configured", async () => {

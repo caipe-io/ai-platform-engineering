@@ -3,8 +3,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { feedbackRangeBounds, insightsFilterKey, insightsScopeKey, withInsightsResponseCache } from "@/lib/insights-cache";
-import { resetServerCacheForTests } from "@/lib/server-cache";
-import { createJsonResponseCacheStore, withJsonResponseCache } from "@/lib/server-response-cache";
+import { getOrLoad, resetServerCacheForTests } from "@/lib/server-cache";
+import { withRouteResponseCache } from "@/lib/server-response-cache";
 
 describe("Insights cache boundaries", () => {
   beforeEach(async () => {
@@ -86,10 +86,49 @@ describe("Insights cache boundaries", () => {
   it("returns an uncacheable legacy response without a second database call", async () => {
     const load = jest.fn(async () => NextResponse.json({ error: "unavailable" }, { status: 503 }));
     const request = new NextRequest("https://example.test/api/example");
-    const response = await withJsonResponseCache(request, createJsonResponseCacheStore(), load, { ttlMs: 60000 });
+    const response = await withRouteResponseCache(request, { namespace: "example", freshMs: 60_000 }, "sample", load);
     expect(response.status).toBe(503);
     expect(load).toHaveBeenCalledTimes(1);
     expect(await response.json()).toEqual({ error: "unavailable" });
+  });
+
+  it("does not replay a request-specific cookie on a shared load", async () => {
+    const request = new NextRequest("https://example.test/api/example");
+    const policy = { namespace: "cookie-test", freshMs: 60_000 };
+    const response = (value: string) => NextResponse.json({ value }, { headers: { "set-cookie": `session=${value}` } });
+    const [first, second] = await Promise.all([
+      withRouteResponseCache(request, policy, "sample", async () => response("primary")),
+      withRouteResponseCache(request, policy, "sample", async () => response("secondary")),
+    ]);
+    expect(first.headers.get("set-cookie")).toBe("session=primary");
+    expect(second.headers.get("set-cookie")).toBe("session=secondary");
+    expect(first.headers.has("x-caipe-cache")).toBe(false);
+    expect(second.headers.has("x-caipe-cache")).toBe(false);
+  });
+
+  it("keeps operational routes available while the Insights pool is busy", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, CAIPE_CACHE_LOAD_CONCURRENCY: "1", CAIPE_CACHE_LOAD_DEADLINE_MS: "20",
+    });
+    const request = new NextRequest("https://example.test/api/example");
+    const policy = { namespace: "coordination-test", freshMs: 60_000 };
+    let release: () => void = () => undefined;
+    const first = getOrLoad({ ...policy, staleMs: policy.freshMs }, "busy", async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { status: "finished" };
+    });
+    await new Promise(setImmediate);
+    try {
+      const loader = jest.fn(async () => NextResponse.json({ status: "available" }));
+      const second = await withRouteResponseCache(request, policy, "separate", loader);
+      expect(await second.json()).toEqual({ status: "available" });
+      expect(second.headers.get("x-caipe-cache")).toBe("miss");
+      expect(loader).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      await first;
+      environment.restore();
+    }
   });
 
   it("does not cache a degraded successful response", async () => {

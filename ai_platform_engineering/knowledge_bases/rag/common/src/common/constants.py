@@ -35,49 +35,39 @@ RELATION_PK_KEY = "_relation_pk"  # The primary key for a relation - used to uni
 CANDIDATE_RELATION_NAME = "_CANDIDATE"  # The name used for all candidate relations in the ontology graph
 
 # =============================
-# Redis constants
+# Persisted RAG record keys
 # =============================
 KV_ONTOLOGY_VERSION_ID_KEY = "graph_rag/ontology_version_id"  # Ontology version id key
 
-# Redis key prefixes for metadata storage
+# Metadata keys retain their existing identifiers across upgrades.
 REDIS_DATASOURCE_PREFIX = "rag/datasource:"
 REDIS_DATASOURCE_DOCUMENTS_PREFIX = "rag/datasource_documents:"
 REDIS_INGESTOR_PREFIX = "rag/ingestor:"
 REDIS_INGESTOR_PREVIEW_RESPONSE_PREFIX = "rag/ingestor_preview:"
 
-# Redis keys for MCP tool configuration
+# Keys for MCP tool configuration
 REDIS_MCP_TOOL_CONFIG_PREFIX = "rag/mcp/tool:"  # per-tool: {prefix}{tool_id}
 REDIS_MCP_BUILTIN_CONFIG_KEY = "rag/mcp/builtin_config"  # singleton for fetch/graph toggles
 
-# Redis key prefixes for job management
-REDIS_JOB_PREFIX = "job:"
-REDIS_JOB_DATASOURCE_INDEX_PREFIX = "jobs:by_datasource:"
-REDIS_JOB_ERRORS_SUFFIX = ":errors"
-
-# Redis key prefixes for graph relation heuristics
+# Key prefix for graph relation heuristics
 REDIS_GRAPH_RELATION_HEURISTICS_PREFIX = "graph_relation_heuristics:"
 
 
 # =============================
 # Other constants
 # =============================
-WEBLOADER_INGESTOR_REDIS_QUEUE = "ingestor:webloader:requests"
 WEBLOADER_INGESTOR_TYPE = "webloader"
 WEBLOADER_INGESTOR_NAME = "default_webloader"
 
-CONFLUENCE_INGESTOR_REDIS_QUEUE = "ingestor:confluence:requests"
 CONFLUENCE_INGESTOR_TYPE = "confluence"
 CONFLUENCE_INGESTOR_NAME = "default_confluence"
 
-SLACK_INGESTOR_REDIS_QUEUE = "ingestor:slack:requests"
 SLACK_INGESTOR_TYPE = "slack"
 SLACK_INGESTOR_NAME = "default_slack"
 
-JIRA_INGESTOR_REDIS_QUEUE = "ingestor:jira:requests"
 JIRA_INGESTOR_TYPE = "jira"
 JIRA_INGESTOR_NAME = "default_jira"
 
-WEBEX_INGESTOR_REDIS_QUEUE = "ingestor:webex:requests"
 WEBEX_INGESTOR_TYPE = "webex"
 WEBEX_INGESTOR_NAME = "default_webex"
 

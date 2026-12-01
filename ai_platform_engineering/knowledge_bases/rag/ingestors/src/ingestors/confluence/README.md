@@ -37,7 +37,8 @@ Required:
 - `CONFLUENCE_USERNAME`: Connector username or email.
 - `CONFLUENCE_TOKEN`: API token. `CONFLUENCE_API_TOKEN` is also accepted.
 - `RAG_SERVER_URL`: RAG server URL.
-- `REDIS_URL`: Redis URL. Default: `redis://localhost:6379`.
+- `MONGODB_URI`: MongoDB URI shared with the RAG server.
+- `MONGODB_DATABASE`: Shared database name. Default is `caipe`.
 
 Optional:
 

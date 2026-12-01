@@ -34,7 +34,6 @@ import { refreshMigrationStatus } from "@/hooks/use-migration-status";
 import { schemaAreasNeedingVersionBootstrap } from "@/lib/rbac/migrations/schema-bootstrap";
 import { cn } from "@/lib/utils";
 
-import { RagStorageMigrationCard } from "./RagStorageMigrationCard";
 
 type MigrationKind = "implicit" | "explicit" | "index";
 type MigrationStatus = "not_started" | "planned" | "running" | "completed" | "failed";
@@ -577,7 +576,6 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
         </CardHeader>
       </Card>
 
-      <RagStorageMigrationCard />
 
       <Card className="border-primary/40">
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
