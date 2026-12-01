@@ -22,7 +22,7 @@ Audit every documentation surface in `ai-platform-engineering` and fix what is o
 | 2 | **Homepage version string** | Helm `--version` in `docs/src/pages/index.tsx` doesn't match latest git tag |
 | 3 | **Docusaurus version config** | `lastVersion` in `docusaurus.config.ts` doesn't match latest git tag |
 | 4 | **Docusaurus version snapshot** | A tag exists but no `versioned_docs/version-X.Y.Z/` snapshot |
-| 5 | **Features page** | `docs/src/pages/features.tsx` tiles don't reflect new feature docs in `docs/docs/features/` |
+| 5 | **Features page** | `docs/src/features/catalog.json` entries don't reflect new feature docs in `docs/docs/features/` |
 | 6 | **Agent docs** | A directory under `ai_platform_engineering/agents/` has no matching `docs/docs/agents/<name>.md` |
 | 7 | **Sidebar completeness** | A directory under `docs/docs/` is not referenced in `docs/sidebars.ts` |
 | 8 | **Navbar version label** | The `0.4.X (Latest)` label in the navbar version dropdown is behind the latest tag |
@@ -136,15 +136,17 @@ Then update `docusaurus.config.ts` to add the new version entry and set it as `l
 ### Check 5 — Features page vs feature docs
 
 ```bash
-# Titles in the features page
-grep "title:" docs/src/pages/features.tsx | grep -oP "(?<=')[^']+(?=')"
+# Entries and documentation links on the Features page
+jq -r '.[] | [.id, .title, .since, .to] | @tsv' docs/src/features/catalog.json
 
 # Feature doc files that exist
 ls docs/docs/features/*.md | xargs -I{} basename {} .md
 ```
 
-- For each `docs/docs/features/<name>.md` that has no matching tile in `features.tsx` → **STALE**: add a tile.
-- Report the list; ask the user which new features to add tiles for before editing.
+- Check whether a new guide belongs under an existing catalog entry first.
+- Report new capabilities without a catalog entry and ask which ones to add.
+- For a public stable release, follow the `release-docs` skill to connect changed
+  features to their release and the roadmap timeline.
 
 ### Check 6 — Agent docs coverage
 
@@ -207,7 +209,7 @@ Apply fixes in this order (each is independent):
 5. **Sidebar gaps** — append missing dir entries to `docs/sidebars.ts`
 6. **Missing release posts** — delegate to `/release-docs` for each unposted tag
 
-For checks 5 (features page tiles), always ask the user before writing — new feature tiles need copy that only the team can confirm.
+For check 5, confirm which new features belong in the catalog before adding entries.
 
 ---
 

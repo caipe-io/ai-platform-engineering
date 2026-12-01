@@ -1,121 +1,249 @@
 .roadmap {
-  max-width: 58rem;
-  margin: 0 auto;
-  padding: clamp(2rem, 6vw, 5rem) 1.25rem;
+  --roadmap-line: var(--ifm-color-emphasis-200);
+  --roadmap-accent: var(--ifm-color-primary-darkest);
+  --roadmap-tint: color-mix(in srgb, var(--ifm-color-primary) 10%, var(--ifm-background-color));
 }
 
-.intro {
-  padding-bottom: 1.5rem;
-  margin-bottom: 2rem;
-  border-bottom: 1px solid var(--ifm-color-emphasis-300);
+[data-theme='dark'] .roadmap {
+  --roadmap-accent: var(--ifm-color-primary-lightest);
 }
 
-.intro h1 {
-  font-size: clamp(2.25rem, 6vw, 3.75rem);
-  letter-spacing: -0.04em;
+.scheduleNote,
+.secondary,
+.rank,
+.metadata,
+.unscheduled,
+.timeline time {
+  color: var(--ifm-color-emphasis-700);
 }
 
-.release {
-  border: 1px solid var(--ifm-color-emphasis-300);
-  border-radius: 0.75rem;
-  overflow: hidden;
-  margin-bottom: 1rem;
+.calendar {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-top: 1.5rem;
 }
 
-.releaseHeader,
-.schedule li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(10rem, 25%);
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding: 0.75rem 1rem;
+.calendar tr {
+  border: 0;
+  background: transparent;
 }
 
-.releaseHeader {
+.calendar thead {
   background: var(--ifm-background-surface-color);
 }
 
-.releaseHeader h3,
-.schedule {
-  margin: 0;
+.calendar th,
+.calendar td {
+  padding: 0.8rem 0.65rem;
+  border: 0;
+  border-bottom: 1px solid var(--roadmap-line);
+  text-align: start;
+  vertical-align: middle;
 }
 
-.schedule {
-  list-style: none;
-  padding: 0;
+.calendar thead th:first-child {
+  width: 42%;
 }
 
-.schedule li {
-  border-top: 1px solid var(--ifm-color-emphasis-200);
+.calendar thead th,
+.calendar td {
+  font-size: 0.8125rem;
 }
 
-.schedule a {
-  font-weight: 600;
+.calendar th + th,
+.calendar td {
+  border-inline-start: 1px solid var(--roadmap-line);
+}
+
+.priority {
+  display: grid;
+  grid-template-columns: 1.7rem minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.rank {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.priorityLink {
+  color: var(--ifm-font-color-base);
+}
+
+.priorityLink:hover,
+.priorityLink:focus-visible {
+  color: var(--roadmap-accent);
+}
+
+.metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.8rem;
+  margin-top: 0.2rem;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.status,
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.status > span {
+  width: 0.55rem;
+  height: 0.55rem;
+  flex-shrink: 0;
+  border: 1px solid var(--roadmap-accent);
+  border-radius: 50%;
+}
+
+.status .active {
+  background: var(--roadmap-accent);
+}
+
+.status .considering {
+  border-style: dashed;
 }
 
 .progress {
-  display: grid;
-  gap: 0.25rem;
   font-variant-numeric: tabular-nums;
 }
 
 .progress progress {
-  width: 100%;
+  width: 4.5rem;
   height: 0.55rem;
   accent-color: var(--ifm-color-primary);
 }
 
-.releaseHeader span,
-.releaseHeader time,
-.progress,
-.schedule li > span,
-.tentative,
-.links {
-  font-size: 0.875rem;
-}
-
-.taskCount,
-.releaseHeader span,
-.schedule li > span,
-.tentative {
-  color: var(--ifm-color-emphasis-700);
+.releaseMarker {
+  display: block;
+  padding: 0.25rem 0.5rem;
+  border-inline-start: 3px solid var(--roadmap-accent);
+  border-radius: 0.25rem;
+  background: var(--roadmap-tint);
+  color: var(--roadmap-accent);
+  font-weight: 650;
 }
 
 .tentative {
-  margin-inline-start: 0.6rem;
+  border-inline-start-style: dashed;
 }
 
-.details {
-  margin-top: 3rem;
+.mobilePeriod {
+  display: none;
+}
+
+.reading {
+  max-width: 48rem;
+  margin-top: clamp(2.75rem, 7vw, 5rem);
 }
 
 .detail {
   scroll-margin-top: calc(var(--ifm-navbar-height) + 1rem);
-  padding: 1rem 0;
-  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+  padding: 1.5rem 0;
+  border-bottom: 1px solid var(--roadmap-line);
+}
+
+.detail h3 .rank {
+  margin-inline-end: 0.45rem;
 }
 
 .detail p {
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.95rem;
 }
 
-.links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1.25rem;
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0 0 1.15rem;
+  font-size: 0.875rem;
+}
+
+.facts dt {
+  color: var(--ifm-color-emphasis-700);
+  font-weight: 500;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.timeline {
+  padding-inline-start: 0.4rem;
+  list-style: none;
+}
+
+.timeline > li {
+  position: relative;
+  padding: 0 0 1.25rem 1.15rem;
+  border-inline-start: 1px solid var(--roadmap-line);
+}
+
+.timeline > li:last-child {
+  padding-bottom: 0.25rem;
+  border-color: transparent;
+}
+
+.timeline > li::before {
+  position: absolute;
+  inset-inline-start: -0.275rem;
+  top: 0.55rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--roadmap-accent);
+  content: '';
+}
+
+.timeline time {
+  font-size: 0.875rem;
+}
+
+.timeline p {
+  margin-bottom: 0;
+}
+
+.timeline a {
+  font-weight: 650;
+}
+
+.timeline ul {
+  margin-block: 0.4rem 0;
 }
 
 .roadmap footer {
   margin-top: 2rem;
 }
 
-@media (max-width: 540px) {
-  .releaseHeader,
-  .schedule li {
-    grid-template-columns: 1fr;
+@media (max-width: 700px) {
+  .calendar thead,
+  .calendar .empty {
+    display: none;
   }
 
-  .progress {
-    max-width: 12rem;
+  .calendar th {
+    width: 66%;
+  }
+
+  .calendar th,
+  .calendar td {
+    padding-inline: 0.45rem;
+  }
+
+  .priority {
+    grid-template-columns: 1.2rem minmax(0, 1fr);
+  }
+
+  .mobilePeriod {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 500;
   }
 }

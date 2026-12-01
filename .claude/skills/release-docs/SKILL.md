@@ -2,8 +2,8 @@
 name: release-docs
 description: >
   Generate a combined release blog post for ai-platform-engineering.
-  Produces a single docs/releases/YYYY-MM-DD-release-X-Y-Z.md file containing
-  release notes and the upgrade guide (migration guide) inline.
+  Writes release notes and the inline upgrade guide in docs/releases/ and
+  updates the roadmap and feature links for public stable releases.
   Use when cutting a release, when a user asks "what changed in 0.4.x", or when
   upgrading their values.yaml to a new chart version.
 ---
@@ -16,8 +16,7 @@ Produce one combined blog post for an `ai-platform-engineering` release:
 (highlights, what's new, bug fixes, breaking changes) followed by the full
 upgrade guide (Helm values diff, step-by-step runbook) as an embedded section.
 
-The file is picked up by the Docusaurus `releases` blog plugin and published at
-`/blog/releases/release-X.Y.Z`.
+The Docusaurus `releases` blog plugin publishes the post at `/releases/<slug>`.
 
 ---
 
@@ -146,7 +145,7 @@ Use the date the tag was pushed (or today's date if cutting now).
 
 ````markdown
 ---
-slug: release-<to>
+slug: release-<to-with-hyphens>
 title: "Release <to>: <short subtitle capturing the biggest change>"
 date: <YYYY-MM-DD>
 authors: [<verified human contributor keys>]
@@ -272,36 +271,30 @@ EOF
 
 ---
 
-## Step 6 — Snapshot and prune Docusaurus versions (coding agent)
+## Step 6 — Update Recently released and Features
 
-After writing the blog post, snapshot the current `docs/` tree as the new version
-and prune old snapshots to stay within the retention policy.
-
-**Retention policy**:
-
-- Latest **5** releases from the current minor series (e.g. `0.4.7`–`0.4.11`)
-- Highest release from **each previous minor series** (e.g. `0.3.11`, `0.2.x`)
-
-Run from repo root:
-
-```bash
-NEW_VERSION=<to> node docs/scripts/snapshot-and-prune-versions.js
-```
-
-This script:
-
-1. Runs `docusaurus docs:version <to>` — snapshots `docs/` into `versioned_docs/version-<to>/`
-2. Prunes `versioned_docs/`, `versioned_sidebars/`, and `versions.json` to the retention policy
-3. Updates `docs/versions-config.json` — sets `lastVersion`, marks `<to>` as `(Latest)`, removes pruned entries
-
-Commit all release artifacts together:
-
-```bash
-git add docs/releases/<YYYY-MM-DD>-release-<X-Y-Z>.md
-git add docs/versioned_docs/ docs/versioned_sidebars/
-git add docs/versions.json docs/versions-config.json
-git commit -s -m "docs: release <to> — blog post, docs snapshot, version prune"
-```
+- Check `gh release view <to> --json isDraft,isPrerelease,publishedAt`. Add the
+  highlight once the public stable release has a publication date. If the post
+  is prepared before publication, record the pending update in the release
+  handoff and complete it after publication.
+- Add or update one entry for the version in
+  `docs/src/roadmap/recent-releases.json`, newest first. Use the UTC publication
+  date, a short user-facing title and outcome, and the post’s exact
+  `/releases/<slug>` route.
+  The timeline shows the five newest highlights. Keep older entries for their
+  links on the Features page and release posts.
+- Put the IDs for introduced or materially improved features in the entry’s
+  `features` array. Reuse stable IDs in `docs/src/features/catalog.json`.
+  Add a catalog entry with its first available version, documentation route,
+  and plain-language paragraphs when a new feature needs its own entry. Name the
+  technologies that matter to users. Leave the array empty when the release has
+  no relevant feature change.
+- Review `docs/src/roadmap/roadmap.json` against the shipped scope and GitHub
+  epics. Remove a priority once its full scope has shipped. Keep remaining
+  phases visible with updated descriptions and release targets.
+- Run the docs build and check round-trip links between `/roadmap#recently-released`,
+  the release post, and each referenced `/features#<id>`. The publishing workflow
+  generates versioned docs from tags.
 
 ---
 

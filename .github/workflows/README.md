@@ -45,10 +45,15 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 
 ### Roadmap progress and merged work
 
-- Edit the public schedule and descriptions in `docs/src/roadmap/roadmap.json`.
+- Edit priorities, statuses, and descriptions in `docs/src/roadmap/roadmap.json`.
+  Each estimate points to the start of a window in `docs/src/pages/roadmap.tsx`.
   Each row has one progress issue. GitHub Pages reads its closed and total
   sub-issue counts and milestone due dates on every main publish and once a day.
-  A failed fetch leaves the page available with progress marked unavailable.
+  GitHub dates take precedence over estimates. A failed fetch leaves the page
+  available with progress marked unavailable.
+- Add dated highlights to `docs/src/roadmap/recent-releases.json`, newest first,
+  with the release-notes route and feature IDs from `docs/src/features/catalog.json`.
+  The roadmap, Features page, and release notes share those links.
 - `roadmap-tracking.yml` runs after a PR merges to main. Azure OpenAI receives the
   public PR title, description, changed filenames, open issue titles, and excerpts
   from tracked epics and their sub-issues. The job reuses the existing
