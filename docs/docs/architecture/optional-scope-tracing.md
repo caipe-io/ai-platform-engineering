@@ -42,7 +42,11 @@ Dynamic Agents runtime shares that session. Standalone turns own their own
 sessions. Scope starts its own trace unless the caller provides a traceparent
 for explicit correlation.
 
-Scope exports agent and tool names, model names, token counts when available,
+By default Scope exports agent and tool names, model names, token counts when available,
 execution outcomes, and delegation relationships. Harness adapters contribute
 the tool events they report. Prompts, responses, tool arguments, and tool
 results are excluded. Collector failures are isolated from agent execution.
+
+Dynamic Agents can enable protocol skill evidence and visible content capture
+independently. Content capture requires an exact root-agent allowlist. Both
+options default to off. [Dynamic Agents tracing configuration](https://github.com/caipe-io/ai-platform-engineering/tree/main/ai_platform_engineering/dynamic_agents#optional-scope-alongside-langfuse)
