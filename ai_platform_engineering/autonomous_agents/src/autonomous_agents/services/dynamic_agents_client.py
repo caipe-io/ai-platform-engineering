@@ -74,15 +74,16 @@ def _is_autonomous_authorization_revoked(status_code: int, body_text: str) -> bo
 
 
 def _build_prompt_with_context(prompt: str, context: dict[str, Any] | None) -> str:
-    """Append a JSON context block to the prompt for webhook/scheduler runs.
-
-    Mirrors the ``Context:\\n{...}`` layout the chat-history publisher and UI
-    expect so a webhook-triggered run reads the same on the wire and in chat.
-    Returns the prompt unchanged when no context is supplied.
-    """
+    """Mark an existing task execution and retain any trigger context."""
+    message = (
+        "You are executing an existing autonomous task. Its trigger has already fired. "
+        "Perform the task below now and return the result. Do not treat it as a new "
+        "scheduling request or ask when this task should run.\n\n"
+        f"Task:\n{prompt}"
+    )
     if not context:
-        return prompt
-    return f"{prompt}\n\nContext:\n{json.dumps(context, indent=2)}"
+        return message
+    return f"{message}\n\nContext:\n{json.dumps(context, indent=2)}"
 
 
 class DynamicAgentsClientError(RuntimeError):
