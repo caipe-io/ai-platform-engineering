@@ -33,11 +33,7 @@ interface ChatViewProps {
 
 function ChatNotificationToggle({ conversationId }: { conversationId: string }) {
   const follows = useResourceFollows("conversation");
-  return (
-    <div className="flex shrink-0 justify-end border-b px-4 py-1">
-      <ResourceFollowButton follows={follows} id={conversationId} name="this chat" notifyLabel />
-    </div>
-  );
+  return <ResourceFollowButton follows={follows} id={conversationId} name="this chat" />;
 }
 
 /**
@@ -88,7 +84,6 @@ export function ChatView({
       {/* Chat Panel */}
       <ResizablePanel minSize={40}>
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden h-full">
-          {canNotify && <ChatNotificationToggle conversationId={conversationId} />}
           <ChatPanel
             conversationId={conversationId}
             readOnly={readOnly || isDisabled}
@@ -97,6 +92,7 @@ export function ChatView({
             agentId={selectedAgentId}
             agent={agent}
             isLoadingMessages={isLoadingMessages}
+            headerActions={canNotify ? <ChatNotificationToggle conversationId={conversationId} /> : undefined}
             requestOptions={app ? requestOptions : undefined}
             composerHeader={composerHeader}
             placeholder={options?.presentation?.placeholder ?? (assistantLabel ? `${assistantLabel}…` : undefined)}

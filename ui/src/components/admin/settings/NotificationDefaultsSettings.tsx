@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { AutoSaveStatus } from "@/components/settings/shared/AutoSaveStatus";
-import { SettingsCard } from "@/components/settings/shared/SettingsCard";
+import { NotificationSettingsSection } from "@/components/notifications/NotificationSettingsSection";
 import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
 import { useKeyedAutoSave } from "@/hooks/use-keyed-auto-save";
 import { NOTIFICATION_EVENT_COPY } from "@/lib/notifications/copy";
@@ -56,7 +56,7 @@ export function NotificationDefaultsSettings({ readOnly = false }: { readOnly?: 
   });
 
   return (
-    <SettingsCard
+    <NotificationSettingsSection
       title="Platform notification defaults"
       description="Set the default for each platform event. Users can override these defaults in their notification settings."
     >
@@ -70,10 +70,10 @@ export function NotificationDefaultsSettings({ readOnly = false }: { readOnly?: 
             const { label, description } = NOTIFICATION_EVENT_COPY[type];
             const state = autoSave.stateFor(type);
             return (
-              <div key={type} className="flex items-center justify-between gap-4 py-2">
+              <div key={type} className="flex min-h-11 items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium">{label}</p>
-                  <p className="text-sm text-muted-foreground">{description}</p>
+                  <p className="text-xs text-muted-foreground">{description}</p>
                   <AutoSaveStatus state={state} onRetry={readOnly ? undefined : () => autoSave.retry(type)} />
                 </div>
                 <SettingsSwitch
@@ -87,6 +87,6 @@ export function NotificationDefaultsSettings({ readOnly = false }: { readOnly?: 
           })}
         </div>
       )}
-    </SettingsCard>
+    </NotificationSettingsSection>
   );
 }
