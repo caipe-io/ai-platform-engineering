@@ -20,13 +20,15 @@ from common.models.ontology import (
 )
 from langchain_core.messages import HumanMessage
 import gc
-import redis.asyncio as redis
+from common.mongo_storage import MongoStorage
 import common.utils as utils
 from llm_wrapper.build import build_chat_model
-from langfuse import get_client as get_langfuse_client
+from langfuse import Langfuse, is_langfuse_span
 from langfuse.langchain import CallbackHandler
 
-langfuse_client = get_langfuse_client()
+# The callback handler already records every model call; exporting provider
+# SDK spans too would record each call again as a separate trace.
+langfuse_client = Langfuse(should_export_span=is_langfuse_span)
 
 
 class OntologyAgent:
@@ -35,7 +37,7 @@ class OntologyAgent:
    agent follows to determine relations.
   """
 
-  def __init__(self, graph_db: GraphDB, ontology_graph_db: GraphDB, redis: redis.Redis, min_count_for_eval: int, count_change_threshold_ratio: float, max_concurrent_evaluation: int, agent_recursion_limit: int):
+  def __init__(self, graph_db: GraphDB, ontology_graph_db: GraphDB, redis: MongoStorage, min_count_for_eval: int, count_change_threshold_ratio: float, max_concurrent_evaluation: int, agent_recursion_limit: int):
     """
     Initializes the OntologyAgent with the given parameters.
     Args:

@@ -12,6 +12,7 @@ import {
 
 const POSITIVE_COLOR = "rgb(34, 197, 94)";
 const NEGATIVE_COLOR = "rgb(239, 68, 68)";
+const TREND_WINDOW = 7;
 
 export interface FeedbackTrendPoint {
   date: string;
@@ -155,10 +156,19 @@ export function FeedbackTrendChart({
   }
 
   const summary = summarizeFeedback(data);
+  const chartData = data.map((point, index) => {
+    const window = data.slice(Math.max(0, index - TREND_WINDOW + 1), index + 1);
+    const { positive, negative } = summarizeFeedback(window);
+    return {
+      ...point,
+      positiveAverage: positive / window.length,
+      negativeAverage: negative / window.length,
+    };
+  });
 
   return (
     <div
-      aria-label="Positive versus negative feedback by day"
+      aria-label="Positive versus negative feedback over time"
       className="w-full"
       role="region"
     >
@@ -194,6 +204,13 @@ export function FeedbackTrendChart({
             {summary.negative.toLocaleString()}
           </strong>
         </span>
+        <span className="flex items-center gap-2 text-muted-foreground">
+          <span aria-hidden="true" className="flex gap-0.5 opacity-70">
+            <span className="w-3 border-t-2 border-dotted" style={{ borderColor: POSITIVE_COLOR }} />
+            <span className="w-3 border-t-2 border-dotted" style={{ borderColor: NEGATIVE_COLOR }} />
+          </span>
+          {TREND_WINDOW}-point moving averages
+        </span>
         <span className="ml-auto text-muted-foreground">
           Net{" "}
           <strong
@@ -213,7 +230,7 @@ export function FeedbackTrendChart({
         <ResponsiveContainer height="100%" minWidth={0} width="100%">
           <LineChart
             accessibilityLayer
-            data={data}
+            data={chartData}
             margin={{ top: 8, right: 12, bottom: 0, left: -8 }}
             onClick={onPointClick ? ({ activeTooltipIndex }) => {
               if (activeTooltipIndex === undefined) return;
@@ -248,11 +265,37 @@ export function FeedbackTrendChart({
                   active={active}
                   interactive={Boolean(onPointClick)}
                   label={typeof label === "string" ? label : undefined}
-                  point={payload?.[0]?.payload as FeedbackTrendPoint | undefined}
+                  point={payload?.find((item) => item.dataKey === "positive")?.payload as FeedbackTrendPoint | undefined}
                 />
               )}
               cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "4 4" }}
               isAnimationActive={false}
+            />
+            <Line
+              activeDot={false}
+              dataKey="positiveAverage"
+              dot={false}
+              isAnimationActive={false}
+              name="Positive moving average"
+              stroke={POSITIVE_COLOR}
+              strokeDasharray="1 4"
+              strokeLinecap="round"
+              strokeOpacity={0.7}
+              strokeWidth={2}
+              type="linear"
+            />
+            <Line
+              activeDot={false}
+              dataKey="negativeAverage"
+              dot={false}
+              isAnimationActive={false}
+              name="Negative moving average"
+              stroke={NEGATIVE_COLOR}
+              strokeDasharray="1 4"
+              strokeLinecap="round"
+              strokeOpacity={0.7}
+              strokeWidth={2}
+              type="linear"
             />
             <Line
               activeDot={{ r: 5, strokeWidth: 2 }}

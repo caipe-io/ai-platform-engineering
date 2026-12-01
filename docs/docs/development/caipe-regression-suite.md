@@ -163,7 +163,7 @@ platform changes use an isolated deployment with explicit scope.
 | NOTIF-02 | notifications | Preferences, severity/channel filters, deduplication and approved Slack/Webex delivery behave as configured; opt-out and invalid destinations prevent delivery; retries do not duplicate actions |
 | NOTIF-03 | notifications | App-scoped notification publishing validates declared capability, recipient and installation scope; disabled/foreign apps, forged publisher identity and unsafe action links are denied |
 | OBS-02 | core | Audit queries/filtering/pagination and actor/object/run correlation match real success/failure; storage or writer failure is visible; private prompts, credentials and another tenant's records stay concealed |
-| OBS-03 | core | Insights/statistics/feedback date ranges and aggregation match disposable fixture operations; feedback edits and raw activity enforce ownership and admin policy |
+| OBS-03 | core | Insights statistics and feedback filters, aggregates, and trends match disposable fixture operations. Feedback reports pending requests and applies only the current results. Cached responses respect current authorization and resource scope. Feedback edits and raw activity enforce ownership and admin policy |
 | DEP-04 | core | Isolated mixed host/app/worker versions and migration interruption preserve compatibility or reject unsupported combinations visibly; compatible restore/revert recovers stored catalogs, bindings and grants |
 | DEP-05 | core | Isolated dependency outage/restart and interrupted persistence exercise bounded retries, readiness recovery, event/checkpoint durability and producer fencing without acknowledged-data loss |
 | PERF-01 | performance | Approved isolated baseline measures bounded login/catalog/chat/tool/replay latency, concurrency and resource growth; record workload, percentiles and error rate against declared budgets, without load-testing shared users |
@@ -195,7 +195,7 @@ agent's text about its runtime.
 | KB-02 | rag | Custom search tool grants follow private/team/global transitions; selected KB and source permissions are enforced on actual calls |
 | KB-03 | rag | Failed ingest request and per-document processing failure preserve retryability; checkpoint/job completion matches indexed documents, not HTTP acceptance alone |
 | KB-04 | rag | Collections and graph query/expand/reset/deep-link honor source/collection permissions; disabled graph, foreign entity, malformed cursor and backend outage reveal no hidden content |
-| KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable |
+| KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable; the RAG state migration preserves durable state, gates writes until verification, and reports cutover progress in the admin UI |
 | KB-06 | rag | Retrieval filter/rerank/citation/source opening stay grounded and scoped; empty/no-match queries, deleted sources and publication transitions cannot return revoked content |
 | APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold; sidebar app labels open the app, separate chevrons preserve disclosure state, and app-authorized sections follow the current viewer's access |
 | APP-02 | app-assistant | Existing assistant binding and chat data survive upgrade; app launcher, regular chat and bot entry points select the intended authorized assistant |
@@ -206,7 +206,7 @@ agent's text about its runtime.
 | SLACK-01 | slack | Real approved DM and channel mention receive complete replies; thread follow-up retains context; messages map to persisted host conversations |
 | SLACK-02 | slack | Repeat legacy, remote-runtime and app-assistant routing; existing thread binding survives default/preference changes and reconnects |
 | SLACK-03 | slack | Real form/tool approval and rejection resume correctly through the deployed BFF; timeout/cancellation and retry do not duplicate replies/actions |
-| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; restore fixture-only preferences/routes |
+| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; Slack directory lookups require authorized BFF and service-account identities, and complete snapshots survive cache refresh and restart; restore fixture-only preferences/routes |
 | WEBEX-01 | webex | Real approved 1:1 and space mention receive complete replies; thread follow-up retains context and persisted host history |
 | WEBEX-02 | webex | Repeat legacy, remote-runtime and app-assistant routing; existing threads survive default/preference changes and reconnects |
 | WEBEX-03 | webex | Exercise supported attachments, form/approval, stop/retry and provider failures; verify real delivery, processing and typed resume |

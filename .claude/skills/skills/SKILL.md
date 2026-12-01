@@ -1,9 +1,5 @@
-<!-- Browse and install skills from the Grid catalog -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/skills.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: skills
 description: Browse and install skills from the Grid catalog
 scripts:
   sh: scripts/bash/outshift-skills.sh "{ARGS}"

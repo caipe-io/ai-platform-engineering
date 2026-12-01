@@ -1,0 +1,157 @@
+# RAG MongoDB persistence and migration
+
+MongoDB owns RAG metadata, jobs/errors, MCP settings, ontology statistics,
+ingestion commands, and preview responses. Milvus and Neo4j retain their
+existing responsibilities. Normal RAG operation requires no Redis service. The
+RAG server includes the migration client for the explicit admin cutover.
+
+## Configuration
+
+- `MONGODB_URI`: existing application MongoDB or Amazon DocumentDB URI.
+- `MONGODB_DATABASE`: application database, default `caipe`.
+- `MONGODB_TLS_CA_FILE`: optional trusted CA bundle path.
+- `RAG_WRITES_PAUSED=true`: maintenance gate for HTTP mutations, scheduled
+  reloads/cleanup, command claims, and ontology scheduling. Restart processes
+  when changing this environment variable.
+- Helm: `global.rag.mongodb.existingSecret`, `uriKey` (default `MONGODB_URI`),
+  `database`, optional `caConfigMap` and `caKey` (default `global-bundle.pem`).
+  The CA mounts at `/etc/rag-mongodb-ca/ca.pem`. The URI must use that path if
+  it includes `tlsCAFile`; use `readPreference=primary` and `retryWrites=false`
+  with DocumentDB. Coordination explicitly uses primary reads.
+- Helm maintenance gate: `global.rag.writesPaused=true` applies to all three
+  RAG consumers. URI credentials stay in the existing Secret.
+- Enable the admin cutover with `global.rag.redisMigration.enabled=true`. The
+  RAG server uses the bundled `rag-redis` service. For a custom legacy service
+  or authenticated Redis, set `global.rag.redisMigration.existingSecret` and
+  optionally `uriKey` (default `RAG_LEGACY_REDIS_URL`). Point it at the dedicated
+  legacy RAG store. The new platform Redis cache has its own lifecycle and PVC.
+- Compose reuses `caipe-mongodb`; include the `caipe-mongodb` profile or supply
+  an external URI. The development file builds Mongo-backed images. The
+  production file retains the legacy Redis service and volume for its pinned
+  published images until a Mongo-backed release becomes the default.
+- To run the cutover in development Compose, keep the old project name and
+  enable `rag-legacy-migration` so `rag-redis` mounts the original
+  `rag_redis_data` volume. Set `RAG_WRITES_PAUSED=true` and
+  `RAG_REDIS_MIGRATION_ENABLED=true`. A custom legacy URL can be passed in the
+  invoking environment as `RAG_LEGACY_REDIS_URL`.
+
+Collections use the `rag_` prefix. Jobs use indexed native fields and atomic
+counters; errors and ontology examples occupy separate documents. Metadata and
+ontology facades preserve their public interfaces and legacy identifiers.
+Every ingestion path acquires a renewable datasource lease. Worker callbacks
+carry its token through API calls; stale workers cannot replace current metadata or job
+state. Long server requests also renew their claims. Vector batch mutations
+check ownership after embeddings; graph writes check immediately before the
+external call. MongoDB and the external stores have no shared transaction, so
+a mutation already in flight can finish after a lease is lost. Explicit retry
+reconciles partial ingestion; automatic replay is disabled.
+Expired claimed commands fail their jobs and require explicit retry. Unclaimed
+commands remain queued across restarts. Preview results expire after five
+minutes; reads enforce expiration before asynchronous TTL cleanup.
+
+## Prepare the CLI environment
+
+Use a virtual environment with `common[migration]` installed. The Redis client
+is a migration extra, never a runtime requirement. Run the tool with the same
+MongoDB URI/database and CA settings as the deployment:
+
+```bash
+.venv/bin/python -m common.migrations.redis_to_mongo dry-run \
+  --redis-url "$LEGACY_RAG_REDIS_URL"
+```
+
+The UI and CLI read only RAG-owned legacy key patterns. They reject unsupported
+record types and active `in_progress` jobs. Snapshot files contain sensitive
+application metadata and are written with mode `0600`; store them alongside
+protected database backups. Do not commit snapshots.
+
+## Staged cutover
+
+1. Inventory **all** writers: RAG server, every structured and document
+   ingestor replica, ontology agent, scheduled ingestion, and cleanup jobs.
+   Block new mutations; stop schedules and new command claims. Drain active
+   work. Explicitly terminate abandoned legacy jobs through the existing API
+   before taking the final snapshot; do not replay partially completed work.
+2. Back up legacy Redis externally, including its persistence files. Keep
+   this backup outside the future evicting cache and verify it is readable.
+3. Upgrade to the new chart with **`rag-stack.rag-redis.enabled=true`**
+   (`rag-redis.enabled=true` for the standalone RAG chart),
+   `global.rag.writesPaused=true`, and the target MongoDB configuration. Set
+   `global.rag.redisMigration.enabled=true` for the UI workflow. Keep old
+   producers stopped and keep normal traffic paused. Restart ingestors
+   after verification if their paused startup blocked the first heartbeat.
+4. Verify `helm get manifest` for this retained release contains
+   `helm.sh/resource-policy: keep` on the legacy Redis PVC. A live PVC patch
+   alone is insufficient: Helm must record the retention annotation in an
+   installed release **before** a later upgrade disables the dependency.
+5. In **Admin → Security → Access operations → Migrations**, open **RAG
+   storage migration**, confirm that the legacy writers are stopped and the
+   external backup is verified, then select **Migrate**. The RAG service saves
+   a private copy of the source snapshot in the target database, imports it,
+   and verifies the result while writes stay paused. The card shows progress
+   and keeps the result after a reload. For a
+   command-line cutover, use the procedure below.
+6. After verification, remove the maintenance gate and restart the server,
+   ingestors, and ontology agent. Confirm datasource ownership, jobs, preview,
+   periodic/manual reload, and ontology behavior. Retain the original Redis
+   backup and PVC through production acceptance.
+7. After acceptance, confirm the retained release manifest and backup before
+   disabling legacy Redis. Set `rag-stack.rag-redis.enabled=false` in the
+   parent chart or `rag-redis.enabled=false` in the standalone chart. Provision
+   the platform cache with its own storage. Preserve the migration backup
+   without eviction.
+
+## CLI cutover
+
+Freeze legacy Redis writes and take the final logical snapshot. Use a pause
+duration that covers snapshot, import, and verification. Keep all legacy
+producers stopped for the entire cutover.
+
+```bash
+.venv/bin/python -m common.migrations.redis_to_mongo snapshot \
+  --redis-url "$LEGACY_RAG_REDIS_URL" --freeze-seconds 1800 \
+  --snapshot /protected-backups/rag-state.json
+.venv/bin/python -m common.migrations.redis_to_mongo import \
+  --snapshot /protected-backups/rag-state.json
+.venv/bin/python -m common.migrations.redis_to_mongo verify \
+  --snapshot /protected-backups/rag-state.json
+```
+
+Both migration paths require an empty RAG destination or a retry of the
+identical unfinished import through the same interface. The stored digest
+permits idempotent recovery.
+Verified or runtime-activated destinations reject reimport. Existing UI
+ingestion configuration is outside the migrated collections. Verification
+checks logical values, job membership, numeric heuristic sums, ordered
+error/example lists, pending commands, and absolute expiration times. Legacy
+queues without logical ingestor IDs are normalized to their addressed queues.
+Investigate any verification difference before allowing writes.
+
+## Rollback after MongoDB accepts writes
+
+Restoring the original Redis snapshot loses changes made after cutover. Pause
+all MongoDB producers again, drain/terminate active work, and reverse-export
+**current** MongoDB state into a newly provisioned empty legacy Redis database
+with persistence enabled and eviction disabled:
+
+```bash
+.venv/bin/python -m common.migrations.redis_to_mongo reverse-export \
+  --redis-url "$ISOLATED_ROLLBACK_REDIS_URL" \
+  --snapshot /protected-backups/rag-current-state.json
+```
+
+The tool refuses an unverified MongoDB import, a nonempty Redis target, or
+active ingestion commands/jobs. Drain or let pending preview commands expire
+before exporting a queue with mixed
+deadlines, because a legacy Redis list cannot represent per-command TTLs. Verify
+the reverse-export using a fresh logical Redis snapshot and compare it with
+`rag-current-state.json`, then point the legacy images at that isolated target.
+Only resume writers after verification. Preserve both backups independently.
+
+## Validation
+
+- `RAG_TEST_MONGODB_URI` enables isolated real-database tests for claims,
+  counter concurrency, recovery, TTL visibility, and migration round trips.
+- Run these tests against both MongoDB and the target DocumentDB version.
+- Record cold/restart recovery, command queue delay, database errors, and
+  failed/expired worker leases during the deployment soak.

@@ -1,6 +1,8 @@
 # Aggregate application usage
 
 - Enable with server environment `APP_USAGE_ENABLED=true`; disabled by default.
+- Statistics shows Active Teams below Top Users when usage tracking is
+  enabled. Its description uses the configured `APP_NAME`.
 - Counts admitted authenticated `(app)` layout renders, not unique users,
   sessions, successful page loads, or every client-side navigation.
 - Next.js `after()` schedules the write after the response; delivery is best
@@ -10,11 +12,9 @@
 - A MongoDB TTL index expires each counter 30 days after its UTC day starts.
   Collection is skipped if index initialization fails. TTL deletion is
   asynchronous; reads also exclude expired rows immediately.
-- Admin Insights shows a separate fixed 30-day platform-wide card. Existing
-  user/team/date/source filters do not apply to these aggregate counters.
 - `GET /api/admin/stats/app-usage` uses the existing `stats` admin-surface
-  authorization gate. The card is not mounted in identity simulation.
-- Disabling collection also hides retained counts; existing counters still
+  authorization gate and returns platform-wide counts.
+- Disabling collection disables reads of retained counts. Existing counters
   expire. No old per-user usage events are copied or migrated.
 
 ## Integration test

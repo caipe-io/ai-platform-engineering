@@ -21,6 +21,7 @@
 
 import { NextRequest } from 'next/server';
 import { ObjectId } from 'mongodb';
+import { resetServerCacheForTests } from '@/lib/server-cache';
 
 // ============================================================================
 // Mocks
@@ -623,5 +624,86 @@ describe('GET /api/admin/feedback', () => {
     const res = await GET(makeRequest('/api/admin/feedback'));
     const body = await res.json();
     expect(body.data.entries[0].reason).toBe('Too verbose');
+  });
+
+  it('reuses counts, summary and options when an admin changes page or rating', async () => {
+    process.env.ADMIN_FEEDBACK_CACHE_TTL_MS = '60000';
+    await resetServerCacheForTests();
+    try {
+      mockGetServerSession.mockResolvedValue(adminSession());
+      const feedbackCol = setupFeedbackCollection([], 100);
+      const first = await GET(makeRequest('/api/admin/feedback?range=7d&page=1'));
+      const second = await GET(makeRequest('/api/admin/feedback?range=7d&page=2'));
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      expect(feedbackCol.find).toHaveBeenCalledTimes(2);
+      expect(feedbackCol.countDocuments).toHaveBeenCalledTimes(1);
+      expect(feedbackCol.aggregate).toHaveBeenCalledTimes(1);
+      expect(feedbackCol.distinct).toHaveBeenCalledTimes(2);
+      await GET(makeRequest('/api/admin/feedback?range=7d&rating=negative'));
+      expect(feedbackCol.aggregate).toHaveBeenCalledTimes(1);
+      expect(feedbackCol.distinct).toHaveBeenCalledTimes(2);
+    } finally {
+      delete process.env.ADMIN_FEEDBACK_CACHE_TTL_MS;
+      await resetServerCacheForTests();
+    }
+  });
+
+  it('rechecks owned-agent conversation access before reusing a feedback page', async () => {
+    process.env.ADMIN_FEEDBACK_CACHE_TTL_MS = '60000';
+    await resetServerCacheForTests();
+    try {
+      mockGetServerSession.mockResolvedValue(userSession());
+      mockGetOwnedAgents.mockResolvedValue([{ id: 'example', name: 'Example' }]);
+      mockGetOwnedAgentConversationIds.mockResolvedValueOnce({ ids: ['example-conversation'], capped: false });
+      setupFeedbackCollection([makeFeedbackDoc({ conversation_id: 'example-conversation' })], 1);
+      const url = '/api/admin/feedback?range=7d';
+
+      const first = await GET(makeRequest(url));
+      expect((await first.json()).data.entries).toHaveLength(1);
+      setupFeedbackCollection([], 0);
+      const second = await GET(makeRequest(url));
+      expect(second.headers.get('x-caipe-cache')).toBe('miss');
+      expect((await second.json()).data.entries).toEqual([]);
+      expect(mockGetOwnedAgentConversationIds).toHaveBeenCalledTimes(2);
+    } finally {
+      delete process.env.ADMIN_FEEDBACK_CACHE_TTL_MS;
+      await resetServerCacheForTests();
+    }
+  });
+
+  it('serves entries when title enrichment fails and caches the page after it recovers', async () => {
+    process.env.ADMIN_FEEDBACK_CACHE_TTL_MS = '60000';
+    await resetServerCacheForTests();
+    try {
+      mockGetServerSession.mockResolvedValue(adminSession());
+      const feedbackCol = setupFeedbackCollection([makeFeedbackDoc()], 1);
+      const convCol = createMockCollection();
+      const loadTitles = jest.fn()
+        .mockRejectedValueOnce(new Error('title query deadline exceeded'))
+        .mockResolvedValue([{ _id: 'conv-1', title: 'Example conversation' }]);
+      convCol.find.mockReturnValue({ toArray: loadTitles });
+      mockCollections['conversations'] = convCol;
+      const url = '/api/admin/feedback?range=7d';
+
+      const degraded = await GET(makeRequest(url));
+      expect(degraded.status).toBe(200);
+      expect(degraded.headers.get('x-caipe-cache-bypass')).toBe('degraded');
+      const degradedEntries = (await degraded.json()).data.entries;
+      expect(degradedEntries).toHaveLength(1);
+      expect(degradedEntries[0]).not.toHaveProperty('conversation_title');
+
+      const recovered = await GET(makeRequest(url));
+      expect(recovered.headers.get('x-caipe-cache')).toBe('miss');
+      expect((await recovered.json()).data.entries[0].conversation_title).toBe('Example conversation');
+
+      const cached = await GET(makeRequest(url));
+      expect(cached.headers.get('x-caipe-cache')).toBe('hit');
+      expect(loadTitles).toHaveBeenCalledTimes(2);
+      expect(feedbackCol.countDocuments).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.ADMIN_FEEDBACK_CACHE_TTL_MS;
+      await resetServerCacheForTests();
+    }
   });
 });

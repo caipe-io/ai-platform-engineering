@@ -92,6 +92,19 @@ global:
     apiVersion: ""
   # RAG Stack configuration
   rag:
+    writesPaused: false
+    redisMigration:
+      enabled: false
+      # Set for an authenticated or differently named legacy Redis source.
+      existingSecret: ""
+      uriKey: "RAG_LEGACY_REDIS_URL"
+    mongodb:
+      # Reuse the application database URI Secret; never place credentials here.
+      existingSecret: ""
+      uriKey: "MONGODB_URI"
+      database: "caipe"
+      caConfigMap: ""
+      caKey: "global-bundle.pem"
     enableGraphRag: true
     openfga:
       httpUrl: ""
@@ -1861,6 +1874,7 @@ rag-stack:
     enabled: true
 
   rag-redis:
+    # Keep until the MongoDB cutover and retained-volume backup are verified.
     enabled: true
     image:
       repository: "redis"
@@ -1870,6 +1884,39 @@ rag-stack:
       enabled: false
 
   milvus:
+    enabled: true
+
+# Optional evictable platform cache; use a new volume, separate from RAG state.
+caipe-redis:
+  enabled: false
+  image:
+    repository: redis
+    tag: "7.2-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    existingSecret:
+      name: ""
+      key: password
+  podAnnotations: {}
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    existingClaim: ""
+    retain: true
+  redis:
+    appendonly: "yes"
+    save: "60 1"
+    maxmemory: 512mb
+    maxmemoryPolicy: allkeys-lru
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  networkPolicy:
     enabled: true
 
 # Optional durable runtimes. Requires existing tokens, MongoDB and workspace storage.
