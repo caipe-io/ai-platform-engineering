@@ -1,9 +1,5 @@
-<!-- Execute tasks to produce source code and tests -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/implement.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.implement
 description: Execute tasks to produce source code and tests
 scripts:
   sh: scripts/bash/check-prerequisites.sh --json --require-tasks --include-tasks

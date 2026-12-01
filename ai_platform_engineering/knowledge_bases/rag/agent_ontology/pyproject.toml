@@ -22,7 +22,7 @@ dependencies = [
     "apscheduler==3.11.3",
     "bm25s==0.3.11",
     "rbloom==1.5.4",
-    "langfuse==3.15.0",
+    "langfuse==4.18.0",
     "langmem==0.0.30",
 ]
 
@@ -34,9 +34,9 @@ build-backend = "uv_build"
 constraint-dependencies = ["click==8.5.0"]
 # Keep the OpenTelemetry family on the patched release.
 override-dependencies = [
-    "opentelemetry-api==1.45.1",
-    "opentelemetry-exporter-otlp==1.45.1",
-    "opentelemetry-sdk==1.45.1",
+    "opentelemetry-api==1.45.2",
+    "opentelemetry-exporter-otlp==1.45.2",
+    "opentelemetry-sdk==1.45.2",
 ]
 
 [tool.uv.sources]

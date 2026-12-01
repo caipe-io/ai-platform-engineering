@@ -85,6 +85,76 @@ This is the **once-per-session** flow. After it completes, the user holds a Keyc
   resource authorization checks. See [Authentication flow](../auth-flow.md)
   for the broader browser-session flow.
 
+### Removing login-derived admin access
+
+- Login-derived super-admin membership is recorded as a managed `oidc_claim`
+  source, including the configured provider and admin group. Legacy
+  `login-bootstrap` sources are also recognized as login-managed.
+- A new login or the existing refreshed-claim group check reconciles current
+  claims. Losing the admin group retires login-managed sources and removes
+  their super-admin membership and owned baseline admin tuples, including when the
+  user no longer passes the application admission group.
+- Independent active admin sources and `BOOTSTRAP_ADMIN_EMAILS` retain their
+  access. A failed tuple cleanup is retried on a later reconciliation even
+  when its provenance source was already marked removed.
+- Per-identity reconciliation and direct admin-grant changes use the shared
+  Mongo mutation lock across UI replicas. A newer demotion waits until an
+  in-flight promotion finishes; it cannot complete first and then be undone
+  by that promotion. Contention times out after ten seconds and is reported
+  as a failed reconciliation, rather than running without the lock.
+- Direct admin baseline tuples have separate login and independent ownership
+  in `admin_grant_ownership`. Manual grants through CAS (`/api/authz/v1/grants`),
+  the tuple editor, or the shared write adapter use the same ownership boundary
+  and survive login demotion, even when added after promotion. CAS revocation
+  removes the independent reason; a still-valid login reason retains access
+  until demotion. Later demotion cannot restore a revoked independent reason.
+  The CAS facade retains grant/revoke auditing and decision-cache invalidation.
+- New independent grants remain `independent_pending` until both the OpenFGA
+  operation and ownership confirmation acknowledge completion. A read, write,
+  or confirmation error reports `AUTHZ_WRITE_PENDING` (HTTP 503, not automatically
+  retriable) and CAS audit reason `PDP_WRITE_PENDING`, rather than reporting a
+  definitive failed grant. An unconfirmed intent is not an active independent
+  reason. Further login/manual/purge changes for that tuple stop for recovery.
+  A lost response can still leave a tuple present, or a confirmation committed;
+  pending does not mean denied, rolled back, or safe to retry. All ownership
+  writers must run the upgraded implementation before mutations resume; older
+  binaries do not honor pending markers. Resolve pending records before rollback.
+- **Pending recovery:** pause writers for the affected subject and confirm all
+  outstanding requests have stopped. Compare exact OpenFGA tuples, ownership
+  records, and grant/revoke audit history with the approved access. Restore the
+  verified `login`/`independent` reasons and corresponding tuples under the
+  subject's mutation lock, then clear `independent_pending`. Verify effective
+  access with a fresh authorization check before resuming writers. Never clear
+  the marker merely because a tuple is currently absent: a delayed request may
+  still complete. This requires operator recovery; there is no automatic retry
+  or recovery endpoint.
+- **Upgrade audit:** ownership is not reconstructed for historical CAS mutations.
+  Inspect `admin_grant_ownership` records as well as current tuples, including
+  records whose tuple is absent. Compare both with available grant/revoke history.
+  A pre-fix revoke can leave a stale independent reason after deleting the tuple;
+  login can recreate that tuple and later demotion can preserve it. When history
+  confirms revocation, reapply the revoke through the fixed CAS path to clear
+  that reason while retaining any valid login reason. Do not infer manual grants
+  from current team membership or delete unattributed grants when history is unclear.
+- **Existing installations:** old direct grants have no reliable ownership
+  history. An existing unrecorded tuple is preserved and logged for operator
+  review; super-admin membership alone does not prove that login owns it.
+  Audit former admins' direct baseline tuples in the OpenFGA tuple editor.
+  Explicitly remove grants that were login-only. If that user is still an
+  eligible admin, the next login recreates the grant with recorded ownership.
+  Do not seed ownership from team membership alone.
+- Changes made directly to OpenFGA outside the shared application adapter do
+  not record ownership. Use the application tuple editor for manual grants.
+- Mutation locks do not expire automatically: an expired lease could allow a
+  stalled writer to restore privileges. If a UI process dies while holding a
+  lock, first stop that process and ensure its writes have drained, then remove
+  its `agent_mutation_locks` record (`_id: rbac-admin:<subject>`) and retry the
+  affected user's reconciliation. Never remove a live writer's lock.
+- Refreshed claims are rechecked on the existing four-hour interval. This is
+  not an immediate identity-provider logout or a background sweep of inactive
+  users. Current roles are also persisted during request identity bookkeeping;
+  a role transition bypasses its short write-deduplication window.
+
 ### Broker account setup
 
 The default Keycloak "first broker login" flow shows a "Review Profile" page and, if a local account with the same email already exists, a "Confirm Link Account" page. **Both are eliminated** by the custom flow patched in by `init-idp.sh`:
@@ -1124,6 +1194,31 @@ every classification path (`bare_gateway_base`, `gateway_root_only`,
 no `_id` / no endpoint), and the customisable AgentGateway base URL.
 
 ---
+
+## Missing names on pre-provisioned accounts
+
+- Email-only bootstrap accounts gain missing first/last names on a fresh SSO
+  login when the upstream provider supplies structured name claims.
+- Broker session notes carry fresh profile values to the UI ID token without
+  changing provider-wide `IMPORT` behavior. Only blank stored fields are filled;
+  existing names and linked identities are preserved.
+- Name repair uses the authenticated subject, never an email lookup. It does
+  not create users or change admission, roles, groups, or grants. Failures do
+  not block sign-in. One three-second deadline cancels stalled credential,
+  lookup or update requests while retaining the current session name. Shared
+  admin-token refreshes used by other callers are independent. A later fresh
+  login can retry repair after re-reading the profile.
+- Existing accounts need both the updated Keycloak initialization and UI.
+  Refreshing an old session alone does not fetch a new upstream profile.
+
+## RAG storage cutover
+
+Admin → Security → Access operations → Migrations includes a separate RAG
+storage action when a legacy source is configured. It requires a human
+organization admin and paused RAG writes. The BFF checks migration permissions,
+and the RAG API checks the caller's organization admin grant before accepting
+the request. The UI displays redacted progress and verification from the RAG
+database. Schema bulk actions leave this explicit operation alone.
 
 ## 0.5.1 Schema Migration Tab
 

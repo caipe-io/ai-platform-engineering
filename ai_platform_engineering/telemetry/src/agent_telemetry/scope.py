@@ -15,11 +15,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.resources import Resource
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+from .otlp import create_otlp_trace_provider
 
 logger = logging.getLogger(__name__)
 _current: ContextVar[ScopeRun | None] = ContextVar("scope_run", default=None)
@@ -39,14 +39,8 @@ def _provider() -> TracerProvider | None:
         logger.warning("Scope tracing disabled: SCOPE_OTLP_ENDPOINT must be an HTTP(S) base URL without credentials")
         return None
     try:
-        provider = TracerProvider(resource=Resource.create({
-            "service.name": os.getenv("SCOPE_SERVICE_NAME", "agent-runtime").strip() or "agent-runtime",
-        }))
-        # A non-empty explicit header map prevents inheriting another backend's
-        # OTEL_EXPORTER_OTLP_HEADERS. No Langfuse credentials are read here.
-        exporter = OTLPSpanExporter(endpoint=f"{endpoint}/v1/traces", headers={"User-Agent": "agent-telemetry"}, timeout=3)
-        provider.add_span_processor(BatchSpanProcessor(exporter))
-        return provider
+        service_name = os.getenv("SCOPE_SERVICE_NAME", "agent-runtime").strip() or "agent-runtime"
+        return create_otlp_trace_provider(endpoint, service_name)
     except Exception:  # Telemetry setup must not affect agent availability.
         logger.warning("Scope tracing initialization failed", exc_info=False)
         return None
@@ -55,12 +49,16 @@ def _provider() -> TracerProvider | None:
 class ScopeRun:
     def __init__(self, provider: TracerProvider, agent_id: str, conversation_id: str,
                  run_id: str, traceparent: str | None, canonical_tools: bool) -> None:
+        # The SDK loads only for opted-in Scope runs. Its process-wide
+        # initializer is unnecessary for the span schema and normalizer.
+        from . import observe
+
+        self._observe = observe
         self.tracer = provider.get_tracer("agent-telemetry.scope")
         self.attributes = {
             "application_id": str(provider.resource.attributes["service.name"]),
             "session.id": run_id,
             "agent_id": agent_id,
-            "ioa_observe.entity.name": agent_id,
             "conversation.id": conversation_id,
         }
         self.status = "completed"
@@ -68,20 +66,24 @@ class ScopeRun:
         self._lock = threading.Lock()
         self._operations: dict[str, trace.Span] = {}
         self._closed = False
-        parent = TraceContextTextMapPropagator().extract({"traceparent": traceparent}) if traceparent else None
-        self.agent = self.tracer.start_span(f"{agent_id}.agent", context=parent, attributes=self.attributes)
-        self.context = trace.set_span_in_context(self.agent)
+        parent = Context()
+        if traceparent:
+            parent = TraceContextTextMapPropagator().extract({"traceparent": traceparent}, context=parent)
+        self.agent = self.tracer.start_span(
+            f"{agent_id}.agent", context=parent, attributes=observe.span_attributes(agent_id, "agent", self.attributes)
+        )
+        self.context = trace.set_span_in_context(self.agent, parent)
         self.child_attributes = {
             **self.attributes,
-            "ioa_observe.agent.span_id": format(self.agent.get_span_context().span_id, "016x"),
+            **observe.agent_link(self.agent),
         }
         self.marker("session.start")
 
     def marker(self, name: str) -> None:
-        with self.tracer.start_as_current_span(name, context=self.context, attributes={
+        attributes = self._observe.span_attributes(self.attributes["agent_id"], None, {
             **self.attributes, "execution.success": self.status in {"completed", "paused"}, "execution.outcome": self.status,
-        }):
-            pass
+        })
+        self.tracer.start_span(name, context=self.context, attributes=attributes).end()
 
     def start(self, key: str, name: str, kind: str, attributes: dict[str, Any] | None = None,
               *, parent_key: str | None = None) -> None:
@@ -90,16 +92,19 @@ class ScopeRun:
                 parent = self._operations.get(parent_key) if parent_key else None
                 child_attributes = self.child_attributes
                 if parent is not None:
+                    parent_attributes = getattr(parent, "attributes", None) or {}
                     child_attributes = {
                         **self.child_attributes,
-                        "agent_id": str(parent.attributes["agent_id"]),
-                        "ioa_observe.agent.span_id": format(parent.get_span_context().span_id, "016x"),
+                        "agent_id": str(parent_attributes.get("agent_id", self.attributes["agent_id"])),
+                        **self._observe.agent_link(parent),
                     }
-                self._operations[key] = self.tracer.start_span(f"{name}.{kind}",
-                    context=trace.set_span_in_context(parent) if parent is not None else self.context, attributes={
-                    **child_attributes, "ioa_observe.entity.name": name,
-                    **({"agent_id": name} if kind == "agent" else {}), **(attributes or {}),
-                })
+                values = {**child_attributes, **(attributes or {})}
+                if kind == "agent":
+                    values["agent_id"] = name
+                context = trace.set_span_in_context(parent, self.context) if parent is not None else self.context
+                self._operations[key] = self.tracer.start_span(
+                    f"{name}.{kind}", context=context, attributes=self._observe.span_attributes(name, kind, values),
+                )
 
     def end(self, key: str, *, error: bool = False, attributes: dict[str, Any] | None = None) -> None:
         with self._lock:
@@ -161,10 +166,12 @@ def scope_session(agent_id: str, conversation_id: str, run_id: str | None = None
     try:
         yield run
     except (asyncio.CancelledError, GeneratorExit):
-        run.status = "cancelled"
+        if run.status != "unconfirmed":
+            run.status = "cancelled"
         raise
     except BaseException:
-        run.status = "failed"
+        if run.status != "unconfirmed":
+            run.status = "failed"
         raise
     finally:
         _current.reset(token)

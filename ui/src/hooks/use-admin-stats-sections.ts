@@ -1,7 +1,7 @@
 "use client";
 
 import { ADMIN_STATS_SECTIONS,type AdminStatsData,type AdminStatsSection } from "@/types/admin-stats";
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { useCallback,useEffect,useRef,useState } from "react";
 
 interface AdminStatsSectionStatus {
   error: string | null;
@@ -161,15 +161,9 @@ export function useAdminStatsSections({
     }
   }, []);
 
-  const refreshing = useMemo(
-    () => Object.values(statuses).some(({ loading }) => loading),
-    [statuses],
-  );
-
   return {
     data,
     loadSections,
-    refreshing,
     reset,
     statuses,
   };

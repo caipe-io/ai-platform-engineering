@@ -41,7 +41,7 @@ def test_capture_requires_opt_in_and_exact_root_selection(
                                             run_id=model, parent_run_id=delegate)
                 handler.on_tool_start({'name': 'lookup'}, '', run_id=lookup, parent_run_id=delegate,
                                       inputs={'query': 'private-query'})
-                handler.on_tool_end(ToolMessage(content='private-result', tool_call_id='example'), run_id=lookup)
+                handler.on_tool_end(ToolMessage(content='ERROR: private-result', tool_call_id='example'), run_id=lookup)
                 handler.on_llm_end(SimpleNamespace(llm_output={}, generations=[[
                     SimpleNamespace(message=AIMessage(content='private-answer')),
                 ]]), run_id=model)
@@ -49,16 +49,18 @@ def test_capture_requires_opt_in_and_exact_root_selection(
             spans = [s for s in exporter.get_finished_spans() if s.attributes['conversation.id'] == f'conversation-{agent}']
             captured = expected and agent == 'primary'
             assert any('private-' in str(s.attributes) for s in spans) is captured
+            tool = next(s for s in spans if s.name == 'lookup.tool')
+            assert tool.attributes['execution.success'] is False
             if captured:
                 chat = next(s for s in spans if s.name.endswith('.chat'))
-                tool = next(s for s in spans if s.name == 'lookup.tool')
                 delegated = next(s for s in spans if s.name == 'specialist.agent')
+                assert chat.attributes['gen_ai.operation.name'] == 'chat'
                 assert chat.attributes['gen_ai.prompt.1.content'] == 'private-user'
                 assert chat.attributes['gen_ai.completion.0.content'] == 'private-answer'
                 assert json.loads(chat.attributes['gen_ai.input.messages'])[1]['parts'][0]['content'] == 'private-user'
                 assert json.loads(chat.attributes['gen_ai.output.messages'])[0]['parts'][0]['content'] == 'private-answer'
                 assert tool.attributes['traceloop.entity.input'] == '{"query": "private-query"}'
-                assert tool.attributes['traceloop.entity.output'] == 'private-result'
+                assert tool.attributes['traceloop.entity.output'] == 'ERROR: private-result'
                 assert delegated.attributes['ioa_observe.entity.output'] == 'private-delegate-result'
                 assert chat.parent.span_id == delegated.context.span_id
     finally:

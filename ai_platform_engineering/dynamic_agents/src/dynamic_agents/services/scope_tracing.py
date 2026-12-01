@@ -127,10 +127,10 @@ class ScopeCallbackHandler(BaseCallbackHandler):
         if (run := current_scope_run()) is not None:
             run.end(str(run_id), error=True)
 
-    def on_tool_start(self, serialized: dict[str, Any], input_str: str, *, run_id: UUID, **kwargs: Any) -> None:
+    def on_tool_start(self, serialized: dict[str, Any] | None, input_str: str, *, run_id: UUID, **kwargs: Any) -> None:
         if (run := current_scope_run()) is not None and not run.canonical_tools:
             parent = self._parent_delegate(run_id, kwargs.get("parent_run_id"))
-            name = str(serialized.get("name") or "tool")
+            name = str((serialized or {}).get("name") or "tool")
             delegate = None
             if name == "task":
                 try:
@@ -155,9 +155,15 @@ class ScopeCallbackHandler(BaseCallbackHandler):
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
         if (run := current_scope_run()) is not None and not run.canonical_tools:
-            attrs = entity_attributes(output, "output") if str(run_id) in self._content_runs else {}
-            self._content_runs.discard(str(run_id))
-            run.end(str(run_id), error=getattr(output, "status", None) == "error", attributes=attrs)
+            # MCP wrappers and built-ins may report errors as normal tool results.
+            key = str(run_id)
+            content = getattr(output, "content", output)
+            error = getattr(output, "status", None) == "error" or (
+                isinstance(content, str) and content.startswith("ERROR: ")
+            )
+            attrs = entity_attributes(output, "output") if key in self._content_runs else {}
+            self._content_runs.discard(key)
+            run.end(key, error=error, attributes=attrs)
 
     def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         self._content_runs.discard(str(run_id))

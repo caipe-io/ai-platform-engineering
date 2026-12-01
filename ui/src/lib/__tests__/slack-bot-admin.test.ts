@@ -1,4 +1,4 @@
-import { _resetSlackBotAdminTokenCacheForTests, callSlackBotAdmin } from "../slack-bot-admin";
+import { _resetSlackBotAdminTokenCacheForTests, callSlackBotAdmin, callSlackBotDirectory } from "../slack-bot-admin";
 
 const fetchMock = jest.fn();
 
@@ -74,3 +74,76 @@ function response(payload: unknown, ok = true, status = 200): Response {
     json: async () => payload,
   } as Response;
 }
+
+it("forwards only fixed directory parameters to the bot and uses a service token", async () => {
+  const { callSlackBotDirectory } = await import("../slack-bot-admin");
+  fetchMock
+    .mockResolvedValueOnce(response({ access_token: "service-token", expires_in: 300 }))
+    .mockResolvedValueOnce(response({ users: [] }));
+  await callSlackBotDirectory("users", new URLSearchParams("q=example&limit=10&url=https://example.com&token=secret"));
+  expect(fetchMock.mock.calls[1][0]).toBe("http://slack-bot:3001/admin/slack/directory/users?q=example&limit=10");
+  expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe("Bearer service-token");
+});
+
+it("preserves a bot directory busy response and retry interval", async () => {
+  process.env.SLACK_BOT_ADMIN_DEV_AUTH_ENABLED = "true";
+  process.env.SLACK_BOT_ADMIN_DEV_TOKEN = "local-dev-token";
+  fetchMock.mockResolvedValueOnce({
+    ...response({ error: "Directory refresh in progress" }, false, 503),
+    headers: new Headers({ "Retry-After": "2" }),
+  });
+  await expect(callSlackBotAdmin("/admin/slack/directory/users"))
+    .rejects.toMatchObject({ statusCode: 503, retryAfterSeconds: 2 });
+});
+
+it("retries a busy channel lookup within the caller's request deadline", async () => {
+  process.env.SLACK_BOT_ADMIN_DEV_AUTH_ENABLED = "true";
+  process.env.SLACK_BOT_ADMIN_DEV_TOKEN = "local-dev-token";
+  fetchMock
+    .mockResolvedValueOnce({
+      ...response({ error: "Directory refresh in progress" }, false, 503),
+      headers: new Headers({ "Retry-After": "0" }),
+    })
+    .mockResolvedValueOnce(response({ channels: [] }));
+
+  await expect(callSlackBotDirectory("channels")).resolves.toEqual({ channels: [] });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[0][1].signal).toBe(fetchMock.mock.calls[1][1].signal);
+});
+
+it("preserves the busy response from a manual channel refresh", async () => {
+  process.env.SLACK_BOT_ADMIN_DEV_AUTH_ENABLED = "true";
+  process.env.SLACK_BOT_ADMIN_DEV_TOKEN = "local-dev-token";
+  fetchMock.mockResolvedValueOnce({
+    ...response({ error: "Directory refresh in progress" }, false, 503),
+    headers: new Headers({ "Retry-After": "1" }),
+  });
+
+  await expect(callSlackBotDirectory("channels", new URLSearchParams("refresh=1")))
+    .rejects.toMatchObject({ statusCode: 503, retryAfterSeconds: 1 });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("retains the busy response when an in-flight channel retry reaches its deadline", async () => {
+  process.env.SLACK_BOT_ADMIN_DEV_AUTH_ENABLED = "true";
+  process.env.SLACK_BOT_ADMIN_DEV_TOKEN = "local-dev-token";
+  const controller = new AbortController();
+  const timeout = jest.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal);
+  fetchMock
+    .mockResolvedValueOnce({
+      ...response({ error: "Directory refresh in progress" }, false, 503),
+      headers: new Headers({ "Retry-After": "0" }),
+    })
+    .mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.reject(controller.signal.reason);
+    });
+
+  try {
+    await expect(callSlackBotDirectory("channels"))
+      .rejects.toMatchObject({ statusCode: 503, retryAfterSeconds: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    timeout.mockRestore();
+  }
+});

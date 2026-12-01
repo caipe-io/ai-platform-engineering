@@ -113,6 +113,12 @@ app_context_prompt:
 
 ## Running Locally
 
+Persistent runtimes ignore empty pending-checkpoint write batches. Compiled local
+subgraphs can emit these acknowledgements after a successful model response;
+the pinned MongoDB saver would otherwise submit an invalid empty bulk write and
+cause the task to retry. Nonempty writes, serialization, persistence, and database
+errors retain their upstream behavior. In-memory runtimes are unchanged.
+
 ### Prerequisites
 
 - Python 3.14
@@ -515,7 +521,40 @@ dynamic_agents/
 
 ## Remote A2A agents
 
-- Register endpoints in **Agents > Advanced > Remote A2A Agents** as a platform admin.
+### Remote Agents registry and discovery
+
+Agent Builder uses **Advanced → Subagents → Add subagent** to select registered agents and override their timeout. Discovery, registration, credentials, and shared connection edits stay in **Agents → Remote Agents**. Open that tab from the builder without losing its draft, then use **Refresh agents** to see newly registered entries. Removing a selection only removes the parent reference.
+
+- Open **Agents > Remote Agents** to register, edit and remove A2A endpoints.
+  Agent builders use the same registry under **Advanced > Subagents > Add subagent**.
+- Enter an agent base URL or a JSON Agent Card URL. **Discover Agent Card**
+  previews the full card and fills the name, description and protocol metadata.
+- **Public URLs** discovers up to eight supplied URLs per request. It sends no
+  caller JWT or saved credentials. Review a result before registering it; nothing
+  is automatically added. For protected cards, configure authentication before
+  reading the card in the registration form.
+- Choose **No authentication (public agent)** for anonymous A2A calls. Existing
+  entries continue to use their configured authentication, defaulting to user JWT.
+- Discovery and registry writes require organization management permission;
+  other authenticated authors can view registered metadata.
+
+Kubernetes discovery is off by default. In the Dynamic Agents subchart, enable
+`a2aDiscovery.enabled` and configure `a2aDiscovery.namespaces` (empty uses the
+release namespace). The chart projects a short-lived Kubernetes API token and
+creates namespace Roles granting only `list` on Services and EndpointSlices.
+For custom deployments, set `REMOTE_A2A_DISCOVERY_NAMESPACES` to a JSON array,
+mount the standard service-account token and CA, and supply equivalent read-only
+RBAC. The setting belongs on the service receiving the discovery API calls.
+
+Services opt in with label `caipe.io/a2a-discovery: "true"` and a TCP port named
+`a2a-https` or `a2a`. Optional annotation `caipe.io/a2a-path` supplies the base
+path or JSON card path. Discovery shows ready endpoints and excludes ExternalName
+Services. It uses Service DNS names rather than scanning Pod IPs. HTTP services
+still require their exact origin in `REMOTE_A2A_ALLOWED_HTTP_ORIGINS`; discovery
+does not relax credential destination policy. No Secret or Pod permissions are
+needed. See the [A2A Agent Card specification](https://a2a-protocol.org/latest/specification/agent-card/).
+
+- Register endpoints in **Agents > Remote Agents** as a platform admin.
 - Select multiple registry entries for an agent or its subagents. Each entry becomes a callable tool.
 - Configure an overall execution deadline (1–600 seconds); agent authors can override it per selection.
   The deadline includes credential resolution, Agent Card discovery, and execution; stream activity does not reset it.
@@ -549,7 +588,7 @@ Harness Engine image resolve the same version through their lockfiles.
 
 - [sample_a2a_agents](https://github.com/caipe-io/sample_a2a_agents) owns the Netutils and Weather example servers, their SDK adapter, tests, Docker image, and Compose/gateway configuration.
 - Follow that repository's setup guide to attach the examples to the running platform network. They are not bundled in the Dynamic Agents image or platform Compose files.
-- Register Netutils for direct A2A calls or Weather through its Keycloak JWT gateway in **Advanced > Remote A2A Agents**. Select both, optionally enable **Stream responses**, and **Save Changes**.
+- Register example agents for direct A2A calls or through a Keycloak JWT gateway in **Agents > Remote Agents**. Optionally enable **Stream responses** on each entry, then select them in **Advanced > Subagents > Add subagent** and **Save Changes**.
 
 ### Authentication and destination policy
 
@@ -590,12 +629,23 @@ Legacy unpinned Hub entries without frontmatter retain generated discovery
 metadata; original imports and pinned Hub entries preserve their exact bytes.
 Upstream tool declarations do not grant runtime tools or execution permission.
 
+### Unified subagent selection
+
+Agent Builder's Advanced step has one **Subagents** section. **Add subagent**
+searches authorized CAIPE agents and the shared A2A registry, with runtime/source
+labels. Published Harness children keep their runtime; enable Harness Engine
+execution before using them. Discovery and credentials remain in Remote Agents,
+which opens separately so an unsaved builder draft is retained.
+
+Existing `subagents`, `allowed_remote_agents`, A2A timeout overrides and native
+A2A opt-in settings are preserved. Removing a selection changes only the parent
+reference. Catalog errors retain saved references and leave the other available
+catalog usable. Sharing constraints and server-side authorization still apply.
+
 ### Optional Scope alongside Langfuse
 
-`ENABLE_TRACING` continues to control Langfuse. Set `SCOPE_TRACING_ENABLED=true`
-and `SCOPE_OTLP_ENDPOINT` independently to export metadata-only Scope sessions,
-agent/tool/model spans and available token usage. Either backend, both, or neither
-can be enabled. Scope does not require Langfuse credentials.
+`ENABLE_TRACING` controls Langfuse. Set `SCOPE_TRACING_ENABLED=true` and
+`SCOPE_OTLP_ENDPOINT` to export Scope metadata. Both flags can be set together.
 
 See [configuration, lifecycle and capture limits](../harness_engine/README.md#optional-scope-tracing).
 

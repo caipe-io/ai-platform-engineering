@@ -43,6 +43,31 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 
 ## General Information
 
+### Roadmap progress and merged work
+
+- Edit priorities, statuses, and descriptions in `docs/src/roadmap/roadmap.json`.
+  Each estimate points to the start of a window in `docs/src/pages/roadmap.tsx`.
+  Each row has one progress issue. GitHub Pages reads its closed and total
+  sub-issue counts and milestone due dates on every main publish and once a day.
+  GitHub dates take precedence over estimates. If the refresh fails, the workflow
+  leaves the last successful site deployment in place.
+- Add dated highlights to `docs/src/roadmap/recent-releases.json`, newest first,
+  with the release-notes route and feature IDs from `docs/src/features/catalog.json`.
+  The roadmap, Features page, and release notes share those links.
+- `roadmap-tracking.yml` runs after a PR merges to main. Azure OpenAI receives the
+  public PR title, description, changed filenames, open issue titles, and excerpts
+  from tracked epics and their sub-issues. The job reuses the existing
+  `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_VERSION`
+  and `AZURE_OPENAI_API_KEY` Actions secrets. The deployment must support JSON mode.
+- Review classifications in each run’s summary. Repository variable
+  `ROADMAP_TRACKING_MODE` defaults to `report`. Set it to `apply` to enable
+  writes or `off` to stop classification.
+- In apply mode, an unambiguous match gets a PR reference on the issue. The bot can
+  close a fully delivered leaf sub-issue of an active roadmap epic or record
+  previously untracked, shipped work as a completed sub-issue. Existing GitHub
+  closing links take precedence, including links added before a retry. Reruns
+  resume a pending update from the bot’s PR comment and skip completed updates.
+
 ### Monitoring Workflows
 
 View workflow runs:
@@ -131,6 +156,32 @@ jobs:
 - [Workflow Syntax Reference](https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions)
 - [GitHub Container Registry Documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 - [act - Local GitHub Actions](https://github.com/nektos/act)
+
+
+### Release blog links
+
+`release-manual.yml` resolves the documentation link before tagging, using
+`scripts/resolve_release_blog.py`. It prefers the exact patch-release post in
+`docs/releases`, then the same minor's `.0` post, and reads the actual `slug`
+from frontmatter. Both dotted legacy slugs and current hyphenated slugs work.
+The selected version and URL pass unchanged to the draft-release job.
+
+Finalization checks the link recorded in the draft body before publication,
+retrying for about nine minutes while the independent docs deployment finishes.
+A missing, ambiguous, or unavailable link fails the step and leaves the release
+as a draft. After repairing or deploying the post, re-run the failed finalize
+job to retry publication. RC cleanup also retries when the release is already
+published. Post-release scans only follow a new publication.
+
+A stable release requires a single, non-draft post with a valid slug. An RC
+without a matching post omits the link instead of publishing a guessed URL.
+The Release Blog Links workflow runs the resolver and publication regression
+tests when their source or workflows change. Run them locally with:
+
+```bash
+uv run --no-project --with pytest==9.1.1 pytest -q tests/test_release_blog_links.py tests/test_release_finalization.py
+```
+
 
 ---
 

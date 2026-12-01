@@ -1,3 +1,4 @@
+{{- include "caipe-ui.validate.slackCredentials" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -82,11 +83,19 @@ spec:
           {{- $schedulerTokenSecretName := dig "scheduler" "serviceTokenSecretName" "caipe-scheduler-service-token" (.Values.global | default dict) }}
           {{- $schedulerTokenSecretKey := dig "scheduler" "serviceTokenSecretKey" "token" (.Values.global | default dict) }}
           {{- $schedulerRunnerSecretName := .Values.schedulerRunnerClient.secretName | default "" }}
+          {{- $agenticAppsManagedMount := eq (include "caipe-ui.agenticApps.managedMount" .) "true" }}
           {{- if and $schedulerEnabled (not $schedulerRunnerSecretName) }}
           {{- $schedulerRunnerBase := printf "%s-keycloak" .Release.Name | trunc 46 | trimSuffix "-" }}
           {{- $schedulerRunnerSecretName = printf "%s-scheduler-runner" $schedulerRunnerBase }}
           {{- end }}
           env:
+            {{- if .Values.cacheRedis.enabled }}
+            - name: CAIPE_CACHE_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "cacheRedis.existingSecret.name is required" .Values.cacheRedis.existingSecret.name | quote }}
+                  key: {{ required "cacheRedis.existingSecret.key is required" .Values.cacheRedis.existingSecret.key | quote }}
+            {{- end }}
             - name: CAIPE_RELEASE_VERSION
               value: {{ index .Values.config "CAIPE_RELEASE_VERSION" | default (.Values.image.tag | default (include "caipe-ui.appVersion" .)) | quote }}
             {{- if $hasAppConfig }}
@@ -130,6 +139,21 @@ spec:
                   key: {{ $schedulerTokenSecretKey | quote }}
             - name: SCHEDULER_URL
               value: {{ index .Values.config "SCHEDULER_URL" | default "http://caipe-scheduler:8080" | quote }}
+            {{- end }}
+            {{- $notificationGlobal := (default dict .Values.global).notifications | default dict }}
+            {{- $notificationSecret := $notificationGlobal.tokenSecret | default dict }}
+            {{- $notificationSecretName := .Values.notifications.internalToken.secretName }}
+            {{- $notificationSecretKey := .Values.notifications.internalToken.secretKey | default "token" }}
+            {{- if and (not $notificationSecretName) $notificationGlobal.enabled }}
+            {{- $notificationSecretName = required "global.notifications.tokenSecret.name is required when enabled" $notificationSecret.name }}
+            {{- $notificationSecretKey = $notificationSecret.key | default "token" }}
+            {{- end }}
+            {{- if $notificationSecretName }}
+            - name: NOTIFICATIONS_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $notificationSecretName | quote }}
+                  key: {{ $notificationSecretKey | quote }}
             {{- end }}
             {{- /* Service URL defaults: env: takes precedence over envFrom (ConfigMap),
                    so these entries provide release-name-derived defaults while still
@@ -265,6 +289,12 @@ spec:
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if $agenticAppsManagedMount }}
+            - name: agentic-apps
+              mountPath: {{ index .Values.config "AGENTIC_APPS_CONFIG_PATH" | default "/etc/caipe-ui-agentic-apps/agentic-apps.yaml" | quote }}
+              subPath: {{ .Values.agenticApps.configMapKey | quote }}
+              readOnly: true
+            {{- end }}
       volumes:
         {{- if $hasAppConfig }}
         - name: app-config
@@ -273,6 +303,14 @@ spec:
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $agenticAppsManagedMount }}
+        - name: agentic-apps
+          configMap:
+            name: {{ .Values.agenticApps.existingConfigMap | default (printf "%s-agentic-apps" (include "caipe-ui.fullname" .)) | quote }}
+            items:
+              - key: {{ .Values.agenticApps.configMapKey | quote }}
+                path: {{ .Values.agenticApps.configMapKey | quote }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

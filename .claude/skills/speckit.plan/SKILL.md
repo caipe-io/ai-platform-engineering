@@ -1,9 +1,5 @@
-<!-- Generate implementation plan from a spec -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/plan.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.plan
 description: Generate implementation plan from a spec
 handoffs: 
   - label: Create Tasks

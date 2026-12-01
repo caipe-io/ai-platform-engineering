@@ -275,10 +275,12 @@ const OWNED_AGENT_CONV_ID_CAP = 10_000;
  * surfaces (Slack routes per-conversation; web routes per-message). Used to
  * scope the `feedback` collection, which stores no agent field — only
  * `conversation_id`. Capped at {@link OWNED_AGENT_CONV_ID_CAP}; returns
- * `{ ids, capped }` so callers can surface truncation. Fail-closed: [].
+ * `{ ids, capped }` so callers can surface truncation. Cache callers can require
+ * successful resolution to avoid retaining a temporary failure as an empty scope.
  */
 export async function getOwnedAgentConversationIds(
   agents: OwnedAgent[],
+  options?: { maxTimeMS?: number; throwOnError?: boolean },
 ): Promise<{ ids: string[]; capped: boolean }> {
   if (agents.length === 0) return { ids: [], capped: false };
   try {
@@ -292,7 +294,7 @@ export async function getOwnedAgentConversationIds(
       conversations
         .find(
           { 'metadata.thread_owner_agent_id': { $in: ownedIds } } as never,
-          { projection: { _id: 1 } },
+          { projection: { _id: 1 }, maxTimeMS: options?.maxTimeMS },
         )
         .limit(OWNED_AGENT_CONV_ID_CAP + 1)
         .toArray(),
@@ -300,7 +302,7 @@ export async function getOwnedAgentConversationIds(
       messages.distinct('conversation_id', {
         role: 'assistant',
         'metadata.agent_name': { $in: ownedNames },
-      } as never),
+      } as never, { maxTimeMS: options?.maxTimeMS }),
     ]);
 
     const set = new Set<string>();
@@ -310,7 +312,8 @@ export async function getOwnedAgentConversationIds(
     const all = [...set];
     const capped = all.length > OWNED_AGENT_CONV_ID_CAP;
     return { ids: capped ? all.slice(0, OWNED_AGENT_CONV_ID_CAP) : all, capped };
-  } catch {
+  } catch (error) {
+    if (options?.throwOnError) throw error;
     return { ids: [], capped: false };
   }
 }

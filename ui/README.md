@@ -362,6 +362,26 @@ FEEDBACK_GITHUB_SCREENSHOTS_REPO=example/feedback-assets
   credential returns 503. `agent` requires an explicit operator opt-in.
 - Repository and token overrides are server-only. The handler uses only `FEEDBACK_GITHUB_REPO` and
   `FEEDBACK_GITHUB_TOKEN`; legacy provider settings are not fallbacks. Browser payloads cannot choose a repository or token.
+- **Request help** is an optional third report type for access, budget and setup
+  requests. It appears only with `FEEDBACK_HANDLER=github` and either
+  `FEEDBACK_SERVICE_DESK_ENABLED=true` or a dedicated `FEEDBACK_SERVICE_DESK_REPO`.
+  It uses `FEEDBACK_SERVICE_DESK_REPO` and `FEEDBACK_SERVICE_DESK_TOKEN` when set,
+  and otherwise `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN`. Dedicated service-desk
+  credentials work without ordinary feedback credentials; in that setup the platform
+  offers Request help and disables Bug/Enhancement. Copy and Retry retain the original
+  submission and component even if the calling app changes while the request is pending.
+  The form has title, description (up to 4000 characters),
+  area of impact (a multi-select: choose one or more), severity and type fields. The issue title is
+  `[Area] title`, or `[Multiple areas] title` when more than one area is chosen,
+  capped at 120 characters (the tag is always kept). The body's Area cell lists
+  every chosen area, primary first. The body opens with
+  a table (Area, Reported severity, Type, Requested by), then `## Description` with
+  the user's text (@mentions neutralised outside code fences), then `## Details` when
+  any optional question was answered, then a footer with the page link. Each area can also show
+  optional extra questions (for example a Vault namespace); answers appear under
+  `## Details` as a bold area line with bold-label bullets. Labels are `service-desk`
+  (`FEEDBACK_SERVICE_DESK_LABEL` overrides it) and `caipe-reported`; no area or
+  severity labels are added. Registered apps do not offer it.
 - The issue includes the report text, type, feature, authenticated reporter,
   context URL and any explicitly included chat excerpt. Labels come from platform
   configuration and the selected issue type.
@@ -421,3 +441,60 @@ saves reject concurrent revision or reference changes with 409; reload before
 retrying. Workflow step-agent validation runs before persistence or workflow access
 reconciliation. Dynamic-agent saves reconcile access before skill admission and
 attempt to roll back those access changes if admission or persistence fails.
+
+## Model provider credential choices
+
+- `GET/PATCH /api/credentials/llm-providers` reads and writes the authenticated
+  account's `user_settings.preferences.llm_provider_secrets` reference map.
+- Each field stores a saved-secret ID. PATCH requires metadata access and
+  `secret_ref#use`; it rejects unknown providers, fields, and incompatible types.
+- `SavedSecretPicker` wraps the shared searchable picker. New values go through
+  `POST /api/credentials/secrets`; neither selecting nor binding a secret retrieves
+  its plaintext into the browser.
+- Unique legacy `llm:<provider>:<field>` entries initialize selections. Duplicate
+  names require an explicit selection; existing reference choices take precedence.
+- `ui/src/lib/llm-provider-credentials.ts` owns provider fields and compatibility.
+  Provider cards are independent of registered models. Bedrock supports inherited
+  IAM or saved access-key references; Vertex AI explains deployment ADC.
+- Named connections use `POST /api/llm-models/connections`: name, provider,
+  authentication mode, secret refs/new values, and one or more upstream model IDs.
+  New values are encrypted server-side. Only IDs enter connection/model records.
+- Models retain unique registry IDs; `upstream_model_id` identifies the native
+  provider model. Two endpoints can expose the same upstream ID.
+- Publishing requires `system_config:platform_settings#manage` and `secret_ref#manage`
+  for reused values. Models are published as a group using a ready-state switch,
+  including on standalone MongoDB. Failed operations roll back newly created
+  resources and preserve reused secrets. UUID operation IDs make exact retries safe.
+- `POST /api/llm-models/test` uses Dynamic Agents’ native factory and the same
+  `/api/credentials/llm-model` server-only resolver as agent execution. Browser
+  requests receive redacted diagnostics, never retrieved keys. Endpoint redirects
+  are disabled for credential-bearing OpenAI-compatible requests.
+- Main, subagent, and middleware models resolve their own connections. Cached
+  graphs recheck credential use/revisions per invocation; rotation rebuilds the
+  graph and revocation blocks reuse. Legacy models keep environment defaults.
+- Deploy the UI, Dynamic Agents, and any Harness Engine Deep Agents image together. The provider UI checks the runtime
+  capability marker and `CREDENTIAL_API_URL` configuration before enabling create.
+
+## Insights caching
+
+Statistics sections, skill metrics, and Feedback use the shared server cache after
+checking the caller's current authorization. Equivalent full admins share results;
+personal and simulated views use separate scopes.
+
+- Set `CAIPE_CACHE_REDIS_URL` to use the platform Redis cache. Without it, the same
+  helpers provide bounded process-local caching and request coalescing.
+- `ADMIN_STATS_CACHE_TTL_MS` and `ADMIN_FEEDBACK_CACHE_TTL_MS` default to `60000`.
+  Set either to `0` to disable its cache.
+- Results can be served for up to five minutes while refreshing or during a brief
+  dependency failure. `refresh=true` requests a coordinated refresh.
+- `x-caipe-cache`, `x-caipe-computed-at`, and `x-caipe-cache-age` describe the data
+  returned. Authenticated responses use `Cache-Control: private, no-store`.
+- Feedback accepts relative `range` presets (`1h`, `12h`, `24h`, `7d`, `30d`,
+  `90d`) or exact `from`/`to` timestamps. Counts, summaries, and filter options
+  have independent entries so changing page does not repeat those queries.
+
+Database queries have a 15-second execution limit. Expensive cache loaders are
+bounded by the shared helper, including when Redis is unavailable.
+
+See the [local synthetic benchmark](../docs/docs/evaluations/insights-cache-benchmark.md)
+for the dataset, results, and reproduction commands.

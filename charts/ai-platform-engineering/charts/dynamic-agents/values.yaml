@@ -25,6 +25,12 @@ serviceAccount:
   annotations: {}
   name: ""
 
+# Opt-in, namespace-scoped read-only A2A Service discovery.
+a2aDiscovery:
+  enabled: false
+  namespaces: [] # Empty uses the release namespace when enabled.
+  clusterDomain: cluster.local
+
 # Pod annotations and labels
 podAnnotations: {}
 podLabels: {}
@@ -202,10 +208,6 @@ config:
   AGENT_GATEWAY_MCP_SERVER_IDS: "all"
   # Tracing disabled by default
   ENABLE_TRACING: "false"
-  # Independent, metadata-only Scope export. No Langfuse credentials required.
-  SCOPE_TRACING_ENABLED: "false"
-  SCOPE_OTLP_ENDPOINT: ""
-  SCOPE_SERVICE_NAME: "agent-runtime"
   # Strip skill payloads (SKILL.md bodies, ancillary files,
   # skills_metadata channel) and task_config workflow prompts
   # (tasks/todos channels, workflow tool IO) from OTel spans

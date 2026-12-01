@@ -23,6 +23,9 @@ describe("MigrationTab", () => {
     jest.clearAllMocks();
     global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const href = String(url);
+      if (href === "/api/admin/rebac/migrations/rag-storage") {
+        return jsonResponse({ success: true, data: { state: "not_needed", writes_paused: false } });
+      }
       if (href === "/api/admin/rebac/migrations") {
         return jsonResponse({
           success: true,
@@ -217,6 +220,24 @@ describe("MigrationTab", () => {
     expect(screen.getByText("12")).toBeInTheDocument();
     expect(screen.getByText(/tuple_writes_planned/i)).toBeInTheDocument();
     expect(screen.getByText("MIGRATE conversations TO v2")).toBeInTheDocument();
+  });
+
+  it("shows the RAG migration separately from bulk platform updates", async () => {
+    const fetchMock = jest.mocked(global.fetch);
+    const originalImplementation = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((request, options) => {
+      if (String(request) === "/api/admin/rebac/migrations/rag-storage") {
+        return Promise.resolve(jsonResponse({ success: true, data: { state: "ready", writes_paused: true } }));
+      }
+      return originalImplementation(request, options);
+    });
+
+    render(<MigrationTab isAdmin />);
+    expect(await screen.findByText("RAG storage migration")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Apply all (6)" })).toBeEnabled();
+    await openAdvancedControls();
+    expect(screen.getByRole("checkbox", { name: "Select all pending updates (6)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start migration" })).toBeDisabled();
   });
 
   it("shows only collections needing migration by default and marks unknown targeted areas amber", async () => {

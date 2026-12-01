@@ -1,9 +1,5 @@
-<!-- Create or amend the project constitution -->
-<!-- AUTO-GENERATED — DO NOT EDIT -->
-<!-- Source: .specify/templates/commands/constitution.md -->
-<!-- Regenerate: make generate-agent-files -->
-
 ---
+name: speckit.constitution
 description: Create or amend the project constitution
 handoffs:
   - label: Create Feature Spec
