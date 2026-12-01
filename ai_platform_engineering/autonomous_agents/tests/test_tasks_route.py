@@ -1687,7 +1687,7 @@ def test_repeated_api_edits_round_trip_persisted_revision(client: TestClient):
     service.connect_with_client(AsyncMongoMockClient())
     set_task_store(MongoTaskStoreAdapter(service))
     with patch("autonomous_agents.routes.tasks.schedule_preflight"):
-        created = client.post("/api/v1/tasks", json=_cron_task("revision")).json()
+        created = client.post("/api/v1/tasks", json={**_cron_task("revision"), "metadata": {"category": "example"}}).json()
         assert created["revision"] == 0
         path = f"/api/v1/tasks/{created['id']}"
         current = client.get(path).json()
@@ -1705,3 +1705,8 @@ def test_repeated_api_edits_round_trip_persisted_revision(client: TestClient):
         assert renamed.status_code == 200
         assert renamed.json()["revision"] == latest["revision"] + 1
         assert renamed.json()["enabled"] is False
+        assert renamed.json()["metadata"] == {"category": "example"}
+        without_metadata = {key: value for key, value in renamed.json().items() if key != "metadata"}
+        saved = client.put(path, json=without_metadata)
+        assert saved.status_code == 200
+        assert saved.json()["metadata"] == {"category": "example"}

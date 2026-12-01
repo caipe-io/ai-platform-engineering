@@ -201,6 +201,7 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
         "llm_provider": task.llm_provider,
         "trigger": _serialize_trigger(task),
         "enabled": task.enabled,
+        "metadata": task.metadata,
         "next_run": next_run_iso,
         "last_ack": ack_dump,
         "chat_conversation_id": (
@@ -456,6 +457,9 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
         task = task.model_copy(
             update={"owner_id": existing.owner_id, "owner_sub": existing.owner_sub}
         )
+
+    if "metadata" not in task.model_fields_set:
+        task = task.model_copy(update={"metadata": existing.metadata})
 
     _assert_webhook_provider_enabled(task)
 
