@@ -1457,6 +1457,7 @@ class AgentRuntime:
                 owner=user.sub or user.email,
                 session_id=self._session_id,
                 delegated=agent_config is not None,
+                delegate_ids=frozenset(reference.agent_id for reference in self.config.subagents),
             )
             if protocol_runner is not None:
                 tools.append(protocol_runner)

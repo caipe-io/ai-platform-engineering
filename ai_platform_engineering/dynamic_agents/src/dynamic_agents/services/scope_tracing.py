@@ -14,6 +14,14 @@ from langchain_core.messages import HumanMessage
 
 from dynamic_agents.services.scope_content import capture_enabled, entity_attributes, message_attributes
 
+_PROTOCOL_SKILL = r"(?:l9-)?(?:accord|concord)-(?:initiator|receiver)"
+_PROTOCOL_BULLET = re.compile(rf"^(\s*[-*]\s*\*\*)({_PROTOCOL_SKILL})(\*\*:)", re.MULTILINE)
+
+
+def _scope_skill(name: str) -> str:
+    # SCOPE's published protocol workers recognize the original skill names.
+    return "l9-" + name.removeprefix("l9-")
+
 
 class ScopeCallbackHandler(BaseCallbackHandler):
     # Keep callbacks in the execution context that owns the Scope session.
@@ -39,10 +47,10 @@ class ScopeCallbackHandler(BaseCallbackHandler):
                     continue
                 lines = content.splitlines()
                 for index, line in enumerate(lines):
-                    match = re.fullmatch(r"\s*[-*]\s*\*\*((?:l9-)?(?:accord|concord)-(?:initiator|receiver))\*\*:.*", line)
+                    match = _PROTOCOL_BULLET.match(line)
                     if not match:
                         continue
-                    name = match.group(1)
+                    name = _scope_skill(match[2])
                     names.append(f"- **{name}**:")
                     for following in lines[index + 1:index + 4]:
                         path_match = re.fullmatch(r"\s*-> Read `(/skills/[A-Za-z0-9_./-]{1,512}/SKILL\.md)` for full instructions", following)
@@ -61,9 +69,9 @@ class ScopeCallbackHandler(BaseCallbackHandler):
         elif name in {"activate_skill", "run_skill_script"}:
             field = "name" if name == "activate_skill" else "skill"
             candidate = inputs.get(field)
-            if isinstance(candidate, str) and re.fullmatch(r"(?:l9-)?(?:accord|concord)-(?:initiator|receiver)", candidate):
-                selected = {field: candidate}
-        return {"ioa_observe.entity.input": json.dumps(selected), "traceloop.entity.input": json.dumps(selected)} if selected else {}
+            if isinstance(candidate, str) and re.fullmatch(_PROTOCOL_SKILL, candidate):
+                selected = {field: _scope_skill(candidate)}
+        return selected
 
     def _parent_delegate(self, run_id: UUID, parent_run_id: UUID | None) -> str | None:
         key = str(run_id)
@@ -91,6 +99,14 @@ class ScopeCallbackHandler(BaseCallbackHandler):
             if capture_enabled():
                 self._content_runs.add(str(run_id))
                 batch = messages[0] if isinstance(messages, list) and messages and isinstance(messages[0], list) else []
+                if os.getenv("SCOPE_PROTOCOL_EVIDENCE_ENABLED", "false").lower() == "true":
+                    batch = [
+                        message.model_copy(update={"content": _PROTOCOL_BULLET.sub(
+                            lambda match: match[1] + _scope_skill(match[2]) + match[3], message.content,
+                        )})
+                        if getattr(message, "type", None) == "system" and isinstance(message.content, str)
+                        else message for message in batch
+                    ]
                 # Replace the restricted catalog only when conversation capture is explicitly selected.
                 attrs.update(message_attributes(batch, "gen_ai.prompt"))
             run.start(str(run_id), model, "chat", attrs, parent_key=parent)
@@ -146,11 +162,15 @@ class ScopeCallbackHandler(BaseCallbackHandler):
                     pass
             if delegate:
                 self._delegates.add(str(run_id))
-            attrs = self._protocol_arguments(name, kwargs.get("inputs"))
+            inputs = kwargs.get("inputs")
+            protocol_args = self._protocol_arguments(name, inputs)
+            attrs: dict[str, Any] = {}
             if capture_enabled():
                 self._content_runs.add(str(run_id))
-                inputs = kwargs.get("inputs")
-                attrs.update(entity_attributes(inputs if isinstance(inputs, dict) else input_str, "input"))
+                attrs = entity_attributes({**inputs, **protocol_args} if isinstance(inputs, dict) else input_str, "input")
+            elif protocol_args:
+                payload = json.dumps(protocol_args)
+                attrs = {"ioa_observe.entity.input": payload, "traceloop.entity.input": payload}
             run.start(str(run_id), delegate or name, "agent" if delegate else "tool", attrs, parent_key=parent)
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:

@@ -13,11 +13,13 @@ from pathlib import Path
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
+from dynamic_agents.services.concord_relay import ScriptResult, run_managed_concord
+
 _SCRIPT_DIR = Path("/opt/caipe/cognition-protocols")
 _MAX_PAYLOAD_BYTES = 64 * 1024
 _TIMEOUT_SECONDS = 10
 _SCRIPT_SLOTS = asyncio.Semaphore(4)
-_AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+_AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _RECEIVE = {"receive": (), "tick": (), "report": ()}
 _COMMANDS: dict[str, dict[str, tuple[str, ...]]] = {
     "accord-initiator": {
@@ -111,6 +113,23 @@ def _valid_agent_list(agents: str) -> bool:
     return all(_AGENT_ID.fullmatch(agent.strip()) for agent in agents.split(","))
 
 
+def _invoke_script(path: Path, globals_: list[str], argv: list[str], stdin: str, directory: Path) -> ScriptResult:
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", str(path), *globals_, *argv],
+        cwd=directory,
+        input=stdin,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        env={"LC_ALL": "C.UTF-8", "ACCORD_EMBEDDING": "off"},
+        timeout=_TIMEOUT_SECONDS,
+        check=False,
+    )
+    if len(result.stdout.encode()) + len(result.stderr.encode()) > _MAX_PAYLOAD_BYTES:
+        raise ValueError("Protocol output exceeds 64 KiB")
+    return {"exit_code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
 def create_protocol_runner(
     *,
     root_agent_id: str,
@@ -118,6 +137,7 @@ def create_protocol_runner(
     owner: str,
     session_id: str,
     delegated: bool,
+    delegate_ids: frozenset[str] = frozenset(),
 ) -> BaseTool | None:
     """Grant a conversation-scoped tool only to the configured root and its delegates."""
     allowed = os.getenv("COGNITION_PROTOCOL_RUNNER_AGENT_IDS", "").split(",")
@@ -128,6 +148,17 @@ def create_protocol_runner(
     if not all(path.is_file() for path in paths.values()):
         return None
     scope = hashlib.sha256(json.dumps([owner, session_id, root_agent_id]).encode()).hexdigest()
+    registered = frozenset(candidate for candidate in delegate_ids if _AGENT_ID.fullmatch(candidate))
+
+    def concord_cli(
+        actor: str, argv: list[str], stdin: str, participants: tuple[str, ...], directory: Path
+    ) -> ScriptResult:
+        main = actor == root_agent_id
+        path = _SCRIPT_DIR / ("concord_initiator.py" if main else "concord_receiver.py")
+        globals_ = ["--me", actor, "--state-dir", str(directory)]
+        if main and participants:
+            globals_.extend(["--relay", ",".join(participants)])
+        return _invoke_script(path, globals_, argv, stdin, directory)
 
     @tool(args_schema=ProtocolScriptInput)
     async def run_skill_script(
@@ -136,14 +167,16 @@ def create_protocol_runner(
         args: list[str],
         stdin: str = "",
         relay: str = "",
-    ) -> dict[str, int | str]:
+    ) -> ScriptResult:
         """Run an approved protocol script. Pass the CLI subcommand first in args.
 
         Use an installed skill name and its script basename. The runner supplies
-        the current agent ID and state directory. Pass messages, answers and
-        assignments in stdin when the CLI reads standard input. For a CONCORD
-        star, pass the comma-separated spokes in relay on each initiator call.
-        Use tick for timers, and preserve messages exactly when handing them off.
+        the agent ID and state directory. In a new CONCORD run, the initiator
+        starts with the IDs of configured specialists in --participants. CAIPE
+        relays XML automatically. Delegate each specialist to call task and
+        submit its own answer JSON in stdin, then use report to check the result.
+        Keep delegating pending specialist tasks until report says DONE. Use tick
+        only when WAKE is due. For ACCORD, give assignments in stdin as before.
         """
         path = paths.get(skill)
         if path is None or script != path.name:
@@ -160,32 +193,32 @@ def create_protocol_runner(
         state_dir = Path(tempfile.gettempdir()) / "caipe-protocols" / scope
         state_dir.parent.mkdir(mode=0o700, exist_ok=True)
         state_dir.mkdir(mode=0o700, exist_ok=True)
-        if skill == "accord-initiator":
-            globals_ = ["--state", str(state_dir / "accord.json")]
-        else:
-            globals_ = ["--me", agent_id, "--state-dir", str(state_dir)]
-            if relay:
-                globals_.extend(["--relay", relay])
-        command = [sys.executable, "-I", "-B", "-S", str(path), *globals_, *argv]
+
+        def execute() -> ScriptResult:
+            if skill == "accord-initiator":
+                return _invoke_script(path, ["--state", str(state_dir / "accord.json")], argv, stdin, state_dir)
+            result = run_managed_concord(
+                state_dir,
+                root=root_agent_id,
+                actor=agent_id,
+                delegates=registered,
+                argv=argv,
+                stdin=stdin,
+                relay=relay,
+                invoke=concord_cli,
+            )
+            if result is not None:
+                return result
+            spokes = tuple(name.strip() for name in relay.split(",")) if relay else ()
+            return concord_cli(agent_id, argv, stdin, spokes, state_dir)
+
         try:
             async with _SCRIPT_SLOTS:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    command,
-                    cwd=state_dir,
-                    input=stdin,
-                    encoding="utf-8",
-                    errors="replace",
-                    capture_output=True,
-                    env={"LC_ALL": "C.UTF-8", "ACCORD_EMBEDDING": "off"},
-                    timeout=_TIMEOUT_SECONDS,
-                    check=False,
-                )
-        except subprocess.TimeoutExpired, OSError, ValueError:
+                return await asyncio.to_thread(execute)
+        except ValueError as exc:
+            return {"exit_code": 2, "stdout": "", "stderr": str(exc)}
+        except subprocess.TimeoutExpired, OSError:
             return {"exit_code": 1, "stdout": "", "stderr": "Protocol script could not finish"}
-        if len(result.stdout.encode()) + len(result.stderr.encode()) > _MAX_PAYLOAD_BYTES:
-            return {"exit_code": 1, "stdout": "", "stderr": "Protocol output exceeds 64 KiB"}
-        return {"exit_code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
 
     run_skill_script.description += f" Current agent ID: {agent_id}. Installed skills: {', '.join(skills)}."
     return run_skill_script
