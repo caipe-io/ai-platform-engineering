@@ -5,10 +5,12 @@ COPY ai_platform_engineering/harness_engine ./
 COPY ai_platform_engineering/dynamic_agents ../dynamic_agents
 COPY ai_platform_engineering/llm_wrapper ../llm_wrapper
 RUN uv sync --frozen --no-dev --extra deep-agents
+RUN python build/fetch_cognition_protocols.py /opt/caipe/cognition-protocols
 
 FROM python:3.14-slim-bookworm
 WORKDIR /app/ai_platform_engineering/harness_engine
 COPY --from=builder /app /app
+COPY --from=builder /opt/caipe/cognition-protocols /opt/caipe/cognition-protocols
 RUN mkdir -p /var/lib/caipe-attachments /workspace && chown 1001:1001 /var/lib/caipe-attachments /workspace
 ENV PATH="/app/ai_platform_engineering/harness_engine/.venv/bin:${PATH}" \
     HOME="/workspace" \
