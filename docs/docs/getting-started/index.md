@@ -4,6 +4,8 @@ sidebar_position: 1
 
 # Getting Started
 
+<a className="badge badge--secondary" href="https://www.bestpractices.dev/en/projects/16518/baseline-1">OpenSSF Baseline · Level 1</a>
+
 CAIPE is an open-source platform for using and operating AI agents with the
 tools, knowledge, and workflows your team already uses.
 
@@ -18,6 +20,14 @@ You can:
 This section helps you install CAIPE, sign in, and try a first request. For a
 feature-by-feature map, see the [Features overview](../features/index.md).
 For scenario-based examples, see the [Platform Engineer use cases](../usecases/platform-engineer.md).
+
+## Watch the full demo
+
+<div style={{aspectRatio: "16 / 9"}}>
+  <iframe src="https://app.vidcast.io/share/embed/b46e063b-6530-4d04-90b6-064dbbcdc613?disableAMA=1" width="100%" height="100%" title="CAIPE product demo" loading="lazy" allow="fullscreen *;autoplay *;clipboard-write *;" allowFullScreen style={{border: 0, borderRadius: "12px"}} />
+</div>
+
+[Watch on Vidcast ↗](https://app.vidcast.io/share/b46e063b-6530-4d04-90b6-064dbbcdc613)
 
 ---
 

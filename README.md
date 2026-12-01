@@ -1,25 +1,23 @@
-# 🤖 CAIPE: An Opensource Platform for AI Platform Engineering
+# CAIPE: An Open-Source Platform for AI Agents
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
-
-🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
+[![Latest release](https://img.shields.io/github/v/release/caipe-io/ai-platform-engineering?label=Release)](https://github.com/caipe-io/ai-platform-engineering/releases/latest)
+[![CI status](https://img.shields.io/github/actions/workflow/status/caipe-io/ai-platform-engineering/caipe-ui-tests.yml?branch=main&label=CI)](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/caipe-ui-tests.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/caipe-io/ai-platform-engineering?logo=github&label=Stars)](https://github.com/caipe-io/ai-platform-engineering/stargazers)
+[![Join the CAIPE Slack channel](https://img.shields.io/badge/Slack-CAIPE-4A154B?logo=slack)](https://cloud-native.slack.com/archives/C08N0AKR52S)
+[![OpenSSF Baseline Level 1](https://www.bestpractices.dev/projects/16518/baseline)](https://www.bestpractices.dev/en/projects/16518/baseline-1)
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced like *cape* 🦸) is an open-source AI platform for building, deploying, governing, and operating AI agents and agentic workflows for platform engineering and beyond. It combines agent creation, runtime execution, workflow automation, skills and MCP integrations, enterprise knowledge, identity and authorization, observability, and multi-channel experiences.
+**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, Webex, or the CLI.
+
+[caipe.io](https://caipe.io/) | 🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
 
 ### 🗓️ Weekly Meetings
 
 * **Every Monday**
   * 🕕 19:00–20:00 CET | 🕔 18:00–19:00 GMT (London) | 🕘 10:00–11:00 PST
 * 🔗 [Webex Meeting](https://go.webex.com/meet/cnoe) | 📅 [Google Calendar](https://calendar.google.com/calendar/u/0/embed?src=064a2adfce866ccb02e61663a09f99147f22f06374e7a8994066bdc81e066986@group.calendar.google.com&ctz=America/Los_Angeles) | 📥 [.ics Download](https://github.com/caipe-io/ai-platform-engineering/raw/main/docs/docs/community/caipe-community-meeting.ics)
-
-### 💬 Slack
-
-* Not in CNCF Slack? [Join here first](https://inviter.co/cncf)
-* [Join the CAIPE community channel](https://cloud-native.slack.com/archives/C08N0AKR52S)
-
-## [Project Documentation](https://caipe.io/)
 
 ## Code of Conduct
 

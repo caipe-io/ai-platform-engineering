@@ -47,65 +47,12 @@
   z-index: 1;
 }
 
-.heroGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
-  gap: 3rem;
-  align-items: center;
-  margin-bottom: 2.5rem;
-  text-align: left;
-}
-
-.heroGrid > * {
-  min-width: 0;
-}
-
-.heroLeft {
+.heroContent {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  text-align: left;
-  width: 100%;
-  max-width: none;
-}
-
-.heroDemo {
-  width: 100%;
-  max-width: 720px;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  border-radius: 14px;
-  background: #0b1120;
-  box-shadow: 0 22px 55px rgba(2, 8, 23, 0.35);
-  color: #fff;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
-}
-
-.heroDemo:hover {
-  border-color: rgba(56, 189, 248, 0.65);
-  box-shadow: 0 28px 65px rgba(2, 8, 23, 0.48);
-  transform: translateY(-2px);
-}
-
-.heroDemoGif {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.heroDemoHint {
-  display: block;
-  padding: 0.7rem 1rem;
-  color: rgba(255, 255, 255, 0.65);
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
-  text-align: right;
+  align-items: center;
+  max-width: 1200px;
+  margin: 0 auto 2.5rem;
 }
 
 .heroBadges {
@@ -138,10 +85,6 @@
 
 .heroBadge img {
   flex-shrink: 0;
-}
-
-.heroBaselineBadge {
-  display: block;
 }
 
 .heroTitle {
@@ -580,84 +523,59 @@
   overflow-wrap: anywhere;
 }
 
-/* ── Quick start ────────────────────────────────────────────────── */
-.quickstart {
+/* ── Product tour ────────────────────────────────────────────────── */
+.productTour {
   padding: 5rem 1.5rem;
   background: #f8fafc;
 }
 
-[data-theme='dark'] .quickstart {
+.productTour .sectionTitle {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 1rem);
+}
+
+[data-theme='dark'] .productTour {
   background: #1e293b;
 }
 
-.quickstartInner {
-  max-width: 760px;
+.productTourInner {
+  max-width: 960px;
   margin: 0 auto;
 }
 
-.demoFrame {
-  overflow: hidden;
-  border: 1px solid rgba(56, 189, 248, 0.18);
-  border-radius: 12px;
-  background: #0b1120;
-  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.2);
-}
-
-.demoEmbed {
-  position: relative;
-  height: 0;
-  padding-bottom: 56.25%;
-  overflow: hidden;
-}
-
-.demoEmbed iframe {
-  position: absolute;
-  inset: 0;
+.tourPreview {
   width: 100%;
-  height: 100%;
-  border: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 14px;
+  background: #0b1120;
+  box-shadow: 0 22px 55px rgba(2, 8, 23, 0.35);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
 
-.demoGif {
+.tourPreview:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 28px 65px rgba(2, 8, 23, 0.48);
+  transform: translateY(-2px);
+}
+
+.tourPreviewGif {
   display: block;
   width: 100%;
   height: auto;
 }
 
-.demoFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1rem;
-  color: #64748b;
-  font-size: 0.9rem;
-}
-
-.demoActions {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.demoLink {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ifm-color-primary);
-  font-weight: 700;
-  font: inherit;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.demoLink:hover {
-  text-decoration: underline;
-}
-
-[data-theme='dark'] .demoFooter {
-  color: rgba(255, 255, 255, 0.55);
+.tourPreviewHint {
+  display: block;
+  padding: 0.7rem 1rem;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  text-align: right;
 }
 
 .modalBackdrop {
@@ -923,15 +841,7 @@
 
 /* ── Responsive ─────────────────────────────────────────────────── */
 @media (max-width: 900px) {
-  .heroGrid {
-    grid-template-columns: minmax(0, 1fr);
-    text-align: center;
-    gap: 2rem;
-  }
-
-  .heroLeft { align-items: center; text-align: center; }
   .heroBadges { justify-content: center; }
-  .heroDemo { margin: 0 auto; }
   .heroButtons { justify-content: center; }
   .heroTitle { white-space: normal; }
   .heroSubtitle { margin: 0 auto 1rem; white-space: normal; }
@@ -948,7 +858,7 @@
 
 @media (max-width: 640px) {
   .hero { padding: 3rem 1rem 2.75rem; }
-  .heroGrid { gap: 1.5rem; margin-bottom: 2rem; }
+  .heroContent { margin-bottom: 2rem; }
   
   .heroTitle { font-size: clamp(2rem, 10vw, 2.6rem) !important; }
   .heroSubtitle { font-size: 0.98rem; }
@@ -971,7 +881,7 @@
   .heroStat { min-width: 0; }
   .features,
   .inTheWild,
-  .quickstart,
+  .productTour,
   .vision { padding: 3.5rem 1rem; }
   .sectionHeader { margin-bottom: 2rem; }
   .sectionTitle { font-size: 1.75rem !important; }
@@ -981,9 +891,7 @@
   .integrations { padding: 2.25rem 1rem; }
   .codeHeader { flex-wrap: wrap; }
   .codePre { padding: 1rem; font-size: 0.72rem; }
-  .demoFooter,
   .modalFooter { align-items: flex-start; flex-direction: column; }
-  .demoActions { gap: 0.65rem 1rem; }
   .cta { padding: 4rem 1rem; }
   
   
@@ -1018,7 +926,7 @@
 .installWidget {
   margin-top: 2rem;
   width: 100%;
-  max-width: 980px;
+  max-width: 960px;
   background: #0b1120;
   border: 1px solid rgba(148, 163, 184, 0.15);
   border-radius: 10px;

@@ -21,6 +21,11 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: 'doc',
+          id: 'getting-started/index',
+          label: 'Overview',
+        },
+        {
+          type: 'doc',
           id: 'getting-started/quick-start',
         },
         {
