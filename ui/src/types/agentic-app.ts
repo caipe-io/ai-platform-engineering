@@ -73,7 +73,7 @@ export interface AgenticAppInstallation {
     visible?: boolean;
     label?: string;
     order?: number;
-    sections?: AgenticAppNavigationSection[];
+    sections?: AgenticAppNavigationSectionConfig[];
   };
   accessOverrides?: {
     requiredRoles?: string[];
@@ -88,6 +88,11 @@ export interface ConfiguredAgenticApp {
 export interface AgenticAppNavigationSection {
   label: string;
   href: string;
+}
+
+export interface AgenticAppNavigationSectionConfig extends AgenticAppNavigationSection {
+  /** The app must return this boolean field as true for the requesting user. */
+  visibility?: { path: string; field: string };
 }
 
 export interface PublicAgenticApp {
