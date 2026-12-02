@@ -31,11 +31,23 @@ class ResolvedModel:
 
 
 class ModelConnectionError(LLMConfigError):
-    """Safe authorization diagnostic from the credential broker."""
+    """Failure while resolving a saved model through the credential broker."""
 
-    def __init__(self, message: str, status_code: int) -> None:
-        super().__init__(message)
+    def __init__(self, status_code: int | None = None) -> None:
         self.status_code = status_code
+        _, message = self.diagnostic(status_code)
+        super().__init__(message)
+
+    @staticmethod
+    def diagnostic(status_code: int | None) -> tuple[str, str]:
+        if status_code is None:
+            return "connection", "The model credential service could not be reached."
+        if status_code in (401, 403):
+            category = "authentication" if status_code == 401 else "authorization"
+            return category, "Model or saved credential access was denied. Check your access to the saved connection."
+        if status_code == 429:
+            return "rate_limit", "The model credential service is rate limiting requests. Try again shortly."
+        return "configuration", "The saved model connection is unavailable. Check its credentials and runtime configuration."
 
 
 def broker(settings: Settings, user: UserContext | None) -> CredentialExchangeClient:
@@ -52,11 +64,9 @@ async def resolve_model(settings: Settings, user: UserContext | None, payload: d
     try:
         plan = await broker(settings, user).resolve_llm_model(payload)
     except httpx.HTTPStatusError as exc:
-        code = exc.response.status_code
-        message = "Model or saved credential access was denied." if code in (401, 403) else "Model connection is unavailable; check its saved credentials and runtime configuration."
-        raise ModelConnectionError(message, code) from None
+        raise ModelConnectionError(exc.response.status_code) from None
     except httpx.RequestError:
-        raise LLMConfigError("The model credential service could not be reached.") from None
+        raise ModelConnectionError() from None
     return ResolvedModel(model_id=plan["model_id"], provider=plan["provider"],
                          revision=plan["revision"], parameters=plan.get("parameters", {}))
 

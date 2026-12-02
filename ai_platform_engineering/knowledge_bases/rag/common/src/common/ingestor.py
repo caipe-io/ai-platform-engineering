@@ -346,14 +346,14 @@ class Client:
     async with aiohttp.ClientSession(timeout=_CREDENTIAL_SERVICE_TIMEOUT) as session:
       async with session.post(url, json={"secret_ref": secret_ref, "intended_use": intended_use}, headers=headers) as resp:
         if resp.status in (401, 403):
-          raise PermissionError(f"Ingestor '{self.ingestor_name}' is not authorized to use credential '{secret_ref}'. Grant it access from the credential's sharing settings.")
+          raise PermissionError(f"Ingestor '{self.ingestor_name}' is not authorized to use the configured credential. Grant it access from the credential's sharing settings.")
         resp.raise_for_status()
         payload = await resp.json()
 
     data = payload.get("data", payload)
     credential = data.get("credential")
     if not isinstance(credential, str) or not credential:
-      raise ValueError(f"Credential service returned no value for '{secret_ref}'")
+      raise ValueError("Credential service returned no value for the configured credential")
     return credential
 
   async def resolve_auth_headers(self, url: str, auth_headers: Optional[List[AuthHeader]]) -> tuple[Dict[str, str], List[str]]:

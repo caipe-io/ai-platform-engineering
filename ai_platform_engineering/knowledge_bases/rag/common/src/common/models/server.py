@@ -64,7 +64,10 @@ class AuthHeader(BaseModel):
   def validate_secret_ref(cls, value: Optional[str]) -> Optional[str]:
     if value is None:
       return None
-    return value.strip() or None
+    value = value.strip()
+    if "\r" in value or "\n" in value:
+      raise ValueError("secret_ref must not contain carriage returns or newlines")
+    return value or None
 
   @model_validator(mode="after")
   def validate_placeholder_matches_reference(self) -> "AuthHeader":

@@ -13,7 +13,7 @@ from dynamic_agents.auth.auth import get_user_context
 from dynamic_agents.config import get_settings
 from dynamic_agents.models import UserContext
 from dynamic_agents.services.llm_clients import LLMConfigError, close_model_transports
-from dynamic_agents.services.model_connections import resolve_model
+from dynamic_agents.services.model_connections import ModelConnectionError, resolve_model
 
 router = APIRouter(prefix="/llm-models", tags=["llm-models"])
 
@@ -39,24 +39,32 @@ class ModelTestRequest(BaseModel):
 def diagnostic(error: Exception) -> dict[str, Any]:
     """Return an actionable diagnostic without exposing provider exception text."""
     status = getattr(error, "status_code", None)
+    if isinstance(error, ModelConnectionError):
+        category, message = ModelConnectionError.diagnostic(error.status_code)
+    else:
+        category = _provider_error_category(error, status)
+        message = _DIAGNOSTIC_MESSAGES[category]
+    result: dict[str, Any] = {"success": False, "category": category, "message": message}
+    if isinstance(status, int):
+        result["status_code"] = status
+    return result
+
+
+def _provider_error_category(error: Exception, status: int | None) -> str:
     chain = error
     for _ in range(5):
         if not chain.__cause__:
             break
         chain = chain.__cause__
-    category = {401: "authentication", 403: "authorization", 404: "not_found", 429: "rate_limit"}.get(status, "provider_error")
     if isinstance(error, (TimeoutError, httpx.TimeoutException)) or "timeout" in type(error).__name__.lower():
-        category = "timeout"
-    elif isinstance(chain, ssl.SSLError) or "certificate" in str(error).lower():
-        category = "tls"
-    elif isinstance(error, httpx.RequestError) or "connection" in type(error).__name__.lower():
-        category = "connection"
-    elif isinstance(error, LLMConfigError) and status not in (401, 403):
-        category = "configuration"
-    result: dict[str, Any] = {"success": False, "category": category, "message": _DIAGNOSTIC_MESSAGES[category]}
-    if isinstance(status, int):
-        result["status_code"] = status
-    return result
+        return "timeout"
+    if isinstance(chain, ssl.SSLError) or "certificate" in str(error).lower():
+        return "tls"
+    if isinstance(error, httpx.RequestError) or "connection" in type(error).__name__.lower():
+        return "connection"
+    if isinstance(error, LLMConfigError) and status not in (401, 403):
+        return "configuration"
+    return {401: "authentication", 403: "authorization", 404: "not_found", 429: "rate_limit"}.get(status, "provider_error")
 
 
 @router.post("/test")

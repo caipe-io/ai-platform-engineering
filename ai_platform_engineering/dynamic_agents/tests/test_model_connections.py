@@ -101,6 +101,41 @@ async def test_provider_authentication_error_returns_safe_diagnostic(monkeypatch
         assert "example-private-key" not in json.dumps(result)
 
 
+@pytest.mark.parametrize(
+    ("status", "category", "message"),
+    [
+        (401, "authentication", "Model or saved credential access was denied."),
+        (403, "authorization", "Model or saved credential access was denied."),
+        (429, "rate_limit", "The model credential service is rate limiting requests."),
+        (503, "configuration", "The saved model connection is unavailable."),
+        (None, "connection", "The model credential service could not be reached."),
+    ],
+)
+async def test_model_test_distinguishes_credential_service_failures(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, category: str, message: str,
+) -> None:
+    request = httpx.Request("POST", "https://broker.example.test/llm-model")
+    if status is None:
+        failure = httpx.ConnectError("Internal broker error", request=request)
+    else:
+        failure = httpx.HTTPStatusError(
+            "Internal broker error", request=request, response=httpx.Response(status, request=request),
+        )
+    resolve = AsyncMock(side_effect=failure)
+    monkeypatch.setattr(model_connections, "broker", Mock(return_value=SimpleNamespace(resolve_llm_model=resolve)))
+    instantiate = Mock()
+    monkeypatch.setattr(ResolvedModel, "instantiate", instantiate)
+
+    result = await run_test(ModelTestRequest(model_id="example-model"), UserContext(email="test-user@example.test"))
+
+    assert result["success"] is False
+    assert result["category"] == category
+    assert result.get("status_code") == status
+    assert result["message"].startswith(message)
+    assert str(failure) not in result["message"]
+    instantiate.assert_not_called()
+
+
 async def test_credentials_are_never_forwarded_to_redirect_target() -> None:
     with endpoint() as (target, received), endpoint(307, target + "/chat/completions") as (url, source):
         chat = plan(url).instantiate()

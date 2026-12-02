@@ -10,6 +10,7 @@ import aiohttp
 import pytest
 import tenacity
 from langchain_core.documents import Document
+from pydantic import ValidationError
 
 from common.ingestor import Client, _wait_for_retry_after
 from common.models.server import SECRET_PLACEHOLDER, AuthHeader
@@ -112,6 +113,37 @@ def test_retrieve_secret_without_api_url_names_both_configuration_options(
   client._get_access_token.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+  ("status", "error_type", "message"),
+  [
+    (401, PermissionError, "not authorized to use the configured credential"),
+    (403, PermissionError, "not authorized to use the configured credential"),
+    (200, ValueError, "returned no value for the configured credential"),
+  ],
+)
+def test_retrieve_secret_errors_omit_the_reference(
+  status: int, error_type: type[Exception], message: str,
+) -> None:
+  client = Client("primary", "webloader")
+  client.credential_api_url = "https://credentials.example.test"
+  client._get_access_token = AsyncMock(return_value="example-token")
+  session = MagicMock()
+  session.__aenter__.return_value = session
+  session.post.return_value = _FakeIngestResponse(status)
+  reference = "example-credential-reference"
+
+  with patch("common.ingestor.aiohttp.ClientSession", return_value=session), pytest.raises(error_type, match=message) as exc:
+    asyncio.run(client.retrieve_secret(reference))
+
+  assert reference not in str(exc.value)
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r"])
+def test_auth_header_requires_a_single_line_credential_reference(separator: str) -> None:
+  with pytest.raises(ValidationError, match="secret_ref must not contain carriage returns or newlines"):
+    AuthHeader(header_name="X-Api-Key", value_template=SECRET_PLACEHOLDER, secret_ref=f"primary{separator}secondary")
+
+
 def test_resolve_auth_headers_rejects_a_non_https_url() -> None:
   """A configured header must never go out on a request the crawl itself
   makes over plain HTTP — that is the wire, not a redirect edge case."""
@@ -149,7 +181,7 @@ def test_resolve_auth_headers_ignores_scheme_when_nothing_is_configured() -> Non
 def test_resolve_auth_headers_omits_credential_details_from_logs(caplog: pytest.LogCaptureFixture) -> None:
   client = Client("primary", "webloader")
   client.retrieve_secret = AsyncMock(return_value="example-credential-value")
-  headers = [AuthHeader(header_name="X-Api-Key", value_template=SECRET_PLACEHOLDER, secret_ref="example-credential-reference")]
+  headers = [AuthHeader(header_name="X-Api-Key", value_template=SECRET_PLACEHOLDER, secret_ref=" example-credential-reference ")]
 
   with caplog.at_level(logging.INFO):
     rendered, labels = asyncio.run(client.resolve_auth_headers("https://docs.example.com/", headers))
