@@ -24,6 +24,8 @@ def reboot_resume_payload(resume_data: str, request_id: str) -> dict[str, Any]:
     data = json.loads(resume_data)
     if not isinstance(data, dict) or data.get("type") != "tool_approval":
         raise ValueError("An explicit reboot approval or rejection is required")
+    if data.get("interrupt_id") != request_id:
+        raise ValueError("Approval does not match the displayed reboot request")
     decisions = data.get("decisions", [data])
     if not isinstance(decisions, list) or len(decisions) != 1 or not isinstance(decisions[0], dict):
         raise ValueError("Approve or reject exactly one reboot")

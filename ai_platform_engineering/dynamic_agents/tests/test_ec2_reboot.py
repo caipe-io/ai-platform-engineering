@@ -101,7 +101,7 @@ async def test_prepare_is_read_only_and_approval_resumes_the_same_plan_across_ru
     token = current_user_token.set("example-refreshed-bearer")
     try:
         payload = await runtime_for(restored)._build_resume_payload(
-            "example-reboot", json.dumps({"type": "tool_approval", "decision": "approve"}),
+            "example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}),
         )
         result = await restored.ainvoke(Command(resume=payload), CONFIG)
     finally:
@@ -143,7 +143,7 @@ async def test_expired_or_ambiguous_confirmation_is_not_retried(service: dict[st
     service["confirm_status"] = 400
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
-    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve"}))
+    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
     result = await graph.ainvoke(Command(resume=payload), CONFIG)
     assert result["result"]["status"] == "unverified"
     assert [c["payload"]["kind"] for c in service["calls"]] == ["prepare", "confirm"]
@@ -153,7 +153,7 @@ async def test_lost_confirmation_response_is_not_retried(service: dict[str, Any]
     service["timeout"] = True
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
-    payload = await runtime_for(graph)._build_resume_payload("example-reboot", '{"type":"tool_approval","decision":"approve"}')
+    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
     result = await graph.ainvoke(Command(resume=payload), CONFIG)
     assert result["result"]["status"] == "unverified"
     assert len(service["calls"]) == 2
@@ -188,7 +188,7 @@ async def test_real_deep_agent_requires_approval_even_when_tool_interrupts_are_d
     assert "__interrupt__" in first
     assert len(service["calls"]) == 1
     restored = build()
-    payload = await runtime_for(restored)._build_resume_payload("example-reboot", '{"type":"tool_approval","decision":"approve"}')
+    payload = await runtime_for(restored)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
     result = await restored.ainvoke(Command(resume=payload), CONFIG)
     assert result["messages"][-1].content.startswith("Reboot request accepted")
     assert [c["payload"]["kind"] for c in service["calls"]] == ["prepare", "confirm"]
@@ -210,6 +210,12 @@ async def test_missing_user_identity_and_invalid_input_do_not_call_the_host(serv
 async def test_runtime_rejects_invalid_reboot_resume(service: dict[str, Any], value: str) -> None:
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
+    try:
+        parsed = json.loads(value)
+        if isinstance(parsed, dict):
+            value = json.dumps({**parsed, "interrupt_id": REQUEST_ID})
+    except ValueError:
+        pass
     with pytest.raises(ValueError):
         await runtime_for(graph)._build_resume_payload("example-reboot", value)
     assert len(service["calls"]) == 1
@@ -224,3 +230,14 @@ def test_catalog_opt_in_and_mandatory_internal_approval() -> None:
     assert runtime._build_interrupt_config(tools, {t.name for t in tools})[ec2_reboot.EC2_REBOOT_TOOL] is False
     runtime.config.builtin_tools.ec2_reboot.enabled = False
     assert runtime._build_builtin_tools(USER) == []
+
+
+@pytest.mark.parametrize("interrupt_id", [None, "different-request"])
+async def test_stale_or_unbound_approval_card_does_not_confirm(service: dict[str, Any], interrupt_id: str | None) -> None:
+    graph = graph_for(MemorySaver())
+    await graph.ainvoke({"args": ARGS}, CONFIG)
+    with pytest.raises(ValueError, match="displayed reboot request"):
+        await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({
+            "type": "tool_approval", "decision": "approve", "interrupt_id": interrupt_id,
+        }))
+    assert len(service["calls"]) == 1

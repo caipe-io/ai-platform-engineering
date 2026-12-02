@@ -51,6 +51,8 @@ Dynamic Agents provide a flexible way to create purpose-built AI assistants with
   approvals. Only approve/reject are allowed. The runtime binds the decision to
   the checkpoint's exact app request ID; chat text, edited targets, malformed
   responses and a decision for another pending tool cannot approve a reboot.
+  Resume payloads must include the displayed `interrupt_id`; the standard chat UI
+  already supplies it. Missing or stale card IDs are rejected.
 - The prepare task is checkpointed without bearer credentials. Resume reuses the
   original single-use plan and forwards the current caller token. The app checks
   caller ownership, expiration, tags and instance state again before dispatch.
