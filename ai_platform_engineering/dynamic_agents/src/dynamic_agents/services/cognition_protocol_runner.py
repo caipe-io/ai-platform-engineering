@@ -1,6 +1,7 @@
 """Run the installed ACCORD and CONCORD CLIs from opted-in agent sessions."""
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import os
@@ -53,6 +54,7 @@ _COMMANDS: dict[str, dict[str, tuple[str, ...]]] = {
     "concord-receiver": {**_RECEIVE, "answer": (), "task": (), "status": ()},
 }
 _ACCORD_JSON = {"responses", "current-frame", "required-knowledge", "objective-clauses"}
+_ACCORD_REQUIREMENTS = ("required-knowledge", "objective-clauses")
 
 
 class ProtocolScriptInput(BaseModel):
@@ -91,6 +93,8 @@ def _validate_args(skill: str, args: list[str], stdin: str) -> list[str]:
                 raise ValueError(f"{option} requires JSON, or '-' with JSON in stdin") from exc
             if not isinstance(parsed, (dict, list)):
                 raise ValueError(f"{option} requires a JSON object or list")
+            if flag in _ACCORD_REQUIREMENTS and not _has_accord_requirements(parsed):
+                raise ValueError(f"{option} requires a nonempty JSON array of nonblank strings")
             # Canonicalize inline data so the CLI never treats it as a path.
             if value != "-":
                 value = json.dumps(parsed)
@@ -111,6 +115,37 @@ def _validate_args(skill: str, args: list[str], stdin: str) -> list[str]:
 
 def _valid_agent_list(agents: str) -> bool:
     return all(_AGENT_ID.fullmatch(agent.strip()) for agent in agents.split(","))
+
+
+def _has_accord_requirements(items: object) -> bool:
+    return isinstance(items, list) and bool(items) and all(isinstance(item, str) and item.strip() for item in items)
+
+
+def _run_accord(path: Path, argv: list[str], stdin: str, directory: Path) -> ScriptResult:
+    state_path = directory / "accord.json"
+    with (directory / "accord-runner.lock").open("a") as lock:
+        # Protect the coverage check and the CLI call as one operation. In
+        # particular, a concurrent init must not reset state between them.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        command, *options = argv
+        if command == "lock" and not options:
+            state = json.loads(state_path.read_text()) if state_path.is_file() else {}
+            if not state.get("locked_contract"):
+                raise ValueError("Complete ACCORD verification before locking the intent contract")
+        if command in {"handle", "verify"} and options != ["--help"]:
+            supplied = {option.partition("=")[0].removeprefix("--") for option in options}
+            state = json.loads(state_path.read_text()) if command == "handle" and state_path.is_file() else {}
+            missing = [
+                f"--{name}"
+                for name in _ACCORD_REQUIREMENTS
+                if name not in supplied and not _has_accord_requirements(state.get(name.replace("-", "_")))
+            ]
+            if missing:
+                raise ValueError(
+                    f"Set {' and '.join(missing)} to nonempty JSON arrays of strings before recording ACCORD replies. "
+                    "Use the same text in specialist holdings and check coverage."
+                )
+        return _invoke_script(path, ["--state", str(state_path)], argv, stdin, directory)
 
 
 def _invoke_script(path: Path, globals_: list[str], argv: list[str], stdin: str, directory: Path) -> ScriptResult:
@@ -176,7 +211,12 @@ def create_protocol_runner(
         relays XML automatically. Delegate each specialist to call task and
         submit its own answer JSON in stdin, then use report to check the result.
         Keep delegating pending specialist tasks until report says DONE. Use tick
-        only when WAKE is due. For ACCORD, give assignments in stdin as before.
+        only when WAKE is due. For ACCORD, supply nonempty JSON string arrays
+        in --required-knowledge and --objective-clauses on the first handle
+        call. Use exact requirement and clause text when recording specialist
+        replies. Reuse the saved criteria on subsequent calls. Preserve any
+        uncovered requirements, and carry fully qualified source references
+        and successful evidence reads into the specialist assignments.
         """
         path = paths.get(skill)
         if path is None or script != path.name:
@@ -196,7 +236,7 @@ def create_protocol_runner(
 
         def execute() -> ScriptResult:
             if skill == "accord-initiator":
-                return _invoke_script(path, ["--state", str(state_dir / "accord.json")], argv, stdin, state_dir)
+                return _run_accord(path, argv, stdin, state_dir)
             result = run_managed_concord(
                 state_dir,
                 root=root_agent_id,

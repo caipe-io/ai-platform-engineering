@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,9 @@ from dynamic_agents.services import cognition_protocol_runner as runner
     "skill,args",
     [
         ("accord-initiator", ["verify", "--responses", "/tmp/private"]),
+        ("accord-initiator", ["handle", "--required-knowledge", "[]"]),
+        ("accord-initiator", ["handle", "--objective-clauses", '[{"criterion": "example"}]']),
+        ("accord-initiator", ["handle", "--objective-clauses", '[" "]']),
         ("accord-initiator", ["execution-message", "--assignment-file=/tmp/private"]),
         ("accord-initiator", ["status", "--state", "/tmp/private"]),
         ("concord-receiver", ["receive", "--state-dir", "/tmp/private"]),
@@ -29,8 +33,35 @@ def test_runner_preserves_text_and_canonicalizes_json() -> None:
     assert runner._validate_args(
         "accord-initiator",
         ["verify", "--responses", " {} ", "--required-knowledge=-"],
-        "[]",
+        '["A live observation"]',
     ) == ["verify", "--responses={}", "--required-knowledge=-"]
+
+
+def test_accord_requires_criteria_before_recording_replies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = tmp_path / "accord_initiator.py"
+    reply = ["handle", "--agent=specialist", "--reply=example"]
+    criteria = [
+        '--required-knowledge=["A live observation"]',
+        '--objective-clauses=["Verify the observation"]',
+    ]
+    result = {"exit_code": 0, "stdout": "accepted", "stderr": ""}
+    monkeypatch.setattr(runner, "_invoke_script", lambda *_: result)
+
+    with pytest.raises(ValueError, match="--required-knowledge and --objective-clauses"):
+        runner._run_accord(script, reply, "", tmp_path)
+    with pytest.raises(ValueError, match="Complete ACCORD verification"):
+        runner._run_accord(script, ["lock"], "", tmp_path)
+    assert runner._run_accord(script, reply + criteria, "", tmp_path) == result
+
+    (tmp_path / "accord.json").write_text(
+        json.dumps({"required_knowledge": ["A live observation"], "objective_clauses": ["Verify the observation"]})
+    )
+    assert runner._run_accord(script, reply, "", tmp_path) == result
+    with pytest.raises(ValueError, match="--required-knowledge and --objective-clauses"):
+        runner._run_accord(script, ["verify", "--responses=[]"], "", tmp_path)
 
 
 @pytest.mark.asyncio
