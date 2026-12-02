@@ -28,8 +28,8 @@ _COMMANDS: dict[str, dict[str, tuple[str, ...]]] = {
         "roster": ("responses",),
         "frame": ("responses", "current-frame"),
         "glossary": ("responses", "key-terms"),
-        "verify": ("responses", "required-knowledge", "objective-clauses"),
-        "handle": ("agent", "reply", "required-knowledge", "objective-clauses"),
+        "verify": ("responses", "required-knowledge", "objective-clauses", "verification-owners"),
+        "handle": ("agent", "reply", "required-knowledge", "objective-clauses", "verification-owners"),
         "execution-message": ("agent", "assignment-file"),
         "lock": (),
         "status": (),
@@ -53,8 +53,9 @@ _COMMANDS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "concord-receiver": {**_RECEIVE, "answer": (), "task": (), "status": ()},
 }
-_ACCORD_JSON = {"responses", "current-frame", "required-knowledge", "objective-clauses"}
 _ACCORD_REQUIREMENTS = ("required-knowledge", "objective-clauses")
+_ACCORD_OWNERS = "verification-owners"
+_ACCORD_JSON = {"responses", "current-frame", *_ACCORD_REQUIREMENTS, _ACCORD_OWNERS}
 
 
 class ProtocolScriptInput(BaseModel):
@@ -95,6 +96,8 @@ def _validate_args(skill: str, args: list[str], stdin: str) -> list[str]:
                 raise ValueError(f"{option} requires a JSON object or list")
             if flag in _ACCORD_REQUIREMENTS and not _has_accord_requirements(parsed):
                 raise ValueError(f"{option} requires a nonempty JSON array of nonblank strings")
+            if flag == _ACCORD_OWNERS and not _has_accord_owners(parsed):
+                raise ValueError(f"{option} requires a JSON object mapping exact criteria to specialist IDs")
             # Canonicalize inline data so the CLI never treats it as a path.
             if value != "-":
                 value = json.dumps(parsed)
@@ -121,31 +124,66 @@ def _has_accord_requirements(items: object) -> bool:
     return isinstance(items, list) and bool(items) and all(isinstance(item, str) and item.strip() for item in items)
 
 
-def _run_accord(path: Path, argv: list[str], stdin: str, directory: Path) -> ScriptResult:
+def _has_accord_owners(value: object) -> bool:
+    return isinstance(value, dict) and bool(value) and all(
+        key.strip() and isinstance(owner, str) and _AGENT_ID.fullmatch(owner) for key, owner in value.items()
+    )
+
+
+def _run_accord(
+    path: Path, argv: list[str], stdin: str, directory: Path, delegates: frozenset[str] = frozenset(),
+) -> ScriptResult:
     state_path = directory / "accord.json"
     with (directory / "accord-runner.lock").open("a") as lock:
         # Protect the coverage check and the CLI call as one operation. In
         # particular, a concurrent init must not reset state between them.
         fcntl.flock(lock, fcntl.LOCK_EX)
         command, *options = argv
-        if command == "lock" and not options:
-            state = json.loads(state_path.read_text()) if state_path.is_file() else {}
-            if not state.get("locked_contract"):
-                raise ValueError("Complete ACCORD verification before locking the intent contract")
-        if command in {"handle", "verify"} and options != ["--help"]:
-            supplied = {option.partition("=")[0].removeprefix("--") for option in options}
-            state = json.loads(state_path.read_text()) if command == "handle" and state_path.is_file() else {}
-            missing = [
-                f"--{name}"
-                for name in _ACCORD_REQUIREMENTS
-                if name not in supplied and not _has_accord_requirements(state.get(name.replace("-", "_")))
-            ]
+        cli_globals = ["--state", str(state_path)]
+        if command == "init" or options == ["--help"]:
+            return _invoke_script(path, cli_globals, argv, stdin, directory)
+        state = json.loads(state_path.read_text()) if state_path.is_file() else {}
+        if command == "lock" and not state.get("locked_contract"):
+            raise ValueError("Complete ACCORD verification before locking the intent contract")
+        owners = state.get("verification_owners")
+        if command in {"handle", "verify"}:
+            flags = dict(option.split("=", 1) for option in options)
+            criteria = {}
+            for name in _ACCORD_REQUIREMENTS:
+                saved = state.get(name.replace("-", "_"))
+                value = flags.get(f"--{name}")
+                criteria[name] = json.loads(stdin if value == "-" else value) if value is not None else saved
+                if owners and saved != criteria[name]:
+                    raise ValueError("ACCORD verification criteria are fixed for this run. Start a new run to change them.")
+            missing = [f"--{name}" for name, items in criteria.items() if not _has_accord_requirements(items)]
             if missing:
                 raise ValueError(
                     f"Set {' and '.join(missing)} to nonempty JSON arrays of strings before recording ACCORD replies. "
                     "Use the same text in specialist holdings and check coverage."
                 )
-        return _invoke_script(path, ["--state", str(state_path)], argv, stdin, directory)
+            supplied_owners = flags.pop(f"--{_ACCORD_OWNERS}", None)
+            if supplied_owners is not None:
+                proposed = json.loads(stdin if supplied_owners == "-" else supplied_owners)
+                if owners and owners != proposed:
+                    raise ValueError("ACCORD verification owners are fixed for this run. Start a new run to change them.")
+                owners = proposed
+            if not owners:
+                raise ValueError("Set --verification-owners before recording ACCORD replies.")
+            if owners.keys() != set().union(*criteria.values()):
+                raise ValueError("--verification-owners must cover every exact knowledge requirement and objective clause.")
+            specialists = set(state.get("specialists", [])) & delegates
+            if not set(owners.values()) <= specialists:
+                raise ValueError("--verification-owners must name configured delegates in this ACCORD run.")
+            if command == "handle" and flags.get("--agent", "").strip() not in specialists:
+                raise ValueError("--agent must name a configured delegate in this ACCORD run.")
+            if command == "verify":
+                # The direct verifier requires CLI criteria even if handle already saved them.
+                flags.update({f"--{name}": json.dumps(items) for name, items in criteria.items()})
+            argv = [command, *(f"{flag}={value}" for flag, value in flags.items())]
+        if owners:
+            cli_globals = [str(path), json.dumps(owners), *cli_globals]
+            path = Path(__file__).with_name("accord_verification.py")
+        return _invoke_script(path, cli_globals, argv, stdin, directory)
 
 
 def _invoke_script(path: Path, globals_: list[str], argv: list[str], stdin: str, directory: Path) -> ScriptResult:
@@ -213,10 +251,11 @@ def create_protocol_runner(
         Keep delegating pending specialist tasks until report says DONE. Use tick
         only when WAKE is due. For ACCORD, supply nonempty JSON string arrays
         in --required-knowledge and --objective-clauses on the first handle
-        call. Use exact requirement and clause text when recording specialist
-        replies. Reuse the saved criteria on subsequent calls. Preserve any
-        uncovered requirements, and carry fully qualified source references
-        and successful evidence reads into the specialist assignments.
+        call. Also supply --verification-owners as a JSON object mapping
+        every exact requirement and clause to one configured specialist ID
+        with access to that evidence. Reuse the saved criteria and owners on
+        subsequent calls. Report uncovered requirements and unverifiable
+        clauses, and preserve fully qualified references in assignments.
         """
         path = paths.get(skill)
         if path is None or script != path.name:
@@ -236,7 +275,7 @@ def create_protocol_runner(
 
         def execute() -> ScriptResult:
             if skill == "accord-initiator":
-                return _run_accord(path, argv, stdin, state_dir)
+                return _run_accord(path, argv, stdin, state_dir, registered)
             result = run_managed_concord(
                 state_dir,
                 root=root_agent_id,

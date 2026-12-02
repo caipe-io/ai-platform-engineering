@@ -840,6 +840,8 @@ def create_format_file_tool(store, namespace_factory):
             return f"Error: file not found at {file_path}"
 
         content_lines = item.value.get("content", [])
+        if isinstance(content_lines, str):
+            content_lines = content_lines.splitlines()
         if not content_lines:
             return f"Error: file at {file_path} has no content"
 

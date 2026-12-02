@@ -1,6 +1,28 @@
 import importlib
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
+
+import pytest
+
+
+@pytest.mark.parametrize("as_text", [True, False])
+def test_format_file_reads_minified_json_in_both_store_formats(as_text: bool) -> None:
+    builtin_tools = importlib.import_module("dynamic_agents.services.builtin_tools")
+    history = {"status": {"history": [{"id": 670, "revisions": ["1.4.0", "commit"]}]}, "padding": "x" * 1200}
+    raw = json.dumps(history)
+    stored = SimpleNamespace(value={"content": raw if as_text else [raw]})
+    store = Mock()
+    store.batch.return_value = [stored]
+    format_file = builtin_tools.create_format_file_tool(store, lambda: ("owner", "session"))
+    path = "/large_tool_results/argocd-history"
+
+    result = format_file.invoke({"file_path": path})
+
+    assert f"{path}_formatted.json" in result
+    operation = store.batch.call_args.args[0][0]
+    assert operation.key == f"{path}_formatted.json"
+    assert json.loads("\n".join(operation.value["content"])) == history
 
 
 def test_self_identity_returns_agent_id() -> None:
