@@ -271,21 +271,24 @@ Do not renumber existing children when inserting a new assertion.
 and the approved fixture manifest records their tasks and sample run IDs. Keep
 all fixture tasks paused. Owner A owns a quiet task Q with two old runs (the
 newest is failed), a busy task P with **501 newer runs** (the newest is
-successful), and a task N with no runs. Owner B owns task F with one run. Seed
-sample history through the run-store fixture adapter, rather than executing
-agents hundreds of times. Use synthetic prompts and outputs; preserve unrelated
-tasks and their enabled state.
+successful), and a task N with no runs. Owner B owns task F with one run. The
+browser identity also owns a separate task H with **exactly 50 sample runs** for
+the scrolling check; an explicitly retained review fixture may serve as H.
+Record H and any browser-identity mapping in the manifest. Seed sample history
+through the run-store fixture adapter, rather than executing agents hundreds of
+times. Use synthetic prompts and outputs; preserve unrelated tasks and their
+enabled state.
 
 1. As A, request `GET /api/autonomous/tasks` and
-   `GET /api/autonomous/runs/latest`. Among manifest IDs, the task list contains
+   `GET /api/autonomous/runs/latest`. Among Q, P, N and F, the task list contains
    Q, P and N; summaries contain Q's second run and P's 501st run, even though
    Q's runs precede all 501 busy runs. N has no summary, and F appears in neither
    response. Summaries contain only `run_id`, `task_id`, `status`, `started_at`
    and `finished_at`, with no prompts, responses or events.
-2. As B, repeat both requests: only F is returned among manifest IDs. A's
+2. As B, repeat both requests: only F is returned among Q, P, N and F. A's
    `GET /api/autonomous/tasks/{F}/runs` and B's equivalent request for Q return
    **403**. Also check the declared admin behavior separately: an admin may see
-   all three fixture tasks that have runs. Use real authenticated caller
+   Q, P and F in latest-run summaries. Use real authenticated caller
    sessions or approved owner tokens through the UI proxy; do not forge browser
    sessions. A trusted internal gateway-header test covers only the backend
    ownership boundary and must be recorded separately from proxy authentication.
@@ -295,8 +298,9 @@ tasks and their enabled state.
    browser session differs from API owners A/B, use equivalent owned fixtures
    and record that mapping. Click Q's name, inspect the full prompt, then press
    Escape. Focus returns to Q's name.
-4. Open **Run history** for a task with at least 50 saved sample entries. Reach
-   and expand the oldest entry, then close by Escape and by the Close button.
+4. Open **Run history** for H, reach and expand its oldest of 50 entries, then
+   close by Escape and by the Close button. Do not use P here: its endpoint
+   returns only the 500 newest runs, and the dialog has no pagination.
    The dialog fits the viewport, history scrolls inside it, the underlying page
    does not grow, and focus returns to the particular history control clicked.
 5. Remove only manifest-scoped disposable fixtures and verify no residue.
