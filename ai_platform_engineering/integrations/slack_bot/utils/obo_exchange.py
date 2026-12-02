@@ -61,6 +61,11 @@ class OboExchangeConfig:
             os.environ.get("CAIPE_PLATFORM_AUDIENCE", "caipe-platform"),
         )
     )
+    # Optional Keycloak client scope (e.g. "obo-groups") requested on user
+    # exchanges so the token carries the user's groups claim. Empty = off.
+    obo_groups_scope: Optional[str] = field(
+        default_factory=lambda: os.environ.get("KEYCLOAK_OBO_GROUPS_SCOPE", "").strip() or None
+    )
 
 
 _default_config = OboExchangeConfig()
@@ -90,6 +95,8 @@ async def exchange_token(
     }
     if cfg.bot_client_secret:
         data["client_secret"] = cfg.bot_client_secret
+    if cfg.obo_groups_scope:
+        data["scope"] = cfg.obo_groups_scope
 
     return await _do_exchange(endpoint, data)
 
@@ -116,12 +123,14 @@ async def impersonate_user(
         ``aud=caipe-platform`` by default. The token does not carry a
         team claim — downstream services use channel context.
     """
-    return await impersonate_subject(keycloak_user_id, config)
+    cfg = config or _default_config
+    return await impersonate_subject(keycloak_user_id, cfg, scope=cfg.obo_groups_scope)
 
 
 async def impersonate_subject(
     subject_sub: str,
     config: OboExchangeConfig | None = None,
+    scope: Optional[str] = None,
 ) -> OboToken:
     """Mint a token impersonating any Keycloak subject by ``sub`` (UUID).
 
@@ -144,6 +153,8 @@ async def impersonate_subject(
     }
     if cfg.bot_client_secret:
         data["client_secret"] = cfg.bot_client_secret
+    if scope:
+        data["scope"] = scope
 
     return await _do_exchange(endpoint, data)
 
