@@ -362,8 +362,8 @@ class Client:
 
     Static headers pass through untouched; only those referencing a credential
     reach the credential service. Returns the header map alongside the credential
-    references used, which are safe to log and let a failed crawl name the
-    credential without exposing its value.
+    references used so a failed crawl can identify the credential without
+    exposing its value.
 
     Refuses to render any header for a non-HTTPS URL: the header goes out on
     the crawl's very first request, not just on a redirect hop, so a plain-HTTP
@@ -385,7 +385,7 @@ class Client:
         rendered[header.header_name] = header.render()
 
     if labels:
-      logger.info(f"Resolved {len(labels)} header(s) from credential(s): {', '.join(labels)}")
+      logger.info("Resolved %d request header(s) from stored credentials", len(labels))
     logger.info(f"Applying {len(rendered)} request header(s) to this crawl")
     return rendered, labels
 

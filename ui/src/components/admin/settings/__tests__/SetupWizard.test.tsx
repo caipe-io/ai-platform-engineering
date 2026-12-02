@@ -290,7 +290,9 @@ describe("SetupWizardSettings", () => {
     expect(posts).toHaveLength(2);
     const first = JSON.parse(posts[0][1].body);
     const second = JSON.parse(posts[1][1].body);
-    expect(second.name).toMatch(new RegExp(`^${first.name} \(.*\)$`));
+    const namePrefix = first.name + " ";
+    expect(second.name.startsWith(namePrefix)).toBe(true);
+    expect(second.name.slice(namePrefix.length)).toMatch(/^\([a-f0-9]{8}\)$/);
     expect({ ...second, name: first.name }).toEqual(first);
     expect(posts.every(([, init]) => init.method === "POST")).toBe(true);
     const invoke = calls.find(([url]) => url === "/api/v1/chat/invoke");

@@ -184,6 +184,7 @@ describe("External Apps security contracts", () => {
   it("uses exact policies for writes and fails closed on undeclared paths", () => {
     expect(resolveAgenticAppHttpPolicyAction(app.manifest, "GET", "/assets/app.js")?.action).toBe("proxy:GET");
     expect(resolveAgenticAppHttpPolicyAction(app.manifest, "POST", "/api/items")?.action).toBe("create");
+    expect(resolveAgenticAppHttpPolicyAction(app.manifest, "post", "api//items/")?.action).toBe("create");
     expect(resolveAgenticAppHttpPolicyAction(app.manifest, "POST", "/api/other")).toBeUndefined();
   });
 

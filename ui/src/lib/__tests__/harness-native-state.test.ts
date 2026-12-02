@@ -23,8 +23,16 @@ it("authorizes unbound native namespaces before forwarding them", async () => {
 it("preserves an authorized workflow namespace through the existing workflow adapter", async () => {
   workflow.mockResolvedValue({ _id: "example-thread", workflow_config_id: "example-agent" });
   expect(await resolveHarnessNativeNamespace(raw, { subject: "test-user" }, true)).toBe(raw);
+  expect(workflow).toHaveBeenCalledWith({ _id: { $eq: "example-thread" } });
   expect(workflowAccess).toHaveBeenCalledWith({ sub: "test-user", isServiceAccount: undefined }, expect.anything(), "write");
   expect(authorize).not.toHaveBeenCalled();
+});
+
+it("rejects non-string thread IDs before querying workflows", async () => {
+  const invalidNamespace = JSON.stringify(["example-agent", { id: "example-thread" }, "filesystem"]);
+  const response = await resolveHarnessNativeNamespace(invalidNamespace, { subject: "test-user" });
+  expect((response as NextResponse).status).toBe(400);
+  expect(workflow).not.toHaveBeenCalled();
 });
 
 it("rejects file operations during a handoff", async () => {

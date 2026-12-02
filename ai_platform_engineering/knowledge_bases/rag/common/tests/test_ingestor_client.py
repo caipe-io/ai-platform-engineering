@@ -1,6 +1,7 @@
 """Focused tests for the shared authenticated RAG ingestor client."""
 
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +12,7 @@ import tenacity
 from langchain_core.documents import Document
 
 from common.ingestor import Client, _wait_for_retry_after
-from common.models.server import AuthHeader
+from common.models.server import SECRET_PLACEHOLDER, AuthHeader
 
 
 class _FakeIngestResponse:
@@ -143,6 +144,21 @@ def test_resolve_auth_headers_ignores_scheme_when_nothing_is_configured() -> Non
 
   assert rendered == {}
   assert labels == []
+
+
+def test_resolve_auth_headers_omits_credential_details_from_logs(caplog: pytest.LogCaptureFixture) -> None:
+  client = Client("primary", "webloader")
+  client.retrieve_secret = AsyncMock(return_value="example-credential-value")
+  headers = [AuthHeader(header_name="X-Api-Key", value_template=SECRET_PLACEHOLDER, secret_ref="example-credential-reference")]
+
+  with caplog.at_level(logging.INFO):
+    rendered, labels = asyncio.run(client.resolve_auth_headers("https://docs.example.com/", headers))
+
+  assert rendered == {"X-Api-Key": "example-credential-value"}
+  assert labels == ["example-credential-reference"]
+  assert "Resolved 1 request header(s) from stored credentials" in caplog.text
+  assert labels[0] not in caplog.text
+  assert rendered["X-Api-Key"] not in caplog.text
 
 
 @pytest.fixture(autouse=True)

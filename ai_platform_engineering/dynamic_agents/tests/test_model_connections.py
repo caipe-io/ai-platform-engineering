@@ -91,13 +91,13 @@ async def test_same_model_on_two_endpoints_does_not_share_credentials() -> None:
                 await model.http_async_client.aclose()
 
 
-async def test_provider_authentication_error_keeps_diagnostic_and_redacts_key(monkeypatch) -> None:
+async def test_provider_authentication_error_returns_safe_diagnostic(monkeypatch: pytest.MonkeyPatch) -> None:
     with endpoint(401) as (url, _):
         monkeypatch.setattr("dynamic_agents.routes.llm_models.resolve_model", AsyncMock(return_value=plan(url)))
         result = await run_test(ModelTestRequest(model_id="registry"), UserContext(email="test-user@example.test"))
         assert result["category"] == "authentication"
         assert result["status_code"] == 401
-        assert "Invalid" in result["message"]
+        assert result["message"] == "Invalid or missing provider credentials."
         assert "example-private-key" not in json.dumps(result)
 
 
@@ -151,7 +151,9 @@ async def test_cache_does_not_return_graph_after_credential_revocation() -> None
 
 @pytest.mark.parametrize(("error", "category"), [(TimeoutError("deadline"), "timeout"), (httpx.ConnectError("DNS failed"), "connection"), (ValueError("certificate verify failed"), "tls")])
 def test_network_diagnostics(error: Exception, category: str) -> None:
-    assert diagnostic(error, None)["category"] == category
+    result = diagnostic(error)
+    assert result["category"] == category
+    assert str(error) not in result["message"]
 
 async def test_model_cleanup_preserves_shared_deployment_transports() -> None:
     from dynamic_agents.services.llm_clients import close_model_transports

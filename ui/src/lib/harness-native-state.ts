@@ -11,14 +11,19 @@ import { NextResponse } from "next/server";
 export async function resolveHarnessNativeNamespace(raw: string, auth: AuthResult, write = false): Promise<string | NextResponse> {
   let namespace: unknown;
   try { namespace = JSON.parse(raw); } catch { return NextResponse.json({ error: "Invalid namespace" }, { status: 400 }); }
-  if (!Array.isArray(namespace) || namespace.length !== 3 || namespace.some(part => typeof part !== "string")) {
+  if (!Array.isArray(namespace) || namespace.length !== 3) {
     return NextResponse.json({ error: "Invalid namespace" }, { status: 400 });
   }
-  if (namespace[2] !== "filesystem") return NextResponse.json({ error: "Only filesystem namespaces are public" }, { status: 403 });
+  const [agentId, threadId, kind] = namespace;
+  if (typeof agentId !== "string" || typeof threadId !== "string" || typeof kind !== "string") {
+    return NextResponse.json({ error: "Invalid namespace" }, { status: 400 });
+  }
+  if (kind !== "filesystem") return NextResponse.json({ error: "Only filesystem namespaces are public" }, { status: 403 });
   if (!auth.subject) return NextResponse.json({ error: "Caller identity required" }, { status: 401 });
-  const workflow = await (await getCollection<WorkflowRunAccessDocument>("workflow_runs")).findOne({ _id: namespace[1] });
+  const workflows = await getCollection<WorkflowRunAccessDocument>("workflow_runs");
+  const workflow = await workflows.findOne({ _id: { $eq: threadId } });
   if (workflow) {
-    if (workflow.workflow_config_id !== namespace[0] || namespace[2] !== "filesystem") return NextResponse.json({ error: "Invalid workflow namespace" }, { status: 403 });
+    if (workflow.workflow_config_id !== agentId) return NextResponse.json({ error: "Invalid workflow namespace" }, { status: 403 });
     try {
       await requireWorkflowRunAccess({ sub: auth.subject, isServiceAccount: auth.isServiceAccount }, workflow, write ? "write" : "read");
       return raw;
@@ -27,17 +32,17 @@ export async function resolveHarnessNativeNamespace(raw: string, auth: AuthResul
       throw error;
     }
   }
-  const authorized = await (write ? authorizeConversationWriteAccess : authorizeConversationReadAccess)(auth, namespace[1], namespace[0]);
+  const authorized = await (write ? authorizeConversationWriteAccess : authorizeConversationReadAccess)(auth, threadId, agentId);
   if (authorized.denial) return authorized.denial;
-  const target = await getPinnedHarnessGatewayTarget(namespace[0], auth.subject, namespace[1]);
+  const target = await getPinnedHarnessGatewayTarget(agentId, auth.subject, threadId);
   if (target instanceof NextResponse) return target;
-  const mapped = await getHarnessGatewayNativeThread(namespace[0], auth.subject, namespace[1]);
-  if (target?.kind !== "harness_engine" && mapped === namespace[1]) return raw;
+  const mapped = await getHarnessGatewayNativeThread(agentId, auth.subject, threadId);
+  if (target?.kind !== "harness_engine" && mapped === threadId) return raw;
   if (target?.harnessId !== "dynamic_agents") return NextResponse.json({ error: "Files are unavailable for this harness" }, { status: 409 });
-  if (target?.kind !== "harness_engine") return JSON.stringify([namespace[0], mapped, namespace[2]]);
+  if (target?.kind !== "harness_engine") return JSON.stringify([agentId, mapped, kind]);
   const config = getHarnessEngineConfig();
   if (config instanceof NextResponse) return config;
-  const saved = await lookupHarnessSession(config, auth, namespace[0], namespace[1]);
+  const saved = await lookupHarnessSession(config, auth, agentId, threadId);
   if (saved instanceof NextResponse) return saved;
-  return JSON.stringify([namespace[0], saved.native_thread_id ?? namespace[1], namespace[2]]);
+  return JSON.stringify([agentId, saved.native_thread_id ?? threadId, kind]);
 }
