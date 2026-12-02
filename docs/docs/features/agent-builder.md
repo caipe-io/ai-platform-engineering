@@ -246,6 +246,18 @@ and skills later without rebuilding the agent.
   caller additional access.
 - Sensitive tools can require human approval before execution.
 
+### Ownership-checked actions
+
+- Saved agent configuration can opt into `protected_actions` for installed apps
+  and MCP providers with a prepare/confirm contract. The shared runtime checks
+  ownership and requires approval of the exact verified target before confirmation.
+- Exact claim-to-resource rules are configurable. Providers still enforce access,
+  live ownership, expiry and single use. Disabling ordinary tool approvals cannot
+  bypass this gate; each parallel or delegated action needs its own approval.
+- EC2 reboot is the first adapter and reuses the installed app's ownership and IAM
+  policy. Other raw write tools need a conforming provider or typed adapter.
+- See the [configuration and provider contract](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/dynamic_agents/PROTECTED_ACTIONS.md).
+
 ## Ownership and sharing
 
 Team-visible agents require an owner team. Global agents can have an owner team.

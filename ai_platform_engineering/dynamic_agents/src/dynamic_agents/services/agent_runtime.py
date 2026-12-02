@@ -73,7 +73,7 @@ from dynamic_agents.services.builtin_tools import (
     create_workflow_tools,
 )
 from dynamic_agents.services.credential_exchange import CredentialExchangeClient
-from dynamic_agents.services.ec2_reboot import EC2_REBOOT_TOOL, create_ec2_reboot_tool, reboot_resume_payload
+from dynamic_agents.services.ec2_reboot import create_ec2_reboot_tool
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
 from dynamic_agents.services.llm_clients import LLMConfigError, close_model_transports, get_llm
 from dynamic_agents.services.mcp_client import (
@@ -98,6 +98,8 @@ from dynamic_agents.services.model_capabilities import (
 )
 from dynamic_agents.services.model_connections import ResolvedModel, resolve_registered_model
 from dynamic_agents.services.mongo_checkpoint import MongoDBSaver
+from dynamic_agents.services.protected_action_providers import add_protected_actions
+from dynamic_agents.services.protected_actions import PROTECTED_ACTION, ProtectedActionTool, protected_resume_payload
 from dynamic_agents.services.remote_agent_subagent import create_remote_agent_subagent
 from dynamic_agents.services.remote_agent_tool import create_remote_agent_tool
 from dynamic_agents.services.skills import build_skills_files, detect_missing_skills, load_skills, verify_skill_pins
@@ -1024,6 +1026,9 @@ class AgentRuntime:
         if not native_remote:
             tools = tools + remote_agent_tools
 
+        if self.config.protected_actions:
+            tools = add_protected_actions(tools, self.config, self._user, self.mcp_servers, self.settings.agent_gateway_url)
+
         # 3. Wrap all tools with error handling
         #    Exceptions become LLM-visible "ERROR: ..." strings instead of crashing the agent loop.
         if tools:
@@ -1482,7 +1487,7 @@ class AgentRuntime:
             else:
                 logger.warning(f"Agent '{config.name}': user_info enabled but no user context available")
 
-        # The EC2 app bridge owns its mandatory approval and live ownership checks.
+        # The EC2 adapter uses the shared gate and the app's canonical ownership checks.
         if config.builtin_tools.ec2_reboot and config.builtin_tools.ec2_reboot.enabled and user:
             tools.append(create_ec2_reboot_tool(user))
             config_summary["ec2_reboot"] = {"approval": "required"}
@@ -1570,9 +1575,10 @@ class AgentRuntime:
                 else:
                     full_name = tool_name if server_id == "builtin" else f"{server_id}_{tool_name}"
                     interrupt_config[full_name] = resolved_cfg
-        if EC2_REBOOT_TOOL in builtin_tool_names:
-            # The tool verifies live ownership before its own mandatory interrupt.
-            interrupt_config[EC2_REBOOT_TOOL] = False
+        for tool in tools:
+            if isinstance(tool, ProtectedActionTool):
+                # Intrinsic gates verify live ownership before asking for approval.
+                interrupt_config[tool.name] = False
         return interrupt_config
 
     async def _resolve_subagents(
@@ -1777,6 +1783,9 @@ class AgentRuntime:
         builtin_tool_names = {tool.name for tool in builtin_tools}
         if builtin_tools:
             tools.extend(builtin_tools)
+
+        if subagent_config.protected_actions:
+            tools = add_protected_actions(tools, subagent_config, self._user, self.mcp_servers, self.settings.agent_gateway_url)
 
         # 4. Wrap all subagent tools with error handling
         if tools:
@@ -2357,7 +2366,8 @@ class AgentRuntime:
                     tool_name = action.get("name", "")
                     tool_call_id = action.get("id") or (str(interrupt.id) if action_index == 0 else f"{interrupt.id}:{action_index}")
                     args = action.get("args", {})
-                    allowed_decisions = self._get_allowed_decisions_for_tool(tool_name)
+                    allowed_decisions = (["approve", "reject"] if interrupt_value.get(PROTECTED_ACTION)
+                                         else self._get_allowed_decisions_for_tool(tool_name))
                     tool_approvals.append(
                         {
                             "tool_name": tool_name,
@@ -2382,6 +2392,8 @@ class AgentRuntime:
                         "allowed_decisions": tool_approvals[0]["allowed_decisions"],
                         # New: full list for multi-tool support
                         "tool_approvals": tool_approvals,
+                        PROTECTED_ACTION: interrupt_value.get(PROTECTED_ACTION),
+                        "graph_interrupt_id": str(interrupt.id),
                     }
 
             logger.debug("[has_pending_interrupt] No actionable interrupt found")
@@ -2394,8 +2406,6 @@ class AgentRuntime:
 
     def _get_allowed_decisions_for_tool(self, tool_name: str) -> list[str]:
         """Look up allowed_decisions from the agent's interrupt_on config for a tool."""
-        if tool_name == EC2_REBOOT_TOOL:
-            return ["approve", "reject"]
         interrupt_on = self.config.interrupt_on or {}
         # Search all namespaces for a matching tool or wildcard
         for _namespace, tools in interrupt_on.items():
@@ -2418,8 +2428,10 @@ class AgentRuntime:
         Handles both form_input and tool_approval interrupt types.
         """
         pending = await self.has_pending_interrupt(session_id, strict=True)
-        if pending and pending.get("tool_name") == EC2_REBOOT_TOOL:
-            return reboot_resume_payload(resume_data, pending["tool_args"]["requestId"])
+        if pending and pending.get(PROTECTED_ACTION):
+            # Address only the displayed interrupt, including parallel/nested
+            # tools. A scalar resume could otherwise reach unrelated gates.
+            return {pending["graph_interrupt_id"]: protected_resume_payload(resume_data, pending)}
         try:
             data = json.loads(resume_data)
         except json.JSONDecodeError:

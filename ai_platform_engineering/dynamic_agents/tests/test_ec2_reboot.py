@@ -1,6 +1,7 @@
 """Approval, caller forwarding and replay contracts for the EC2 app bridge."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,9 +16,10 @@ from langgraph.types import Command
 
 from dynamic_agents.auth.token_context import current_user_token
 from dynamic_agents.models import DynamicAgentConfig, UserContext
-from dynamic_agents.services import ec2_reboot
+from dynamic_agents.services import ec2_reboot, protected_action_providers, protected_actions
 from dynamic_agents.services.agent_runtime import AgentRuntime
 from dynamic_agents.services.builtin_tools import get_builtin_tool_definitions
+from dynamic_agents.services.mcp_client import wrap_tools_with_error_handling
 
 TARGET = {"profile": "primary", "region": "us-east-1", "instanceId": "i-0123456789abcdef0"}
 SCOPE = {**TARGET, "accountId": "111111111111"}
@@ -39,7 +41,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         calls.append({"payload": payload, "bearer": request.headers["authorization"]})
         if payload["kind"] == "prepare":
             return httpx.Response(state["prepare_status"], json={"success": True, "data": {
-                "requestId": REQUEST_ID, "expiresAt": "2026-01-01T00:02:00Z",
+                "requestId": REQUEST_ID, "expiresAt": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
                 "target": {**state["target"], "name": "example-worker", "instanceType": "t3.small", "state": "running"},
             }})
         assert payload == {"kind": "confirm", "requestId": REQUEST_ID, "confirmation": TARGET["instanceId"]}
@@ -52,12 +54,13 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def factory(**kwargs: Any) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs)
 
-    monkeypatch.setattr(ec2_reboot, "build_httpx_client_factory", lambda: factory)
+    monkeypatch.setattr(protected_action_providers, "build_httpx_client_factory", lambda: factory)
+    monkeypatch.setattr(protected_actions, "validate_bearer_jwt", lambda token: {"sub": USER.sub, "email": USER.email})
     return state
 
 
 def graph_for(saver: MemorySaver, user: UserContext = USER) -> Any:
-    reboot = ec2_reboot.create_ec2_reboot_tool(user)
+    reboot = wrap_tools_with_error_handling([ec2_reboot.create_ec2_reboot_tool(user)])[0]
 
     async def run(state: dict[str, Any]) -> dict[str, Any]:
         return {"result": await reboot.ainvoke(state["args"])}
@@ -92,8 +95,8 @@ async def test_prepare_is_read_only_and_approval_resumes_the_same_plan_across_ru
     pending = await runtime.has_pending_interrupt("example-reboot")
     assert pending["type"] == "tool_approval"
     assert pending["allowed_decisions"] == ["approve", "reject"]
-    assert pending["tool_args"]["accountId"] == SCOPE["accountId"]
-    assert pending["tool_args"]["instanceId"] == TARGET["instanceId"]
+    assert pending["tool_args"]["target"]["accountId"] == SCOPE["accountId"]
+    assert pending["tool_args"]["target"]["instanceId"] == TARGET["instanceId"]
 
     # Rebuild the tool/graph as a real checkpoint resume does. The completed
     # prepare task must not mint a different single-use approval.
@@ -101,7 +104,7 @@ async def test_prepare_is_read_only_and_approval_resumes_the_same_plan_across_ru
     token = current_user_token.set("example-refreshed-bearer")
     try:
         payload = await runtime_for(restored)._build_resume_payload(
-            "example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}),
+            "example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": (await runtime_for(restored).has_pending_interrupt("example-reboot"))["interrupt_id"]}),
         )
         result = await restored.ainvoke(Command(resume=payload), CONFIG)
     finally:
@@ -143,7 +146,7 @@ async def test_expired_or_ambiguous_confirmation_is_not_retried(service: dict[st
     service["confirm_status"] = 400
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
-    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
+    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": (await runtime_for(graph).has_pending_interrupt("example-reboot"))["interrupt_id"]}))
     result = await graph.ainvoke(Command(resume=payload), CONFIG)
     assert result["result"]["status"] == "unverified"
     assert [c["payload"]["kind"] for c in service["calls"]] == ["prepare", "confirm"]
@@ -153,7 +156,7 @@ async def test_lost_confirmation_response_is_not_retried(service: dict[str, Any]
     service["timeout"] = True
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
-    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
+    payload = await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": (await runtime_for(graph).has_pending_interrupt("example-reboot"))["interrupt_id"]}))
     result = await graph.ainvoke(Command(resume=payload), CONFIG)
     assert result["result"]["status"] == "unverified"
     assert len(service["calls"]) == 2
@@ -180,7 +183,7 @@ async def test_real_deep_agent_requires_approval_even_when_tool_interrupts_are_d
     saver = MemorySaver()
 
     def build() -> Any:
-        return create_deep_agent(model, tools=[ec2_reboot.create_ec2_reboot_tool(USER)],
+        return create_deep_agent(model, tools=wrap_tools_with_error_handling([ec2_reboot.create_ec2_reboot_tool(USER)]),
                                  interrupt_on={ec2_reboot.EC2_REBOOT_TOOL: False}, checkpointer=saver)
 
     graph = build()
@@ -188,7 +191,7 @@ async def test_real_deep_agent_requires_approval_even_when_tool_interrupts_are_d
     assert "__interrupt__" in first
     assert len(service["calls"]) == 1
     restored = build()
-    payload = await runtime_for(restored)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": REQUEST_ID}))
+    payload = await runtime_for(restored)._build_resume_payload("example-reboot", json.dumps({"type": "tool_approval", "decision": "approve", "interrupt_id": (await runtime_for(graph).has_pending_interrupt("example-reboot"))["interrupt_id"]}))
     result = await restored.ainvoke(Command(resume=payload), CONFIG)
     assert result["messages"][-1].content.startswith("Reboot request accepted")
     assert [c["payload"]["kind"] for c in service["calls"]] == ["prepare", "confirm"]
@@ -213,7 +216,7 @@ async def test_runtime_rejects_invalid_reboot_resume(service: dict[str, Any], va
     try:
         parsed = json.loads(value)
         if isinstance(parsed, dict):
-            value = json.dumps({**parsed, "interrupt_id": REQUEST_ID})
+            value = json.dumps({**parsed, "interrupt_id": (await runtime_for(graph).has_pending_interrupt("example-reboot"))["interrupt_id"]})
     except ValueError:
         pass
     with pytest.raises(ValueError):
@@ -236,7 +239,7 @@ def test_catalog_opt_in_and_mandatory_internal_approval() -> None:
 async def test_stale_or_unbound_approval_card_does_not_confirm(service: dict[str, Any], interrupt_id: str | None) -> None:
     graph = graph_for(MemorySaver())
     await graph.ainvoke({"args": ARGS}, CONFIG)
-    with pytest.raises(ValueError, match="displayed reboot request"):
+    with pytest.raises(ValueError, match="displayed action request"):
         await runtime_for(graph)._build_resume_payload("example-reboot", json.dumps({
             "type": "tool_approval", "decision": "approve", "interrupt_id": interrupt_id,
         }))

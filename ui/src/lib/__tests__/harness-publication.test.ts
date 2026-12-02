@@ -48,3 +48,21 @@ it.each([undefined, null, true, false])(
     expect(blueprint.harness.options.runtime.model).toEqual(model);
   },
 );
+
+it("publishes ownership and approval policy in the immutable native runtime", async () => {
+  process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
+  const protectedActions = [{
+    name: "restart_resource", description: "Restart the owned resource?",
+    parameters: { type: "object" },
+    transport: { kind: "app", app_id: "example", path: "/api/action" },
+    ownership: { rules: [{ resource_key: "OwnerEmail", claim: "email" }] },
+  }];
+  proxy.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(reply({ record: { revision: 1 }, version: { version: 1 } }));
+  await prepareAgentExecution({
+    ...agent, execution_harness_id: "dynamic_agents", model: { id: "example-model", provider: "example" },
+    protected_actions: protectedActions,
+  }, "test-user");
+  const { blueprint } = JSON.parse(proxy.mock.calls[1][3].body);
+  expect(blueprint.harness.options.runtime.protected_actions).toEqual(protectedActions);
+});

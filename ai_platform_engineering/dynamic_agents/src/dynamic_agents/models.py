@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from dynamic_agents.services.protected_action_models import ProtectedActionConfig
+
 logger = logging.getLogger(__name__)
 
 ReasoningEffort = Literal["low", "medium", "high", "max"]
@@ -616,6 +618,10 @@ class DynamicAgentConfigBase(BaseModel):
             "true = all tools from server, false = server disabled, "
             "list = specific tools only, [] = legacy (treated as true)"
         ),
+    )
+    protected_actions: list[ProtectedActionConfig] = Field(
+        default_factory=list,
+        description="Opt-in app/MCP prepare-confirm actions with mandatory ownership verification and approval",
     )
     allowed_remote_agents: list[str] = Field(
         default_factory=list,

@@ -49,6 +49,7 @@ async def _enforce_chat_authz(*, agent_id: str, user_sub: str | None, autonomous
 _REJECTED_OVERRIDE_FIELDS: set[str] = {
     "skill_pins",
     "app_context_prompt",
+    "protected_actions",
     "ui",
     "name",
     "description",

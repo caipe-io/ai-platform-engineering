@@ -313,6 +313,7 @@ export async function seedAgents(
       description: (agentData.description as string) ?? "",
       system_prompt: (agentData.system_prompt as string) ?? "",
       allowed_tools: allowedTools,
+      protected_actions: (agentData.protected_actions as DynamicAgentConfig["protected_actions"]) ?? [],
       // Support both legacy (model_id/model_provider) and new (model.id/model.provider) formats
       model: agentData.model
         ? (agentData.model as { id: string; provider: string })
