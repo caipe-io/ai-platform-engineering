@@ -181,7 +181,7 @@ agent's text about its runtime.
 | RUN-02 | each runtime | Reload/reconnect during a running tool; attach another authorized viewer; recover the same run with ordered replay and exactly one producer |
 | RUN-03 | each runtime | Stop, reload while stopping, then send another turn; cancellation waits for the local producer to release its session even if terminal status is already persisted; workers drain and uncertain admission does not duplicate a run |
 | RUN-04 | each runtime | Exercise supported form/approval interrupt and typed resume/rejection; invalid resume and read-only send/stop are denied |
-| RUN-05 | each runtime | Execute an attached safe skill and verify its output marker; baseline skill instructions and tool scope survive restart/reload |
+| RUN-05 | each runtime | Execute an attached safe skill and verify its output marker; baseline skill instructions and tool scope survive restart/reload. Where the ACCORD runner is enabled, verify required knowledge and objective clauses are set before specialist replies advance the protocol. |
 | RUN-06 | each runtime | Exercise supported attachments/subagents or the declared rejection; delegation uses the saved child runtime and caller's allowed tools, without flattening or scope expansion |
 | PROFILE-01 | sdk-remote/sdk-acp/claude-code | Operator profile create/edit/test/rename/conflict/disable follows permissions; secrets are redacted; existing chats keep their assigned profile |
 | REMOTE-01 | a2a/acp | Discover/read/test remote card; preserve declared protocol and auth; unsupported versions, unsafe destinations and unavailable endpoints fail clearly |

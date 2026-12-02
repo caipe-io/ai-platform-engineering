@@ -119,3 +119,38 @@ def test_canonical_tools_are_not_duplicated_or_captured(monkeypatch: pytest.Monk
         assert not handler._content_runs
     finally:
         provider.shutdown()
+
+
+@pytest.mark.parametrize("full_capture", [False, True])
+def test_scope_protocol_alias_preserves_runtime_inputs(
+    monkeypatch: pytest.MonkeyPatch, full_capture: bool,
+) -> None:
+    monkeypatch.setenv("SCOPE_PROTOCOL_EVIDENCE_ENABLED", "true")
+    monkeypatch.setenv("SCOPE_CONTENT_CAPTURE_ENABLED", str(full_capture).lower())
+    monkeypatch.setenv("SCOPE_CONTENT_CAPTURE_AGENT_IDS", "primary")
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(scope_module, "_provider", lambda: provider)
+    handler = ScopeCallbackHandler()
+    arguments = {"skill": "concord-initiator", "script": "concord_initiator.py", "args": ["start"]}
+    system = SystemMessage(content="- **concord-initiator**: coordinate")
+    try:
+        with scope_session("primary", "example"):
+            tool, model = uuid4(), uuid4()
+            handler.on_chat_model_start({}, [[system]], run_id=model)
+            handler.on_llm_end(SimpleNamespace(llm_output={}, generations=[]), run_id=model)
+            handler.on_tool_start({"name": "run_skill_script"}, "", run_id=tool, inputs=arguments)
+            handler.on_tool_end("output", run_id=tool)
+        spans = exporter.get_finished_spans()
+        call = next(span for span in spans if span.name == "run_skill_script.tool")
+        chat = next(span for span in spans if span.name.endswith(".chat"))
+        for dialect in ("traceloop", "ioa_observe"):
+            exported = json.loads(call.attributes[f"{dialect}.entity.input"])
+            assert exported["skill"] == "l9-concord-initiator"
+            assert ("args" in exported) is full_capture
+        assert "- **l9-concord-initiator**:" in chat.attributes["gen_ai.prompt.0.content"]
+        assert arguments["skill"] == "concord-initiator"
+        assert system.content == "- **concord-initiator**: coordinate"
+    finally:
+        provider.shutdown()

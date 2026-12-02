@@ -48,6 +48,14 @@ Dynamic Agents provide a flexible way to create purpose-built AI assistants with
 - Exactly one terminal outcome per turn: `success`, `error`, `interrupted`, or `cancelled`
 - Time to first user-visible response and end-to-end turn latency histograms
 
+### Optional cognition protocols
+
+For agents opted in through `COGNITION_PROTOCOL_RUNNER_AGENT_IDS`, provide
+`--required-knowledge` and `--objective-clauses` as nonempty JSON arrays of
+strings on the first ACCORD `handle` call. Keep the text stable so specialists
+can reference it in their holdings and acceptance checks. Later calls reuse the
+saved criteria. Manual `verify` calls provide both arrays explicitly.
+
 ### Optional structured responses
 
 - Enable the `structured_response` middleware on the agent. It is disabled by

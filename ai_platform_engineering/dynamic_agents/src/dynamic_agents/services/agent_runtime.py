@@ -74,6 +74,7 @@ from dynamic_agents.services.builtin_tools import (
     create_wait_tool,
     create_workflow_tools,
 )
+from dynamic_agents.services.cognition_protocol_runner import create_protocol_runner
 from dynamic_agents.services.credential_exchange import CredentialExchangeClient
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
 from dynamic_agents.services.llm_clients import LLMConfigError, close_model_transports, get_llm
@@ -1448,6 +1449,19 @@ class AgentRuntime:
             config_summary["submit_structured_response"] = {
                 "schema_id": response_format.schema_id
             }
+
+        if user is not None:
+            protocol_runner = create_protocol_runner(
+                root_agent_id=self.config.id,
+                agent_id=config.id,
+                owner=user.sub or user.email,
+                session_id=self._session_id,
+                delegated=agent_config is not None,
+                delegate_ids=frozenset(reference.agent_id for reference in self.config.subagents),
+            )
+            if protocol_runner is not None:
+                tools.append(protocol_runner)
+                config_summary["run_skill_script"] = {}
 
         if not config.builtin_tools:
             return tools
