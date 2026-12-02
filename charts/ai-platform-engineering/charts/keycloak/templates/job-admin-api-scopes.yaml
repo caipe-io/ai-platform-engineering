@@ -1,0 +1,62 @@
+{{- if .Values.authReconcile.adminApiClients }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "keycloak.fullname" . }}-admin-api-scopes
+  labels:
+    {{- include "keycloak.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        {{- include "keycloak.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: admin-api-scopes
+    spec:
+      serviceAccountName: {{ include "keycloak.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      restartPolicy: OnFailure
+      securityContext:
+        {{- toYaml .Values.jobPodSecurityContext | nindent 8 }}
+      containers:
+        - name: admin-api-scopes
+          securityContext:
+            {{- toYaml .Values.jobSecurityContext | nindent 12 }}
+          image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.initImage.pullPolicy }}
+          command: ["python3", "/scripts/reconcile-admin-api.py"]
+          env:
+            - name: KC_URL
+              value: "http://{{ include "keycloak.fullname" . }}:{{ .Values.service.port }}"
+            - name: KC_REALM
+              value: {{ .Values.realm.name | quote }}
+            - name: KEYCLOAK_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "keycloak.adminSecretName" . }}
+                  key: username
+            - name: KEYCLOAK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "keycloak.adminSecretName" . }}
+                  key: password
+            - name: KEYCLOAK_ADMIN_API_CLIENTS
+              value: {{ toJson .Values.authReconcile.adminApiClients | quote }}
+          volumeMounts:
+            - name: init-scripts
+              mountPath: /scripts
+              readOnly: true
+          resources:
+            {{- toYaml .Values.jobResources | nindent 12 }}
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: {{ include "keycloak.fullname" . }}-init-scripts
+{{- end }}

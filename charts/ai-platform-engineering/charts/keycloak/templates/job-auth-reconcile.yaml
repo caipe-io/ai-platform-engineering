@@ -75,10 +75,6 @@ spec:
                   key: password
             - name: KC_REALM
               value: {{ .Values.realm.name | quote }}
-            {{- with .Values.authReconcile.adminApiClients }}
-            - name: KEYCLOAK_ADMIN_API_CLIENTS
-              value: {{ toJson . | quote }}
-            {{- end }}
             - name: MCP_DCR_ENABLED
               value: {{ .Values.mcpDcr.enabled | quote }}
             {{- if .Values.mcpDcr.enabled }}

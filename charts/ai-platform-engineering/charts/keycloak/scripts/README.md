@@ -32,21 +32,28 @@ scripts. They are consumed by:
 
 ## Admin API client scopes
 
-For upstream-IdP installations already running Keycloak 26.8.2 or newer,
-list the service-account clients that call the Admin REST API under
-`keycloak.authReconcile.adminApiClients` in the umbrella chart values:
+Keycloak 26.8.2 requires the built-in `kc-admin-api` scope and its audience for
+Admin REST requests. The `admin-api-scopes` Job assigns the default scope to
+`caipe-platform` on install and upgrade, including deployments without an
+upstream identity provider. Existing realm roles still determine permissions.
+
+If additional service-account clients call the Admin REST API, list them along
+with the platform client in the umbrella chart values:
 
 ```yaml
 keycloak:
   authReconcile:
     adminApiClients:
+      - caipe-platform
       - example-admin-client
 ```
 
-Both init Jobs use the built-in `kc-admin-api` default scope for those
-clients. Realm roles still determine their permissions. With an empty list,
-the Jobs leave client scopes alone. Verify with a fresh client-credentials
-token and the Admin API request that the service account normally uses.
+An empty list disables this Job. An older image without the built-in scope
+skips the assignment. After upgrade, obtain a fresh client-credentials token
+and re-run the service's Admin API request. Tokens cached from before the
+upgrade need to expire or be refreshed.
+
+[Keycloak 26.8.2 upgrade notes](https://www.keycloak.org/docs/26.8.2/upgrading/#_admin_rest_api_now_enforces_an_audience_check)
 
 ## Verifying after a change
 
