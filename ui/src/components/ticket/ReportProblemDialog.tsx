@@ -1,6 +1,6 @@
 "use client";
 
-import { FEEDBACK_SEVERITIES, SERVICE_DESK_DETAILS, boundedContextUrl, describeFeedbackBrowser, type FeedbackSeverity } from "@/lib/feedback-features";
+import { FEEDBACK_SEVERITIES, SERVICE_DESK_DETAILS, boundedContextUrl, describeFeedbackBrowser, missingServiceDeskDetails, type FeedbackSeverity } from "@/lib/feedback-features";
 import { getErrorMessage } from "@/lib/error-utils";
 
 import { Button } from "@/components/ui/button";
@@ -154,7 +154,8 @@ export function ReportProblemDialog({
   const sdOptions = options?.serviceDesk;
   const sdSeverityValue = sdSeverity || (sdOptions?.severities.includes("Medium") ? "Medium" : sdOptions?.severities[0] ?? "");
   const sdTypeValue = sdType || (sdOptions?.types.includes("Ticket") ? "Ticket" : sdOptions?.types[0] ?? "");
-  const canSubmit = isServiceDesk ? Boolean(title.trim() && sdDescription.trim()) && sdAreas.length > 0 : Boolean(options) && options?.feedbackEnabled !== false && (!screenshotDataUrl || options?.screenshotsEnabled !== false) && Boolean(title.trim()) && fields.every(field => !field.required || values[field.key]?.trim()) && validRelatedUrl;
+  const missingDetails = missingServiceDeskDetails(sdAreas, (area, label) => sdDetails[`${area}|${label}`]);
+  const canSubmit = isServiceDesk ? Boolean(title.trim() && sdDescription.trim()) && sdAreas.length > 0 && missingDetails.length === 0 : Boolean(options) && options?.feedbackEnabled !== false && (!screenshotDataUrl || options?.screenshotsEnabled !== false) && Boolean(title.trim()) && fields.every(field => !field.required || values[field.key]?.trim()) && validRelatedUrl;
   const [isCapturing, setIsCapturing] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -615,8 +616,8 @@ export function ReportProblemDialog({
                 <hr className="border-muted-foreground/30 sm:col-span-2" />
                 <div className="space-y-3 rounded-lg border border-dashed border-muted-foreground/40 bg-muted/40 p-3 sm:col-span-2">
                   <div className="flex items-baseline justify-between gap-2 text-xs">
-                    <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">Optional details</h3>
-                    <span className="text-muted-foreground">Skip any you do not need</span>
+                    <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">Details for your selected areas</h3>
+                    <span className="text-muted-foreground">* required for each selected area</span>
                   </div>
                   {sdAreas.filter(area => SERVICE_DESK_DETAILS[area]).map(area => {
                     const headingId = `${fieldId}-sd-${area.replace(/[^A-Za-z0-9]+/g, "-")}-heading`;
@@ -630,16 +631,16 @@ export function ReportProblemDialog({
                             return (
                               <div key={key} className="space-y-1">
                                 <div className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                                  <label htmlFor={id} className="font-medium">{field.label}</label>
-                                  <span className="italic">optional</span>
+                                  <label htmlFor={id} className="font-medium">{field.label}{field.required && <Required />}</label>
+                                  {!field.required && <span className="italic">optional</span>}
                                 </div>
                                 {field.options ? (
-                                  <Select id={id} className={OPTIONAL_SELECT_CLASS} value={sdDetails[key] ?? ""} onChange={event => setSdDetails(current => ({ ...current, [key]: event.target.value }))}>
+                                  <Select id={id} required={field.required} aria-required={field.required || undefined} className={field.required ? REQUIRED_SELECT_CLASS : OPTIONAL_SELECT_CLASS} value={sdDetails[key] ?? ""} onChange={event => setSdDetails(current => ({ ...current, [key]: event.target.value }))}>
                                     <option value="">Select an option…</option>
                                     {field.options.map(item => <option key={item} value={item}>{item}</option>)}
                                   </Select>
                                 ) : (
-                                  <input id={id} value={sdDetails[key] ?? ""} maxLength={500} className={OPTIONAL_FIELD_CLASS}
+                                  <input id={id} value={sdDetails[key] ?? ""} maxLength={500} required={field.required} aria-required={field.required || undefined} className={field.required ? REQUIRED_FIELD_CLASS : OPTIONAL_FIELD_CLASS}
                                     onChange={event => setSdDetails(current => ({ ...current, [key]: event.target.value }))} />
                                 )}
                               </div>
@@ -778,7 +779,7 @@ export function ReportProblemDialog({
             </p>
             {isServiceDesk && !canSubmit && (
               <p role="status" className="text-center text-xs text-muted-foreground">
-                Still needed: {[!title.trim() && "ticket title", !sdDescription.trim() && "description", !sdAreas.length && "area of impact"].filter(Boolean).join(", ")}.
+                Still needed: {[!title.trim() && "ticket title", !sdDescription.trim() && "description", !sdAreas.length && "area of impact", missingDetails.length > 0 && `${missingDetails.length} required area ${missingDetails.length === 1 ? "detail" : "details"}`].filter(Boolean).join(", ")}.
               </p>
             )}
 

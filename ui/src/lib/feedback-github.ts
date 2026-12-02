@@ -5,7 +5,7 @@ import { readVersionInfo } from "@/lib/version";
 import { ApiError } from "@/lib/api-middleware";
 import { getServerConfig } from "@/lib/config";
 import type { ConfiguredAgenticApp } from "@/types/agentic-app";
-import { FEEDBACK_SEVERITIES, SERVICE_DESK_AREAS, SERVICE_DESK_DETAILS, SERVICE_DESK_SEVERITIES, SERVICE_DESK_TYPES, platformFeedbackFeatures, type FeedbackDestination, type ServiceDeskCapability, type ServiceDeskRequest } from "@/lib/feedback-features";
+import { FEEDBACK_SEVERITIES, SERVICE_DESK_AREAS, SERVICE_DESK_DETAILS, SERVICE_DESK_SEVERITIES, SERVICE_DESK_TYPES, missingServiceDeskDetails, platformFeedbackFeatures, type FeedbackDestination, type ServiceDeskCapability, type ServiceDeskRequest } from "@/lib/feedback-features";
 
 export function platformFeedbackHandler(): "agent" | "github" {
   const handler = process.env.FEEDBACK_HANDLER;
@@ -35,7 +35,12 @@ function settings() {
   catch { throw new ApiError("Invalid feedback feature configuration", 503); }
   return { repo, token, style, assets: assets ? repository(assets) : undefined,
     label: process.env.FEEDBACK_GITHUB_LABEL || cfg.githubTicketLabel,
-    component: process.env.FEEDBACK_PLATFORM_LABEL || cfg.appName, features };
+    component: platformFeedbackLabel(), features };
+}
+
+/** The host product's name: the platform component label, else the configured app name. */
+function platformFeedbackLabel(): string {
+  return process.env.FEEDBACK_PLATFORM_LABEL || getServerConfig().appName;
 }
 
 const SERVICE_DESK_DETAIL_FIELD_COUNT = Object.values(SERVICE_DESK_DETAILS).reduce((total, fields) => total + fields.length, 0);
@@ -170,7 +175,7 @@ export async function createGitHubFeedback(input: unknown, reporter: string, sig
     `- Host build: ${build.version}`, `- Host commit: ${build.gitCommit}`, browser && `- Browser: ${browser}`, ...customContext,
     reason && `- Response feedback: ${reason}`, additional,
     chat && "\n## Reporter-approved chat excerpt", chat,
-    "", "---", "_Submitted via CAIPE Provide Feedback_"].filter((value): value is string => typeof value === "string");
+    "", "---", `_Submitted via ${platformFeedbackLabel()} Provide Feedback_`].filter((value): value is string => typeof value === "string");
   if (body.join("\n").length > 58000) throw new ApiError("The feedback report is too long", 400);
   if (data.screenshotDataUrl !== undefined) {
     if (!cfg.assets) throw new ApiError("Screenshot uploads are not configured for this component", 400);
@@ -245,6 +250,7 @@ export async function createServiceDeskTicket(input: unknown, reporter: string, 
   const severity = oneOf(raw.severity, capability.severities, "severity");
   const type = oneOf(raw.type, capability.types, "type");
   const detailLines = new Map<string, string[]>();
+  const provided = new Set<string>();
   for (const item of (Array.isArray(raw.details) ? raw.details : []).slice(0, SERVICE_DESK_DETAIL_FIELD_COUNT)) {
     const field = typeof item?.area === "string" && Object.hasOwn(SERVICE_DESK_DETAILS, item.area)
       ? SERVICE_DESK_DETAILS[item.area].find(candidate => candidate.label === item.label) : undefined;
@@ -252,13 +258,16 @@ export async function createServiceDeskTicket(input: unknown, reporter: string, 
     const value = text(item.value, "detail value", 500);
     if (!value) continue;
     if (field.options && !field.options.includes(value)) throw new ApiError("Invalid request detail", 400);
+    provided.add(`${item.area}|${field.label}`);
     detailLines.set(item.area, [...detailLines.get(item.area) ?? [], `- **${field.label}:** ${cell(value).replace(/@(?=[A-Za-z0-9])/g, "@\u200B")}`]);
   }
+  const missing = missingServiceDeskDetails(areas, (area, label) => provided.has(`${area}|${label}`) ? "x" : undefined);
+  if (missing.length) throw new ApiError(`Provide ${missing.map(item => `${item.area}: ${item.label}`).join(", ")}`, 400);
   const body = ["| Area | Reported severity | Type | Requested by |", "| --- | --- | --- | --- |",
     `| ${[areas.join(", "), severity, type, reporter].map(cell).join(" | ")} |`,
     "", "## Description", "", neutraliseMentions(description),
     ...areas.filter(area => detailLines.has(area)).flatMap((area, index) => [...index ? [] : ["", "## Details"], "", `**${area}**`, ...detailLines.get(area)!]),
-    "", "---", `<sub>Submitted from <${new URL(context).href}> via CAIPE Provide Feedback</sub>`];
+    "", "---", `<sub>Submitted from <${new URL(context).href}> via ${platformFeedbackLabel()} Provide Feedback</sub>`];
   if (body.join("\n").length > 58000) throw new ApiError("The request is too long", 400);
   const issue = await github(`${cfg.repo}/issues`, "POST", { title: serviceDeskTitle(areas, title), body: body.join("\n"),
     labels: [cfg.label, "caipe-reported"] }, cfg.token, signal);
