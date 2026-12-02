@@ -1,7 +1,6 @@
 """Authenticated, bounded connection checks using the agent's native model factory."""
 
 import asyncio
-import re
 import ssl
 import time
 from typing import Any
@@ -14,9 +13,21 @@ from dynamic_agents.auth.auth import get_user_context
 from dynamic_agents.config import get_settings
 from dynamic_agents.models import UserContext
 from dynamic_agents.services.llm_clients import LLMConfigError, close_model_transports
-from dynamic_agents.services.model_connections import ResolvedModel, resolve_model
+from dynamic_agents.services.model_connections import ModelConnectionError, resolve_model
 
 router = APIRouter(prefix="/llm-models", tags=["llm-models"])
+
+_DIAGNOSTIC_MESSAGES = {
+    "authentication": "Invalid or missing provider credentials.",
+    "authorization": "The provider denied access. Check the credential's permissions.",
+    "not_found": "The provider could not find the requested model or deployment.",
+    "rate_limit": "The provider rate limit was reached. Try again shortly.",
+    "timeout": "The provider did not respond before the connection test timed out.",
+    "tls": "Could not verify the provider's TLS connection. Check the endpoint and certificate.",
+    "connection": "Could not reach the provider. Check the endpoint and network connection.",
+    "configuration": "Could not initialize the model. Check the connection settings.",
+    "provider_error": "The provider rejected the connection.",
+}
 
 
 class ModelTestRequest(BaseModel):
@@ -25,39 +36,40 @@ class ModelTestRequest(BaseModel):
     draft: dict[str, Any] | None = Field(default=None, repr=False)
 
 
-def diagnostic(error: Exception, plan: ResolvedModel | None) -> dict[str, Any]:
-    """Keep the provider's useful explanation while removing connection material."""
+def diagnostic(error: Exception) -> dict[str, Any]:
+    """Return an actionable diagnostic without exposing provider exception text."""
     status = getattr(error, "status_code", None)
+    if isinstance(error, ModelConnectionError):
+        category, message = ModelConnectionError.diagnostic(error.status_code)
+    else:
+        category = _provider_error_category(error, status)
+        message = _DIAGNOSTIC_MESSAGES[category]
+    result: dict[str, Any] = {"success": False, "category": category, "message": message}
+    if isinstance(status, int):
+        result["status_code"] = status
+    return result
+
+
+def _provider_error_category(error: Exception, status: int | None) -> str:
     chain = error
     for _ in range(5):
         if not chain.__cause__:
             break
         chain = chain.__cause__
-    category = {401: "authentication", 403: "authorization", 404: "not_found", 429: "rate_limit"}.get(status, "provider_error")
     if isinstance(error, (TimeoutError, httpx.TimeoutException)) or "timeout" in type(error).__name__.lower():
-        category = "timeout"
-    elif isinstance(chain, ssl.SSLError) or "certificate" in str(error).lower():
-        category = "tls"
-    elif isinstance(error, httpx.RequestError) or "connection" in type(error).__name__.lower():
-        category = "connection"
-    elif isinstance(error, LLMConfigError) and status not in (401, 403):
-        category = "configuration"
-    message = str(error)
-    for value in sorted((str(value) for value in (plan.parameters.values() if plan else [])), key=len, reverse=True):
-        if value:
-            message = message.replace(value, "[redacted]")
-    # Deployment credentials may not appear in the plan. Redact common SDK credential/header/URL forms too.
-    message = re.sub(r"https?://[^\s\"'<>]+", "[endpoint]", message)
-    message = re.sub(r"(?i)(bearer\s+|(?:api[_ -]?key|authorization|token|secret)[\"'\s:=]+)[^\s,\"'}]+", r"\1[redacted]", message)
-    message = re.sub(r"\bsk-[A-Za-z0-9_-]+", "[redacted]", message)
-    message = re.sub(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "[redacted]", message)
-    return {"success": False, "category": category, "message": message[:1200] or "Provider rejected the connection.", **({"status_code": status} if isinstance(status, int) else {})}
+        return "timeout"
+    if isinstance(chain, ssl.SSLError) or "certificate" in str(error).lower():
+        return "tls"
+    if isinstance(error, httpx.RequestError) or "connection" in type(error).__name__.lower():
+        return "connection"
+    if isinstance(error, LLMConfigError) and status not in (401, 403):
+        return "configuration"
+    return {401: "authentication", 403: "authorization", 404: "not_found", 429: "rate_limit"}.get(status, "provider_error")
 
 
 @router.post("/test")
 async def test_model(request: ModelTestRequest, user: UserContext = Depends(get_user_context)) -> dict:
     started = time.monotonic()
-    plan = None
     model = None
     try:
         async with asyncio.timeout(30):
@@ -73,7 +85,7 @@ async def test_model(request: ModelTestRequest, user: UserContext = Depends(get_
             else:
                 result = {"success": True, "category": "success", "message": "Connected. The model returned a completion."}
     except Exception as error:
-        result = diagnostic(error, plan)
+        result = diagnostic(error)
     finally:
         # Per-connection transports are owned by this short-lived model, never the shared deployment pool.
         if model is not None:

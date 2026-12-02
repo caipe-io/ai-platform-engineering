@@ -69,5 +69,12 @@ it("allows reading automated history while keeping interactive writes read-only"
 it("returns 404 for a missing conversation", async () => {
   mockFindConversation.mockResolvedValue(null);
   expect((await authorizeConversationReadAccess(auth, conversation._id, "agent-primary")).denial?.status).toBe(404);
+  expect(mockFindConversation).toHaveBeenCalledWith({ _id: { $eq: conversation._id } });
   expect(mockPermission).not.toHaveBeenCalled();
+});
+
+it.each([authorizeConversationReadAccess, authorizeConversationWriteAccess])("rejects non-string conversation IDs before querying", async authorize => {
+  const response = await authorize(auth, { id: conversation._id });
+  expect(response.denial?.status).toBe(400);
+  expect(mockFindConversation).not.toHaveBeenCalled();
 });

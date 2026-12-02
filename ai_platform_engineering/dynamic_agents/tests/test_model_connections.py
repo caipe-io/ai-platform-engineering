@@ -91,14 +91,49 @@ async def test_same_model_on_two_endpoints_does_not_share_credentials() -> None:
                 await model.http_async_client.aclose()
 
 
-async def test_provider_authentication_error_keeps_diagnostic_and_redacts_key(monkeypatch) -> None:
+async def test_provider_authentication_error_returns_safe_diagnostic(monkeypatch: pytest.MonkeyPatch) -> None:
     with endpoint(401) as (url, _):
         monkeypatch.setattr("dynamic_agents.routes.llm_models.resolve_model", AsyncMock(return_value=plan(url)))
         result = await run_test(ModelTestRequest(model_id="registry"), UserContext(email="test-user@example.test"))
         assert result["category"] == "authentication"
         assert result["status_code"] == 401
-        assert "Invalid" in result["message"]
+        assert result["message"] == "Invalid or missing provider credentials."
         assert "example-private-key" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("status", "category", "message"),
+    [
+        (401, "authentication", "Model or saved credential access was denied."),
+        (403, "authorization", "Model or saved credential access was denied."),
+        (429, "rate_limit", "The model credential service is rate limiting requests."),
+        (503, "configuration", "The saved model connection is unavailable."),
+        (None, "connection", "The model credential service could not be reached."),
+    ],
+)
+async def test_model_test_distinguishes_credential_service_failures(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, category: str, message: str,
+) -> None:
+    request = httpx.Request("POST", "https://broker.example.test/llm-model")
+    if status is None:
+        failure = httpx.ConnectError("Internal broker error", request=request)
+    else:
+        failure = httpx.HTTPStatusError(
+            "Internal broker error", request=request, response=httpx.Response(status, request=request),
+        )
+    resolve = AsyncMock(side_effect=failure)
+    monkeypatch.setattr(model_connections, "broker", Mock(return_value=SimpleNamespace(resolve_llm_model=resolve)))
+    instantiate = Mock()
+    monkeypatch.setattr(ResolvedModel, "instantiate", instantiate)
+
+    result = await run_test(ModelTestRequest(model_id="example-model"), UserContext(email="test-user@example.test"))
+
+    assert result["success"] is False
+    assert result["category"] == category
+    assert result.get("status_code") == status
+    assert result["message"].startswith(message)
+    assert str(failure) not in result["message"]
+    instantiate.assert_not_called()
 
 
 async def test_credentials_are_never_forwarded_to_redirect_target() -> None:
@@ -151,7 +186,9 @@ async def test_cache_does_not_return_graph_after_credential_revocation() -> None
 
 @pytest.mark.parametrize(("error", "category"), [(TimeoutError("deadline"), "timeout"), (httpx.ConnectError("DNS failed"), "connection"), (ValueError("certificate verify failed"), "tls")])
 def test_network_diagnostics(error: Exception, category: str) -> None:
-    assert diagnostic(error, None)["category"] == category
+    result = diagnostic(error)
+    assert result["category"] == category
+    assert str(error) not in result["message"]
 
 async def test_model_cleanup_preserves_shared_deployment_transports() -> None:
     from dynamic_agents.services.llm_clients import close_model_transports

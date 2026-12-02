@@ -85,7 +85,10 @@ it("reports screenshot capability and uploads before creating the issue", async 
   (global.fetch as jest.Mock).mockResolvedValueOnce(Response.json({ content: { html_url: "https://github.com/example/assets/blob/main/feedback/image.png?token=temporary" } }));
   await create({ screenshotDataUrl: "data:image/png;base64,AQID" });
   const calls = (global.fetch as jest.Mock).mock.calls;
-  expect(calls[0][0]).toMatch(/^https:\/\/api.github.com\/repos\/example\/assets\/contents\/feedback\/.*\.png$/);
+  const uploadUrl = new URL(calls[0][0]);
+  expect(uploadUrl.origin).toBe("https://api.github.com");
+  expect(uploadUrl.pathname).toMatch(/^\/repos\/example\/assets\/contents\/feedback\/[^/]+\.png$/);
+  expect(uploadUrl.search + uploadUrl.hash).toBe("");
   expect(calls[1][0]).toBe("https://api.github.com/repos/example/feedback/issues");
   expect(JSON.parse(calls[1][1].body).body).toContain("image.png?raw=1");
   expect(JSON.parse(calls[1][1].body).body).not.toContain("temporary");
