@@ -748,14 +748,23 @@ function parseNavigationOverrides(value: unknown, path: string): AgenticAppInsta
       sections: sections.map((entry, index) => {
         const field = `${path}.sections[${index}]`;
         const section = asRecord(entry, field);
-        assertKnownKeys(section, ["label", "href"], field);
+        assertKnownKeys(section, ["label", "href", "visibility"], field);
         const href = requiredAbsolutePath(section.href, `${field}.href`);
         const [pathname] = href.split("?", 1);
         if (/[\\#\u0000-\u0020\u007f]/.test(href) ||
           /\/{2}|%(?:2f|5c|2e)|(?:^|\/)\.{1,2}(?:\/|$)/i.test(pathname)) {
           throw new Error(`${field}.href must be a safe app path`);
         }
-        return { label: requiredString(section.label, `${field}.label`), href };
+        const item = { label: requiredString(section.label, `${field}.label`), href };
+        if (section.visibility === undefined) return item;
+        const visibility = asRecord(section.visibility, `${field}.visibility`);
+        assertKnownKeys(visibility, ["path", "field"], `${field}.visibility`);
+        const checkPath = requiredString(visibility.path, `${field}.visibility.path`);
+        const key = requiredString(visibility.field, `${field}.visibility.field`);
+        if (!/^\/api(?:\/[A-Za-z0-9_-]+)+$/.test(checkPath) || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) {
+          throw new Error(`${field}.visibility requires an app API path and a simple JSON field name`);
+        }
+        return { ...item, visibility: { path: checkPath, field: key } };
       }),
     } : {}),
   };

@@ -273,6 +273,10 @@ omitted. Installation `navigation_overrides` supports `visible`, `label`,
 numeric `order` and an optional `sections` list of `label` and `href` pairs.
 Sections open by default and can be collapsed. Section links can include query
 parameters and must stay within the app's host routes or mounted entry.
+For a user-specific link, set `visibility: { path: /api/example/access, field: canManage }`
+on the section. The host calls the app's declared GET route with the viewer's
+app-scoped identity and includes the link when the response has a top-level
+boolean `true` for that field. The app must still authorize the destination.
 Native and iframe profiles share the catalog, preventing duplicate entries.
 Canonical `/apps/<id>` entries use document navigation through the existing
 unsaved-change guard; compiled native host paths keep client navigation.
