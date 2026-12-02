@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
@@ -15,6 +16,61 @@ import yaml
 PARENT_CHART = Path(__file__).resolve().parents[1] / "charts/ai-platform-engineering"
 CHART = PARENT_CHART / "charts/keycloak"
 RECONCILER = CHART / "scripts/reconcile-admin-api.py"
+
+
+def test_token_request_retries_during_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+  endpoint = "http://127.0.0.1:8080/realms/master/protocol/openid-connect/token"
+  replies = iter([URLError("connection refused"), HTTPError(endpoint, 503, "starting", {}, io.BytesIO())])
+
+  def request(url: str, data: bytes, timeout: float) -> io.BytesIO:
+    assert url == endpoint and data == b"grant_type=password"
+    failure = next(replies, None)
+    if failure:
+      raise failure
+    return io.BytesIO(b'{"access_token":"test"}')
+
+  monkeypatch.setattr("urllib.request.urlopen", request)
+  get_admin_token = runpy.run_path(str(RECONCILER))["get_admin_token"]
+  delays: list[float] = []
+  monkeypatch.setitem(get_admin_token.__globals__, "sleep", delays.append)
+  assert get_admin_token("http://127.0.0.1:8080", b"grant_type=password") == "test"
+  assert delays == [5, 5]
+
+
+def test_token_request_fails_immediately_on_invalid_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+  def request(url: str, data: bytes, timeout: float) -> io.BytesIO:
+    raise HTTPError(url, 401, "invalid credentials", {}, io.BytesIO())
+
+  monkeypatch.setattr("urllib.request.urlopen", request)
+  get_admin_token = runpy.run_path(str(RECONCILER))["get_admin_token"]
+  delays: list[float] = []
+  monkeypatch.setitem(get_admin_token.__globals__, "sleep", delays.append)
+  with pytest.raises(SystemExit, match="HTTP 401"):
+    get_admin_token("http://127.0.0.1:8080", b"grant_type=password")
+  assert delays == []
+
+
+def test_token_request_stops_at_startup_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+  timeouts: list[float] = []
+  now = 0.0
+
+  def request(url: str, data: bytes, timeout: float) -> io.BytesIO:
+    timeouts.append(timeout)
+    raise TimeoutError
+
+  def sleep(seconds: float) -> None:
+    nonlocal now
+    now += seconds
+
+  monkeypatch.setattr("urllib.request.urlopen", request)
+  get_admin_token = runpy.run_path(str(RECONCILER))["get_admin_token"]
+  monkeypatch.setitem(get_admin_token.__globals__, "STARTUP_TIMEOUT_SECONDS", 6)
+  monkeypatch.setitem(get_admin_token.__globals__, "monotonic", lambda: now)
+  monkeypatch.setitem(get_admin_token.__globals__, "sleep", sleep)
+  with pytest.raises(SystemExit, match="within 6 seconds"):
+    get_admin_token("http://127.0.0.1:8080", b"grant_type=password")
+  assert timeouts == [6, 1]
+  assert now == 6
 
 
 @pytest.mark.parametrize("bundled", [False, True])

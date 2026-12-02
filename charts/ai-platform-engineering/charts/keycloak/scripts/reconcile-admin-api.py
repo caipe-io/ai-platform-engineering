@@ -2,12 +2,32 @@
 
 import json
 import os
+from time import monotonic, sleep
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
 SCOPE = "kc-admin-api"
+STARTUP_TIMEOUT_SECONDS = 300
+TRANSIENT_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+def get_admin_token(base: str, body: bytes) -> str:
+  deadline = monotonic() + STARTUP_TIMEOUT_SECONDS
+  while (remaining := deadline - monotonic()) > 0:
+    try:
+      with urlopen(f"{base}/realms/master/protocol/openid-connect/token", data=body, timeout=min(10, remaining)) as response:
+        return json.load(response)["access_token"]
+    except HTTPError as error:
+      if error.code not in TRANSIENT_HTTP_STATUS:
+        raise SystemExit(f"[admin-api-scopes] Keycloak rejected the admin token request (HTTP {error.code}).") from None
+      error.close()
+    except OSError:
+      pass
+    sleep(max(0, min(5, deadline - monotonic())))
+  raise SystemExit(f"[admin-api-scopes] Keycloak did not accept admin token requests within {STARTUP_TIMEOUT_SECONDS} seconds.")
 
 
 def reconcile(base: str, realm: str, client_ids: list[str], admin_token: str) -> None:
@@ -54,8 +74,7 @@ def main() -> None:
       "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"],
     }
   ).encode()
-  with urlopen(f"{base}/realms/master/protocol/openid-connect/token", data=body, timeout=10) as response:
-    admin_token = json.load(response)["access_token"]
+  admin_token = get_admin_token(base, body)
   reconcile(base, os.environ["KC_REALM"], client_ids, admin_token)
 
 

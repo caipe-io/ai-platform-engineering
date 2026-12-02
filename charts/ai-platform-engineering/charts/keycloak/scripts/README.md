@@ -36,6 +36,8 @@ Keycloak 26.8.2 requires the built-in `kc-admin-api` scope and its audience for
 Admin REST requests. The `admin-api-scopes` Job assigns the default scope to
 `caipe-platform` on install and upgrade, including deployments without an
 upstream identity provider. Existing realm roles still determine permissions.
+The job retries transient token endpoint errors for up to five minutes while
+Keycloak starts. Authentication errors such as HTTP 401 fail immediately.
 
 If additional service-account clients call the Admin REST API, list them along
 with the platform client in the umbrella chart values:
