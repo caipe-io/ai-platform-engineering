@@ -127,15 +127,15 @@ function formatNumbers(values: number[]): string {
   return formatList(values.map(String));
 }
 
-function formatDays(values: number[]): string {
-  return formatList(values.map((value) => DAY_NAMES[value]));
+function formatDays(values: number[], names: string[]): string {
+  return formatList(values.map((value) => names[value]));
 }
 
 function formatMonths(values: number[]): string {
   return formatList(values.map((value) => MONTH_NAMES[value - 1]));
 }
 
-export function humanizeCron(cron: string): string | null {
+export function humanizeCron(cron: string, dialect: "unix" | "apscheduler" = "unix"): string | null {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return null;
 
@@ -143,12 +143,17 @@ export function humanizeCron(cron: string): string | null {
   const hour = parseCronField(parts[1], 0, 23);
   const dayOfMonth = parseCronField(parts[2], 1, 31);
   const month = parseCronField(parts[3], 1, 12, MONTH_ALIASES);
+  // APScheduler numbers Monday as 0; Scheduler's Unix expressions use Sunday.
+  const dayNames = dialect === "apscheduler" ? [...DAY_NAMES.slice(1), DAY_NAMES[0]] : DAY_NAMES;
+  const dayAliases = dialect === "apscheduler"
+    ? Object.fromEntries(dayNames.map((name, index) => [name.toUpperCase(), index]))
+    : DAY_ALIASES;
   const dayOfWeek = parseCronField(
     parts[4],
     0,
     6,
-    DAY_ALIASES,
-    (value) => (value === 7 ? 0 : value)
+    dayAliases,
+    (value) => (dialect === "unix" && value === 7 ? 0 : value)
   );
 
   if (
@@ -182,7 +187,7 @@ export function humanizeCron(cron: string): string | null {
   }
 
   if (isAny(dayOfMonth) && isAny(month) && dayOfWeek.kind === "values") {
-    return `${prefix} on ${formatDays(dayOfWeek.values)}`;
+    return `${prefix} on ${formatDays(dayOfWeek.values, dayNames)}`;
   }
 
   if (dayOfMonth.kind === "values" && isAny(month) && isAny(dayOfWeek)) {

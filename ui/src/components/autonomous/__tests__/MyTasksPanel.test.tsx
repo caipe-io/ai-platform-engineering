@@ -5,11 +5,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 const mockListTasks = jest.fn();
 const mockGetSettings = jest.fn();
+const mockListLatestRuns = jest.fn();
 const mockGetTask = jest.fn();
 const mockUpdateTask = jest.fn();
 jest.mock("@/components/autonomous/api", () => ({
   autonomousApi: {
     getSettings: (...a: unknown[]) => mockGetSettings(...a),
+    listLatestRuns: (...a: unknown[]) => mockListLatestRuns(...a),
     listTasks: (...a: unknown[]) => mockListTasks(...a),
     createTask: jest.fn(),
     updateTask: (...a: unknown[]) => mockUpdateTask(...a),
@@ -19,13 +21,13 @@ jest.mock("@/components/autonomous/api", () => ({
   },
   AutonomousApiError: class extends Error {},
 }));
-jest.mock("@/components/autonomous/AgentTaskAccordion", () => ({
-  AgentTaskAccordion: ({ tasks, onToggleEnabled, onEdit }: {
+jest.mock("@/components/autonomous/AgentTaskTable", () => ({
+  AgentTaskTable: ({ tasks, onToggleEnabled, onEdit }: {
     tasks: Array<{ id: string }>;
     onToggleEnabled: (task: { id: string }) => void;
     onEdit: (task: { id: string }) => void;
   }) => (
-    <div data-testid="accordion">
+    <div data-testid="task-table">
       {tasks.map((t) => t.id).join(",")}
       {tasks.map(t => <button key={t.id} onClick={() => onToggleEnabled(t)}>Toggle {t.id}</button>)}
       {tasks.map(t => <button key={t.id} onClick={() => onEdit(t)}>Edit {t.id}</button>)}
@@ -58,6 +60,7 @@ function task(id: string, agentId: string, owner: string) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockListTasks.mockResolvedValue([]);
+  mockListLatestRuns.mockResolvedValue([]);
   mockGetSettings.mockResolvedValue({
     minimum_schedule_interval_seconds: 1800,
     enabled_webhook_providers: ["github", "jira", "slack", "pagerduty"],
@@ -77,7 +80,7 @@ it("starts every agent section collapsed", async () => {
   await waitFor(() => expect(mockListTasks).toHaveBeenCalled());
   await screen.findByText("Deploy Agent");
   // No task list is rendered until a section is opened.
-  expect(screen.queryByTestId("accordion")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("task-table")).not.toBeInTheDocument();
   screen.getAllByRole("button", { expanded: false });
 });
 
@@ -86,7 +89,7 @@ it("reveals the task list once a section is expanded", async () => {
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   const header = await screen.findByText("Deploy Agent");
   fireEvent.click(header);
-  expect(await screen.findByTestId("accordion")).toHaveTextContent("mine");
+  expect(await screen.findByTestId("task-table")).toHaveTextContent("mine");
 });
 
 it("filters out tasks owned by other users", async () => {
@@ -97,9 +100,9 @@ it("filters out tasks owned by other users", async () => {
 
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   fireEvent.click(await screen.findByText("Deploy Agent"));
-  const accordion = await screen.findByTestId("accordion");
-  expect(accordion).toHaveTextContent("mine");
-  expect(accordion).not.toHaveTextContent("theirs");
+  const table = await screen.findByTestId("task-table");
+  expect(table).toHaveTextContent("mine");
+  expect(table).not.toHaveTextContent("theirs");
 });
 
 it("orders agents with tasks before empty agents", async () => {
@@ -185,4 +188,28 @@ it('submits the revision displayed when editing instead of replacing a newer tas
   fireEvent.click(await screen.findByRole('button', { name: 'Edit mine' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
   await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { name: 'Renamed', revision: 4 }));
+});
+
+it("keeps task controls available when latest-run summaries fail", async () => {
+  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
+  mockListLatestRuns.mockRejectedValue(new Error("unavailable"));
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Run status could not be loaded");
+  fireEvent.click(screen.getByText("Deploy Agent"));
+  expect(await screen.findByRole("button", { name: "Edit mine" })).toBeEnabled();
+});
+
+it("ignores an older run-summary response after refreshing", async () => {
+  let finishOld!: (runs: unknown[]) => void;
+  let finishNew!: (runs: unknown[]) => void;
+  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
+  mockListLatestRuns
+    .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishNew = resolve; }));
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await act(async () => { finishNew([]); });
+  await act(async () => { finishOld([{ task_id: "mine", status: "failed" }]); });
+  expect(screen.getByText("Failed last run").parentElement).toHaveTextContent("Failed last run0");
 });

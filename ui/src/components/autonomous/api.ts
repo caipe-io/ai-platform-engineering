@@ -5,6 +5,7 @@ import type {
   AutonomousRuntimeSettings,
   AutonomousTask,
   TaskRun,
+  TaskRunSummary,
   TaskSaveResult,
 } from './types';
 // Note: ``TaskRun`` is exported because consumers like ``RunHistory``
@@ -99,6 +100,7 @@ async function request<T>(
 export const autonomousApi = {
   getSettings: (): Promise<AutonomousRuntimeSettings> => request('/settings'),
   listTasks: (): Promise<AutonomousTask[]> => request('/tasks'),
+  listLatestRuns: (): Promise<TaskRunSummary[]> => request('/runs/latest'),
   getTask: (id: string): Promise<AutonomousTask> => request(`/tasks/${encodeURIComponent(id)}`),
   createTask: async (task: AutonomousTask): Promise<TaskSaveResult> =>
     toTaskSaveResult(await request<TaskMutationResponse>('/tasks', {

@@ -263,6 +263,7 @@ Do not renumber existing children when inserting a new assertion.
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
 | AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
+| AUTO-04.01 | Expand an agent with multiple tasks, open task details and a history with at least 50 runs, then close each dialog by keyboard | Schedule, timezone, prompt, latest run and status remain visible in the task table. History scrolls inside a bounded dialog, the page does not grow with history, and focus returns to the clicked task or history control. Latest-run summaries respect ownership and include quiet tasks even with more than 500 newer runs elsewhere. |
 
 Record adapter gaps explicitly. This register and inventory do not restore the old
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port
