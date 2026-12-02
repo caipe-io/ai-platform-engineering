@@ -263,7 +263,62 @@ Do not renumber existing children when inserting a new assertion.
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
 | AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
-| AUTO-04.01 | Expand an agent with multiple tasks, open task details and a history with at least 50 runs, then close each dialog by keyboard | Schedule, timezone, prompt, latest run and status remain visible in the task table. History scrolls inside a bounded dialog, the page does not grow with history, and focus returns to the clicked task or history control. Latest-run summaries respect ownership and include quiet tasks even with more than 500 newer runs elsewhere. |
+| AUTO-04.01 | Run the [task table and latest-run checks](#auto-0401-task-tables-and-latest-runs) below with two ordinary owners, a quiet task and over 500 newer runs on another task | Latest summaries include the quiet task and exclude foreign tasks. Task details and long history stay in bounded dialogs with returned focus. Record the browser, API and persisted-fixture evidence below; mocked tests alone do not establish live coverage. |
+
+### AUTO-04.01: Task tables and latest runs
+
+**Prerequisites:** Autonomous is enabled, owners A and B have existing access,
+and the approved fixture manifest records their tasks and sample run IDs. Keep
+all fixture tasks paused. Owner A owns a quiet task Q with two old runs (the
+newest is failed), a busy task P with **501 newer runs** (the newest is
+successful), and a task N with no runs. Owner B owns task F with one run. Seed
+sample history through the run-store fixture adapter, rather than executing
+agents hundreds of times. Use synthetic prompts and outputs; preserve unrelated
+tasks and their enabled state.
+
+1. As A, request `GET /api/autonomous/tasks` and
+   `GET /api/autonomous/runs/latest`. Among manifest IDs, the task list contains
+   Q, P and N; summaries contain Q's second run and P's 501st run, even though
+   Q's runs precede all 501 busy runs. N has no summary, and F appears in neither
+   response. Summaries contain only `run_id`, `task_id`, `status`, `started_at`
+   and `finished_at`, with no prompts, responses or events.
+2. As B, repeat both requests: only F is returned among manifest IDs. A's
+   `GET /api/autonomous/tasks/{F}/runs` and B's equivalent request for Q return
+   **403**. Also check the declared admin behavior separately: an admin may see
+   all three fixture tasks that have runs. Use real authenticated caller
+   sessions or approved owner tokens through the UI proxy; do not forge browser
+   sessions. A trusted internal gateway-header test covers only the backend
+   ownership boundary and must be recorded separately from proxy authentication.
+3. In `/autonomous`, expand the fixture agent and compare schedule, timezone,
+   prompt, latest run and status. Q shows its failed run, P its successful run,
+   and N “No runs yet”; the owner's failed-last-run count includes Q. If the
+   browser session differs from API owners A/B, use equivalent owned fixtures
+   and record that mapping. Click Q's name, inspect the full prompt, then press
+   Escape. Focus returns to Q's name.
+4. Open **Run history** for a task with at least 50 saved sample entries. Reach
+   and expand the oldest entry, then close by Escape and by the Close button.
+   The dialog fits the viewport, history scrolls inside it, the underlying page
+   does not grow, and focus returns to the particular history control clicked.
+5. Remove only manifest-scoped disposable fixtures and verify no residue.
+   Retained review agents, chats and explicitly preserved sample tasks stay in
+   place. Capture cleanup or deliberate retention in the run record.
+
+**Adapters and evidence:**
+
+- `ai_platform_engineering/autonomous_agents/tests/test_latest_runs.py` uses
+  `mongomock_motor` for aggregation and mocked stores with FastAPI `TestClient`
+  for owner/admin routing. This is automated contract coverage, not live MongoDB
+  or authenticated-proxy evidence.
+- `ui/src/components/autonomous/__tests__/AgentTaskTable.test.tsx` and
+  `MyTasksPanel.test.tsx` cover table actions, dialog focus and summary failures
+  in jsdom with mocked history/API data. They do not prove browser geometry.
+- Required live adapters are the authenticated browser and HTTP client against
+  the deployed UI proxy, plus the approved MongoDB run-store fixture adapter.
+  Retain the source/image revisions, owner aliases/roles, fixture manifest,
+  timestamp ordering, HTTP statuses and returned task/run IDs, summary field
+  names, table/dialog screenshots, viewport/dialog/scroll measurements, returned
+  focus and cleanup outcome. Keep identities, credentials and private evidence
+  in the environment-owned run artifacts, not in this register.
 
 Record adapter gaps explicitly. This register and inventory do not restore the old
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port

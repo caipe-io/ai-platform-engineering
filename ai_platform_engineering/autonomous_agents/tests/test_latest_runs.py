@@ -19,7 +19,7 @@ async def test_latest_runs_are_not_limited_by_other_tasks_history() -> None:
     service = MongoService(settings=Settings(credential_kms_cmk_id=None))
     service.connect_with_client(AsyncMongoMockClient())
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    for i in range(502):
+    for i in range(503):
         await service.record_run(
             TaskRun(
                 run_id=f"run-{i}",
@@ -39,7 +39,7 @@ async def test_latest_runs_are_not_limited_by_other_tasks_history() -> None:
     assert set(summaries[0].model_dump()) == {"run_id", "task_id", "status", "started_at", "finished_at"}
     assert await service.latest_runs_by_tasks([]) == []
     both = {run.task_id: run.run_id for run in await service.latest_runs_by_tasks(["quiet", "busy"])}
-    assert both == {"quiet": "run-1", "busy": "run-501"}
+    assert both == {"quiet": "run-1", "busy": "run-502"}
 
 
 @pytest.mark.parametrize("admin", [False, True])
