@@ -264,6 +264,7 @@ class Acknowledgement(BaseModel):
 
 class TaskDefinition(BaseModel):
     id: str = Field(..., description="Unique task identifier")
+    revision: int = Field(default=0, ge=0, description="Server-managed revision; echo the last read value on updates.")
     name: str = Field(..., description="Human-readable task name")
     description: str | None = None
     agent: str | None = Field(

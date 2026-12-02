@@ -5,25 +5,35 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 const mockListTasks = jest.fn();
 const mockGetSettings = jest.fn();
+const mockGetTask = jest.fn();
+const mockUpdateTask = jest.fn();
 jest.mock("@/components/autonomous/api", () => ({
   autonomousApi: {
     getSettings: (...a: unknown[]) => mockGetSettings(...a),
     listTasks: (...a: unknown[]) => mockListTasks(...a),
     createTask: jest.fn(),
-    updateTask: jest.fn(),
+    updateTask: (...a: unknown[]) => mockUpdateTask(...a),
     deleteTask: jest.fn(),
     triggerTask: jest.fn(),
-    getTask: jest.fn(),
+    getTask: (...a: unknown[]) => mockGetTask(...a),
   },
   AutonomousApiError: class extends Error {},
 }));
 jest.mock("@/components/autonomous/AgentTaskAccordion", () => ({
-  AgentTaskAccordion: ({ tasks }: { tasks: Array<{ id: string }> }) => (
-    <div data-testid="accordion">{tasks.map((t) => t.id).join(",")}</div>
+  AgentTaskAccordion: ({ tasks, onToggleEnabled, onEdit }: {
+    tasks: Array<{ id: string }>;
+    onToggleEnabled: (task: { id: string }) => void;
+    onEdit: (task: { id: string }) => void;
+  }) => (
+    <div data-testid="accordion">
+      {tasks.map((t) => t.id).join(",")}
+      {tasks.map(t => <button key={t.id} onClick={() => onToggleEnabled(t)}>Toggle {t.id}</button>)}
+      {tasks.map(t => <button key={t.id} onClick={() => onEdit(t)}>Edit {t.id}</button>)}
+    </div>
   ),
 }));
 jest.mock("@/components/autonomous/TaskFormDialog", () => ({
-  TaskFormDialog: () => <div data-testid="task-form" />,
+  TaskFormDialog: ({ onSubmit }: { onSubmit: (task: unknown) => void }) => <button onClick={() => onSubmit({ name: "Renamed" })}>Save edit</button>,
 }));
 jest.mock("@/components/ui/toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 
@@ -152,4 +162,27 @@ describe("pending-ack polling", () => {
     });
     expect(mockListTasks).toHaveBeenCalledTimes(1);
   });
+});
+
+it('pauses using the latest task configuration and preserves its prompt', async () => {
+  const original = task('mine', 'deploy-agent', 'test-user@example.com');
+  const latest = { ...original, revision: 4, prompt: 'Updated in another session' };
+  mockListTasks.mockResolvedValue([original]);
+  mockGetTask.mockResolvedValue(latest);
+  mockUpdateTask.mockResolvedValue({ task: { ...latest, enabled: false } });
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  fireEvent.click(await screen.findByText('Deploy Agent'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Toggle mine' }));
+  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { ...latest, enabled: false }));
+});
+
+it('submits the revision displayed when editing instead of replacing a newer task', async () => {
+  const original = { ...task('mine', 'deploy-agent', 'test-user@example.com'), revision: 4 };
+  mockListTasks.mockResolvedValue([original]);
+  mockUpdateTask.mockResolvedValue({ task: { ...original, name: 'Renamed', revision: 5 } });
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  fireEvent.click(await screen.findByText('Deploy Agent'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit mine' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
+  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { name: 'Renamed', revision: 4 }));
 });

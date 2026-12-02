@@ -29,6 +29,7 @@ from autonomous_agents.models import (
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
 )
 from autonomous_agents.services.task_id import generate_task_id
@@ -191,6 +192,7 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
     return {
         "manual_run_context_version": 1,
         "id": task.id,
+        "revision": task.revision,
         "name": task.name,
         "description": task.description,
         "agent": task.agent,
@@ -199,6 +201,7 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
         "llm_provider": task.llm_provider,
         "trigger": _serialize_trigger(task),
         "enabled": task.enabled,
+        "metadata": task.metadata,
         "next_run": next_run_iso,
         "last_ack": ack_dump,
         "chat_conversation_id": (
@@ -280,7 +283,7 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
 
     # The server owns the id. Whatever the client sent is discarded
 
-    task = payload.model_copy(update={"id": generate_task_id(payload.name)})
+    task = payload.model_copy(update={"id": generate_task_id(payload.name), "revision": 0})
 
     # The service, never the create payload, owns initial webhook credentials.
     # This guarantees every newly-created webhook is signed and prevents a
@@ -455,6 +458,9 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
             update={"owner_id": existing.owner_id, "owner_sub": existing.owner_sub}
         )
 
+    if "metadata" not in task.model_fields_set:
+        task = task.model_copy(update={"metadata": existing.metadata})
+
     _assert_webhook_provider_enabled(task)
 
     # Webhook secret preservation: GET responses redact the secret to
@@ -510,6 +516,8 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
 
     try:
         updated = await store.update(task_id, task)
+    except TaskConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

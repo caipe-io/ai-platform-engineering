@@ -16,6 +16,13 @@ import type { MCPCredentialSource,MCPServerConfig } from "@/types/dynamic-agent"
  * `deploy/agentgateway/config_bridge.py`.
  */
 export const BUILTIN_MCP_CREDENTIAL_SOURCES: Record<string, MCPCredentialSource[]> = {
+  autonomous: [
+    {
+      kind: "caller_token",
+      name: "X-CAIPE-Provider-Token",
+      target: "header",
+    },
+  ],
   github: [
     {
       kind: "provider_connection",

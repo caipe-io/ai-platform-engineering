@@ -28,6 +28,7 @@ const baseProps = {
   onEdit: jest.fn(),
   onDelete: jest.fn(),
   onTrigger: jest.fn(),
+  onToggleEnabled: jest.fn(),
 };
 
 it("renders one collapsed row per task and no run history until expanded", () => {
@@ -120,4 +121,14 @@ it("shows the copyable hook path for webhook tasks when expanded", async () => {
   expect(screen.getByTestId("webhook-hook-path")).toHaveTextContent(
     "/api/v1/hooks/hooked",
   );
+});
+
+it.each([true, false])("offers the correct enabled-state action (enabled=%s)", async (enabled) => {
+  const user = userEvent.setup();
+  const onToggleEnabled = jest.fn();
+  const task = makeTask({ id: "example", name: "Status", enabled });
+  render(<AgentTaskAccordion {...baseProps} tasks={[task]} onToggleEnabled={onToggleEnabled} />);
+  await user.click(screen.getByRole("button", { name: /Status/ }));
+  await user.click(screen.getByRole("button", { name: enabled ? "Pause" : "Resume", exact: true }));
+  expect(onToggleEnabled).toHaveBeenCalledWith(task);
 });

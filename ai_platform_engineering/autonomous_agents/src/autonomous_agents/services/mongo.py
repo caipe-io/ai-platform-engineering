@@ -63,6 +63,13 @@ class TaskNotFoundError(Exception):
         self.task_id = task_id
 
 
+class TaskConflictError(Exception):
+    """The task changed after the caller read it."""
+
+    def __init__(self, task_id: str) -> None:
+        super().__init__(f"Task '{task_id}' changed; reload it and retry your changes")
+
+
 @runtime_checkable
 class TaskStore(Protocol):
     """Async CRUD interface for :class:`TaskDefinition` records.
@@ -90,6 +97,7 @@ class TaskStore(Protocol):
         pass
 
     async def update(self, task_id: str, task: TaskDefinition) -> TaskDefinition:
+        """Atomically replace task.revision or raise TaskConflictError; increment it on success."""
         pass
 
     async def delete(self, task_id: str) -> None:
@@ -435,16 +443,22 @@ class MongoService:
     async def update_task(
         self, task_id: str, task: TaskDefinition
     ) -> TaskDefinition:
-        """Full-replace the task document. Raises on missing target."""
+        """Replace only the revision read by the caller, including legacy rows."""
         if task.id != task_id:
             raise ValueError(
                 f"path task_id '{task_id}' does not match body id '{task.id}'"
             )
-        doc = await self._task_to_doc(task)
-        result = await self._tasks().replace_one({"_id": task_id}, doc, upsert=False)
+        updated = task.model_copy(update={"revision": task.revision + 1})
+        doc = await self._task_to_doc(updated)
+        query: dict[str, Any] = {"_id": task_id, "revision": task.revision}
+        if task.revision == 0:
+            query = {"_id": task_id, "$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
+        result = await self._tasks().replace_one(query, doc, upsert=False)
         if result.matched_count == 0:
-            raise TaskNotFoundError(task_id)
-        return task
+            if await self._tasks().find_one({"_id": task_id}, {"_id": 1}) is None:
+                raise TaskNotFoundError(task_id)
+            raise TaskConflictError(task_id)
+        return updated
 
     async def delete_task(self, task_id: str) -> None:
         result = await self._tasks().delete_one({"_id": task_id})

@@ -137,6 +137,8 @@ agentSecrets:
 # An in-cluster MCP HTTP Deployment + Service is created when mode is "http" and
 # useRemoteMcpServer is not set. stdio mode / useRemoteMcpServer create no deploy.
 mcp:
+  # Evaluate Helm expressions in mcp.env only when explicitly enabled.
+  templateEnv: false
   mode: "http"
   # MCP container image configuration
   image:

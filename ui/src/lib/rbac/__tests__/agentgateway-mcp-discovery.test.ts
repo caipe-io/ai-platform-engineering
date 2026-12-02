@@ -126,6 +126,7 @@ describe("AgentGateway MCP discovery", () => {
       expect(extractAgentGatewayMcpTargets(config).map((target) => target.id).sort()).toEqual(
         [
           "argocd",
+          "autonomous",
           "backstage",
           "confluence",
           "gitlab",
@@ -268,6 +269,12 @@ describe("AgentGateway MCP discovery", () => {
         agentgateway_target_endpoint: "http://rag-server:9446/mcp",
       }),
     );
+  });
+
+  it("forwards the Autonomous caller token without a service-account fallback", () => {
+    expect(builtinCredentialSourcesFor("autonomous")).toEqual([
+      { kind: "caller_token", name: "X-CAIPE-Provider-Token", target: "header" },
+    ]);
   });
 
   it("attaches built-in caller_token credential source for the knowledge-base target", () => {

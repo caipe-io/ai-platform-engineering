@@ -1354,6 +1354,20 @@ services:
   #
   # Ports:
   #   - 8002: Autonomous Agents API (proxied via UI at /api/autonomous)
+  mcp-autonomous:
+    image: ghcr.io/caipe-io/mcp-autonomous:${IMAGE_TAG:-localtag}
+    build:
+      context: .
+      dockerfile: build/agents/Dockerfile.mcp
+      args:
+        AGENT_NAME: autonomous
+    environment:
+      - AUTONOMOUS_API_URL=http://caipe-ui:3000/api/autonomous
+      - MCP_MODE=streamable-http
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8000
+    profiles: [mcp-autonomous]
+
   autonomous-agents:
     build:
       # Dockerfile itself lives at the repo root under build/
