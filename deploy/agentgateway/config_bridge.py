@@ -124,6 +124,7 @@ PROVIDER_TOKEN_BEARER_TRANSFORM: dict[str, Any] = {
 # per-user RAG group RBAC) or a caipe-platform service token (non-user contexts) on
 # X-CAIPE-Provider-Token, which this rewrites into the upstream Authorization header.
 DEFAULT_MCP_ROUTE_POLICY_OVERRIDES: dict[str, dict[str, Any]] = {
+    "autonomous": PROVIDER_TOKEN_BEARER_TRANSFORM,
     "confluence": PROVIDER_TOKEN_BEARER_TRANSFORM,
     "github": PROVIDER_TOKEN_BEARER_TRANSFORM,
     "gitlab": PROVIDER_TOKEN_BEARER_TRANSFORM,

@@ -28,7 +28,7 @@ def _cache() -> MagicMock:
 
 @pytest.mark.parametrize("protocol", ["custom", "agui"])
 @pytest.mark.parametrize("resume", [False, True])
-async def test_stream_error_preserves_reason(monkeypatch: pytest.MonkeyPatch, protocol: str, resume: bool) -> None:
+async def test_stream_error_returns_safe_recovery_guidance(monkeypatch: pytest.MonkeyPatch, protocol: str, resume: bool) -> None:
     monkeypatch.setattr(chat, "get_runtime_cache", _cache)
     agent = DynamicAgentConfig(
         _id="example-agent",
@@ -50,7 +50,8 @@ async def test_stream_error_preserves_reason(monkeypatch: pytest.MonkeyPatch, pr
         else chat._generate_sse_events(**kwargs, message="start")
     )
     wire = "".join([frame async for frame in frames])
-    assert ERROR in wire and chat.GENERIC_AGENT_ERROR not in wire
+    assert chat.TOOL_CALL_RECOVERY_ERROR in wire
+    assert ERROR not in wire
 
 
 async def test_invoke_returns_actionable_422(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,7 +73,7 @@ async def test_invoke_returns_actionable_422(monkeypatch: pytest.MonkeyPatch) ->
         mongo=mongo,
     )
     assert response.status_code == 422
-    assert json.loads(response.body)["error"] == ERROR
+    assert json.loads(response.body)["error"] == chat.TOOL_CALL_RECOVERY_ERROR
 
 
 @pytest.mark.parametrize("protocol", ["custom", "agui"])

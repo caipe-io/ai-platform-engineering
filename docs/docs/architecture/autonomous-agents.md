@@ -49,6 +49,18 @@ loads all tasks from MongoDB into APScheduler or the webhook registry. Creating,
 editing, disabling, or deleting a task updates those process-local runtimes
 without a restart.
 
+### Manual runs with context
+
+In CAIPE 1.4.0, an authenticated caller can submit bounded JSON context when
+manually running an enabled task. Send a UUID as `request_id` and the context as
+a JSON object of at most 16 KiB. Use the same request ID when retrying the same
+submission. The service scopes deduplication to the task and request ID and
+returns the run ID. The context is treated as untrusted agent input.
+
+![The Autonomous API checks task access and claims a task-scoped request ID before queueing a contextual run. The runner records results in MongoDB.](/diagrams/autonomous-manual-runs.svg)
+
+[Download editable Excalidraw](/diagrams/autonomous-manual-runs.excalidraw)
+
 ## Access and enablement
 
 Autonomous access has two independent checks:
@@ -333,3 +345,26 @@ Keep `replicaCount: 1` with the current implementation. The chart uses a
 
 The current implementation does not use SQS, DynamoDB, a distributed
 scheduler lease, or a separate worker deployment.
+
+## Manage tasks through MCP
+
+Enable Autonomous and its MCP server in Helm with `tags.autonomous-agents=true`
+and `tags.mcp-autonomous=true`. Set `mcp-autonomous.mcp.agentgateway.enabled=true`
+to expose `/mcp/autonomous` through the existing gateway integration.
+Docker Compose starts the optional MCP with `mcp-autonomous`, alongside the
+separate `autonomous-agents` execution profile. Enabling the Autonomous UI or
+execution service alone does not enable its MCP.
+
+Give an agent access to the **Autonomous** MCP server to create, inspect, edit,
+pause, resume, delete and run tasks for the caller. The tools use the UI's
+`/api/autonomous` API with the authenticated caller token. Existing Autonomous
+eligibility, agent-use and task-ownership checks apply. Scheduler remains
+available independently.
+
+In the agent editor, open **Tools → MCP Tool Access**, select **Autonomous**
+and the allowed tools, then save. Users can ask for schedules in ordinary
+language. The MCP is not attached to every agent automatically. Existing
+installations register the new route through the authenticated organization-admin
+`POST /api/mcp-servers/agentgateway/sync` API with `{"ids":["autonomous"]}`;
+first-run discovery can populate an empty catalog. The package README at
+`ai_platform_engineering/mcp/autonomous/README.md` describes the deployment switches and setup steps.

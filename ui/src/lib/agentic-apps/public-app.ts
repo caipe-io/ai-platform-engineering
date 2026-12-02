@@ -1,6 +1,7 @@
 import { agenticAppHostPaths, ownsAppPath } from "./host-routes";
 
 import type {
+  AgenticAppNavigationSectionConfig,
   ConfiguredAgenticApp,
   PublicAgenticApp,
 } from "@/types/agentic-app";
@@ -10,8 +11,14 @@ import { resolveAgenticAppIcon } from "../../../app-sdk/agentic-app-manifest.mjs
 export function buildPublicAgenticApp(
   app: ConfiguredAgenticApp,
   canLaunch: boolean,
+  visibleSections?: ReadonlySet<AgenticAppNavigationSectionConfig>,
 ): PublicAgenticApp {
   const icon = resolveAgenticAppIcon(app.manifest.id, app.manifest.catalog?.icon);
+  const href = agenticAppEntryHref(app);
+  const hostPaths = agenticAppHostPaths(app);
+  const sections = canLaunch ? ownedAgenticAppNavigationSections(app)
+    .filter(section => !section.visibility || visibleSections?.has(section))
+    .map(({ label, href }) => ({ label, href })) : [];
   return {
     appId: app.installation.appId,
     feedbackEnabled: Boolean(app.installation.feedbackPath || app.installation.feedbackGitHub),
@@ -26,15 +33,16 @@ export function buildPublicAgenticApp(
     ...(app.manifest.ui.navigation && app.installation.navigationOverrides?.visible !== false ? {
       navigation: {
         label: app.installation.navigationOverrides?.label ?? app.manifest.ui.navigation.label,
-        href: agenticAppEntryHref(app),
+        href,
         icon: app.manifest.ui.navigation.icon,
         order: app.installation.navigationOverrides?.order ?? app.manifest.surfaces.navOrder,
+        ...(sections?.length ? { sections } : {}),
       },
     } : {}),
     displayName: app.manifest.displayName,
     ...(icon ? { icon } : {}),
     description: app.manifest.description,
-    href: agenticAppEntryHref(app),
+    href,
     canLaunch,
     blockedReasons: canLaunch ? [] : ["unauthorized"],
     categories: app.manifest.catalog?.categories ?? [],
@@ -42,8 +50,16 @@ export function buildPublicAgenticApp(
     uiMode: app.manifest.ui.profiles.find(
       (profile) => profile.id === app.installation.selectedUiProfile,
     )?.mode,
-    hostPaths: agenticAppHostPaths(app),
+    hostPaths,
   };
+}
+
+export function ownedAgenticAppNavigationSections(app: ConfiguredAgenticApp) {
+  const hostPaths = agenticAppHostPaths(app);
+  const roots = hostPaths.length ? hostPaths : [agenticAppEntryHref(app)];
+  return (app.installation.navigationOverrides?.sections ?? []).filter(
+    ({ href }) => roots.some(root => ownsAppPath(root, href.split("?", 1)[0])),
+  );
 }
 
 export function agenticAppEntryHref(app: ConfiguredAgenticApp): string {

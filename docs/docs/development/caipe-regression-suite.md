@@ -101,7 +101,7 @@ enough to determine which kind of evidence they provide.
 | AGT-01 | core | Private agent creation/edit/version/delete persist; owner executes; another user cannot discover/read/run/manage it |
 | AGT-02 | core | Team agent member can discover/run but cannot manage; outsider is denied; owner/team-admin policy holds |
 | AGT-03 | core | Global agent execution and management follow declared policy; exact global grants are present and revocable |
-| AGT-04 | core | Selected MCP tools and credential bindings persist; an actual allowed tool executes with caller/agent identity; unavailable or unauthorized tools fail closed |
+| AGT-04 | core | Selected MCP tools and credential bindings persist; an actual allowed tool executes with caller/agent identity after caller-token refresh, including existing chats; unavailable or unauthorized tools fail closed |
 | MODEL-01 | core | Existing environment models still run; saved provider/model create/test/edit/reload works; credential revisions and revoked access invalidate cached clients |
 | LEGACY-01 | deepagents | Capture a baseline-created SRE/Deep Agents chat; candidate resumes it with original runtime, context, tools and history; changing defaults does not silently migrate it |
 | LEGACY-02 | deepagents | Existing saved agent definitions, MCP bindings and model settings execute after upgrade; explicit migration, if supported, preserves history and can recover from interruption |
@@ -155,7 +155,7 @@ platform changes use an isolated deployment with explicit scope.
 | SET-01 | core | Personal appearance/chat/features/notification/default-agent preferences save independently, survive reload and remain user-scoped; failed autosave rolls back with an actionable error |
 | SET-02 | core | Platform defaults, announcements and feature/navigation settings enforce admin policy; personal/channel default precedence and missing-agent fallbacks hold; View as cannot mutate |
 | SET-03 | core | First-user setup/tour/onboarding completion and dismissal persist; unauthorized setup APIs and repeat submissions cannot reset another user's state or overwrite platform resources |
-| AUTO-01 | autonomous | Disposable task create/edit/manual run/pause/delete preserve agent, allowed tools, execution identity and conversation link; invalid/foreign task operations fail without partial state |
+| AUTO-01 | autonomous | Browser and native MCP task create/edit/manual run/pause/resume/delete preserve agent, allowed tools, execution identity and conversation link; stale concurrent edits cannot undo a pause; invalid/foreign task operations fail without partial state |
 | AUTO-02 | autonomous | Approved fixture webhook verifies signature/secret, timestamp and declarative filters; replay, malformed/oversized payloads, mismatched task identity and KMS/secret failures cannot trigger execution |
 | AUTO-03 | autonomous | Cron/timezone, enable/disable and one bounded trigger produce the intended run; missed/overlapping schedules, restart and delivery retries follow declared policy without duplicate side effects |
 | AUTO-04 | autonomous | Trigger-instance state, logs and streamed history remain correlated after reconnect/restart; error/cancel/retry and follow-up handling cannot attach another task's run |
@@ -163,7 +163,7 @@ platform changes use an isolated deployment with explicit scope.
 | NOTIF-02 | notifications | Preferences, severity/channel filters, deduplication and approved Slack/Webex delivery behave as configured; opt-out and invalid destinations prevent delivery; retries do not duplicate actions |
 | NOTIF-03 | notifications | App-scoped notification publishing validates declared capability, recipient and installation scope; disabled/foreign apps, forged publisher identity and unsafe action links are denied |
 | OBS-02 | core | Audit queries/filtering/pagination and actor/object/run correlation match real success/failure; storage or writer failure is visible; private prompts, credentials and another tenant's records stay concealed |
-| OBS-03 | core | Insights/statistics/feedback date ranges and aggregation match disposable fixture operations; feedback edits and raw activity enforce ownership and admin policy |
+| OBS-03 | core | Insights statistics and feedback filters, aggregates, and trends match disposable fixture operations. Feedback reports pending requests and applies only the current results. Cached responses respect current authorization and resource scope. Feedback edits and raw activity enforce ownership and admin policy |
 | DEP-04 | core | Isolated mixed host/app/worker versions and migration interruption preserve compatibility or reject unsupported combinations visibly; compatible restore/revert recovers stored catalogs, bindings and grants |
 | DEP-05 | core | Isolated dependency outage/restart and interrupted persistence exercise bounded retries, readiness recovery, event/checkpoint durability and producer fencing without acknowledged-data loss |
 | PERF-01 | performance | Approved isolated baseline measures bounded login/catalog/chat/tool/replay latency, concurrency and resource growth; record workload, percentiles and error rate against declared budgets, without load-testing shared users |
@@ -179,7 +179,7 @@ agent's text about its runtime.
 |---|---|---|
 | RUN-01 | each runtime | Real model reply; follow-up recalls a unique marker; one approved tool call has successful execution evidence; result persists after reload |
 | RUN-02 | each runtime | Reload/reconnect during a running tool; attach another authorized viewer; recover the same run with ordered replay and exactly one producer |
-| RUN-03 | each runtime | Stop, reload while stopping, then send another turn; cancellation is persisted and workers drain; uncertain admission does not duplicate a run |
+| RUN-03 | each runtime | Stop, reload while stopping, then send another turn; cancellation waits for the local producer to release its session even if terminal status is already persisted; workers drain and uncertain admission does not duplicate a run |
 | RUN-04 | each runtime | Exercise supported form/approval interrupt and typed resume/rejection; invalid resume and read-only send/stop are denied |
 | RUN-05 | each runtime | Execute an attached safe skill and verify its output marker; baseline skill instructions and tool scope survive restart/reload |
 | RUN-06 | each runtime | Exercise supported attachments/subagents or the declared rejection; delegation uses the saved child runtime and caller's allowed tools, without flattening or scope expansion |
@@ -195,9 +195,9 @@ agent's text about its runtime.
 | KB-02 | rag | Custom search tool grants follow private/team/global transitions; selected KB and source permissions are enforced on actual calls |
 | KB-03 | rag | Failed ingest request and per-document processing failure preserve retryability; checkpoint/job completion matches indexed documents, not HTTP acceptance alone |
 | KB-04 | rag | Collections and graph query/expand/reset/deep-link honor source/collection permissions; disabled graph, foreign entity, malformed cursor and backend outage reveal no hidden content |
-| KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable |
+| KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable; the RAG state migration preserves durable state, gates writes until verification, and reports cutover progress in the admin UI |
 | KB-06 | rag | Retrieval filter/rerank/citation/source opening stay grounded and scoped; empty/no-match queries, deleted sources and publication transitions cannot return revoked content |
-| APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold |
+| APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold; sidebar app labels open the app, separate chevrons preserve disclosure state, and app-authorized sections follow the current viewer's access |
 | APP-02 | app-assistant | Existing assistant binding and chat data survive upgrade; app launcher, regular chat and bot entry points select the intended authorized assistant |
 | APP-03 | app-assistant | Manifest installation validates selected UI profile, version and exclusive route/slot/API ownership; legacy manifests migrate explicitly; duplicate claims, invalid capability requests and disabled installation fail safely |
 | APP-04 | native-app | Trusted native module/descriptor versions match; host navigation, styles, context, slots and API base paths work; invalid packages, missing exports and declared server hooks are rejected by publisher/host checks |
@@ -206,7 +206,7 @@ agent's text about its runtime.
 | SLACK-01 | slack | Real approved DM and channel mention receive complete replies; thread follow-up retains context; messages map to persisted host conversations |
 | SLACK-02 | slack | Repeat legacy, remote-runtime and app-assistant routing; existing thread binding survives default/preference changes and reconnects |
 | SLACK-03 | slack | Real form/tool approval and rejection resume correctly through the deployed BFF; timeout/cancellation and retry do not duplicate replies/actions |
-| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; restore fixture-only preferences/routes |
+| SLACK-04 | slack | Linked-user, channel/team and tool access are enforced; unlinked/revoked users and unmapped channels cannot execute; Slack directory lookups require authorized BFF and service-account identities, and complete snapshots survive cache refresh and restart; restore fixture-only preferences/routes |
 | WEBEX-01 | webex | Real approved 1:1 and space mention receive complete replies; thread follow-up retains context and persisted host history |
 | WEBEX-02 | webex | Repeat legacy, remote-runtime and app-assistant routing; existing threads survive default/preference changes and reconnects |
 | WEBEX-03 | webex | Exercise supported attachments, form/approval, stop/retry and provider failures; verify real delivery, processing and typed resume |

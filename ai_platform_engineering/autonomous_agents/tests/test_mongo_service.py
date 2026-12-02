@@ -10,6 +10,7 @@ Mongo container.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,7 @@ from autonomous_agents.services.mongo import (
     MongoTaskStoreAdapter,
     RunStore,
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
     TaskStore,
 )
@@ -223,7 +225,7 @@ class TestTaskCrud:
             enabled=False,
         )
         returned = await service.update_task("t1", new_version)
-        assert returned == new_version
+        assert returned == new_version.model_copy(update={"revision": 1})
 
         fetched = await service.get_task("t1")
         assert fetched is not None
@@ -849,3 +851,27 @@ class TestChatHistoryPublisherOwnership:
         user_participants = [p for p in conv["participants"] if p["type"] == "user"]
         assert len(user_participants) == 1
         assert user_participants[0]["id"] == "bob@example.com"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_concurrent_edits_compare_revision_atomically(service: MongoService, legacy: bool):
+    await service.create_task(_task("concurrent"))
+    if legacy:
+        await service._tasks().update_one({"_id": "concurrent"}, {"$unset": {"revision": ""}})
+    first = await service.get_task("concurrent")
+    second = await service.get_task("concurrent")
+    assert first is not None and second is not None
+    outcomes = await asyncio.gather(
+        service.update_task("concurrent", first.model_copy(update={"enabled": False})),
+        service.update_task("concurrent", second.model_copy(update={"name": "Renamed"})),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(outcome, TaskConflictError) for outcome in outcomes) == 1
+    saved = await service.get_task("concurrent")
+    assert saved is not None and saved.revision == 1
+    assert saved.enabled is False
+    assert saved.name == first.name
+    with pytest.raises(TaskConflictError):
+        await service.update_task("concurrent", second)
+    assert (await service.get_task("concurrent")) == saved

@@ -181,6 +181,14 @@ def _validate_allowed_tools_subset(
 router = APIRouter(prefix="/chat", tags=["chat"])
 GENERIC_AGENT_ERROR = "Agent execution failed. Check server logs for details."
 CONVERSATION_BUSY_ERROR = "This conversation is active or owned by another runtime. Wait for it to finish or reconcile its session."
+INVALID_RESPONSE_SCHEMA_ERROR = "Invalid structured response schema. Check the requested JSON Schema."
+TOOL_CALL_RECOVERY_ERROR = "The model could not complete its response after retrying. Try a smaller request or increase the model's output token limit."
+
+
+def _output_error_message(error: ToolCallRecoveryError | StructuredResponseError) -> str:
+    if isinstance(error, StructuredResponseError):
+        return INVALID_RESPONSE_SCHEMA_ERROR
+    return TOOL_CALL_RECOVERY_ERROR
 
 
 class RestartRuntimeRequest(BaseModel):
@@ -365,7 +373,11 @@ async def _generate_sse_events(
         # so the client surface (Slack/Webex/UI) can tell the operator what
         # to fix. Anything else falls through to the generic message.
         cause = e.cause
-        if isinstance(cause, (LLMConfigError, StructuredResponseError)):
+        if isinstance(cause, StructuredResponseError):
+            logger.warning("Agent '%s' rejected the requested structured response schema", agent_config.name)
+            for frame in encoder.on_run_error(INVALID_RESPONSE_SCHEMA_ERROR):
+                yield frame
+        elif isinstance(cause, LLMConfigError):
             logger.warning(
                 f"Agent '{agent_config.name}' has invalid invocation configuration: {cause}"
             )
@@ -379,7 +391,7 @@ async def _generate_sse_events(
                 yield frame
     except (ToolCallRecoveryError, StructuredResponseError) as exc:
         logger.warning("Agent output request failed for agent %s", agent_config.id)
-        for frame in encoder.on_run_error(str(exc)):
+        for frame in encoder.on_run_error(_output_error_message(exc)):
             yield frame
     except NativeThreadBusyError:
         logger.info("Native conversation is busy: %s", session_id)
@@ -520,13 +532,17 @@ async def _generate_resume_sse_events(
         for frame in encoder.on_run_error("This agent is at capacity right now. Please try again in a moment."):
             yield frame
     except RuntimeInitError as exc:
-        message = str(exc.cause) if isinstance(exc.cause, (LLMConfigError, StructuredResponseError)) else GENERIC_AGENT_ERROR
         logger.warning("Agent resume initialization failed: %s", type(exc.cause).__name__)
+        message = GENERIC_AGENT_ERROR
+        if isinstance(exc.cause, StructuredResponseError):
+            message = INVALID_RESPONSE_SCHEMA_ERROR
+        elif isinstance(exc.cause, LLMConfigError):
+            message = str(exc.cause)
         for frame in encoder.on_run_error(message):
             yield frame
     except (ToolCallRecoveryError, StructuredResponseError) as exc:
         logger.warning("Agent output request failed for agent %s", agent_config.id)
-        for frame in encoder.on_run_error(str(exc)):
+        for frame in encoder.on_run_error(_output_error_message(exc)):
             yield frame
     except NativeThreadBusyError:
         logger.info("Native conversation is busy: %s", session_id)
@@ -703,7 +719,7 @@ async def chat_invoke(
             status_code=422 if schema_error else 500,
             content={
                 "success": False,
-                "error": str(exc.cause) if schema_error else GENERIC_AGENT_ERROR,
+                "error": INVALID_RESPONSE_SCHEMA_ERROR if schema_error else GENERIC_AGENT_ERROR,
                 "agent_id": agent.id,
                 "conversation_id": request.conversation_id,
                 "trace_id": request.trace_id,
@@ -727,7 +743,7 @@ async def chat_invoke(
             status_code=422,
             content={
                 "success": False,
-                "error": str(exc),
+                "error": _output_error_message(exc),
                 "agent_id": agent.id,
                 "conversation_id": request.conversation_id,
                 "trace_id": request.trace_id,

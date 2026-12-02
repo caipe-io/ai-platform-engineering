@@ -4,6 +4,9 @@
     "@opencode-ai/plugin": "1.3.17"
   },
   "overrides": {
+    "@opencode-ai/sdk": {
+      "cross-spawn": "7.1.2"
+    },
     "zod": "4.6.6"
   }
 }

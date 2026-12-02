@@ -11,6 +11,7 @@ import tenacity
 from common.models.rag import DataSourceInfo, DocumentMetadata, StructuredEntity
 from common.models.server import AuthHeader, DocumentIngestRequest, IngestorPingRequest, ExploreDataEntityRequest
 from common.job_manager import JobStatus, JobInfo
+from common.mongo_storage import CURRENT_CLAIM
 from common.constants import (
   DATASOURCE_SCHEDULE_CHECK_INTERVAL,
   MIN_RELOAD_INTERVAL,
@@ -345,14 +346,14 @@ class Client:
     async with aiohttp.ClientSession(timeout=_CREDENTIAL_SERVICE_TIMEOUT) as session:
       async with session.post(url, json={"secret_ref": secret_ref, "intended_use": intended_use}, headers=headers) as resp:
         if resp.status in (401, 403):
-          raise PermissionError(f"Ingestor '{self.ingestor_name}' is not authorized to use credential '{secret_ref}'. Grant it access from the credential's sharing settings.")
+          raise PermissionError(f"Ingestor '{self.ingestor_name}' is not authorized to use the configured credential. Grant it access from the credential's sharing settings.")
         resp.raise_for_status()
         payload = await resp.json()
 
     data = payload.get("data", payload)
     credential = data.get("credential")
     if not isinstance(credential, str) or not credential:
-      raise ValueError(f"Credential service returned no value for '{secret_ref}'")
+      raise ValueError("Credential service returned no value for the configured credential")
     return credential
 
   async def resolve_auth_headers(self, url: str, auth_headers: Optional[List[AuthHeader]]) -> tuple[Dict[str, str], List[str]]:
@@ -361,8 +362,8 @@ class Client:
 
     Static headers pass through untouched; only those referencing a credential
     reach the credential service. Returns the header map alongside the credential
-    references used, which are safe to log and let a failed crawl name the
-    credential without exposing its value.
+    references used so a failed crawl can identify the credential without
+    exposing its value.
 
     Refuses to render any header for a non-HTTPS URL: the header goes out on
     the crawl's very first request, not just on a redirect hop, so a plain-HTTP
@@ -384,7 +385,7 @@ class Client:
         rendered[header.header_name] = header.render()
 
     if labels:
-      logger.info(f"Resolved {len(labels)} header(s) from credential(s): {', '.join(labels)}")
+      logger.info("Resolved %d request header(s) from stored credentials", len(labels))
     logger.info(f"Applying {len(rendered)} request header(s) to this crawl")
     return rendered, labels
 
@@ -400,6 +401,10 @@ class Client:
         Dictionary of HTTP headers
     """
     headers = {"Content-Type": "application/json"}
+    claim = CURRENT_CLAIM.get()
+    if claim:
+      headers["X-RAG-Claim-Token"] = claim["token"]
+      headers["X-RAG-Datasource-ID"] = claim["_id"]
 
     # Add ingestor identification headers
     headers["X-Ingestor-Type"] = self.ingestor_type

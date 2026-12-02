@@ -15,11 +15,10 @@ import { MessageCircle } from "lucide-react";
 interface WebexStatsSectionProps {
   error?: string | null;
   loading?: boolean;
-  rangeLabel: string;
   webex?: AdminWebexStats;
 }
 
-export function WebexStatsSection({ error, loading = false, webex, rangeLabel }: WebexStatsSectionProps) {
+export function WebexStatsSection({ error, loading = false, webex }: WebexStatsSectionProps) {
   if (!webex && !loading && !error) return null;
 
   return (
@@ -54,7 +53,7 @@ export function WebexStatsSection({ error, loading = false, webex, rangeLabel }:
             </div>
             {webex.configured_spaces_daily && webex.configured_spaces_daily.length > 0 && (
               <div className="mt-4">
-                <p className="text-xs text-muted-foreground mb-2">Configured spaces over time ({rangeLabel})</p>
+                <p className="text-xs text-muted-foreground mb-2">Configured spaces over time</p>
                 <SimpleLineChart
                   data={webex.configured_spaces_daily.map((point) => ({
                     label: new Date(point.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
@@ -80,7 +79,7 @@ export function WebexStatsSection({ error, loading = false, webex, rangeLabel }:
         >
           {webex && webex.daily.length > 0 ? <Card>
           <CardHeader>
-            <CardTitle>Daily Webex Activity ({rangeLabel})</CardTitle>
+            <CardTitle>Daily Webex Activity</CardTitle>
             <CardDescription>Thread interactions per day</CardDescription>
           </CardHeader>
           <CardContent>

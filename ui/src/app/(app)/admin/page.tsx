@@ -11,7 +11,8 @@ TopCreatorsCard,
 VisibilityBreakdown,
 } from "@/components/admin/insights/SkillMetricsCards";
 import { AsyncStatsCard } from "@/components/admin/insights/AsyncStatsCard";
-import { AppUsageCard } from "@/components/admin/insights/AppUsageCard";
+import { ActiveTeamsCard } from "@/components/admin/insights/ActiveTeamsCard";
+import { InsightsSourcePicker, type InsightsSource } from "@/components/admin/insights/InsightsSourcePicker";
 import { AutonomousTeamAccessPanel } from "@/components/admin/autonomous/AutonomousTeamAccessPanel";
 import { ReviewConfigsTab } from "@/components/admin/settings/ReviewConfigsTab";
 import { CaipeTourSettings } from "@/components/admin/settings/CaipeTourSettings";
@@ -137,6 +138,7 @@ interface FeedbackEntry {
 interface FeedbackData {
   entries: FeedbackEntry[];
   channels?: string[];
+  users?: string[];
   summary?: {
     positive: number;
     negative: number;
@@ -383,7 +385,7 @@ function OverviewStatsCards({
           <CardContent>
             <div className="text-2xl font-bold">{overview.total_users}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              DAU: {overview.dau} | MAU: {overview.mau}
+              DAU: {overview.dau} | WAU: {overview.wau} | MAU: {overview.mau}
             </p>
           </CardContent>
         </Card> : undefined}
@@ -450,7 +452,7 @@ function isValidDateRange(from: string | null, to: string | null): from is strin
 }
 
 function AdminPage() {
-  const { status } = useSession();
+  const { data: session, status } = useSession();
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -480,6 +482,7 @@ function AdminPage() {
   // from this — it has its own server-paginated state (`gridTeams`) so the
   // grid only ever renders one page of cards.
   const [teams, setTeams] = useState<Team[]>([]);
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [teamSearch, setTeamSearch] = useState("");
   // Server-paginated Teams grid state. `gridTeams` holds only the current
   // page; `gridSearch` is the debounced query sent to the server.
@@ -700,7 +703,7 @@ function AdminPage() {
   const [teamPendingDelete, setTeamPendingDelete] = useState<Team | null>(null);
   // ── Shared filters (source, users, date range) across feedback + stats tabs ──
   const requestedSource = searchParams.get('source');
-  const sourceFromUrl: 'all' | 'web' | 'slack' | 'webex' | 'api' =
+  const sourceFromUrl: InsightsSource =
     requestedSource === 'web' || requestedSource === 'slack' || requestedSource === 'webex' || requestedSource === 'api' ? requestedSource : 'all';
   const usersFromUrl = commaSeparatedFilter(searchParams.get('users'));
   const requestedDatePreset = searchParams.get('dateRange');
@@ -716,9 +719,8 @@ function AdminPage() {
     ? { from: requestedFrom as string, to: requestedTo as string }
     : presetToRange(datePresetFromUrl);
 
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'web' | 'slack' | 'webex' | 'api'>(
-    sourceFromUrl
-  );
+  const [sourceFilter, setSourceFilter] = useState(sourceFromUrl);
+  const feedbackSource = sourceFilter === 'web' || sourceFilter === 'slack' ? sourceFilter : 'all';
   const [userFilter, setUserFilter] = useState<string[]>(usersFromUrl);
   const [datePreset, setDatePreset] = useState<DateRangePreset>(datePresetFromUrl);
   const [dateRange, setDateRange] = useState<DateRange>(dateRangeFromUrl);
@@ -774,7 +776,8 @@ function AdminPage() {
   const feedbackChannelsFromUrl = commaSeparatedFilter(searchParams.get('channels'));
   const feedbackSearchFromUrl = commaSeparatedFilter(searchParams.get('search'));
 
-  const [feedbackData, setFeedbackData] = useState<FeedbackData | null>(null);
+  const [feedbackResult, setFeedbackResult] = useState<{ key: string; data: FeedbackData | null } | null>(null);
+  const [feedbackRetry, setFeedbackRetry] = useState(0);
   const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'positive' | 'negative'>(
     feedbackRatingFromUrl
   );
@@ -782,7 +785,6 @@ function AdminPage() {
   const [feedbackChannels, setFeedbackChannels] = useState<string[]>([]);
   const [feedbackSearchTags, setFeedbackSearchTags] = useState<string[]>(feedbackSearchFromUrl);
   const [feedbackUsers, setFeedbackUsers] = useState<string[]>([]);
-  const [feedbackLoading, setFeedbackLoading] = useState(false);
 
   // Sync feedback-only filters to URL
   const updateFeedbackUrl = (overrides: Record<string, string | null>) => {
@@ -845,8 +847,12 @@ function AdminPage() {
     setPreviousInsightsFilterUrlKey(insightsFilterUrlKey);
     setSourceFilter(sourceFromUrl);
     setUserFilter(usersFromUrl);
-    setDatePreset(datePresetFromUrl);
-    setDateRange(dateRangeFromUrl);
+    if (datePreset !== datePresetFromUrl || (datePresetFromUrl === 'custom' && (
+      dateRange.from !== dateRangeFromUrl.from || dateRange.to !== dateRangeFromUrl.to
+    ))) {
+      setDatePreset(datePresetFromUrl);
+      setDateRange(dateRangeFromUrl);
+    }
     setFeedbackFilter(feedbackRatingFromUrl);
     setFeedbackChannelFilter(feedbackChannelsFromUrl);
     setFeedbackSearchTags(feedbackSearchFromUrl);
@@ -868,7 +874,6 @@ function AdminPage() {
   const selectedStatsAgentNames = statsAgentFilter
     .map((id) => statsAgents.find((agent) => agent.id === id)?.name)
     .filter((name): name is string => Boolean(name));
-  const rangeLabel = datePreset === "1h" ? "1 Hour" : datePreset === "12h" ? "12 Hours" : datePreset === "24h" ? "24 Hours" : datePreset === "7d" ? "7 Days" : datePreset === "90d" ? "90 Days" : datePreset === "custom" ? "Custom Range" : "30 Days";
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
   const selectedStatsFilters = useMemo(() => {
@@ -949,7 +954,6 @@ function AdminPage() {
   const {
     data: stats,
     loadSections: loadStatsSections,
-    refreshing: statsRefreshing,
     reset: resetStatsSections,
     statuses: statsSectionStatuses,
   } = useAdminStatsSections({
@@ -979,24 +983,24 @@ function AdminPage() {
       previousSimulationScopeKeyRef.current = simulationScopeKey;
       visitedTabsRef.current.clear();
       resetStatsSections();
-      setFeedbackData(null);
+      setFeedbackResult(null);
       setStatsChannels([]);
       setStatsAgents([]);
       setFeedbackChannels([]);
       setFeedbackUsers([]);
       setTeams([]);
+      setTeamsLoaded(false);
       setGridTeams([]);
       setGridTotal(0);
       setGridPage(1);
       setGridLoaded(false);
       setSelectedUserId(null);
       setSelectedUserEmail(null);
-      setFeedbackLoading(false);
       resetTopUserPages();
     }
-    if (status !== "authenticated" && getConfig('ssoEnabled')) return;
+    if (adminRoleLoading || adminTabGatesLoading || (status !== "authenticated" && getConfig('ssoEnabled'))) return;
     loadTabDataEvent(activeTab);
-  }, [activeTab, resetStatsSections, resetTopUserPages, simulationScopeKey, status]);
+  }, [activeTab, adminRoleLoading, adminTabGatesLoading, resetStatsSections, resetTopUserPages, simulationScopeKey, status]);
   const fetchTeamsFromDb = async (): Promise<Team[]> => {
     const response = await fetch(withAdminSimulationParams(`/api/admin/teams?fresh=${Date.now()}`, simulationTarget), {
       cache: 'no-store',
@@ -1173,14 +1177,15 @@ function AdminPage() {
     await loadStatsSections();
   };
 
-  const loadTeamsData = async (): Promise<Team[]> => {
+  const loadTeamsData = async (): Promise<void> => {
+    const requestScopeKey = simulationScopeKey;
     try {
       const loadedTeams = await fetchTeamsFromDb();
-      setTeams(loadedTeams);
-      return loadedTeams;
+      if (activeDataScopeKeyRef.current === requestScopeKey) setTeams(loadedTeams);
     } catch (err) {
       console.error('[Admin] Failed to load teams:', err);
-      return [];
+    } finally {
+      if (activeDataScopeKeyRef.current === requestScopeKey) setTeamsLoaded(true);
     }
   };
 
@@ -1210,78 +1215,6 @@ function AdminPage() {
     return () => window.clearTimeout(handle);
   }, [loadSkillStats, skillStatsFilterKey, status]);
 
-  const getFeedbackUrl = (
-    rating = feedbackFilter,
-    page = 1,
-    source = sourceFilter,
-    channels = feedbackChannelFilter,
-    searchTags = feedbackSearchTags,
-    users = userFilter,
-    range = dateRange,
-    availableTeams = teams,
-  ): string => {
-    const params = new URLSearchParams({ page: String(page), limit: '50' });
-    if (rating !== 'all') params.set('rating', rating);
-    if (source !== 'all') params.set('source', source);
-    if (source === 'slack' && channels.length > 0) {
-      params.set('channel', channels.join(','));
-    }
-    if (searchTags.length > 0) params.set('search', searchTags.join(','));
-
-    const selectedUsers = new Set<string>();
-    const selectedTeams = new Set<string>();
-    for (const selection of users) {
-      if (selection.startsWith('team:')) {
-        const team = availableTeams.find((candidate) => candidate.name === selection.slice(5));
-        selectedTeams.add(team?.slug?.trim() || team?._id || selection.slice(5));
-      } else {
-        selectedUsers.add(selection);
-      }
-    }
-    if (selectedUsers.size > 0) params.set('user', [...selectedUsers].join(','));
-    if (selectedTeams.size > 0) params.set('team', [...selectedTeams].join(','));
-    if (range.from) params.set('from', range.from);
-    if (range.to) params.set('to', range.to);
-
-    return withAdminSimulationParams(`/api/admin/feedback?${params}`, simulationTarget);
-  };
-
-  const requestFeedback = async (url: string): Promise<void> => {
-    const requestScopeKey = simulationScopeKey;
-    setFeedbackLoading(true);
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json().catch(() => ({ success: false }));
-        if (data.success && activeDataScopeKeyRef.current === requestScopeKey) {
-          setFeedbackData(data.data);
-          if (data.data.channels) setFeedbackChannels(data.data.channels);
-          if (data.data.users) setFeedbackUsers(data.data.users);
-        }
-      }
-    } catch (err) {
-      console.error('[Admin] Failed to load feedback:', err);
-    } finally {
-      if (activeDataScopeKeyRef.current === requestScopeKey) {
-        setFeedbackLoading(false);
-      }
-    }
-  };
-
-  const loadFeedbackOnce = async (availableTeams: Team[]): Promise<void> => {
-    if (!getConfig('feedbackEnabled')) return;
-    await requestFeedback(getFeedbackUrl(
-      feedbackFilter,
-      1,
-      sourceFilter,
-      feedbackChannelFilter,
-      feedbackSearchTags,
-      userFilter,
-      dateRange,
-      availableTeams,
-    ));
-  };
-
   const loadTabData = async (tab: string) => {
     if (visitedTabsRef.current.has(tab)) return;
     visitedTabsRef.current.add(tab);
@@ -1289,11 +1222,10 @@ function AdminPage() {
     // Teams data is shared across the Stats and Feedback filter dropdowns.
     // Use a data-level key (not the tab name) so it isn't confused with the
     // tab-visit guard that loadTabData adds before invoking the loader.
-    const loadTeamsIfNeeded = (): Promise<Team[]> => {
-      if (isSimulationActive) return Promise.resolve([]);
-      if (visitedTabsRef.current.has('_teams-loaded')) return Promise.resolve(teams);
+    const loadTeamsIfNeeded = async () => {
+      if (isSimulationActive || visitedTabsRef.current.has('_teams-loaded')) return;
       visitedTabsRef.current.add('_teams-loaded');
-      return loadTeamsData();
+      await loadTeamsData();
     };
 
     // Stats data uses a separate key from the tab-visit guard.
@@ -1314,10 +1246,7 @@ function AdminPage() {
       // alongside the rest of the stats data. The Skills tab keeps only the
       // Skill Hubs section, which self-loads.
       stats: async () => { await Promise.all([loadStatsIfNeeded(), loadTeamsIfNeeded(), loadSkillStats()]); },
-      feedback: async () => {
-        const availableTeams = await loadTeamsIfNeeded();
-        await loadFeedbackOnce(availableTeams);
-      },
+      feedback: loadTeamsIfNeeded,
     };
 
     const loader = loaders[tab];
@@ -1326,73 +1255,68 @@ function AdminPage() {
 
   const loadTabDataEvent = useEffectEvent(loadTabData);
 
-  // Load data once when a tab is first visited.
-  useEffect(() => {
-    if (status !== "authenticated" && getConfig('ssoEnabled')) return;
-    loadTabDataEvent(activeTab);
-  }, [activeTab, status]);
+  const feedbackParams = new URLSearchParams({ limit: '50' });
+  if (datePreset === 'custom') {
+    feedbackParams.set('from', dateRange.from);
+    feedbackParams.set('to', dateRange.to);
+  } else {
+    feedbackParams.set('range', datePreset);
+  }
+  if (feedbackFilter !== 'all') feedbackParams.set('rating', feedbackFilter);
+  if (feedbackSource !== 'all') feedbackParams.set('source', feedbackSource);
+  if (feedbackSource === 'slack' && feedbackChannelFilter.length > 0) {
+    feedbackParams.set('channel', feedbackChannelFilter.join(','));
+  }
+  if (feedbackSearchTags.length > 0) feedbackParams.set('search', feedbackSearchTags.join(','));
+  const { teamSlugs, userEmails } = selectedStatsFilters;
+  if (userEmails.length > 0) feedbackParams.set('user', userEmails.join(','));
+  if (teamSlugs.length > 0) feedbackParams.set('team', teamSlugs.join(','));
 
-  const loadFeedback = async (
-    rating?: 'positive' | 'negative' | 'all',
-    page = 1,
-    source?: 'all' | 'web' | 'slack' | 'webex' | 'api',
-    channels?: string[],
-    searchTags?: string[],
-    users?: string[],
-    range?: DateRange,
-  ): Promise<void> => {
-    await requestFeedback(getFeedbackUrl(
-      rating ?? feedbackFilter,
-      page,
-      source ?? sourceFilter,
-      channels ?? feedbackChannelFilter,
-      searchTags ?? feedbackSearchTags,
-      users ?? userFilter,
-      range ?? dateRange,
-      teams,
-    ));
-  };
+  const feedbackQuery = withAdminSimulationParams(`/api/admin/feedback?${feedbackParams}`, simulationTarget);
+  const [feedbackPagination, setFeedbackPagination] = useState({ query: feedbackQuery, page: 1 });
+  if (feedbackPagination.query !== feedbackQuery) {
+    setFeedbackPagination({ query: feedbackQuery, page: 1 });
+  }
 
-  const feedbackFilterKey = useMemo(() => JSON.stringify({
-    channels: feedbackChannelFilter,
-    from: dateRange.from,
-    rating: feedbackFilter,
-    search: feedbackSearchTags,
-    source: sourceFilter,
-    to: dateRange.to,
-    users: userFilter,
-  }), [
-    dateRange.from,
-    dateRange.to,
-    feedbackChannelFilter,
-    feedbackFilter,
-    feedbackSearchTags,
-    sourceFilter,
-    userFilter,
-  ]);
-  const feedbackFilterRef = useRef(feedbackFilterKey);
-  const loadFeedbackEvent = useEffectEvent(() => loadFeedback());
+  const feedbackUrl = `${feedbackQuery}&page=${feedbackPagination.page}`;
+  const feedbackRequestKey = JSON.stringify([feedbackUrl, session?.sub, session?.user?.email, feedbackRetry]);
+  const settledFeedback = feedbackResult?.key === feedbackRequestKey ? feedbackResult : null;
+  const feedbackData = settledFeedback?.data;
+  const canLoadFeedback = activeTab === 'feedback' && !adminRoleLoading && !adminTabGatesLoading
+    && (status === 'authenticated' || !getConfig('ssoEnabled'))
+    && (teamSlugs.length === 0 || teamsLoaded || isSimulationActive);
+
   useEffect(() => {
-    if (feedbackFilterRef.current === feedbackFilterKey) return;
-    feedbackFilterRef.current = feedbackFilterKey;
-    if (!visitedTabsRef.current.has('feedback')) return;
-    if (status !== "authenticated" && getConfig('ssoEnabled')) return;
-    const handle = window.setTimeout(() => {
-      void loadFeedbackEvent();
-    }, 150);
-    return () => window.clearTimeout(handle);
-  }, [feedbackFilterKey, status]);
+    if (!canLoadFeedback || settledFeedback) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(feedbackUrl, { signal: controller.signal });
+        const body = await response.json();
+        if (!response.ok || !body.success || !body.data) throw new Error('Failed to load feedback');
+        if (controller.signal.aborted) return;
+        const data: FeedbackData = body.data;
+        setFeedbackResult({ key: feedbackRequestKey, data });
+        if (data.channels) setFeedbackChannels(data.channels);
+        if (data.users) setFeedbackUsers(data.users);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error('[Admin] Failed to load feedback:', error);
+        setFeedbackResult({ key: feedbackRequestKey, data: null });
+      }
+    })();
+    return () => controller.abort();
+  }, [canLoadFeedback, feedbackRequestKey, feedbackUrl, settledFeedback]);
 
   const handleFeedbackFilterChange = (filter: 'all' | 'positive' | 'negative') => {
     setFeedbackFilter(filter);
     updateFeedbackUrl({ rating: filter !== 'all' ? filter : null });
   };
 
-  const handleFeedbackSourceChange = (source: 'all' | 'web' | 'slack' | 'webex' | 'api') => {
+  const handleFeedbackSourceChange = (source: InsightsSource) => {
     setSourceFilter(source);
     setFeedbackChannelFilter([]);
-    updateSharedFilterUrl({ source: source !== 'all' ? source : null });
-    updateFeedbackUrl({ channels: null });
+    updateSharedFilterUrl({ source: source !== 'all' ? source : null, channels: null });
   };
 
 
@@ -1455,6 +1379,36 @@ function AdminPage() {
       </div>
     );
   }
+
+  const insightsDateFilter = (
+    <DateRangeFilter
+      value={datePreset}
+      customRange={datePreset === 'custom' ? dateRange : undefined}
+      onChange={(preset, range) => {
+        setDatePreset(preset);
+        setDateRange(range);
+        updateSharedFilterUrl({
+          dateRange: preset,
+          from: preset === 'custom' ? range.from : null,
+          to: preset === 'custom' ? range.to : null,
+        });
+      }}
+    />
+  );
+  const insightsUserFilter = (
+    <MultiSelect
+      options={[...teams.map((team) => `team:${team.name}`), ...feedbackUsers]}
+      selected={userFilter}
+      onChange={(selected) => {
+        setUserFilter(selected);
+        updateSharedFilterUrl({ users: selected.length > 0 ? selected.join(',') : null });
+      }}
+      placeholder="All Users & Teams"
+      searchPlaceholder="Search users or teams..."
+      emptyLabel="No users found"
+      badgeLabel="selected"
+    />
+  );
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -2060,95 +2014,54 @@ function AdminPage() {
               {/* Feedback Tab */}
               {tabGateValues.feedback && <TabsContent value="feedback" className="space-y-4">
                 {/* Filters */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <div className="flex gap-1">
-                      {(['all', 'positive', 'negative'] as const).map((f) => (
-                        <Button
-                          key={f}
-                          size="sm"
-                          variant={feedbackFilter === f ? 'default' : 'outline'}
-                          onClick={() => handleFeedbackFilterChange(f)}
-                          className="gap-1.5 h-8 text-xs capitalize"
-                        >
-                          {f === 'positive' && <ThumbsUp className="h-3 w-3" />}
-                          {f === 'negative' && <ThumbsDown className="h-3 w-3" />}
-                          {f === 'all' && <Filter className="h-3 w-3" />}
-                          {f}
-                        </Button>
-                      ))}
-                    </div>
-                    <div className="h-5 w-px bg-border" />
-                    <Select
-                      value={sourceFilter}
-                      onChange={(e) => handleFeedbackSourceChange(e.target.value as 'all' | 'web' | 'slack' | 'webex' | 'api')}
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      <option value="all">All Sources</option>
-                      <option value="web">Web</option>
-                      <option value="slack">Slack</option>
-                    </Select>
-                    {sourceFilter === 'slack' && feedbackChannels.length > 0 && (
-                      <>
-                        <div className="h-5 w-px bg-border" />
-                        <MultiSelect
-                          options={feedbackChannels}
-                          selected={feedbackChannelFilter}
-                          onChange={(channels) => {
-                            setFeedbackChannelFilter(channels);
-                            updateFeedbackUrl({ channels: channels.length > 0 ? channels.join(',') : null });
-                          }}
-                          placeholder="All Channels"
-                          searchPlaceholder="Search channels..."
-                          emptyLabel="No channels found"
-                          badgeLabel="channels"
-                        />
-                      </>
-                    )}
-                    <div className="h-5 w-px bg-border" />
-                    <TagInput
-                      tags={feedbackSearchTags}
-                      onChange={(tags) => {
-                        setFeedbackSearchTags(tags);
-                        updateFeedbackUrl({ search: tags.length > 0 ? tags.join(',') : null });
-                      }}
-                      placeholder="Search reasons..."
-                      badgeLabel="filters"
-                    />
-                    {(feedbackUsers.length > 0 || teams.length > 0) && (
-                      <>
-                        <div className="h-5 w-px bg-border" />
-                        <MultiSelect
-                          options={[
-                            ...teams.map((t) => `team:${t.name}`),
-                            ...feedbackUsers,
-                          ]}
-                          selected={userFilter}
-                          onChange={(selected) => {
-                            setUserFilter(selected);
-                            updateSharedFilterUrl({ users: selected.length > 0 ? selected.join(',') : null });
-                          }}
-                          placeholder="All Users & Teams"
-                          searchPlaceholder="Search users or teams..."
-                          emptyLabel="No users found"
-                          badgeLabel="selected"
-                        />
-                      </>
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex gap-1">
+                    {(['all', 'positive', 'negative'] as const).map((f) => (
+                      <Button
+                        key={f}
+                        size="sm"
+                        variant={feedbackFilter === f ? 'default' : 'outline'}
+                        aria-pressed={feedbackFilter === f}
+                        onClick={() => handleFeedbackFilterChange(f)}
+                        className="gap-1.5 h-8 text-xs capitalize"
+                      >
+                        {f === 'positive' && <ThumbsUp className="h-3 w-3" />}
+                        {f === 'negative' && <ThumbsDown className="h-3 w-3" />}
+                        {f === 'all' && <Filter className="h-3 w-3" />}
+                        {f}
+                      </Button>
+                    ))}
                   </div>
-                  <DateRangeFilter
-                    value={datePreset}
-                    customRange={datePreset === 'custom' ? dateRange : undefined}
-                    onChange={(preset, range) => {
-                      setDatePreset(preset);
-                      setDateRange(range);
-                      updateSharedFilterUrl({
-                        dateRange: preset,
-                        from: preset === 'custom' ? range.from : null,
-                        to: preset === 'custom' ? range.to : null,
-                      });
-                    }}
+                  <InsightsSourcePicker
+                    value={feedbackSource}
+                    onChange={handleFeedbackSourceChange}
+                    options={['all', 'web', 'slack']}
                   />
+                  {feedbackSource === 'slack' && feedbackChannels.length > 0 && (
+                    <MultiSelect
+                      options={feedbackChannels}
+                      selected={feedbackChannelFilter}
+                      onChange={(channels) => {
+                        setFeedbackChannelFilter(channels);
+                        updateFeedbackUrl({ channels: channels.length > 0 ? channels.join(',') : null });
+                      }}
+                      placeholder="All Channels"
+                      searchPlaceholder="Search channels..."
+                      emptyLabel="No channels found"
+                      badgeLabel="channels"
+                    />
+                  )}
+                  <TagInput
+                    tags={feedbackSearchTags}
+                    onChange={(tags) => {
+                      setFeedbackSearchTags(tags);
+                      updateFeedbackUrl({ search: tags.length > 0 ? tags.join(',') : null });
+                    }}
+                    placeholder="Search reasons..."
+                    badgeLabel="filters"
+                  />
+                  {insightsUserFilter}
+                  <div className="ml-auto shrink-0">{insightsDateFilter}</div>
                 </div>
 
                 {/* Summary — positive rate across the current (scoped + filtered) set */}
@@ -2182,11 +2095,19 @@ function AdminPage() {
                 )}
 
                 {/* Feedback entries */}
-                {feedbackLoading ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                {!settledFeedback ? (
+                  <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                    <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" />
+                    Loading feedback…
                   </div>
-                ) : feedbackData?.entries?.length > 0 ? (
+                ) : !feedbackData ? (
+                  <div className="flex flex-col items-center gap-3 py-8">
+                    <p role="alert" className="text-sm text-destructive">Couldn’t load feedback.</p>
+                    <Button variant="outline" size="sm" onClick={() => setFeedbackRetry((retry) => retry + 1)}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : feedbackData.entries.length > 0 ? (
                   <div className="space-y-2">
                     <div className="grid grid-cols-7 gap-4 pb-2 border-b text-xs font-medium text-muted-foreground">
                       <div>User</div>
@@ -2277,7 +2198,7 @@ function AdminPage() {
                           size="sm"
                           variant="outline"
                           disabled={feedbackData.pagination.page <= 1}
-                          onClick={() => loadFeedback(feedbackFilter, feedbackData.pagination.page - 1)}
+                          onClick={() => setFeedbackPagination({ query: feedbackQuery, page: feedbackData.pagination.page - 1 })}
                         >
                           Previous
                         </Button>
@@ -2288,7 +2209,7 @@ function AdminPage() {
                           size="sm"
                           variant="outline"
                           disabled={feedbackData.pagination.page >= feedbackData.pagination.total_pages}
-                          onClick={() => loadFeedback(feedbackFilter, feedbackData.pagination.page + 1)}
+                          onClick={() => setFeedbackPagination({ query: feedbackQuery, page: feedbackData.pagination.page + 1 })}
                         >
                           Next
                         </Button>
@@ -2309,110 +2230,62 @@ function AdminPage() {
               {/* Usage Statistics Tab */}
               <TabsContent value="stats" className="space-y-4">
                 {/* Stats Filters */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <Select
-                      value={sourceFilter}
-                      onChange={(e) => {
-                        const src = e.target.value as 'all' | 'web' | 'slack' | 'webex' | 'api';
-                        setSourceFilter(src);
-                        setStatsChannelFilter([]);
-                        updateSharedFilterUrl({ source: src !== 'all' ? src : null });
-                        updateStatsFilterUrl({ statsChannels: null });
-                      }}
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      <option value="all">All Sources</option>
-                      <option value="web">Web</option>
-                      <option value="slack">Slack</option>
-                      {webexEnabled ? <option value="webex">Webex</option> : null}
-                      <option value="api">API</option>
-                    </Select>
-                    {sourceFilter === 'slack' && statsChannels.length > 0 && (
-                      <MultiSelect
-                        options={statsChannels}
-                        selected={statsChannelFilter}
-                        onChange={(channels) => {
-                          setStatsChannelFilter(channels);
-                          updateStatsFilterUrl({
-                            statsChannels: channels.length > 0 ? channels.join(',') : null,
-                          });
-                        }}
-                        placeholder="All Channels"
-                        searchPlaceholder="Search channels..."
-                        emptyLabel="No channels found"
-                        badgeLabel="channels"
-                      />
-                    )}
-                    {statsAgents.length > 0 && (
-                      <MultiSelect
-                        options={statsAgents.map((a) => a.name)}
-                        selected={selectedStatsAgentNames}
-                        onChange={(agents) => {
-                          const agentIds = agents
-                            .map((name) => statsAgents.find((agent) => agent.name === name)?.id)
-                            .filter((id): id is string => Boolean(id));
-                          setStatsAgentFilter(agentIds);
-                          updateStatsFilterUrl({
-                            statsAgents: agentIds.length > 0 ? agentIds.join(',') : null,
-                          });
-                        }}
-                        placeholder="All Agents"
-                        searchPlaceholder="Search agents..."
-                        emptyLabel="No agents found"
-                        badgeLabel="agents"
-                      />
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <InsightsSourcePicker
+                    value={sourceFilter}
+                    onChange={(src) => {
+                      setSourceFilter(src);
+                      setStatsChannelFilter([]);
+                      updateSharedFilterUrl({ source: src !== 'all' ? src : null, statsChannels: null });
+                    }}
+                    options={webexEnabled ? ['all', 'web', 'slack', 'webex', 'api'] : ['all', 'web', 'slack', 'api']}
+                  />
+                  {sourceFilter === 'slack' && statsChannels.length > 0 && (
                     <MultiSelect
-                      options={[
-                        ...teams.map((t) => `team:${t.name}`),
-                        ...feedbackUsers,
-                      ]}
-                      selected={userFilter}
-                      onChange={(selected) => {
-                        setUserFilter(selected);
-                        updateSharedFilterUrl({ users: selected.length > 0 ? selected.join(',') : null });
-                      }}
-                      placeholder="All Users & Teams"
-                      searchPlaceholder="Search users or teams..."
-                      emptyLabel="No users found"
-                      badgeLabel="selected"
-                    />
-                    <DateRangeFilter
-                      value={datePreset}
-                      customRange={datePreset === 'custom' ? dateRange : undefined}
-                      onChange={(preset, range) => {
-                        setDatePreset(preset);
-                        setDateRange(range);
-                        updateSharedFilterUrl({
-                          dateRange: preset,
-                          from: preset === 'custom' ? range.from : null,
-                          to: preset === 'custom' ? range.to : null,
+                      options={statsChannels}
+                      selected={statsChannelFilter}
+                      onChange={(channels) => {
+                        setStatsChannelFilter(channels);
+                        updateStatsFilterUrl({
+                          statsChannels: channels.length > 0 ? channels.join(',') : null,
                         });
                       }}
+                      placeholder="All Channels"
+                      searchPlaceholder="Search channels..."
+                      emptyLabel="No channels found"
+                      badgeLabel="channels"
                     />
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    disabled={statsRefreshing}
-                    onClick={() => void Promise.all([loadStatsSections(), loadSkillStats()])}
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", statsRefreshing && "animate-spin")} />
-                    Refresh
-                  </Button>
+                  )}
+                  {statsAgents.length > 0 && (
+                    <MultiSelect
+                      options={statsAgents.map((a) => a.name)}
+                      selected={selectedStatsAgentNames}
+                      onChange={(agents) => {
+                        const agentIds = agents
+                          .map((name) => statsAgents.find((agent) => agent.name === name)?.id)
+                          .filter((id): id is string => Boolean(id));
+                        setStatsAgentFilter(agentIds);
+                        updateStatsFilterUrl({
+                          statsAgents: agentIds.length > 0 ? agentIds.join(',') : null,
+                        });
+                      }}
+                      placeholder="All Agents"
+                      searchPlaceholder="Search agents..."
+                      emptyLabel="No agents found"
+                      badgeLabel="agents"
+                    />
+                  )}
+                  {insightsUserFilter}
+                  <div className="shrink-0">{insightsDateFilter}</div>
                 </div>
 
                   <div className="space-y-4">
-                    {!isSimulationActive && effectiveOrganizationAdmin && <AppUsageCard />}
                     <OverviewStatsCards
                       error={statsSectionStatuses.overview.error}
                       loading={statsSectionStatuses.overview.loading}
                       overview={stats.overview}
                     />
 
-                    {/* DAU and MAU Trend Charts */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <AsyncStatsCard
                         error={statsSectionStatuses.activity.error ?? statsSectionStatuses.overview.error}
@@ -2423,7 +2296,7 @@ function AdminPage() {
                         {stats.daily_activity && stats.overview ? <Card>
                         <CardHeader>
                           <CardTitle>Daily Active Users (DAU)</CardTitle>
-                          <CardDescription>Active users per day ({rangeLabel})</CardDescription>
+                          <CardDescription>Active users per day</CardDescription>
                         </CardHeader>
                         <CardContent>
                           <SimpleLineChart
@@ -2434,14 +2307,18 @@ function AdminPage() {
                             height={250}
                             color="rgb(59, 130, 246)"
                           />
-                          <div className="mt-4 grid grid-cols-3 gap-4 text-center">
+                          <div className="mt-4 grid grid-cols-2 gap-4 text-center sm:grid-cols-4">
                             <div>
                               <p className="text-2xl font-bold text-blue-500">{stats.overview.dau}</p>
-                              <p className="text-xs text-muted-foreground">Today</p>
+                              <p className="text-xs text-muted-foreground">DAU</p>
+                            </div>
+                            <div>
+                              <p className="text-2xl font-bold text-indigo-500">{stats.overview.wau}</p>
+                              <p className="text-xs text-muted-foreground">WAU</p>
                             </div>
                             <div>
                               <p className="text-2xl font-bold">{stats.overview.mau}</p>
-                              <p className="text-xs text-muted-foreground">This Month</p>
+                              <p className="text-xs text-muted-foreground">MAU</p>
                             </div>
                             <div>
                               <p className="text-2xl font-bold text-green-500">
@@ -2504,7 +2381,7 @@ function AdminPage() {
                     >
                       {stats.daily_activity && stats.overview ? <Card>
                       <CardHeader>
-                        <CardTitle>Message Activity ({rangeLabel})</CardTitle>
+                        <CardTitle>Message Activity</CardTitle>
                         <CardDescription>Messages sent per day</CardDescription>
                       </CardHeader>
                       <CardContent>
@@ -2667,6 +2544,8 @@ function AdminPage() {
                         </Card> : undefined}
                       </AsyncStatsCard>
                     </div>
+
+                    {!isSimulationActive && effectiveOrganizationAdmin && <ActiveTeamsCard />}
 
                     {/* Top Agents and Feedback */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2831,8 +2710,8 @@ function AdminPage() {
                         >
                           {stats.feedback_summary?.daily && stats.feedback_summary.daily.length > 0 ? <Card>
                           <CardHeader>
-                            <CardTitle>Feedback Trend ({rangeLabel})</CardTitle>
-                            <CardDescription>Daily positive vs negative feedback</CardDescription>
+                            <CardTitle>Feedback Trend</CardTitle>
+                            <CardDescription>Positive and negative feedback over time</CardDescription>
                           </CardHeader>
                           <CardContent>
                             <FeedbackTrendChart
@@ -2908,9 +2787,9 @@ function AdminPage() {
                         <CardHeader>
                           <CardTitle className="flex items-center gap-2">
                             <Clock className="h-5 w-5" />
-                            Activity by Hour ({rangeLabel})
+                            Activity by Hour
                           </CardTitle>
-                          <CardDescription>Message volume distribution across hours of the day (UTC, {rangeLabel})</CardDescription>
+                          <CardDescription>Message volume distribution across hours of the day (UTC)</CardDescription>
                         </CardHeader>
                         <CardContent>
                           <div className="flex items-end gap-1" style={{ height: 128 }}>
@@ -3046,7 +2925,6 @@ function AdminPage() {
                     <SlackStatsSection
                       error={statsSectionStatuses.slack.error}
                       loading={statsSectionStatuses.slack.loading}
-                      rangeLabel={rangeLabel}
                       slack={stats.slack}
                     />
 
@@ -3055,7 +2933,6 @@ function AdminPage() {
                       <WebexStatsSection
                         error={statsSectionStatuses.webex.error}
                         loading={statsSectionStatuses.webex.loading}
-                        rangeLabel={rangeLabel}
                         webex={stats.webex}
                       />
                     )}
@@ -3065,7 +2942,6 @@ function AdminPage() {
                       api={stats.api}
                       error={statsSectionStatuses.api.error}
                       loading={statsSectionStatuses.api.loading}
-                      rangeLabel={rangeLabel}
                     />
                   </div>
 
@@ -3089,7 +2965,7 @@ function AdminPage() {
                         <CardContent>
                           <div className="text-2xl font-bold">{skillStats.total_skills}</div>
                           <p className="text-xs text-muted-foreground mt-1">
-                            {rangeLabel} · {skillStats.system_skills} system, {skillStats.user_skills} user-created
+                            {skillStats.system_skills} system, {skillStats.user_skills} user-created
                           </p>
                         </CardContent>
                       </Card>
@@ -3161,7 +3037,7 @@ function AdminPage() {
                     {skillStats.daily_created.length > 0 && (
                       <Card>
                         <CardHeader>
-                          <CardTitle>Skills Created ({rangeLabel})</CardTitle>
+                          <CardTitle>Skills Created</CardTitle>
                           <CardDescription>New user-created skills per day</CardDescription>
                         </CardHeader>
                         <CardContent>

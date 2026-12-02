@@ -117,6 +117,15 @@ Keycloak realm roles are **not created for CAIPE permissions**. New deployments 
 
 Rule of thumb: **Keycloak owns identity and JWT claims; OpenFGA owns who is related to which organization, team, or resource.**
 
+### Caller credentials in cached agent runtimes
+
+- Before reusing a runtime, Dynamic Agents compares the request's caller bearer
+  with the token captured at initialization, including initialization waiters.
+- A changed token rebuilds idle MCP, A2A and credential clients using the same
+  conversation ID. Active streams finish before their runtime can be replaced.
+- JWT validation and explicitly configured upstream provider credentials remain
+  unchanged. A cached connection never substitutes for valid caller credentials.
+
 ### Native app assistants from Webex
 
 Native dispatch keeps the linked human's identity and the stored `webex` client
@@ -2016,6 +2025,17 @@ KC_URL=https://keycloak.example.com FORMAT=k8s \
 ```
 
 The Helm chart can wire this up as a post-install Job so fresh installs get the Secret populated without operator intervention. Rotation is the same call — the Secret is overwritten in place.
+
+## BFF → Slack provider directory
+
+The BFF authorizes each browser request before calling the Slack bot's internal
+directory API. The bot verifies the service token's issuer, audience and allowed
+client, the `slack:directory:read` scope, and the signed
+`slack-directory-service` client role. Keycloak grants that role only to the UI
+client's service-account user. A browser token from the same client cannot access
+the directory API without the service role. Slack provider credentials belong on
+the bot deployment. The BFF preserves busy responses and their `Retry-After`
+headers when discovery is still pending.
 
 ## Slack bot → Keycloak user directory (via the BFF)
 

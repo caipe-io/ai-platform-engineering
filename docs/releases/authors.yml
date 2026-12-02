@@ -62,3 +62,192 @@ naambati:
   page: true
   socials:
     github: naambati
+
+3h4x:
+  name: "marcin"
+  url: https://github.com/3h4x
+  image_url: https://github.com/3h4x.png
+  socials:
+    github: 3h4x
+
+dasein:
+  name: "Herbert Pfennig"
+  url: https://github.com/dasein
+  image_url: https://github.com/dasein.png
+  socials:
+    github: dasein
+
+marwaouledelhadjali:
+  name: "MarwaOuledElHadjAli"
+  url: https://github.com/marwaouledelhadjali
+  image_url: https://github.com/marwaouledelhadjali.png
+  socials:
+    github: marwaouledelhadjali
+
+myauie:
+  name: "Louise Champ"
+  url: https://github.com/myauie
+  image_url: https://github.com/myauie.png
+  socials:
+    github: myauie
+
+sibuthomasmathew:
+  name: "Sibu Thomas Mathew"
+  url: https://github.com/sibuthomasmathew
+  image_url: https://github.com/sibuthomasmathew.png
+  socials:
+    github: sibuthomasmathew
+
+jasonc3-sys:
+  name: "Jason Chen"
+  url: https://github.com/jasonc3-sys
+  image_url: https://github.com/jasonc3-sys.png
+  socials:
+    github: jasonc3-sys
+
+meichuanyi:
+  name: "meichuanyi"
+  url: https://github.com/meichuanyi
+  image_url: https://github.com/meichuanyi.png
+  socials:
+    github: meichuanyi
+
+nunoferna:
+  name: "Nuno Fernandes"
+  url: https://github.com/nunoferna
+  image_url: https://github.com/nunoferna.png
+  socials:
+    github: nunoferna
+
+ocowley-cisco-dev:
+  name: "Oliver Cowley"
+  url: https://github.com/ocowley-cisco-dev
+  image_url: https://github.com/ocowley-cisco-dev.png
+  socials:
+    github: ocowley-cisco-dev
+
+a-makarim:
+  name: "Abdul Azeem Makarim"
+  url: https://github.com/a-makarim
+  image_url: https://github.com/a-makarim.png
+  socials:
+    github: a-makarim
+
+rayl15:
+  name: "Rahul Sharma"
+  url: https://github.com/rayl15
+  image_url: https://github.com/rayl15.png
+  socials:
+    github: rayl15
+
+thun78:
+  name: "Thun Sahacharoen"
+  url: https://github.com/thun78
+  image_url: https://github.com/thun78.png
+  socials:
+    github: thun78
+
+tneverlandz7:
+  name: "Ted Tang"
+  url: https://github.com/tneverlandz7
+  image_url: https://github.com/tneverlandz7.png
+  socials:
+    github: tneverlandz7
+
+umarfj:
+  name: "Omar Jawaid"
+  url: https://github.com/umarfj
+  image_url: https://github.com/umarfj.png
+  socials:
+    github: umarfj
+
+abhinavaditya811:
+  name: "Abhinav Aditya"
+  url: https://github.com/abhinavaditya811
+  image_url: https://github.com/abhinavaditya811.png
+  socials:
+    github: abhinavaditya811
+
+amirf194:
+  name: "Amir Fathi"
+  url: https://github.com/amirf194
+  image_url: https://github.com/amirf194.png
+  socials:
+    github: amirf194
+
+juliarvalenti:
+  name: "Julia Valenti"
+  url: https://github.com/juliarvalenti
+  image_url: https://github.com/juliarvalenti.png
+  socials:
+    github: juliarvalenti
+
+mayuriphad:
+  name: "Mayuri Phad"
+  url: https://github.com/mayuriphad
+  image_url: https://github.com/mayuriphad.png
+  socials:
+    github: mayuriphad
+
+mbk-fr:
+  name: "mehdi B"
+  url: https://github.com/mbk-fr
+  image_url: https://github.com/mbk-fr.png
+  socials:
+    github: mbk-fr
+
+pujitha24:
+  name: "Pujitha Paladugu"
+  url: https://github.com/pujitha24
+  image_url: https://github.com/pujitha24.png
+  socials:
+    github: pujitha24
+
+shuchangbruce:
+  name: "Bruce Shu"
+  url: https://github.com/shuchangbruce
+  image_url: https://github.com/shuchangbruce.png
+  socials:
+    github: shuchangbruce
+
+khushi6767:
+  name: "Khushi Garg"
+  url: https://github.com/khushi6767
+  image_url: https://github.com/khushi6767.png
+  socials:
+    github: khushi6767
+
+adickinson72:
+  name: "Adam Dickinson"
+  url: https://github.com/adickinson72
+  image_url: https://github.com/adickinson72.png
+  socials:
+    github: adickinson72
+
+analect:
+  name: "Colum McCoole"
+  url: https://github.com/analect
+  image_url: https://github.com/analect.png
+  socials:
+    github: analect
+
+ananya-patel81:
+  name: "Ananya Patel"
+  url: https://github.com/ananya-patel81
+  image_url: https://github.com/ananya-patel81.png
+  socials:
+    github: ananya-patel81
+
+brcoldir:
+  name: "Ocean Coldiron"
+  url: https://github.com/brcoldir
+  image_url: https://github.com/brcoldir.png
+  socials:
+    github: brcoldir
+
+joaescam:
+  name: "Joan Escamilla"
+  url: https://github.com/joaescam
+  image_url: https://github.com/joaescam.png
+  socials:
+    github: joaescam

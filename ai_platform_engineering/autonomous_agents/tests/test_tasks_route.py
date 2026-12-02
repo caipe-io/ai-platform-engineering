@@ -20,6 +20,7 @@ import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
+from mongomock_motor import AsyncMongoMockClient
 from starlette.requests import Request
 
 from autonomous_agents.models import (
@@ -41,13 +42,17 @@ from autonomous_agents.routes.tasks import (
 from autonomous_agents.services import task_lifecycle, webhook_runtime
 from autonomous_agents.services.chat_history import conversation_id_for_task
 from autonomous_agents.services.mongo import (
+    MongoService,
+    MongoTaskStoreAdapter,
     TaskAlreadyExistsError,
+    TaskConflictError,
     TaskNotFoundError,
     TaskStore,
 )
 from autonomous_agents.services.scheduler import get_scheduler
 from autonomous_agents.services.task_lifecycle import (
     _run_preflight_and_persist,
+    get_task_store,
     set_task_store,
 )
 
@@ -78,8 +83,11 @@ class _DictTaskStore:
     ) -> TaskDefinition:
         if task_id not in self._tasks:
             raise TaskNotFoundError(task_id)
-        self._tasks[task_id] = task
-        return task
+        if task.revision != self._tasks[task_id].revision:
+            raise TaskConflictError(task_id)
+        updated = task.model_copy(update={"revision": task.revision + 1})
+        self._tasks[task_id] = updated
+        return updated
 
     async def delete(self, task_id: str) -> None:
         if task_id not in self._tasks:
@@ -273,7 +281,8 @@ def client():
     app = FastAPI()
     app.include_router(tasks_route.router, prefix="/api/v1")
 
-    with TestClient(app) as tc:
+    # Preflight persistence is exercised separately, including concurrent edits.
+    with TestClient(app) as tc, patch("autonomous_agents.routes.tasks.schedule_preflight"):
         yield tc
 
     if scheduler_mod._scheduler is not None and scheduler_mod._scheduler.running:
@@ -560,10 +569,12 @@ class TestUpdate:
     def test_re_enable_re_attaches_scheduler_job(self, client: TestClient):
         """Toggling enabled=false => true re-creates the APScheduler job."""
         tid = _create_task(client, _cron_task("t1"))
-        client.put(f"/api/v1/tasks/{tid}", json=_cron_task("t1", enabled=False))
+        current = client.get(f"/api/v1/tasks/{tid}").json()
+        paused = client.put(f"/api/v1/tasks/{tid}", json={**current, "enabled": False})
+        assert paused.status_code == 200
         assert get_scheduler().get_job(tid) is None
 
-        response = client.put(f"/api/v1/tasks/{tid}", json=_cron_task("t1", enabled=True))
+        response = client.put(f"/api/v1/tasks/{tid}", json={**paused.json(), "enabled": True})
         assert response.status_code == 200
         assert [j.id for j in get_scheduler().get_jobs()] == [tid]
 
@@ -1664,3 +1675,89 @@ class TestManualRunContext:
                 headers={**_user_headers("owner@example.com"), "Content-Type": "application/json"})
             assert response.status_code == 422
             dispatch.assert_not_called()
+
+
+def test_update_conflict_does_not_resync_runtime(client: TestClient):
+    tid = _create_task(client, _cron_task("conflict"))
+    with patch.object(get_task_store(), "update", new=AsyncMock(side_effect=TaskConflictError(tid))), patch(
+        "autonomous_agents.routes.tasks.sync_task_to_runtime", new=AsyncMock()
+    ) as sync:
+        response = client.put(f"/api/v1/tasks/{tid}", json=_cron_task("conflict"))
+    assert response.status_code == 409
+    assert "reload" in response.json()["detail"]
+    sync.assert_not_awaited()
+
+
+def test_repeated_api_edits_round_trip_persisted_revision(client: TestClient):
+    service = MongoService()
+    service.connect_with_client(AsyncMongoMockClient())
+    set_task_store(MongoTaskStoreAdapter(service))
+    with patch("autonomous_agents.routes.tasks.schedule_preflight"):
+        created = client.post("/api/v1/tasks", json={**_cron_task("revision"), "metadata": {"category": "example"}}).json()
+        assert created["revision"] == 0
+        path = f"/api/v1/tasks/{created['id']}"
+        current = client.get(path).json()
+        assert current["revision"] == created["revision"]
+        paused = client.put(path, json={**current, "enabled": False})
+        assert paused.status_code == 200
+        assert paused.json()["revision"] == current["revision"] + 1
+        stale = client.put(path, json={**current, "name": "Stale edit"})
+        assert stale.status_code == 409
+        latest = client.get(path).json()
+        assert latest["revision"] == paused.json()["revision"]
+        assert latest["enabled"] is False
+        assert client.get("/api/v1/tasks").json()[0]["revision"] == latest["revision"]
+        renamed = client.put(path, json={**latest, "name": "Renamed"})
+        assert renamed.status_code == 200
+        assert renamed.json()["revision"] == latest["revision"] + 1
+        assert renamed.json()["enabled"] is False
+        assert renamed.json()["metadata"] == {"category": "example"}
+        without_metadata = {key: value for key, value in renamed.json().items() if key != "metadata"}
+        saved = client.put(path, json=without_metadata)
+        assert saved.status_code == 200
+        assert saved.json()["metadata"] == {"category": "example"}
+
+
+@pytest.mark.parametrize("change", ["pause", "prompt", "agent", "delete", "busy"])
+async def test_preflight_conflict_preserves_only_acknowledgements_for_current_task(change: str):
+    service = MongoService()
+    service.connect_with_client(AsyncMongoMockClient())
+    set_task_store(MongoTaskStoreAdapter(service))
+    task = TaskDefinition(id="ack-race", name="Ack race", dynamic_agent_id="agent-x", prompt="Read status", trigger=CronTrigger(schedule="0 9 * * MON"))
+    await service.create_task(task)
+    original_update = service.update_task
+    attempts = 0
+
+    async def concurrent_update(task_id: str, incoming: TaskDefinition) -> TaskDefinition:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 or change == "busy":
+            if change == "delete":
+                await service.delete_task(task_id)
+            else:
+                current = await service.get_task(task_id)
+                assert current is not None
+                changes = {"enabled": False}
+                if change == "prompt":
+                    changes = {"prompt": "Read another status"}
+                elif change == "agent":
+                    changes = {"dynamic_agent_id": "agent-y"}
+                await original_update(task_id, current.model_copy(update=changes))
+        return await original_update(task_id, incoming)
+
+    with patch.object(service, "update_task", new=concurrent_update), patch(
+        "autonomous_agents.services.task_lifecycle.preflight_dynamic_agent", new=AsyncMock(return_value=_ok_ack())
+    ), patch("autonomous_agents.services.task_lifecycle._safe_publish_preflight_ack", new=AsyncMock()) as publish:
+        await _run_preflight_and_persist(task.id)
+
+    saved = await service.get_task(task.id)
+    if change == "pause":
+        assert saved is not None and saved.enabled is False
+        assert saved.last_ack is not None
+        assert attempts == 2
+        publish.assert_awaited_once()
+        assert publish.await_args.args[0].revision == saved.revision
+    else:
+        assert saved is None or saved.last_ack is None
+        assert attempts == (3 if change == "busy" else 1)
+        publish.assert_not_awaited()

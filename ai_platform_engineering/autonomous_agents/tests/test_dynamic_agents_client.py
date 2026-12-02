@@ -126,7 +126,9 @@ class TestInvokeDynamicAgent:
         call_url = client.post.await_args.args[0]
         assert call_url.endswith("/api/v1/chat/invoke")
         body = client.post.await_args.kwargs["json"]
-        assert body["message"] == "hi"
+        assert "executing an existing autonomous task" in body["message"]
+        assert "Do not treat it as a new scheduling request" in body["message"]
+        assert body["message"].endswith("Task:\nhi")
 
     @pytest.mark.asyncio
     async def test_configured_owner_token_is_sent_as_bearer(self, configured, monkeypatch):
@@ -254,7 +256,8 @@ class TestInvokeDynamicAgent:
             )
 
         body = client.post.await_args.kwargs["json"]
-        assert body["message"].startswith("inspect event\n\nContext:\n")
+        assert "executing an existing autonomous task" in body["message"]
+        assert "Task:\ninspect event\n\nContext:\n" in body["message"]
         assert '"event": "message.created"' in body["message"]
         assert '"roomId": "room-123"' in body["message"]
         assert "Routing directive" not in body["message"]
@@ -551,7 +554,8 @@ class TestInvokeDynamicAgentStreaming:
                 context={"event": "message.created", "roomId": "room-123"},
             )
         body = client.stream.call_args.kwargs["json"]
-        assert body["message"].startswith("inspect event\n\nContext:\n")
+        assert "executing an existing autonomous task" in body["message"]
+        assert "Task:\ninspect event\n\nContext:\n" in body["message"]
         assert '"event": "message.created"' in body["message"]
         assert "Routing directive" not in body["message"]
 

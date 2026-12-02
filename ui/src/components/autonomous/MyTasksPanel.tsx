@@ -159,7 +159,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
 
   const handleSubmitTask = async (task: AutonomousTask): Promise<TaskSaveResult> => {
     if (editingTask) {
-      const saved = await autonomousApi.updateTask(editingTask.id, task);
+      const saved = await autonomousApi.updateTask(editingTask.id, { ...task, revision: editingTask.revision });
       const updated = saved.task;
       setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       toast(`Task "${updated.name}" updated.`, "success");
@@ -194,6 +194,20 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     setTasks((prev) => prev.map((existing) => (existing.id === updated.id ? updated : existing)));
     toast("Signing secret saved securely.", "success");
     return updated;
+  };
+
+  const handleToggleEnabled = async (task: AutonomousTask) => {
+    markBusy(task.id, true);
+    try {
+      const current = await autonomousApi.getTask(task.id);
+      const saved = await autonomousApi.updateTask(task.id, { ...current, enabled: !task.enabled });
+      setTasks((prev) => prev.map((existing) => existing.id === task.id ? saved.task : existing));
+      toast(`Task "${saved.task.name}" ${saved.task.enabled ? "resumed" : "paused"}.`, "success");
+    } catch (err) {
+      toast(err instanceof AutonomousApiError ? err.message : "Failed to update task", "error");
+    } finally {
+      markBusy(task.id, false);
+    }
   };
 
   const handleDelete = async (task: AutonomousTask) => {
@@ -301,6 +315,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     runHistoryRefreshKey={runHistoryRefreshKey}
                     defaultExpandedId={lastCreatedId}
                     onEdit={handleEdit}
+                    onToggleEnabled={handleToggleEnabled}
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
                   />

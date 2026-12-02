@@ -19,6 +19,7 @@ tags:
   caipe-ui: false
   dynamic-agents: false
   autonomous-agents: false
+  mcp-autonomous: false
   mcp-argocd: false
   mcp-aws: false
   mcp-backstage: false
@@ -47,6 +48,15 @@ global:
     deepAgentsEnabled: false
     configurationRevision: ""
     tokenSecret: {name: "", key: HARNESS_ENGINE_INTERNAL_TOKEN}
+
+  # Optional notification producers. The same existing Secret must be available
+  # to the UI and producer pods. Disabled leaves existing deployments unchanged.
+  notifications:
+    enabled: false
+    tokenSecret:
+      name: ""
+      key: token
+
   # -- Global image tag override. When set, overrides the default appVersion-based
   # image tag for ALL subcharts (MCP servers, dynamic agents, UI, etc.) in a single place.
   # Individual subchart `image.tag` values still take highest precedence.
@@ -83,6 +93,19 @@ global:
     apiVersion: ""
   # RAG Stack configuration
   rag:
+    writesPaused: false
+    redisMigration:
+      enabled: false
+      # Set for an authenticated or differently named legacy Redis source.
+      existingSecret: ""
+      uriKey: "RAG_LEGACY_REDIS_URL"
+    mongodb:
+      # Reuse the application database URI Secret; never place credentials here.
+      existingSecret: ""
+      uriKey: "MONGODB_URI"
+      database: "caipe"
+      caConfigMap: ""
+      caKey: "global-bundle.pem"
     enableGraphRag: true
     openfga:
       httpUrl: ""
@@ -542,6 +565,25 @@ mcp-gitlab:
       # Note: execute_graphql is always blocked as it bypasses prefix-based permission controls
       #
       # GITLAB_DENIED_TOOLS_REGEX: "^(delete_|remove_|create_|fork_|new_|update_|edit_|merge_|push_|publish_|retry_|cancel_|play_|promote_|upload_|resolve_|bulk_)|^(execute_graphql)$"
+
+mcp-autonomous:
+  nameOverride: "mcp-autonomous"
+  agentSecrets:
+    requiresSecret: false
+  mcp:
+    templateEnv: true
+    image:
+      repository: "ghcr.io/caipe-io/mcp-autonomous"
+      tag: ""
+      pullPolicy: "IfNotPresent"
+    mode: "http"
+    port: 8000
+    agentgateway:
+      enabled: false
+      protocol: StreamableHTTP
+      providerTokenAuth: true
+    env:
+      AUTONOMOUS_API_URL: 'http://{{ .Release.Name }}-caipe-ui:3000/api/autonomous'
 
 mcp-jira:
   nameOverride: "mcp-jira"
@@ -1852,6 +1894,7 @@ rag-stack:
     enabled: true
 
   rag-redis:
+    # Keep until the MongoDB cutover and retained-volume backup are verified.
     enabled: true
     image:
       repository: "redis"
@@ -1861,6 +1904,39 @@ rag-stack:
       enabled: false
 
   milvus:
+    enabled: true
+
+# Optional evictable platform cache; use a new volume, separate from RAG state.
+caipe-redis:
+  enabled: false
+  image:
+    repository: redis
+    tag: "7.2-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    existingSecret:
+      name: ""
+      key: password
+  podAnnotations: {}
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    existingClaim: ""
+    retain: true
+  redis:
+    appendonly: "yes"
+    save: "60 1"
+    maxmemory: 512mb
+    maxmemoryPolicy: allkeys-lru
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  networkPolicy:
     enabled: true
 
 # Optional durable runtimes. Requires existing tokens, MongoDB and workspace storage.

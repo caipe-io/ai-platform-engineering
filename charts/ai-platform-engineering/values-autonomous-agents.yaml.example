@@ -1,16 +1,14 @@
 # Example values for enabling the Autonomous Agents service
 #
-# Autonomous Agents is a standalone scheduler that fires tasks
-# (cron / interval / webhook) at the CAIPE supervisor over A2A. Tasks and run
-# history are managed through the CAIPE UI's admin-gated /api/autonomous proxy
-# and persisted to the same MongoDB the UI uses.
+# Use with an existing authenticated CAIPE UI, Dynamic Agents and AgentGateway.
+# Autonomous runs tasks through Dynamic Agents and persists them in MongoDB.
 #
-# Three pieces must be wired together (this file does all three):
-#   1. The autonomous-agents subchart itself      (tags.autonomous-agents)
-#   2. The CAIPE UI flags so the Autonomous tab appears and the proxy
-#      knows its upstream                          (caipe-ui.config.*)
-#   3. The supervisor env so its task-management tools can reach the
-#      service                                     (supervisor-agent.env)
+# This example enables task execution, the UI and the optional MCP together.
+# Enabling tags.autonomous-agents or ENABLE_AUTONOMOUS_AGENTS alone does not
+# enable MCP. To omit MCP, leave tags.mcp-autonomous false and omit its routing
+# block. Agents must still have Autonomous tools selected in their Tools step.
+# Existing MCP catalogs register the new route through the authenticated admin
+# POST /api/mcp-servers/agentgateway/sync with {"ids":["autonomous"]}.
 #
 # Usage:
 #   helm install ai-platform-engineering ./charts/ai-platform-engineering \
@@ -26,7 +24,8 @@
 
 tags:
   autonomous-agents: true
-  caipe-ui: true  # The UI hosts the admin-gated proxy in front of the service
+  mcp-autonomous: true
+  caipe-ui: true  # The UI hosts the authenticated proxy in front of the service
 
 ######### Autonomous Agents Configuration #########
 autonomous-agents:
@@ -79,7 +78,7 @@ autonomous-agents:
   # Webhook triggers from external senders (GitHub, PagerDuty, ...) need this
   # service reachable from the internet. The ingress is path-limited to the
   # webhook receiver (/api/v1/hooks) -- NEVER widen it to "/": the task API
-  # has no auth of its own (admin gating lives in the UI proxy).
+  # has no auth of its own (access checks live in the UI proxy).
   # Set WEBHOOK_SECRET in the secret above before enabling.
   # ingress:
   #   enabled: true
@@ -96,24 +95,14 @@ autonomous-agents:
 ######### CAIPE UI Configuration #########
 caipe-ui:
   config:
-    # Show the Autonomous tab (admin-gated) and point the /api/autonomous
+    # Show the Autonomous tab and point the /api/autonomous
     # proxy at the in-release service. This example assumes a release named
     # "ai-platform-engineering"; change the hostname if your release differs.
     ENABLE_AUTONOMOUS_AGENTS: "true"
     AUTONOMOUS_AGENTS_URL: "http://ai-platform-engineering-autonomous-agents:8002"
 
-######### Supervisor Configuration #########
-supervisor-agent:
-  # The supervisor's task-management tools talk to the service directly;
-  # AUTONOMOUS_AGENTS_PUBLIC_URL is used when constructing callback URLs for
-  # webhook senders and should be the externally-reachable ingress host above
-  # (leave empty when webhooks are not exposed).
-  #
-  # NOTE: unlike caipe-ui.config / autonomous-agents.config, supervisor env
-  # values are NOT rendered through `tpl` -- spell out the Service hostname,
-  # which is "<release name>-autonomous-agents". The default below assumes a
-  # release named "ai-platform-engineering".
-  env:
-    ENABLE_AUTONOMOUS_AGENTS: "true"
-    AUTONOMOUS_AGENTS_URL: "http://ai-platform-engineering-autonomous-agents:8002"
-    # AUTONOMOUS_AGENTS_PUBLIC_URL: "https://autonomous-hooks.example.com"
+# Route the shared MCP subchart through AgentGateway.
+mcp-autonomous:
+  mcp:
+    agentgateway:
+      enabled: true

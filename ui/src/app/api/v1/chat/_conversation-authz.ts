@@ -19,7 +19,7 @@ export type ConversationAuthorization =
 
 export async function authorizeConversationWriteAccess(
   authResult: AuthResult,
-  conversationId: string,
+  conversationId: unknown,
   agentId?: unknown,
 ): Promise<ConversationAuthorization> {
   return authorizeConversationAccess(authResult, conversationId, "write", agentId);
@@ -27,7 +27,7 @@ export async function authorizeConversationWriteAccess(
 
 export async function authorizeConversationReadAccess(
   authResult: AuthResult,
-  conversationId: string,
+  conversationId: unknown,
   agentId?: unknown,
 ): Promise<ConversationAuthorization> {
   return authorizeConversationAccess(authResult, conversationId, "read", agentId);
@@ -49,12 +49,18 @@ function checkConversationAgent(conversation: Conversation, agentId?: unknown): 
 
 async function authorizeConversationAccess(
   authResult: AuthResult,
-  conversationId: string,
+  conversationId: unknown,
   permission: "read" | "write",
   agentId?: unknown,
 ): Promise<ConversationAuthorization> {
+  if (typeof conversationId !== "string") {
+    return {
+      conversation: null,
+      denial: NextResponse.json({ success: false, error: "Invalid conversation ID" }, { status: 400 }),
+    };
+  }
   const conversations = await getCollection<Conversation>("conversations");
-  const conversation = await conversations.findOne({ _id: conversationId });
+  const conversation = await conversations.findOne({ _id: { $eq: conversationId } });
   if (!conversation) {
     return {
       conversation: null,

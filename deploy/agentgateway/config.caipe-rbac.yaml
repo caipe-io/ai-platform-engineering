@@ -136,6 +136,18 @@ binds:
           targets:
           - name: jira
             mcp: { host: http://mcp-jira:8000/mcp }
+    - matches: [{ path: { pathPrefix: /mcp/autonomous } }]
+      policies:
+        <<: *mcpAuthzPolicy
+        transformations:
+          request:
+            set:
+              authorization: '"Bearer " + default(request.headers["x-caipe-provider-token"], "")'
+      backends:
+      - mcp:
+          targets:
+          - name: autonomous
+            mcp: { host: http://mcp-autonomous:8000/mcp }
     - matches: [{ path: { pathPrefix: /mcp/komodor } }]
       policies: *mcpAuthzPolicy
       backends:

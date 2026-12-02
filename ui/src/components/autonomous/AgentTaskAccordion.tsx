@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, Pencil, Play, Trash2, MessageSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Play, Pause, Trash2, MessageSquare } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ interface AgentTaskAccordionProps {
   /** Auto-expand this id (e.g. a just-created task) without collapsing others. */
   defaultExpandedId?: string | null;
   onEdit: (task: AutonomousTask) => void;
+  onToggleEnabled: (task: AutonomousTask) => void;
   onDelete: (task: AutonomousTask) => void;
   onTrigger: (task: AutonomousTask) => void;
 }
@@ -43,6 +44,7 @@ export function AgentTaskAccordion({
   runHistoryRefreshKey,
   defaultExpandedId = null,
   onEdit,
+  onToggleEnabled,
   onDelete,
   onTrigger,
 }: AgentTaskAccordionProps) {
@@ -151,6 +153,16 @@ export function AgentTaskAccordion({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onToggleEnabled(task)}
+                    disabled={isBusy}
+                  >
+                    {task.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    <span className="ml-1 text-xs">{task.enabled ? "Pause" : "Resume"}</span>
+                  </Button>
                   <Button
                     type="button"
                     variant="ghost"

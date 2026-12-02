@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
 import asyncio
 from io import BytesIO
 import hashlib
@@ -20,6 +21,7 @@ from starlette.background import BackgroundTask
 from typing import Dict, List, Optional
 import logging
 from langchain_core.documents import Document
+from common.ingestor_listener import ingestion_claim
 from common.metadata_storage import MetadataStorage
 from common.job_manager import JobManager, JobStatus, is_stale_pending_job
 from common.models.server import (
@@ -107,9 +109,12 @@ from common.constants import (
   DEFAULT_SCHEMA_LABEL,
 )
 from common.embeddings_factory import EmbeddingsFactory
-import redis.asyncio as redis
+from common.mongo_storage import IngestionLeaseLostError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
+from server.redis_migration import REDIS_MIGRATION_PATH, RedisMigration
+from server.storage_fencing import ClaimCheckedMilvus, assert_current_claim
 from langchain_milvus import BM25BuiltInFunction, Milvus
 from pymilvus import MilvusClient
+from pymongo.errors import PyMongoError
 import time
 import os
 import httpx
@@ -123,6 +128,7 @@ from pydantic import BaseModel, Field
 
 mcp_user_context_var: ContextVar[Optional[UserContext]] = ContextVar("mcp_user_context", default=None)
 
+redis_client: Optional[MongoStorage] = None
 metadata_storage: Optional[MetadataStorage] = None
 vector_db: Optional[Milvus] = None
 jobmanager: Optional[JobManager] = None
@@ -143,7 +149,7 @@ clean_up_interval = int(os.getenv("CLEANUP_INTERVAL", 3 * 60 * 60))  # Default t
 cleanup_enabled = os.getenv("CLEANUP_ENABLED", "true").lower() in ("true", "1", "yes")
 ontology_agent_client = httpx.AsyncClient(base_url=os.getenv("ONTOLOGY_AGENT_RESTAPI_ADDR", "http://localhost:8098"))
 graph_rag_enabled = os.getenv("ENABLE_GRAPH_RAG", "true").lower() in ("true", "1", "yes")
-redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
+
 milvus_uri = os.getenv("MILVUS_URI", "http://localhost:19530")
 embeddings_model = os.getenv("EMBEDDINGS_MODEL", "text-embedding-3-small")
 neo4j_addr = os.getenv("NEO4J_ADDR", "bolt://localhost:7687")
@@ -290,6 +296,8 @@ async def periodic_cleanup_task():
   while True:
     try:
       await asyncio.sleep(clean_up_interval)
+      if rag_writes_paused():
+        continue
       logger.info("Running periodic cleanup...")
 
       await run_safe_bulk_cleanup()
@@ -306,9 +314,26 @@ async def periodic_cleanup_task():
       # Continue running despite errors
 
 
-def create_redis_client(url: str) -> redis.Redis:
-  """Create the Redis client used by ingestion preview and job operations."""
-  return redis.from_url(url, decode_responses=True, socket_timeout=None)
+async def recover_worker_leases() -> None:
+  """Fail interrupted work even when its ingestor has no running replicas."""
+  while True:
+    try:
+      if redis_client and not rag_writes_paused():
+        await redis_client.recover_interrupted()
+    except Exception:
+      logger.exception("Worker lease recovery failed")
+    await asyncio.sleep(15)
+
+
+def create_storage() -> MongoStorage:
+  """Construct shared MongoDB persistence for metadata and commands."""
+  return MongoStorage()
+
+
+def rag_writes_paused() -> bool:
+  return os.getenv("RAG_WRITES_PAUSED", "").lower() == "true" or (
+    redis_client is not None and redis_client.migration_writes_blocked is True
+  )
 
 
 # Application lifespan management - initalization and cleanup
@@ -328,7 +353,9 @@ async def app_lifespan(app: FastAPI):
   global vector_db_query_service
   global ingestor
 
-  redis_client = create_redis_client(redis_url)
+  redis_client = create_storage()
+  await redis_client.setup(allow_migration_read_only=True)
+  app.state.redis_migration = RedisMigration(redis_client)
   metadata_storage = MetadataStorage(redis_client=redis_client)
   jobmanager = JobManager(redis_client=redis_client)
 
@@ -354,7 +381,8 @@ async def app_lifespan(app: FastAPI):
       raise e
 
   # Setup vector db for document data
-  vector_db = Milvus(
+  vector_db = ClaimCheckedMilvus(
+    storage=redis_client,
     embedding_function=embeddings,
     collection_name=default_collection_name_docs,
     connection_args=milvus_connection_args,
@@ -399,6 +427,7 @@ async def app_lifespan(app: FastAPI):
     logger.info("Periodic cleanup task started")
 
   audit.start_allow_rollup_flusher()
+  recovery_task = asyncio.create_task(recover_worker_leases())
 
   yield
 
@@ -406,6 +435,8 @@ async def app_lifespan(app: FastAPI):
   logging.info("Shutting down the app...")
 
   await audit.stop_allow_rollup_flusher()
+  recovery_task.cancel()
+  await asyncio.gather(recovery_task, return_exceptions=True)
 
   # Cancel the cleanup task
   if cleanup_task:
@@ -424,6 +455,7 @@ async def app_lifespan(app: FastAPI):
       if ontology_graph_db is not None:
         await ontology_graph_db.close()
     finally:
+      await app.state.redis_migration.close()
       await redis_client.aclose()
 
 
@@ -450,8 +482,8 @@ async def combined_lifespan(app: FastAPI):
 
       global agent_tools
 
-      # Seed default configs if not already present in Redis
-      if not await metadata_storage.get_mcp_builtin_config():
+      # Seed default configs if not already present in MongoDB
+      if not rag_writes_paused() and not await metadata_storage.get_mcp_builtin_config():
         await metadata_storage.store_mcp_builtin_config(MCPBuiltinToolsConfig())
         logger.info("Seeded default MCPBuiltinToolsConfig")
 
@@ -464,7 +496,7 @@ async def combined_lifespan(app: FastAPI):
         ontology_graph_db=ontology_graph_db,
       )
 
-      # Load configs from Redis and register tools
+      # Load configs from MongoDB and register tools
       builtin_config = await metadata_storage.get_mcp_builtin_config() or MCPBuiltinToolsConfig()
       tool_configs = await metadata_storage.fetch_all_mcp_tool_configs()
       await agent_tools.register_tools(mcp, graph_rag_enabled=graph_rag_enabled, builtin_config=builtin_config, tool_configs=tool_configs)
@@ -527,6 +559,7 @@ if mcp_enabled:
     lifespan=combined_lifespan,
     routes=[*mcp_app.routes],  # Include MCP routes
   )
+
   if mcp_auth_enabled:
     app.add_middleware(MCPAuthMiddleware)
     logger.info("MCP authentication is ENABLED")
@@ -539,6 +572,102 @@ else:
     version="2.0.0",
     lifespan=combined_lifespan,
   )
+
+
+@app.middleware("http")
+async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+  """Carry the worker's fencing token through metadata and job writes."""
+  if request.method == "POST" and request.url.path == REDIS_MIGRATION_PATH:
+    return await call_next(request)
+  if rag_writes_paused() and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
+  token = request.headers.get("X-RAG-Claim-Token")
+  source_id = request.headers.get("X-RAG-Datasource-ID")
+  if not token:
+    return await call_next(request)
+  if not source_id or redis_client is None:
+    return JSONResponse(status_code=409, content={"detail": "Ingestion claim is unavailable"})
+  try:
+    await redis_client.assert_claim(source_id, token)
+  except RuntimeError:
+    return JSONResponse(status_code=409, content={"detail": "Ingestion claim expired; explicit retry is required"})
+  claim = {"_id": source_id, "token": token}
+  marker = CURRENT_CLAIM.set(claim)
+  owner = asyncio.current_task()
+
+  async def renew_request_claim() -> None:
+    try:
+      while True:
+        await asyncio.sleep(LEASE_SECONDS / 3)
+        if not await redis_client.renew(claim):
+          owner.cancel()
+          return
+    except asyncio.CancelledError:
+      raise
+    except Exception:
+      logger.exception("Request ingestion lease renewal failed")
+      owner.cancel()
+
+  heartbeat = asyncio.create_task(renew_request_claim())
+  try:
+    return await call_next(request)
+  finally:
+    heartbeat.cancel()
+    await asyncio.gather(heartbeat, return_exceptions=True)
+    CURRENT_CLAIM.reset(marker)
+
+
+async def require_redis_migration_admin(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
+  if not request.headers.get("Authorization"):
+    raise HTTPException(status_code=401, detail="An authenticated user token is required")
+  if user.subject_type != "user" or not user.subject:
+    raise HTTPException(status_code=403, detail="An organization administrator is required")
+  await authorize_org_admin(user, allow_unsafe_bypass=False)
+  return user
+
+
+def get_redis_migration(request: Request) -> RedisMigration:
+  migration = getattr(request.app.state, "redis_migration", None)
+  if migration is None:
+    raise HTTPException(status_code=503, detail="RAG storage is unavailable")
+  return migration
+
+
+@app.get(REDIS_MIGRATION_PATH)
+async def get_redis_migration_status(
+  migration: RedisMigration = Depends(get_redis_migration),
+  _user: UserContext = Depends(require_redis_migration_admin),
+) -> JSONResponse:
+  try:
+    result = await migration.status()
+  except PyMongoError:
+    raise HTTPException(status_code=503, detail="Migration status is unavailable") from None
+  return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.post(REDIS_MIGRATION_PATH, status_code=202)
+async def start_redis_migration(
+  request: Request,
+  migration: RedisMigration = Depends(get_redis_migration),
+  user: UserContext = Depends(require_redis_migration_admin),
+) -> JSONResponse:
+  try:
+    confirmation = await request.json()
+  except ValueError:
+    confirmation = None
+  if not (
+    isinstance(confirmation, dict)
+    and confirmation.keys() == {"legacy_writers_stopped", "backup_verified"}
+    and all(acknowledgment is True for acknowledgment in confirmation.values())
+  ):
+    raise HTTPException(status_code=422, detail="Confirm that legacy writers are stopped and the external backup is verified")
+  try:
+    result = await migration.start(user.subject)
+  except PyMongoError:
+    raise HTTPException(status_code=503, detail="Migration service is unavailable") from None
+  if result["state"] not in {"running", "verified", "live"}:
+    raise HTTPException(status_code=409, detail="RAG Redis migration cannot start in its current state")
+  return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
 
 
 def generate_ingestor_id(ingestor_name: str, ingestor_type: str) -> str:
@@ -625,7 +754,7 @@ async def enqueue_ingestor_request(
   )
   queue = ingestor_request_queue(ingestor_type, ingestor_id)
   try:
-    await redis_client.rpush(queue, request.model_dump_json())  # type: ignore
+    await redis_client.enqueue(queue, request.model_dump_json())  # type: ignore
   except Exception as error:
     if job_id and jobmanager:
       await jobmanager.add_error_msg(job_id, f"Failed to enqueue command: {error}")
@@ -659,7 +788,7 @@ async def request_ingestor_preview(
   )
   timeout_seconds = max(5, min(int(os.getenv("INGESTOR_PREVIEW_TIMEOUT_SECONDS", "120")), 300))
   try:
-    result = await redis_client.blpop([response_key], timeout=timeout_seconds)
+    result = await redis_client.wait_preview(response_key, timeout_seconds)
   except Exception as error:
     raise HTTPException(
       status_code=503,
@@ -670,7 +799,7 @@ async def request_ingestor_preview(
       status_code=504,
       detail=f"The {ingestor_type} preview did not finish within {timeout_seconds} seconds",
     )
-  _, raw_response = result
+  raw_response = result
   try:
     response = json.loads(raw_response)
   except (TypeError, json.JSONDecodeError) as error:
@@ -880,6 +1009,9 @@ async def authorize_ingestor_job_transport(
       status_code=403,
       detail="Only the assigned ingestor service may mutate job progress",
     )
+  claim = CURRENT_CLAIM.get()
+  if not claim or claim["_id"] != datasource_id:
+    raise HTTPException(status_code=409, detail="A current claim for this datasource is required")
   ingestor_type = request.headers.get("X-Ingestor-Type", "").strip()
   ingestor_name = request.headers.get("X-Ingestor-Name", "").strip()
   if not ingestor_type or not ingestor_name:
@@ -896,10 +1028,9 @@ async def reject_if_ingestion_job_blocking(datasource_id: str, resource_label: s
   """
   Raises 400 if a datasource already has an active ingestion job.
 
-  A PENDING job stuck past `is_stale_pending_job`'s threshold means the
-  ingestor pod that should have dequeued it never did (crash, downtime, a
-  Redis message it silently dropped) - it is failed here so it stops
-  permanently blocking every future retry for this datasource.
+  Durable queued commands continue blocking duplicate work during outages.
+  Pending jobs without a command can fail after the stale threshold so an
+  interrupted enqueue does not permanently block explicit retries.
   """
   if not jobmanager:
     return
@@ -1061,6 +1192,9 @@ async def upsert_datasource(
     raise HTTPException(status_code=500, detail="Server not initialized")
 
   if is_trusted_ingestor_service(user):
+    claim = CURRENT_CLAIM.get()
+    if not claim or claim["_id"] != datasource_info.datasource_id:
+      raise HTTPException(status_code=409, detail="A current ingestion claim is required")
     await authorize_ingestor_transport(
       user,
       datasource_info.datasource_id,
@@ -2356,6 +2490,19 @@ async def _ingest_local_file_uploads(
     raise
 
 
+@asynccontextmanager
+async def _local_file_ingestion_claim(datasource_id: str) -> AsyncIterator[None]:
+  if redis_client is None:
+    raise HTTPException(status_code=500, detail="Server not initialized")
+  try:
+    async with ingestion_claim(redis_client, datasource_id) as acquired:
+      if not acquired:
+        raise HTTPException(status_code=409, detail="An ingestion job is already active for this datasource")
+      yield
+  except IngestionLeaseLostError as error:
+    raise HTTPException(status_code=409, detail="Ingestion claim expired; explicit retry is required") from error
+
+
 @app.post("/v1/ingest/local-file", status_code=status.HTTP_202_ACCEPTED)
 async def ingest_local_file(
   request: Request,
@@ -2414,87 +2561,91 @@ async def ingest_local_file(
   if existing_datasource:
     raise HTTPException(status_code=400, detail="File set already ingested, please delete existing datasource before re-ingesting")
 
-  await provision_legacy_datasource_ownership(
-    datasource_id,
-    owner_team_slug,
-    search_team_slugs,
-    search_user_subjects,
-    user,
-    ownership_preprovisioned,
-    existing_datasource,
-  )
+  async with _local_file_ingestion_claim(datasource_id):
+    if await metadata_storage.get_datasource_info(datasource_id):
+      raise HTTPException(status_code=400, detail="File set already ingested, please delete existing datasource before re-ingesting")
 
-  job_id = str(uuid.uuid4())
-  success = await jobmanager.upsert_job(
-    job_id,
-    status=JobStatus.IN_PROGRESS,
-    message="Ingesting uploaded file..." if len(uploads) == 1 else f"Ingesting {len(uploads)} uploaded files...",
-    total=len(uploads),
-    datasource_id=datasource_id,
-  )
-  if not success:
-    raise HTTPException(status_code=500, detail="Failed to create job")
+    await provision_legacy_datasource_ownership(
+      datasource_id,
+      owner_team_slug,
+      search_team_slugs,
+      search_user_subjects,
+      user,
+      ownership_preprovisioned,
+      existing_datasource,
+    )
 
-  bounded_chunk_size, bounded_chunk_overlap = _bound_local_file_chunk_params(chunk_size, chunk_overlap)
-  now = int(time.time())
-  first_filename = uploads[0][1]
-  datasource_name = first_filename if len(uploads) == 1 else f"{first_filename} + {len(uploads) - 1} files"
-  file_metadata = [
-    {
-      "filename": filename,
-      "content_type": upload_file.content_type,
-      "document_type": document_type,
-      "byte_size": len(content),
+    job_id = str(uuid.uuid4())
+    success = await jobmanager.upsert_job(
+      job_id,
+      status=JobStatus.IN_PROGRESS,
+      message="Ingesting uploaded file..." if len(uploads) == 1 else f"Ingesting {len(uploads)} uploaded files...",
+      total=len(uploads),
+      datasource_id=datasource_id,
+    )
+    if not success:
+      raise HTTPException(status_code=500, detail="Failed to create job")
+
+    bounded_chunk_size, bounded_chunk_overlap = _bound_local_file_chunk_params(chunk_size, chunk_overlap)
+    now = int(time.time())
+    first_filename = uploads[0][1]
+    datasource_name = first_filename if len(uploads) == 1 else f"{first_filename} + {len(uploads) - 1} files"
+    file_metadata = [
+      {
+        "filename": filename,
+        "content_type": upload_file.content_type,
+        "document_type": document_type,
+        "byte_size": len(content),
+      }
+      for upload_file, filename, content, _, document_type in uploads
+    ]
+    datasource_info = DataSourceInfo(
+      datasource_id=datasource_id,
+      name=datasource_name,
+      ingestor_id=LOCAL_FILE_INGESTOR_ID,
+      description=description or (f"Uploaded file {first_filename}" if len(uploads) == 1 else f"Uploaded {len(uploads)} files"),
+      source_type="local_file",
+      last_updated=now,
+      default_chunk_size=bounded_chunk_size,
+      default_chunk_overlap=bounded_chunk_overlap,
+      # Config is the source of truth for ownership; OpenFGA is the derived
+      # projection (spec 2026-06-03). Persist the same owner/creator the
+      # tuples below encode so the sharing panel reflects the owning team.
+      owner_team_slug=(owner_team_slug or "").strip() or None,
+      creator_subject=user.subject,
+      owner_subject=user.subject if not (owner_team_slug or "").strip() else None,
+      shared_with_teams=[],
+      search_with_teams=search_team_slugs,
+      search_with_users=search_user_subjects,
+      metadata={
+        "filename": first_filename,
+        "file_count": len(uploads),
+        "total_byte_size": total_bytes,
+        "files": file_metadata,
+      },
+    )
+
+    await metadata_storage.store_datasource_info(datasource_info)
+
+    fresh_until = get_fresh_until(datasource_info.reload_interval)
+    await _ingest_local_file_uploads(
+      job_id=job_id,
+      datasource_id=datasource_id,
+      uploads=uploads,
+      description=description,
+      fresh_until=fresh_until,
+      chunk_size=bounded_chunk_size,
+      chunk_overlap=bounded_chunk_overlap,
+      user=user,
+      success_message="Uploaded file ingested successfully" if len(uploads) == 1 else f"Uploaded {len(uploads)} files ingested successfully",
+      failure_message="Uploaded file ingestion failed",
+    )
+
+    return {
+      "datasource_id": datasource_id,
+      "job_id": job_id,
+      "message": "Local file ingested successfully" if len(uploads) == 1 else "Local files ingested successfully",
     }
-    for upload_file, filename, content, _, document_type in uploads
-  ]
-  datasource_info = DataSourceInfo(
-    datasource_id=datasource_id,
-    name=datasource_name,
-    ingestor_id=LOCAL_FILE_INGESTOR_ID,
-    description=description or (f"Uploaded file {first_filename}" if len(uploads) == 1 else f"Uploaded {len(uploads)} files"),
-    source_type="local_file",
-    last_updated=now,
-    default_chunk_size=bounded_chunk_size,
-    default_chunk_overlap=bounded_chunk_overlap,
-    # Config is the source of truth for ownership; OpenFGA is the derived
-    # projection (spec 2026-06-03). Persist the same owner/creator the
-    # tuples below encode so the sharing panel reflects the owning team.
-    owner_team_slug=(owner_team_slug or "").strip() or None,
-    creator_subject=user.subject,
-    owner_subject=user.subject if not (owner_team_slug or "").strip() else None,
-    shared_with_teams=[],
-    search_with_teams=search_team_slugs,
-    search_with_users=search_user_subjects,
-    metadata={
-      "filename": first_filename,
-      "file_count": len(uploads),
-      "total_byte_size": total_bytes,
-      "files": file_metadata,
-    },
-  )
-
-  await metadata_storage.store_datasource_info(datasource_info)
-
-  fresh_until = get_fresh_until(datasource_info.reload_interval)
-  await _ingest_local_file_uploads(
-    job_id=job_id,
-    datasource_id=datasource_id,
-    uploads=uploads,
-    description=description,
-    fresh_until=fresh_until,
-    chunk_size=bounded_chunk_size,
-    chunk_overlap=bounded_chunk_overlap,
-    user=user,
-    success_message="Uploaded file ingested successfully" if len(uploads) == 1 else f"Uploaded {len(uploads)} files ingested successfully",
-    failure_message="Uploaded file ingestion failed",
-  )
-
-  return {
-    "datasource_id": datasource_id,
-    "job_id": job_id,
-    "message": "Local file ingested successfully" if len(uploads) == 1 else "Local files ingested successfully",
-  }
 
 
 @app.post("/v1/ingest/local-file/reupload", status_code=status.HTTP_202_ACCEPTED)
@@ -2542,74 +2693,80 @@ async def reupload_local_file(
   _validate_local_file_batch([(filename, content) for _, filename, content, _, _ in uploads])
   total_bytes = sum(len(content) for _, _, content, _, _ in uploads)
 
-  jobs = await jobmanager.get_jobs_by_datasource(datasource_id)
-  if jobs and any(job.status == JobStatus.IN_PROGRESS for job in jobs):
-    raise HTTPException(status_code=400, detail="Cannot re-upload while an ingestion job is in progress.")
+  async with _local_file_ingestion_claim(datasource_id):
+    existing = await metadata_storage.get_datasource_info(datasource_id)
+    if not existing:
+      raise HTTPException(status_code=404, detail="Datasource not found")
 
-  await vector_db.adelete(expr=f"datasource_id == {VectorDBQueryService._quote_string(datasource_id)}")
-  if graph_rag_enabled and data_graph_db:
-    await data_graph_db.remove_entity(None, {DATASOURCE_ID_KEY: datasource_id})
+    jobs = await jobmanager.get_jobs_by_datasource(datasource_id)
+    if jobs and any(job.status == JobStatus.IN_PROGRESS for job in jobs):
+      raise HTTPException(status_code=400, detail="Cannot re-upload while an ingestion job is in progress.")
 
-  bounded_chunk_size, bounded_chunk_overlap = _bound_local_file_chunk_params(
-    chunk_size if chunk_size is not None else (existing.default_chunk_size or 10000),
-    chunk_overlap if chunk_overlap is not None else (existing.default_chunk_overlap or 2000),
-  )
+    bounded_chunk_size, bounded_chunk_overlap = _bound_local_file_chunk_params(
+      chunk_size if chunk_size is not None else (existing.default_chunk_size or 10000),
+      chunk_overlap if chunk_overlap is not None else (existing.default_chunk_overlap or 2000),
+    )
 
-  job_id = str(uuid.uuid4())
-  success = await jobmanager.upsert_job(
-    job_id,
-    status=JobStatus.IN_PROGRESS,
-    message="Re-uploading file..." if len(uploads) == 1 else f"Re-uploading {len(uploads)} files...",
-    total=len(uploads),
-    datasource_id=datasource_id,
-  )
-  if not success:
-    raise HTTPException(status_code=500, detail="Failed to create job")
+    job_id = str(uuid.uuid4())
+    success = await jobmanager.upsert_job(
+      job_id,
+      status=JobStatus.IN_PROGRESS,
+      message="Re-uploading file..." if len(uploads) == 1 else f"Re-uploading {len(uploads)} files...",
+      total=len(uploads),
+      datasource_id=datasource_id,
+    )
+    if not success:
+      raise HTTPException(status_code=500, detail="Failed to create job")
 
-  now = int(time.time())
-  first_filename = uploads[0][1]
-  datasource_name = first_filename if len(uploads) == 1 else f"{first_filename} + {len(uploads) - 1} files"
-  file_metadata = [
-    {
-      "filename": filename,
-      "content_type": upload_file.content_type,
-      "document_type": document_type,
-      "byte_size": len(content),
+    await vector_db.adelete(expr=f"datasource_id == {VectorDBQueryService._quote_string(datasource_id)}")
+    if graph_rag_enabled and data_graph_db:
+      await assert_current_claim(jobmanager.storage)
+      await data_graph_db.remove_entity(None, {DATASOURCE_ID_KEY: datasource_id})
+
+    now = int(time.time())
+    first_filename = uploads[0][1]
+    datasource_name = first_filename if len(uploads) == 1 else f"{first_filename} + {len(uploads) - 1} files"
+    file_metadata = [
+      {
+        "filename": filename,
+        "content_type": upload_file.content_type,
+        "document_type": document_type,
+        "byte_size": len(content),
+      }
+      for upload_file, filename, content, _, document_type in uploads
+    ]
+    existing.name = datasource_name
+    existing.default_chunk_size = bounded_chunk_size
+    existing.default_chunk_overlap = bounded_chunk_overlap
+    existing.last_updated = now
+    existing.metadata = {
+      **(existing.metadata or {}),
+      "filename": first_filename,
+      "file_count": len(uploads),
+      "total_byte_size": total_bytes,
+      "files": file_metadata,
     }
-    for upload_file, filename, content, _, document_type in uploads
-  ]
-  existing.name = datasource_name
-  existing.default_chunk_size = bounded_chunk_size
-  existing.default_chunk_overlap = bounded_chunk_overlap
-  existing.last_updated = now
-  existing.metadata = {
-    **(existing.metadata or {}),
-    "filename": first_filename,
-    "file_count": len(uploads),
-    "total_byte_size": total_bytes,
-    "files": file_metadata,
-  }
-  await metadata_storage.store_datasource_info(existing)
+    await metadata_storage.store_datasource_info(existing)
 
-  fresh_until = get_fresh_until(existing.reload_interval)
-  await _ingest_local_file_uploads(
-    job_id=job_id,
-    datasource_id=datasource_id,
-    uploads=uploads,
-    description=existing.description,
-    fresh_until=fresh_until,
-    chunk_size=bounded_chunk_size,
-    chunk_overlap=bounded_chunk_overlap,
-    user=user,
-    success_message="Re-uploaded file ingested successfully" if len(uploads) == 1 else f"Re-uploaded {len(uploads)} files ingested successfully",
-    failure_message="Re-uploaded file ingestion failed",
-  )
+    fresh_until = get_fresh_until(existing.reload_interval)
+    await _ingest_local_file_uploads(
+      job_id=job_id,
+      datasource_id=datasource_id,
+      uploads=uploads,
+      description=existing.description,
+      fresh_until=fresh_until,
+      chunk_size=bounded_chunk_size,
+      chunk_overlap=bounded_chunk_overlap,
+      user=user,
+      success_message="Re-uploaded file ingested successfully" if len(uploads) == 1 else f"Re-uploaded {len(uploads)} files ingested successfully",
+      failure_message="Re-uploaded file ingestion failed",
+    )
 
-  return {
-    "datasource_id": datasource_id,
-    "job_id": job_id,
-    "message": "Local file re-uploaded successfully" if len(uploads) == 1 else "Local files re-uploaded successfully",
-  }
+    return {
+      "datasource_id": datasource_id,
+      "job_id": job_id,
+      "message": "Local file re-uploaded successfully" if len(uploads) == 1 else "Local files re-uploaded successfully",
+    }
 
 
 @app.post("/v1/ingest/webloader/preview")
@@ -3517,6 +3674,10 @@ async def ingest_documents(
     ingest_request.datasource_id,
     ingest_request.ingestor_id,
   )
+  if is_trusted_ingestor_service(user):
+    claim = CURRENT_CLAIM.get()
+    if not claim or claim["_id"] != ingest_request.datasource_id:
+      raise HTTPException(status_code=409, detail="A current ingestion claim is required")
   logger.info(f"Starting data ingestion for datasource: {ingest_request.datasource_id}")
 
   if not ingest_request.job_id:
@@ -3994,15 +4155,15 @@ async def health_check(response: Response):
   }
 
 
-async def init_tests(logger: logging.Logger, redis_client: redis.Redis, embeddings: EmbeddingsFactory, milvus_uri: str):
+async def init_tests(logger: logging.Logger, redis_client: MongoStorage, embeddings: EmbeddingsFactory, milvus_uri: str):
   """
   Run initial tests to ensure connections to check if deps are working.
   Note: This does not check the graph db connection as its done in the init of the class.
   """
   logger.info("====== Running initialization tests ======")
-  logger.info(f"1. Testing connections to Redis: URI [{redis_url}]...")
+  logger.info("1. Testing MongoDB connection...")
   resp = await redis_client.ping()
-  logger.info(f"Redis ping response: {resp}")
+  logger.info(f"MongoDB ping response: {resp}")
 
   # Test embeddings endpoint
   logger.info(f"2. Testing connections to [{embeddings_model}]...")
@@ -4107,7 +4268,7 @@ async def init_tests(logger: logging.Logger, redis_client: redis.Redis, embeddin
 
 
 async def _reload_mcp_tools():
-  """Reload MCP tools from the current Redis config. No-op if MCP is disabled."""
+  """Reload MCP tools from the current MongoDB config. No-op if MCP is disabled."""
   if not mcp_enabled or agent_tools is None:
     return
   builtin_config = await metadata_storage.get_mcp_builtin_config() or MCPBuiltinToolsConfig()

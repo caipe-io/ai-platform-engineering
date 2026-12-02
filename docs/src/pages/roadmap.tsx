@@ -2,230 +2,197 @@ import React from 'react';
 import Link from '@docusaurus/Link';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
+import FeatureLinks from '../features/FeatureLinks';
+import roadmapContent from '../roadmap/roadmap.json';
+import snapshot from '../roadmap/roadmap-progress.json';
+import recentReleases from '../roadmap/recent-releases.json';
+import layout from '../css/product-page.module.css';
 import styles from './roadmap.module.css';
 
-const ROADMAP = [
-  {
-    title: 'Comprehensive Human and Non-human Identity and RBAC',
-    description: 'Role and team-based access control touching all features — OAuth 2.1, audit logs, and channel-to-agent assignment.',
-    status: 'in-progress',
-    subItems: [
-      'OAuth 2.1 features: DCR, Token Exchange, three-legged auth for remote MCP servers',
-      'Manage RBAC user/teams/roles from UI',
-      'Assign Slack/Webex channels ↔ Custom agents',
-      'Detailed authorization audit logs (OBO agent actor logs)',
-      'Two-tier policy system for self-service workflow tool authorization',
-    ],
-    issueRefs: ['#1742'],
-  },
-  {
-    title: 'Amazon Bedrock AgentCore Integration',
-    description: 'Integrate Amazon Bedrock AgentCore as a managed runtime backend for CAIPE Dynamic Agents — enabling AWS-native teams to run, scale, and observe agents using AgentCore\'s managed infrastructure, memory, and tool execution environment.',
-    status: 'planned',
-    subItems: [
-      'AgentCore runtime adapter for the Dynamic Agents harness',
-      'Agent lifecycle mapping: create / invoke / delete AgentCore agents from CAIPE UI',
-      'Memory bridge: sync AgentCore session memory with CAIPE conversation context',
-      'Tool execution: route MCP tool calls through AgentCore\'s tool executor',
-      'IAM role-based auth for AgentCore API calls',
-      'Surface AgentCore traces and logs in CAIPE AgentOps',
-    ],
-    issueRefs: ['#2109'],
-  },
-  {
-    title: 'Multiple Agentic Harness SDK Integration',
-    description: 'Support multiple agentic harness SDKs — ADK, Strands, Claude SDK — so teams can bring their preferred agent framework without being locked into a single runtime.',
-    status: 'planned',
-    subItems: [
-      'Google ADK (Agent Development Kit) adapter',
-      'AWS Strands SDK adapter',
-      'Anthropic Claude SDK adapter',
-      'Pluggable harness adapter architecture — swap frameworks per agent',
-    ],
-    issueRefs: ['#2079'],
-  },
-  {
-    title: 'LLM Budget & Quota Management',
-    description: 'Per-user and per-agent LLM token budget enforcement using LiteLLM keys — track spend, set quotas, and prevent runaway inference costs.',
-    status: 'planned',
-    subItems: [
-      'LiteLLM key integration for per-agent token tracking',
-      'Dynamic LLM key creation for dynamic agents',
-      'Budget dashboards and quota alerts in the admin UI',
-    ],
-    issueRefs: ['#2080'],
-  },
-  {
-    title: 'Automatic Agentic Evaluation',
-    description: 'Automated evaluation pipeline for agent response quality — deepeval-based RAG precision/recall, F1 scoring, and a self-improving feedback loop that tightens agent accuracy over time.',
-    status: 'planned',
-    subItems: [
-      'deepeval pipeline: RAG precision, recall, F1 scoring',
-      'Agent response quality scoring (relevance, faithfulness, context recall)',
-      'CI quality gate: fail on regression below threshold',
-      'Self-improving feedback loop',
-    ],
-    issueRefs: ['#2081'],
-  },
-  {
-    title: 'Agent Sandbox Execution',
-    description: 'Isolated sandbox environments that let teams test agents safely without touching production data, credentials, or systems.',
-    status: 'planned',
-    subItems: [
-      'Sandboxed agent execution with isolated credentials and tool stubs',
-      'UI toggle to launch any agent in sandbox mode',
-      'Sandbox audit log separate from production',
-      'Automatic sandbox teardown after session or TTL',
-    ],
-    issueRefs: ['#2082'],
-  },
-  {
-    title: 'Agentic Apps with UI Plugin Architecture',
-    description: 'A plugin architecture that lets teams ship custom agentic apps — dashboards, workflow surfaces, or full UI panels — and register them into the CAIPE shell without forking the core frontend.',
-    status: 'planned',
-    subItems: [
-      'Plugin manifest spec: name, entrypoint, permissions, nav placement',
-      'Sandboxed plugin host in the CAIPE shell (module federation or iframe)',
-      'Plugin SDK: invoke agents, stream results, access auth token',
-      'Plugin registry UI — install, enable/disable, configure per-team',
-      'Reference plugin: SRE Runbook app',
-    ],
-    issueRefs: ['#2085'],
-  },
-  {
-    title: 'Autonomous Agents',
-    description: 'Self-directed agents that proactively monitor, detect, and act on platform events without explicit user prompts.',
-    status: 'planned',
-    subItems: [
-      'Event-driven activation from alerts, webhooks, and scheduled checks',
-      'Policy guardrails scoping what actions agents may take without approval',
-      'Human-in-the-loop escalation to Slack/Webex when confidence is low',
-      'Full autonomous run audit trail',
-    ],
-    issueRefs: ['#2083'],
-  },
-  {
-    title: 'Agentic SDLC Loops',
-    description: 'AI agents integrated throughout the software development lifecycle — from planning and coding to review, testing, and deployment.',
-    status: 'planned',
-    subItems: [
-      'Planning: agent-assisted epic and story decomposition',
-      'Coding: PR generation and code-review agent',
-      'Testing: test generation and coverage gap detection',
-      'Deployment: agent-driven GitOps promotion with health verification',
-      'Feedback loop: deployment outcome feeds back to planning metrics',
-    ],
-    issueRefs: ['#2084'],
-  },
-];
+const REPO = 'https://github.com/caipe-io/ai-platform-engineering';
 
-const STATUS_LABELS: Record<string, {label: string; className: string}> = {
-  planned: { label: 'Planned', className: styles.statusPlanned },
-  'in-progress': { label: 'In Progress', className: styles.statusInProgress },
-  done: { label: 'Done', className: styles.statusDone },
+type RoadmapItem = {
+  id: string;
+  issue: number;
+  title: string;
+  status: string;
+  description: string;
+  details?: string[];
+  links?: {label: string; href: string}[];
 };
+
+const roadmap: {
+  release: string;
+  milestone?: number;
+  estimate?: string;
+  items: RoadmapItem[];
+}[] = roadmapContent;
+
+const progress: {
+  issues: Record<number, {total: number; completed: number}>;
+  milestones: Partial<Record<number, string | null>>;
+} = snapshot;
+
+const dateFormat = new Intl.DateTimeFormat('en', {dateStyle: 'medium', timeZone: 'UTC'});
+const monthFormat = new Intl.DateTimeFormat('en', {month: 'short', year: 'numeric', timeZone: 'UTC'});
+const periods = [
+  {start: '2027-01-01', end: '2027-04-01', label: 'Jan–Mar 2027'},
+  {start: '2027-04-01', end: '2027-07-01', label: 'Apr–Jun 2027'},
+  {start: '2027-07-01', end: '2028-01-01', label: 'Jul–Dec 2027'},
+];
+const unscheduled = {start: 'unscheduled', label: 'No date yet'};
+
+function getPeriod(date?: string) {
+  if (!date) return unscheduled;
+  return periods.find(({start, end}) => date >= start && date < end) ?? {
+    start: `${date.slice(0, 7)}-01`,
+    label: monthFormat.format(new Date(date)),
+  };
+}
+
+const groups = roadmap.map((group) => {
+  const milestoneDate = group.milestone ? progress.milestones[group.milestone] : undefined;
+  const due = milestoneDate?.slice(0, 10);
+  return {...group, due, period: getPeriod(due ?? group.estimate), dateUnavailable: milestoneDate === undefined};
+});
+const columns = [...new Map([...periods, ...groups.map(({period}) => period), unscheduled]
+  .map((period) => [period.start, period])).values()].sort((a, b) => a.start.localeCompare(b.start));
+const priorities = groups.flatMap((group) => group.items.map((item) => ({item, group})));
+
+function Status({status}: {status: string}) {
+  const icon = status === 'In development' ? styles.active :
+    status === 'Under consideration' ? styles.considering : '';
+  return <span className={styles.status}><span className={icon} aria-hidden="true" />{status}</span>;
+}
+
+function TaskProgress({item, compact = false}: {item: RoadmapItem; compact?: boolean}) {
+  const tasks = progress.issues[item.issue];
+  if (!tasks?.total) return compact ? null : <span>{tasks ? 'No tasks tracked yet' : 'Progress unavailable'}</span>;
+  const percent = Math.round((tasks.completed / tasks.total) * 100);
+
+  return (
+    <span className={styles.progress}>
+      {!compact && <progress aria-label={`Tracked tasks completed for ${item.title}`} value={tasks.completed} max={tasks.total} />}
+      <span><strong>{percent}%</strong> <span className={styles.secondary}>· {tasks.completed}/{tasks.total} tasks</span></span>
+    </span>
+  );
+}
+
+function RoadmapLink({href, children}: {href: string; children: React.ReactNode}) {
+  if (href.startsWith('#')) return <a href={href}>{children}</a>;
+  if (href.startsWith('/')) return <Link to={href}>{children}</Link>;
+  return <Link href={href}>{children}</Link>;
+}
 
 export default function RoadmapPage() {
   return (
-    <Layout
-      title="Roadmap · CAIPE"
-      description="CAIPE planned roadmap — upcoming features and improvements for the community AI platform engineering project."
-    >
-      <main>
-        <section className={styles.hero}>
-          <div className={styles.heroInner}>
-            <Heading as="h1" className={styles.heroTitle}>
-              CAIPE Roadmap
-            </Heading>
-            <p className={styles.heroSubtitle}>
-              What we're working on next. The roadmap is driven by the community —
-              vote on issues, open feature requests, or join the weekly meeting to
-              influence priorities.
-            </p>
-            <div className={styles.heroCtas}>
-              <Link
-                className={styles.primaryBtn}
-                href="https://github.com/orgs/caipe-io/projects/1"
-              >
-                View on GitHub Projects ↗
-              </Link>
-              <Link className={styles.secondaryBtn} to="/community">
-                Join the Community
-              </Link>
-              <Link className={styles.secondaryBtn} to="/docs/repo-ops/issue-triage">
-                Live Issue Classification →
-              </Link>
-            </div>
-          </div>
-        </section>
+    <Layout title="Roadmap" description="See what CAIPE is building, when it’s planned, and what has shipped.">
+      <main className={`${layout.page} ${styles.roadmap}`}>
+        <header className={layout.intro}>
+          <Heading as="h1">CAIPE roadmap</Heading>
+        </header>
 
-        <section className={styles.list}>
-          <div className={styles.listInner}>
-            {ROADMAP.map((item, i) => {
-              const status = STATUS_LABELS[item.status];
-              return (
-                <div key={item.title} className={styles.item}>
-                  <div className={styles.itemNumber}>{String(i + 1).padStart(2, '0')}</div>
-                  <div className={styles.itemContent}>
-                    <div className={styles.itemHeader}>
-                      <Heading as="h2" className={styles.itemTitle}>{item.title}</Heading>
-                      <span className={`${styles.statusBadge} ${status.className}`}>
-                        {status.label}
-                      </span>
-                    </div>
-                    <p className={styles.itemDesc}>{item.description}</p>
-                    {item.subItems && (
-                      <ul className={styles.subItems}>
-                        {item.subItems.map((s) => (
-                          <li key={s} className={styles.subItem}>{s}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {(item as any).issueRefs && (
-                      <div className={styles.issueRefs}>
-                        {(item as any).issueRefs.map((ref: string) => (
-                          <a
-                            key={ref}
-                            href={`https://github.com/caipe-io/ai-platform-engineering/issues/${ref.replace('#', '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={styles.issueRef}
-                          >
-                            {ref}
-                          </a>
-                        ))}
+        <section aria-labelledby="priorities">
+          <Heading as="h2" id="priorities">Priorities</Heading>
+          <p className={styles.scheduleNote}>
+            Release windows are estimates and can change. Progress comes from closed tasks in each GitHub epic.
+          </p>
+          <table className={styles.calendar} aria-labelledby="priorities">
+            <thead>
+              <tr>
+                <th scope="col">Upcoming work</th>
+                {columns.map(({start, label}) => <th key={start} scope="col">{label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {priorities.map(({item, group}, index) => (
+                <tr key={item.id}>
+                  <th scope="row">
+                    <div className={styles.priority}>
+                      <span className={styles.rank}>{index + 1}</span>
+                      <div>
+                        <a className={styles.priorityLink} href={`#${item.id}`}>{item.title}</a>
+                        <div className={styles.metadata}>
+                          <Status status={item.status} />
+                          <TaskProgress item={item} compact />
+                        </div>
                       </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                    </div>
+                  </th>
+                  {columns.map(({start, label}) => (
+                    group.period.start !== start ? <td key={start} className={styles.empty} /> : (
+                      <td key={start}>
+                        {group.milestone ? (
+                          <span className={`${styles.releaseMarker} ${item.status === 'Under consideration' ? styles.tentative : ''}`}>
+                            <span className={styles.mobilePeriod}>{label}</span>
+                            {group.release}{item.status === 'Under consideration' && ' stretch'}
+                          </span>
+                        ) : <span className={styles.unscheduled}>Unscheduled</span>}
+                      </td>
+                    )
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
 
-        <section className={styles.contribute}>
-          <div className={styles.contributeInner}>
-            <Heading as="h2" className={styles.contributeTitle}>
-              Shape the roadmap
-            </Heading>
-            <p className={styles.contributeDesc}>
-              CAIPE is community-driven. Open a GitHub issue to suggest a feature,
-              comment on existing issues to upvote, or join the weekly Monday
-              community meeting to discuss priorities directly.
-            </p>
-            <div className={styles.heroCtas}>
-              <Link
-                className={styles.primaryBtn}
-                href="https://github.com/caipe-io/ai-platform-engineering/issues/new?template=feature_request.yml"
-              >
-                Request a Feature ↗
-              </Link>
-              <Link className={styles.secondaryBtn} to="/community">
-                Weekly Meeting →
-              </Link>
-            </div>
-          </div>
+        <section className={styles.reading} aria-labelledby="roadmap-details">
+          <Heading as="h2" id="roadmap-details">What we’re building</Heading>
+          {priorities.map(({item, group}, index) => (
+            <article key={item.id} id={item.id} className={styles.detail}>
+              <Heading as="h3"><span className={styles.rank}>{index + 1}</span> {item.title}</Heading>
+              <dl className={styles.facts}>
+                <dt>Status</dt>
+                <dd><Status status={item.status} /></dd>
+                <dt>When</dt>
+                <dd>
+                  {group.milestone ? (
+                    <>
+                      <Link href={`${REPO}/milestone/${group.milestone}`}>Release {group.release}</Link>
+                      {' · '}
+                      {group.due
+                        ? <time dateTime={group.due}>{dateFormat.format(new Date(group.due))}</time>
+                        : `${group.period.label} (estimate)`}
+                      {group.dateUnavailable && ' · GitHub date unavailable'}
+                      {item.status === 'Under consideration' && ' · stretch proposal'}
+                    </>
+                  ) : 'No date yet'}
+                </dd>
+                <dt>Progress</dt>
+                <dd><TaskProgress item={item} /></dd>
+              </dl>
+              <p>{item.description}</p>
+              {item.details?.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+              <div className={layout.links}>
+                <Link href={`${REPO}/issues/${item.issue}`}>Track on GitHub (#{item.issue})</Link>
+                {item.links?.map(({href, label}) => <RoadmapLink key={href} href={href}>{label}</RoadmapLink>)}
+              </div>
+            </article>
+          ))}
         </section>
+
+        <section className={styles.reading} aria-labelledby="recently-released">
+          <Heading as="h2" id="recently-released">Recently released</Heading>
+          <ul className={styles.timeline}>
+            {recentReleases.slice(0, 5).map(({date, title, href, summary, features}) => (
+              <li key={href}>
+                <time dateTime={date}>{dateFormat.format(new Date(date))}</time>
+                <p><RoadmapLink href={href}>{title}</RoadmapLink></p>
+                <p>{summary}</p>
+                <FeatureLinks ids={features} />
+              </li>
+            ))}
+          </ul>
+          <Link to="/releases">All release notes</Link>
+        </section>
+
+        <footer className={layout.links}>
+          <Link href="https://github.com/orgs/caipe-io/projects/1">GitHub project</Link>
+          <Link href={`${REPO}/issues/new?template=feature_request.yml`}>Request a feature</Link>
+          <Link to="/features">Available features</Link>
+          <Link to="/community">Community meetings</Link>
+        </footer>
       </main>
     </Layout>
   );

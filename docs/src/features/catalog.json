@@ -1,0 +1,185 @@
+[
+  {
+    "id": "agent-builder",
+    "title": "Agent Builder",
+    "since": "0.5.x",
+    "to": "/docs/features/agent-builder",
+    "paragraphs": [
+      "Build an agent step by step in the browser. Give it instructions and a model, then choose the MCP tools, knowledge sources, and SKILL.md procedures it should use. Add specialist agents or human approval steps for tasks that need them.",
+      "Try the agent in chat before sharing it. Use role-based access control (RBAC) to give a team ownership, clone or export a configuration, or use Helm to deploy a starting configuration."
+    ]
+  },
+  {
+    "id": "knowledge-bases",
+    "title": "Knowledge bases",
+    "since": "0.4.x",
+    "to": "/docs/knowledge_bases/",
+    "paragraphs": [
+      "Connect agents to files, websites, and collaboration tools so they can answer from the information your team already uses. Organize sources into reusable collections that agents can search and open through MCP tools.",
+      "CAIPE combines semantic search with keyword matching and supports optional Graph RAG for exploring connected information. OIDC identity and OpenFGA access checks control who can search each source."
+    ]
+  },
+  {
+    "id": "skills",
+    "title": "Skills",
+    "since": "0.5.x",
+    "to": "/docs/features/skills/",
+    "paragraphs": [
+      "Save a procedure in a SKILL.md file so agents can follow it again without someone re-explaining it in every chat. Import and edit existing skills, attach them to agents, or use the Skills Gateway to install them in supported coding agents.",
+      "The skill scanner can flag prompt injection and unsafe tool behavior. Administrators choose whether a flagged skill gets a warning or is blocked."
+    ]
+  },
+  {
+    "id": "workflows",
+    "title": "Workflows",
+    "since": "0.5.x",
+    "to": "/docs/features/workflows",
+    "paragraphs": [
+      "Turn a repeatable job into a series of agent steps. Give each step its own prompt and use Jinja templates to pass results along. Configure a step to retry, skip, stop, or pause for someone’s approval.",
+      "Start a workflow from the web UI, an authorized agent, or the REST API. The run timeline keeps the status, tool events, and outputs easy to inspect later."
+    ]
+  },
+  {
+    "id": "harness-runtimes",
+    "title": "Agent runtimes and reconnectable chats",
+    "since": "1.4.0",
+    "to": "/docs/features/harness-runtimes",
+    "paragraphs": [
+      "Keep supported agents working when the browser disconnects. Harness Engine saves the run and its events, so Harness Gateway can reconnect a chat without making you send the same request again. Slack and Webex can opt into the same transport.",
+      "Use LangChain Deep Agents for established tool and subagent workflows, or try experimental runtimes including Claude Agent SDK, Claude Code over Agent Client Protocol (ACP), and Amazon Bedrock AgentCore."
+    ]
+  },
+  {
+    "id": "orchestration",
+    "title": "Agent delegation",
+    "since": "0.2.x",
+    "to": "/docs/agents/",
+    "paragraphs": [
+      "Give one agent responsibility for an overall task and let it call specialist subagents for parts of the job. LangChain Deep Agents supports this pattern with customizable instructions, reusable skills, and MCP tools. You can configure the specialists in Agent Builder or start with agents included in CAIPE."
+    ]
+  },
+  {
+    "id": "chat",
+    "title": "Chat and conversation history",
+    "since": "1.0.0",
+    "to": "/docs/ui/features",
+    "paragraphs": [
+      "See what an agent is doing while it works. AG-UI and server-sent events stream replies and tool activity to the web client. If a request needs a correction, edit the message and continue from that point.",
+      "The history brings browser, API, and scheduled conversations into one view. You can organize them in folders, share them with a team, or archive and delete them."
+    ]
+  },
+  {
+    "id": "agentic-apps",
+    "title": "Agentic Apps",
+    "since": "1.3.0",
+    "to": "/docs/features/agentic-apps",
+    "paragraphs": [
+      "Open a hosted app or an app built into CAIPE from the same catalog. You can use its own assistant in the familiar chat workspace while the app continues to manage its own data.",
+      "Hosted apps can run in an iframe on the same origin. A signed-in CAIPE session supplies short-lived identity tokens, and app routes can require specific roles or token scopes."
+    ]
+  },
+  {
+    "id": "feedback",
+    "title": "Report feedback from chat and apps",
+    "since": "1.3.5",
+    "to": "/docs/features/report-feedback",
+    "paragraphs": [
+      "Report a bug or request an improvement from CAIPE or an installed app using one feedback form. Before you send, check which GitHub repository or Jira project will receive the report and choose what context to share, including an optional chat excerpt."
+    ]
+  },
+  {
+    "id": "memory",
+    "title": "Agent memory",
+    "since": "0.5.x",
+    "to": "/docs/api/chat-conversations",
+    "paragraphs": [
+      "Continue a conversation without repeating the earlier messages. CAIPE keeps conversation history in MongoDB and can extract relevant facts for an agent to use across chats."
+    ]
+  },
+  {
+    "id": "autonomous-runs",
+    "title": "Autonomous agents and scheduled runs",
+    "since": "0.5.x",
+    "to": "/docs/architecture/autonomous-agents",
+    "paragraphs": [
+      "Run an agent on a cron schedule, at fixed intervals, on demand, or when a supported service sends a signed webhook. Use the Autonomous workspace to manage tasks and see the outcome of each run."
+    ]
+  },
+  {
+    "id": "access-and-security",
+    "title": "Access and security",
+    "since": "0.5.x",
+    "to": "/docs/security/rbac/architecture",
+    "paragraphs": [
+      "Use single sign-on through Keycloak or another OIDC identity provider. OpenFGA helps CAIPE decide which agents, tools, and knowledge sources a person or service can access.",
+      "Use scoped service accounts and encrypted credentials for unattended work. AgentGateway applies caller permissions to MCP requests and records authorization decisions. Use human approval where a workflow needs someone to sign off."
+    ]
+  },
+  {
+    "id": "credentials",
+    "title": "Credentials and secrets",
+    "since": "0.5.x",
+    "to": "/docs/ui/features",
+    "paragraphs": [
+      "Connect GitHub, GitLab, Atlassian, PagerDuty, or Webex from one Credentials page, then check connection health, reconnect accounts, or review their permissions. CAIPE uses those connections for user-scoped MCP access.",
+      "Store tokens as saved secrets and use team RBAC to share, rotate, or revoke them. Agents and MCP servers retrieve the credentials on the server so raw values stay out of the browser."
+    ]
+  },
+  {
+    "id": "settings-admin",
+    "title": "Settings and administration",
+    "since": "0.5.x",
+    "to": "/docs/features/admin-settings",
+    "paragraphs": [
+      "Set your defaults for chat, agents, appearance, and notifications. Administrators get a separate workspace for users, teams, integrations, and credentials, with component health, audit records, and metrics for troubleshooting. Team and resource access follows CAIPE’s RBAC rules."
+    ]
+  },
+  {
+    "id": "release-announcements",
+    "title": "Release announcements",
+    "since": "1.3.4",
+    "to": "/docs/features/release-announcements",
+    "paragraphs": [
+      "Write release notes in Markdown and publish them to people on a specific CAIPE version. The editor shows which version the host is running and lets you retarget a saved announcement without losing the draft."
+    ]
+  },
+  {
+    "id": "bring-your-own",
+    "title": "Bring your own agents and tools",
+    "since": "0.2.x",
+    "to": "/docs/development/",
+    "paragraphs": [
+      "Bring agents and tool servers you already run. Use Helm configuration to add MCP servers over stdio, server-sent events, or Streamable HTTP, with credentials from secret references, the caller, or a saved connection.",
+      "Put LiteLLM in front of supported model providers when you want agents to reach them through one endpoint."
+    ]
+  },
+  {
+    "id": "agent-communications",
+    "title": "Remote agents and tool protocols",
+    "since": "0.4.x",
+    "to": "/docs/features/remote-agents",
+    "paragraphs": [
+      "Connect external tools through the Model Context Protocol (MCP) and follow agent activity through AG-UI streaming. Use the Dynamic Agents API or the command-line client to invoke an agent from your own tooling.",
+      "Since 1.3.0, a CAIPE agent can delegate work to registered Agent-to-Agent (A2A) connections. Version 1.4.0 added experimental Agent Client Protocol (ACP) connections for configured Claude Agent SDK and Claude Code workers."
+    ]
+  },
+  {
+    "id": "integrations",
+    "title": "Chat integrations",
+    "since": "0.5.x",
+    "to": "/docs/getting-started/user-interfaces",
+    "paragraphs": [
+      "Use the same CAIPE agents from the web app, Slack, Webex, or the chat CLI. The web UI shows agent and tool activity as it streams, while the messaging bots let you work where your team already chats."
+    ]
+  },
+  {
+    "id": "deployment",
+    "title": "Deployment",
+    "since": "0.2.x",
+    "to": "/docs/installation/",
+    "paragraphs": [
+      "Run CAIPE on Kubernetes with Helm or start it with Docker Compose. Agents and MCP servers run in containers, and External Secrets can bring deployment credentials in from a supported secret store.",
+      "Use Prometheus to track metrics and Langfuse to trace model activity when diagnosing a slow or unexpected run."
+    ]
+  }
+]

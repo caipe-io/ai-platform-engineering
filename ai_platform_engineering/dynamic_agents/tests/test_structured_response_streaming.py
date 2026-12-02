@@ -208,7 +208,7 @@ async def test_initialization_resolves_structured_policy_once(monkeypatch: pytes
 
 @pytest.mark.parametrize("wrapped", [False, True])
 async def test_invoke_rejects_invalid_active_schema_with_422(monkeypatch: pytest.MonkeyPatch, wrapped: bool) -> None:
-    error = StructuredResponseError("Invalid structured response schema")
+    error = StructuredResponseError("Internal schema validation details")
 
     class FailedContext:
         async def __aenter__(self) -> None:
@@ -230,7 +230,7 @@ async def test_invoke_rejects_invalid_active_schema_with_422(monkeypatch: pytest
         user=UserContext(email="test-user@example.test"), mongo=mongo,
     )
     assert response.status_code == 422
-    assert json.loads(response.body)["error"] == str(error)
+    assert json.loads(response.body)["error"] == chat.INVALID_RESPONSE_SCHEMA_ERROR
 
 
 @pytest.mark.parametrize("protocol", ["custom", "agui"])
@@ -238,7 +238,7 @@ async def test_invoke_rejects_invalid_active_schema_with_422(monkeypatch: pytest
 async def test_stream_reports_schema_initialization_errors(
     monkeypatch: pytest.MonkeyPatch, protocol: str, resume: bool,
 ) -> None:
-    error = StructuredResponseError("Invalid structured response schema")
+    error = StructuredResponseError("Internal schema validation details")
     cache = SimpleNamespace(get_or_create=AsyncMock(side_effect=RuntimeInitError("example-agent", error)))
     monkeypatch.setattr(chat, "get_runtime_cache", lambda: cache)
     args = dict(
@@ -249,4 +249,6 @@ async def test_stream_reports_schema_initialization_errors(
         frames = chat._generate_resume_sse_events(resume_data="{}", **args)
     else:
         frames = chat._generate_sse_events(message="hello", **args)
-    assert str(error) in "".join([frame async for frame in frames])
+    wire = "".join([frame async for frame in frames])
+    assert chat.INVALID_RESPONSE_SCHEMA_ERROR in wire
+    assert str(error) not in wire

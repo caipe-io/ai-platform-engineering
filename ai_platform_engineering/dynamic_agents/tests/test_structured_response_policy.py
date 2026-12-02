@@ -185,7 +185,7 @@ async def test_invoke_real_initialization_maps_non_string_dialect_to_422(monkeyp
         mongo=SimpleNamespace(_db=None, get_agent=lambda _id: agent, get_agent_mcp_servers=lambda _agent: []),
     )
     assert response.status_code == 422
-    assert "$schema must be a string" in json.loads(response.body)["error"]
+    assert json.loads(response.body)["error"] == chat.INVALID_RESPONSE_SCHEMA_ERROR
     llm.assert_not_called()
 
 

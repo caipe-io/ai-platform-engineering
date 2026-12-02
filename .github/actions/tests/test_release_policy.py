@@ -231,6 +231,7 @@ def test_finalization_does_not_delete_git_tags() -> None:
   [
     ("1.1.0", True),
     ("v1.1.0", True),
+    ("1.3.0", False),
     ("1.1.0-rc.1", False),
     ("1.1.0-dev.1", False),
     ("1.1.0-hotfix.1", False),
@@ -239,12 +240,14 @@ def test_finalization_does_not_delete_git_tags() -> None:
     ("", False),
   ],
 )
-def test_release_post_rejects_prereleases_before_producing_metadata(
+def test_release_post_uses_existing_stable_tags(
   repository: Path, version: str, valid: bool,
 ) -> None:
   workflow = yaml.safe_load((ROOT / ".github/workflows/docs-release.yml").read_text())
   steps = workflow["jobs"]["create-release-post"]["steps"]
   script = next(step["run"] for step in steps if step.get("id") == "meta")
+  for tag in ("1.0.1-rc.1", "1.1.0", "1.1.0-rc.1", "1.2.0"):
+    subprocess.run(["git", "tag", tag], cwd=repository, check=True)
   output = repository / "outputs"
   result = subprocess.run(
     ["bash", "-c", script],
@@ -257,6 +260,7 @@ def test_release_post_rejects_prereleases_before_producing_metadata(
   if valid:
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values["new_version"] == version.removeprefix("v")
+    assert values["prev_version"] == "1.0.0"
   else:
     assert not output.exists()
 

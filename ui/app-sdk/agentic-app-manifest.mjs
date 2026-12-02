@@ -459,16 +459,13 @@ export function validateAgenticAppManifest(value) {
 /** Existing deployment manifests have already passed the legacy config parser. */
 /** Shared publisher/runtime policy matching, including first-match denial. */
 export function resolveAgenticAppHttpPolicyAction(manifest, method, path) {
-  const normalize = (value) => {
-    const absolute = value.startsWith("/") ? value : `/${value}`;
-    return absolute.length > 1 ? absolute.replace(/\/+$/, "") : absolute;
-  };
+  const pathSegments = (value) => value.split("/").filter(Boolean);
   const normalizedMethod = method.toUpperCase();
-  const actual = normalize(path).split("/").filter(Boolean);
+  const actual = pathSegments(path);
   const policies = manifest.access.policyActions;
   const route = policies.find((candidate) => {
     if (candidate.method !== normalizedMethod || typeof candidate.path !== "string") return false;
-    const expected = normalize(candidate.path).split("/").filter(Boolean);
+    const expected = pathSegments(candidate.path);
     return expected.length === actual.length && expected.every(
       (segment, index) => segment.startsWith(":") || segment === actual[index],
     );
