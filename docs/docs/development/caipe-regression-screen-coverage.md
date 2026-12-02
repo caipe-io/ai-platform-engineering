@@ -56,7 +56,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-006 | `/apps` | APP-01, APP-03 | Installed permitted applications launch | Hidden/disabled/uninstalled entries follow direct-access policy |
 | SCR-011 | `/apps/embed/[appId]` | APP-01, APP-05 | Frame context, navigation and scoped requests work | Foreign app tokens and unsafe targets are denied |
 | SCR-012 | `/chat` | CHAT-01, SET-01 | Accessible default agent and new/resumed chat work | Missing default and removed agent recover safely |
-| SCR-013 | `/chat/[uuid]` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07 | Owner and shared reader/writer receive intended capabilities | Revoked/foreign readers cannot replay or mutate |
+| SCR-013 | `/chat/[uuid]` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, RUN-04 | Owner and shared reader/writer receive intended capabilities | Revoked/foreign readers cannot replay or mutate |
 | SCR-014 | `/credentials` | CRED-01, CRED-02, CRED-03, CRED-04 | Owned secrets and connections have correct lifecycle | Foreign credentials and callback forgery disclose no secret |
 | SCR-015 | `/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04 | Owned agent lifecycle and real execution work | Viewer/outsider and invalid bindings cannot mutate or execute |
 | SCR-016 | `/insights` | OBS-03 | Permitted aggregates and ranges match fixture events | Raw foreign activity and privileged aggregates remain private |
@@ -109,7 +109,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-002 | `/api/_test` | SEC-03, RBAC-01 |
 | APIF-003 | `/api/access` | FGA-01, RBAC-01 |
 | APIF-004 | `/api/admin` | RBAC-01, IDN-01, IDN-02, SET-02, SVC-01, POL-01, OBS-02, KB-05, OBS-03 |
-| APIF-005 | `/api/agentic-apps` | APP-01, APP-03, APP-05 |
+| APIF-005 | `/api/agentic-apps` | APP-01, APP-03, APP-05, RUN-04 |
 | APIF-006 | `/api/ai` | AGT-05, MODEL-01 |
 | APIF-007 | `/api/audit` | OBS-02 |
 | APIF-008 | `/api/auth` | SEC-01, SEC-03, IDN-03 |
@@ -254,6 +254,7 @@ Do not renumber existing children when inserting a new assertion.
 | WF-02.04 | After workflow run: clean only manifest IDs | No owned definition/run/job residue or stale grants; automatic failures remain visible |
 | KB-05.01 | Migrate a disposable legacy RAG store with queued commands and completed and failed jobs. Interrupt and retry the import, verify the snapshot, then restart Mongo-backed consumers | Before verification, startup with writes enabled and reverse export both fail. After verification, datasource metadata, job counts/errors, and queued work agree with the snapshot. Expired claims cannot resume their jobs. Record MongoDB and DocumentDB evidence separately |
 | KB-05.02 | With legacy Redis retained and RAG writes paused, open the Migrations tab as an organization admin and start the RAG cutover after confirming quiescence and backup. Reload while it runs, repeat the click from a second session, and try as a non-admin | One migration runs, displays progress and persists verification. Non-admin and unpaused requests are denied. The result guides resuming writes and later disabling legacy Redis while retaining its PVC |
+| RUN-04.01 | Opt-in EC2 reboot in an owned chat: request an exact target, reject, then request again and approve. Repeat after runtime reconstruction, caller token refresh, ownership denial, expired confirmation and an edited/malformed decision | Chat approval card shows the live verified target; no confirmation before approval or after rejection; resume uses the original single-use request and current caller token. The existing EC2 app enforces ownership and IAM. No edit, replay or ambiguous outcome dispatches a second reboot. Graph/HTTP contracts: `ai_platform_engineering/dynamic_agents/tests/test_ec2_reboot.py`. Screen/API mappings: SCR-013, APIF-013, APIF-019 and APIF-005. Live acceptance requires a separately authorized disposable instance and the installed app’s ownership tests; mocks do not establish a live reboot |
 | RUN-05.01 | Each enabled runtime with a safe owned marker skill: attach and execute it | Output and runtime trace demonstrate skill instructions actually applied |
 | RUN-05.02 | Saved baseline skill and agent: restart/reload within approved isolated scope and run again | Saved attachment, instructions and tool scope survive upgrade/reconnect without widened access |
 | SLACK-01.01 | Approved test identity/destination: send labelled DM, then same-thread follow-up | Real replies and host history preserve marker/context with one admitted run per turn |

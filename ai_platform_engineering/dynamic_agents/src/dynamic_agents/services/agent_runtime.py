@@ -73,6 +73,7 @@ from dynamic_agents.services.builtin_tools import (
     create_workflow_tools,
 )
 from dynamic_agents.services.credential_exchange import CredentialExchangeClient
+from dynamic_agents.services.ec2_reboot import EC2_REBOOT_TOOL, create_ec2_reboot_tool, reboot_resume_payload
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
 from dynamic_agents.services.llm_clients import LLMConfigError, close_model_transports, get_llm
 from dynamic_agents.services.mcp_client import (
@@ -1481,6 +1482,11 @@ class AgentRuntime:
             else:
                 logger.warning(f"Agent '{config.name}': user_info enabled but no user context available")
 
+        # The EC2 app bridge owns its mandatory approval and live ownership checks.
+        if config.builtin_tools.ec2_reboot and config.builtin_tools.ec2_reboot.enabled and user:
+            tools.append(create_ec2_reboot_tool(user))
+            config_summary["ec2_reboot"] = {"approval": "required"}
+
         # wait tool (enabled by default)
         wait_config = config.builtin_tools.wait
         if wait_config and wait_config.enabled:
@@ -1564,6 +1570,9 @@ class AgentRuntime:
                 else:
                     full_name = tool_name if server_id == "builtin" else f"{server_id}_{tool_name}"
                     interrupt_config[full_name] = resolved_cfg
+        if EC2_REBOOT_TOOL in builtin_tool_names:
+            # The tool verifies live ownership before its own mandatory interrupt.
+            interrupt_config[EC2_REBOOT_TOOL] = False
         return interrupt_config
 
     async def _resolve_subagents(
@@ -2385,8 +2394,8 @@ class AgentRuntime:
 
     def _get_allowed_decisions_for_tool(self, tool_name: str) -> list[str]:
         """Look up allowed_decisions from the agent's interrupt_on config for a tool."""
-        from ..models import InterruptConfig
-
+        if tool_name == EC2_REBOOT_TOOL:
+            return ["approve", "reject"]
         interrupt_on = self.config.interrupt_on or {}
         # Search all namespaces for a matching tool or wildcard
         for _namespace, tools in interrupt_on.items():
@@ -2408,6 +2417,9 @@ class AgentRuntime:
 
         Handles both form_input and tool_approval interrupt types.
         """
+        pending = await self.has_pending_interrupt(session_id, strict=True)
+        if pending and pending.get("tool_name") == EC2_REBOOT_TOOL:
+            return reboot_resume_payload(resume_data, pending["tool_args"]["requestId"])
         try:
             data = json.loads(resume_data)
         except json.JSONDecodeError:

@@ -382,6 +382,12 @@ class RequestUserInputToolConfig(BaseModel):
     enabled: bool = Field(True, description="Whether the tool is enabled")
 
 
+class Ec2RebootToolConfig(BaseModel):
+    """Opt-in bridge to the installed EC2 app, with mandatory human approval."""
+
+    enabled: bool = Field(False, description="Enable reboot of owned instances through the EC2 app")
+
+
 class SelfIdentityToolConfig(BaseModel):
     """Configuration for the self_identity built-in tool."""
 
@@ -408,6 +414,10 @@ class BuiltinToolsConfig(BaseModel):
     user_info: UserInfoToolConfig | None = Field(
         None,
         description="Configuration for the user_info tool (returns info about the current user)",
+    )
+    ec2_reboot: Ec2RebootToolConfig | None = Field(
+        None,
+        description="Reboot owned EC2 instances through the installed app after mandatory approval",
     )
     wait: WaitToolConfig | None = Field(
         None,

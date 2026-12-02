@@ -33,6 +33,37 @@ Dynamic Agents provide a flexible way to create purpose-built AI assistants with
   - Automatic HTML-to-text conversion
   - JSON passthrough for API responses
 
+### Owned EC2 reboot with approval
+
+- Opt in per agent with `builtin_tools.ec2_reboot.enabled: true`. It is off by
+  default and exposes `reboot_ec2_instance(profile, region, instance_id)`.
+- `AUTHZ_SERVICE_URL` must point to the trusted CAIPE host origin. The tool
+  forwards the authenticated caller to the existing EC2 app proxy; no AWS
+  credentials, ownership tags, caller identity or destination URL are model inputs.
+- The installed EC2 app must already support `/api/reboot-request`, enable its
+  reboot route/scope, and configure its ownership tag lists and dedicated IAM roles.
+  Both dashboard and chat use that same service; this bridge adds no ownership
+  policy and cannot broaden app access.
+- Resolve the exact account profile, region and instance ID through read-only
+  inventory. The tool prepares a live, ownership-checked plan, then displays the
+  standard approval card with its verified account, region, instance and name.
+- Approval is intrinsic to this tool, even if `interrupt_on` disables other tool
+  approvals. Only approve/reject are allowed. The runtime binds the decision to
+  the checkpoint's exact app request ID; chat text, edited targets, malformed
+  responses and a decision for another pending tool cannot approve a reboot.
+- The prepare task is checkpointed without bearer credentials. Resume reuses the
+  original single-use plan and forwards the current caller token. The app checks
+  caller ownership, expiration, tags and instance state again before dispatch.
+- App confirmations expire after two minutes. Expiry, authorization changes,
+  network errors and ambiguous outcomes never trigger automatic preparation or
+  write retries. Start a new user-approved request only after checking live state.
+- Acceptance does not establish recovery. Use read-only EC2 health and application
+  checks afterward. Rejection submits no reboot. This feature supports the Dynamic
+  Agents runtime and its native Deep Agents checkpoint/approval integration;
+  other harnesses must not substitute unattended tool execution.
+- Regression assertion `RUN-04.01` covers this bridge. Unit/graph tests mock the
+  host API and do not reboot a live instance.
+
 ### Visibility Model
 | Visibility | Who can see/use | Who can modify |
 |------------|-----------------|----------------|
