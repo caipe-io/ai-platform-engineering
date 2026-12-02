@@ -30,6 +30,24 @@ scripts. They are consumed by:
     `apk add` more packages in `build/Dockerfile.keycloak-init` if you
     truly need them and document why.
 
+## Admin API client scopes
+
+For upstream-IdP installations already running Keycloak 26.8.2 or newer,
+list the service-account clients that call the Admin REST API under
+`keycloak.authReconcile.adminApiClients` in the umbrella chart values:
+
+```yaml
+keycloak:
+  authReconcile:
+    adminApiClients:
+      - example-admin-client
+```
+
+Both init Jobs use the built-in `kc-admin-api` default scope for those
+clients. Realm roles still determine their permissions. With an empty list,
+the Jobs leave client scopes alone. Verify with a fresh client-credentials
+token and the Admin API request that the service account normally uses.
+
 ## Verifying after a change
 
 ```bash

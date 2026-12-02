@@ -303,6 +303,8 @@ idp:
 # init-idp post-install hook still performs the first full configuration pass.
 authReconcile:
   enabled: true
+  # Existing clients that need the built-in kc-admin-api default scope.
+  adminApiClients: []
   hook:
     # Argo CD hook semantics. Downstream GitOps installs can set these to match
     # their sync strategy while keeping the job chart-owned.

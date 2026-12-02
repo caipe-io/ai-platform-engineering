@@ -302,6 +302,53 @@ print(json.dumps(realm, separators=(",", ":")))
 _ensure_caipe_platform_user_roles
 _ensure_realm_session_lifetimes
 
+# Keep the built-in Admin API audience requirement on the configured clients.
+if [ -n "${KEYCLOAK_ADMIN_API_CLIENTS:-}" ]; then
+  if [ -z "${AUTH:-}" ]; then
+    echo "[init-idp] ERROR: Admin authentication is required to reconcile kc-admin-api." >&2
+    exit 1
+  fi
+  ADMIN_API_KC_URL="${KC_URL}" ADMIN_API_REALM="${REALM}" ADMIN_API_AUTH="${AUTH#Authorization: }" \
+  python3 - <<'PY_ADMIN_API_SCOPE'
+import json
+import os
+from typing import Any
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+base = os.environ["ADMIN_API_KC_URL"].rstrip("/") + "/admin/realms/" + quote(os.environ["ADMIN_API_REALM"], safe="")
+auth = os.environ["ADMIN_API_AUTH"]
+client_ids = json.loads(os.environ["KEYCLOAK_ADMIN_API_CLIENTS"])
+if not isinstance(client_ids, list) or any(not isinstance(client, str) or not client.strip() for client in client_ids):
+    raise SystemExit("[init-idp] authReconcile.adminApiClients must be a list of nonempty client IDs.")
+
+
+def request(path: str, method: str = "GET") -> Any:
+    req = Request(base + path, method=method, headers={"Authorization": auth})
+    with urlopen(req, timeout=10) as response:
+        return json.load(response) if method == "GET" else None
+
+
+def find_id(rows: list[dict[str, Any]], field: str, value: str) -> str:
+    matches = [row["id"] for row in rows if row.get(field) == value]
+    if len(matches) != 1:
+        raise SystemExit(f"[init-idp] Expected exactly one {field} matching {value!r}.")
+    return quote(matches[0], safe="")
+
+
+scope = find_id(request("/client-scopes"), "name", "kc-admin-api")
+clients = [
+    (client, find_id(request("/clients?" + urlencode({"clientId": client})), "clientId", client))
+    for client in dict.fromkeys(client_ids)
+]
+for name, client in clients:
+    defaults = f"/clients/{client}/default-client-scopes"
+    if not any(row.get("name") == "kc-admin-api" for row in request(defaults)):
+        request(f"{defaults}/{scope}", "PUT")
+        print(f"[init-idp] Assigned kc-admin-api default scope to {name!r}.")
+PY_ADMIN_API_SCOPE
+fi
+
 _reconcile_caipe_ui_client_secret() {
   local UI_CLIENT_SECRET="${KEYCLOAK_UI_CLIENT_SECRET:-}"
   local BFF_CLIENT_ID="${KEYCLOAK_UI_CLIENT_ID:-${OIDC_CLIENT_ID:-caipe-ui}}"
