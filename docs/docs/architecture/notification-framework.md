@@ -68,3 +68,17 @@ CAIPE 1.4.0 adds event and preference contracts for the existing inbox.
 - A reusable area toggle reads and updates the authenticated event preference API.
 - Category choices and event defaults remain consistent with the shared catalog.
 - Producer pages add their own area control independently. Full app/event delivery settings are a separate review unit.
+
+### App-managed inbox migration
+
+An installation that already publishes to explicit inbox recipients can set
+`bindings.appManagedNotificationInbox: true` to publish registered event types
+without migrating its readers into the host's opt-in delivery queue. The
+producer registers with its bound service-account credential using
+`POST /api/notifications/registrations/app-managed-inbox`. Only installations
+with this mode enabled can register through that endpoint. The checks for user eligibility,
+explicit source and event preferences, and the in-app channel still apply.
+Repeated sends retain the existing app-prefixed inbox event key. External
+notification channels and scheduling for this publisher stay with the app.
+
+The setting defaults to false and is controlled by the installation operator.
