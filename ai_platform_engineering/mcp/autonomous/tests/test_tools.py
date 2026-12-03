@@ -111,6 +111,33 @@ async def test_missing_caller_token_fails_before_network(api: ApiFixture, monkey
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("authorization", [None, "Bearer", "Bearer gateway-jwt"])
+async def test_installed_scheduler_client_preserves_its_caller_header(
+  api: ApiFixture, monkeypatch: pytest.MonkeyPatch, authorization: str | None,
+) -> None:
+  server, calls, _ = api
+  headers = {"x-caipe-caller-token": "Bearer scheduler-caller-jwt"}
+  if authorization is not None:
+    headers["authorization"] = authorization
+  monkeypatch.setattr(mcp_server, "get_http_request", lambda: SimpleNamespace(headers=headers))
+  async with Client(server) as client:
+    await client.call_tool("list_schedules", {"args": {}})
+  assert len(calls) == 1
+  assert calls[0].headers["Authorization"] == "Bearer scheduler-caller-jwt"
+  assert "X-Scheduler-Token" not in calls[0].headers
+
+
+@pytest.mark.asyncio
+async def test_empty_gateway_bearer_fails_before_network(api: ApiFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+  server, calls, _ = api
+  monkeypatch.setattr(mcp_server, "get_http_request", lambda: SimpleNamespace(headers={"authorization": "Bearer "}))
+  async with Client(server) as client:
+    result = await client.call_tool("list_tasks", {}, raise_on_error=False)
+  assert result.is_error
+  assert not calls
+
+
+@pytest.mark.asyncio
 async def test_task_results_include_relative_chat_links_without_forwarding_them(api: ApiFixture) -> None:
   server, calls, task = api
   task["chat_conversation_id"] = "task chat"

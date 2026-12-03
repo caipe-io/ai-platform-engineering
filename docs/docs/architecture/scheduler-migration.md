@@ -67,7 +67,9 @@ The optional Autonomous MCP still uses the shared `mcp-server` chart. Keep
 `tags.mcp-autonomous=true` and grant its tools through the normal agent editor.
 All ten installed Scheduler tool names are compatibility adapters to the same
 Autonomous lifecycle. There is no separate Scheduler process or shared service
-token.
+token. Installed clients keep their `X-CAIPE-Caller-Token` header; native clients
+use `Authorization`. Both carry the caller's JWT, verified by the authenticated
+UI API before applying Autonomous entitlement and task ownership checks.
 
 To retain existing catalog IDs and allowlists, route the old gateway path using
 the existing extra-target configuration, pointing it at the same MCP Service:

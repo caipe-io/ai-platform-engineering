@@ -60,10 +60,13 @@ def _caller_token() -> str:
     request = get_http_request()
   except RuntimeError as exc:
     raise ValueError("Autonomous tools require an authenticated caller token") from exc
-  token = request.headers.get("authorization", "").strip()
+  # Installed Scheduler clients carry the user's JWT on this dedicated header;
+  # Authorization can instead identify the gateway. Keep that identity contract
+  # when those clients use the compatibility tools on this server.
+  token = (request.headers.get("x-caipe-caller-token") or request.headers.get("authorization", "")).strip()
   if token.lower().startswith("bearer "):
     token = token[7:].strip()
-  if not token:
+  if not token or token.lower() == "bearer":
     raise ValueError("Autonomous tools require an authenticated caller token")
   return token
 
