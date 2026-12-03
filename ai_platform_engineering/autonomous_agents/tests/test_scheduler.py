@@ -27,6 +27,7 @@ from autonomous_agents.services.chat_history import (
     conversation_id_for_webhook_run,
     execution_context_id_for_task_run,
 )
+from autonomous_agents.services.dynamic_agents_client import DynamicAgentsClientError
 from autonomous_agents.services.scheduler import (
     get_scheduler,
     register_scheduler_task,
@@ -1053,3 +1054,11 @@ class TestAutoPauseOnAuthorizationRevoke:
         # Auto-paused: the task was persisted with enabled=False.
         assert updated["task_id"] == task.id
         assert updated["task"].enabled is False
+
+
+@pytest.mark.parametrize("retryable", [True, False])
+async def test_run_preserves_only_proven_pre_execution_retry_flag(store, task, retryable):
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=AsyncMock(side_effect=DynamicAgentsClientError("dispatch failed", retryable=retryable))):
+        run = await execute_task(task)
+    assert run.status == TaskStatus.FAILED
+    assert run.retryable is retryable

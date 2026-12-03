@@ -898,3 +898,19 @@ async def test_concurrent_edits_compare_revision_atomically(service: MongoServic
     with pytest.raises(TaskConflictError):
         await service.update_task("concurrent", second)
     assert (await service.get_task("concurrent")) == saved
+
+
+@pytest.mark.parametrize("date_format", ["bson", "json", "offset"])
+async def test_last_run_summary_keeps_latest_started_run(service, date_format):
+    task = _task("overlap")
+    await service.create_task(task)
+    latest = _make_run("new", task_id=task.id, started_at=_spaced(20), status=TaskStatus.RUNNING)
+    await service.record_run(latest)
+    if date_format != "json":
+        date = latest.started_at if date_format == "bson" else latest.started_at.astimezone(timezone(timedelta(hours=5))).isoformat()
+        await service._tasks().update_one({"_id": task.id}, {"$set": {"last_run.started_at": date}})
+    await service.record_run(_make_run("old", task_id=task.id, started_at=_spaced(10), status=TaskStatus.FAILED))
+    assert (await service.get_task(task.id)).last_run["run_id"] == "new"
+    await service.record_run(latest.model_copy(update={"status": TaskStatus.SUCCESS}))
+    assert (await service.get_task(task.id)).last_run["status"] == "success"
+    assert len(await service.list_runs_by_task(task.id)) == 2

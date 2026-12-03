@@ -559,4 +559,5 @@ webhook routes, as configured by the chart defaults.
 See [Move Scheduler jobs to Autonomous](../../docs/docs/architecture/scheduler-migration.md)
 for preflight, migration, retained history, installed MCP compatibility and rollback.
 The migration is read-only unless explicitly applied or enabled at service startup.
-Keep one service replica and quiesce the legacy executor before cutover.
+Keep one service replica. Startup migration fences legacy records automatically;
+no manual CronJob suspension or runner drain is required.

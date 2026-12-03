@@ -1,14 +1,14 @@
 """Idempotent scheduler cutover. Original records remain as migration receipts.
 
-Enable only after quiescing the legacy scheduler and its runners. Validation
-of the complete source set happens before writing, so an unresolved owner or
-in-flight one-off prevents a partial cutover.
+Disable the legacy service when enabling startup migration. Validate the whole
+source set before writing, fence each source before copying its requests, and
+never replay work that may already have produced external effects.
 """
 
 import argparse
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from autonomous_agents.models import CronTrigger, TaskDefinition
@@ -85,7 +85,11 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
     one_offs = db[settings.scheduler_one_off_runs_collection]
     delayed = db[settings.mongodb_delayed_runs_collection]
     tasks = []
-    documents = [doc async for doc in source.find({"execution_backend": {"$ne": "autonomous"}})]
+    cutover = settings.scheduler_migration_cutover_at or datetime.now(timezone.utc)
+    schedule_from = cutover + timedelta(microseconds=1)
+    documents = [doc async for doc in source.find({"$or": [
+        {"execution_backend": {"$ne": "autonomous"}}, {"autonomous_migration_pending": True},
+    ]})]
     agent_ids = list({doc["agent_id"] for doc in documents if not (doc.get("title") or "").strip()})
     agent_names = {
         str(agent["_id"]): agent.get("name")
@@ -108,14 +112,10 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
             if len(subjects) == 1:
                 doc["owner_sub"] = subjects.pop()
         tasks.append(convert_schedule(doc))
-    # Fail before writing if the operator has not drained runners. Never replay
-    # a request whose external side effects may already have happened.
-    if await one_offs.find_one({"status": {"$in": ["claimed", "fired"]}}):
-        raise ValueError("Drain in-flight scheduler one-offs before enabling migration")
     for task in tasks:
         if task.enabled:
             validate_trigger_frequency(task.trigger, settings.minimum_schedule_interval_seconds)
-            cursor = new_cursor(task, settings.scheduler_migration_cutover_at or datetime.now(timezone.utc))
+            cursor = new_cursor(task, schedule_from)
             if cursor is None or cursor["due_at"] is None:
                 raise ValueError(f"Schedule {task.id} does not produce any run times")
         existing = await mongo.get_task(task.id)
@@ -126,12 +126,19 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
     migrated = 0
     for task in tasks:
         try:
-            await mongo.create_task(task, schedule_from=settings.scheduler_migration_cutover_at)
+            await mongo.create_task(task, schedule_from=schedule_from)
             migrated += 1
         except TaskAlreadyExistsError:
             # Resume a validated migration after interruption. One-off copying
             # and source fencing must still finish for an existing definition.
             pass
+        # Fence first. A durable pending marker lets an interrupted copy resume
+        # without selecting completed receipts or resurrecting deleted tasks.
+        await source.update_one(
+            {"schedule_id": task.id},
+            {"$set": {"execution_backend": "autonomous", "autonomous_task_id": task.id,
+                      "autonomous_migration_pending": True}},
+        )
         async for original in one_offs.find({"schedule_id": task.id}):
             doc = {key: value for key, value in original.items() if key != "_id"}
             doc.update(
@@ -142,6 +149,15 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
                     "owner_sub": task.owner_sub,
                 }
             )
+            if doc.get("status") in {"claimed", "fired"} or (
+                doc.get("status") == "pending" and doc["run_at"] <= max(cutover, datetime.now(timezone.utc))
+            ):
+                doc.update({
+                    "migration_status": doc["status"],
+                    "status": "failed",
+                    "error": "Run overlapped Scheduler cutover and was not replayed. Review its chat before using Run now.",
+                    "completed_at": datetime.now(timezone.utc),
+                })
             await delayed.update_one({"_id": doc["_id"]}, {"$setOnInsert": doc}, upsert=True)
         await db.autonomous_migrations.update_one(
             {"_id": task.owner_sub},
@@ -153,7 +169,7 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
         )
         await source.update_one(
             {"schedule_id": task.id},
-            {"$set": {"execution_backend": "autonomous", "autonomous_task_id": task.id}},
+            {"$unset": {"autonomous_migration_pending": ""}},
         )
     return migrated
 

@@ -553,12 +553,28 @@ class MongoService:
         doc = run.model_dump()
         doc["_id"] = run.run_id
         await self._runs().replace_one({"_id": run.run_id}, doc, upsert=True)
-        await self._tasks().update_one(
-            {"_id": run.task_id},
-            {"$set": {"last_run": run.model_dump(mode="json", include={
-                "run_id", "status", "started_at", "finished_at", "error",
-            })}},
-        )
+        summary = run.model_dump(mode="json", include={
+            "run_id", "status", "started_at", "finished_at", "error",
+        })
+        while True:
+            task = await self._tasks().find_one({"_id": run.task_id}, {"last_run": 1})
+            if task is None:
+                return
+            previous = task.get("last_run")
+            started = (previous or {}).get("started_at")
+            # Imported summaries may contain BSON dates; native summaries use
+            # JSON dates. Compare in Python and CAS the complete saved value.
+            if isinstance(started, str):
+                started = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            if started is not None:
+                started = started.replace(tzinfo=started.tzinfo or timezone.utc)
+                if started > run.started_at.replace(tzinfo=run.started_at.tzinfo or timezone.utc):
+                    return
+            result = await self._tasks().update_one(
+                {"_id": run.task_id, "last_run": previous}, {"$set": {"last_run": summary}},
+            )
+            if result.matched_count:
+                return
 
     async def list_runs(self, limit: int = 500) -> list[TaskRun]:
         if limit <= 0:

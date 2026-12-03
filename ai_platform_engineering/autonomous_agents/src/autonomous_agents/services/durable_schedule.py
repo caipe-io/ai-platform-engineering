@@ -4,11 +4,16 @@ The service has one scheduler process. Unique slot IDs and a compare-and-swap
 cursor also protect admission if the recovery tick overlaps an APScheduler wake.
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
+from autonomous_agents.models import CronTrigger, IntervalTrigger
 from autonomous_agents.services.mongo import get_mongo_service
 from autonomous_agents.services.schedule_triggers import build_trigger, new_cursor
+from autonomous_agents.services.schedule_validation import validate_trigger_frequency
+
+logger = logging.getLogger("autonomous_agents")
 
 
 async def dispatch_due_schedule(task_id: str) -> None:
@@ -20,9 +25,15 @@ async def dispatch_due_schedule(task_id: str) -> None:
     doc = await tasks.find_one({"_id": task_id, "enabled": True, "schedule_cursor.due_at": {"$lte": now}})
     if doc is None:
         return
-    task = await mongo._doc_to_task(doc)
+    try:
+        task = await mongo._doc_to_task(doc)
+        if isinstance(task.trigger, (CronTrigger, IntervalTrigger)):
+            validate_trigger_frequency(task.trigger, mongo.settings.minimum_schedule_interval_seconds)
+        trigger = build_trigger(task)
+    except ValueError:
+        logger.exception("[%s] Invalid durable schedule", task_id)
+        return
     due = doc["schedule_cursor"]["due_at"]
-    trigger = build_trigger(task)
     if trigger is None:
         return
     next_due = trigger.get_next_fire_time(due, now)
@@ -70,8 +81,14 @@ async def dispatch_due_schedules() -> None:
     # Upgrade old Autonomous definitions once. Existing durable cursors are
     # retained, allowing missed fires within the task's grace window to resume.
     async for doc in tasks.find({"schedule_cursor": {"$exists": False}}):
-        task = await mongo._doc_to_task(doc)
-        cursor = new_cursor(task, now)
+        try:
+            task = await mongo._doc_to_task(doc)
+            if isinstance(task.trigger, (CronTrigger, IntervalTrigger)):
+                validate_trigger_frequency(task.trigger, mongo.settings.minimum_schedule_interval_seconds)
+            cursor = new_cursor(task, now)
+        except ValueError:
+            logger.exception("[%s] Invalid durable schedule", doc["_id"])
+            continue
         await tasks.update_one(
             {"_id": task.id, "schedule_cursor": {"$exists": False}}, {"$set": {"schedule_cursor": cursor}}
         )

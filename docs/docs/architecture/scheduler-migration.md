@@ -26,34 +26,25 @@ imported data and the installed MCP compatibility contract.
 
 ## Cut over an existing installation
 
-1. Back up `schedules`, `schedule_one_off_runs`, `autonomous_tasks`,
-   `autonomous_runs`, `autonomous_delayed_runs` and `autonomous_migrations`.
-   Keep the installed chart, raw values, manifests and images for rollback.
-2. Check that each owner can use their execution agent and is eligible for
-   Autonomous under the existing policy. Migration never grants permissions or
-   provisions users. Resolve older email-only owners through their unique
-   verified platform subject mapping.
-3. Stop legacy writes and the Scheduler dispatcher. Suspend only its owned
-   CronJobs, then drain their running Jobs. Migration rejects claimed/fired
-   one-offs because their external effects may already have occurred. Record a
-   timezone-aware cutover timestamp after suspension.
-4. Run the new Autonomous image with the installation's MongoDB configuration:
-   `python -m autonomous_agents.services.scheduler_migration`.
-   This is a read-only preflight. Resolve invalid definitions, ambiguous owners
-   or task-ID collisions before applying.
-5. Set the existing `global.scheduler.enabled=false` flag to disable the legacy
-   service and MCP. Also set `caipe-ui.config.SCHEDULER_ENABLED="false"` to hide
-   its UI. Deploy the new UI, Autonomous and MCP images. Enable
-   `autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED="true"` and set
-   `SCHEDULER_MIGRATION_CUTOVER_AT` to that timestamp. Alternatively, apply the
-   validated migration explicitly with the command's `--apply` flag before
-   starting the new executor. Keep one Autonomous replica and retain its owner
-   token-exchange credentials.
-6. Compare task/owner/state counts, one-offs and previous chats. Check a bounded
-   execution and the owner-visible notice. Keep the legacy CronJobs suspended
-   during this migration stage. The migration switch may then be disabled;
-   notices remain available from the per-owner migration ledger. The later
-   retirement PR removes the obsolete implementation and deployment files.
+1. Deploy the new UI, Autonomous and MCP images with the existing database and
+   owner token-exchange configuration. Set `global.scheduler.enabled=false`,
+   `caipe-ui.config.SCHEDULER_ENABLED="false"` and
+   `autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED="true"`.
+2. Keep one Autonomous replica. Startup validates owners and definitions, imports
+   tasks and fences the legacy records automatically. No manual CronJob
+   suspension, runner drain or cutover timestamp is required. Invalid definitions,
+   ambiguous owners or task-ID collisions stop migration before any writes.
+3. Open **Autonomous** to check the migrated tasks and owner-visible notice.
+   A one-off already due or in flight at cutover is marked failed for inspection
+   and never replayed automatically. An old run may finish; a boundary occurrence
+   may be missed. Review its chat before using **Run now** if needed.
+4. The migration switch may then be disabled. Notices remain available from the
+   per-owner migration ledger. The later retirement PR removes obsolete source
+   and deployment files.
+
+For an optional read-only preflight, run the Autonomous image with the same database
+configuration: `python -m autonomous_agents.services.scheduler_migration`.
+The command writes only with `--apply`. Normal deployment uses startup migration.
 
 Source records remain as audit receipts. Legacy Scheduler reads and writes
 exclude migrated records, and its chat entry point rejects migrated job IDs.
@@ -96,7 +87,7 @@ another execution owner.
 Imported cron expressions explicitly retain Unix weekday numbering and the
 union of restricted day-of-month/day-of-week fields. Existing Autonomous tasks
 retain their APScheduler dialect. Imported tasks keep a 600-second missed-fire
-window, recurring overlap prevention and two bounded runtime retries. Signing
+window, recurring overlap prevention and two bounded retries for connection failures before execution. Signing
 secrets are excluded from version snapshots and preserved during restoration.
 
 The existing token-exchange client/Secret names containing `scheduler-runner`

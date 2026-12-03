@@ -88,7 +88,7 @@ async def test_idempotent_migration_preserves_data_and_does_not_resurrect(mongo:
     await mongo.delete_task(task.id)
     assert await scheduler_migration.migrate_schedules(mongo) == 0
     assert await mongo.get_task(task.id) is None
-    assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "cancelled"
+    assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "failed"
 
 
 async def test_legacy_owner_resolves_verified_mapping_and_dry_run_is_read_only(mongo: MongoService) -> None:
@@ -134,14 +134,12 @@ async def test_untitled_jobs_preserve_the_legacy_agent_name_fallback(mongo: Mong
     assert task.versions[0]["definition"]["name"] == expected
 
 
-@pytest.mark.parametrize("failure", ["owner", "inflight", "collision"])
+@pytest.mark.parametrize("failure", ["owner", "collision"])
 async def test_preflight_failure_writes_nothing(mongo: MongoService, failure: str) -> None:
     db = mongo._require_primary()
     first, second = source(), source("sched_secondary")
     if failure == "owner":
         second.pop("owner_sub")
-    if failure == "inflight":
-        await db.schedule_one_off_runs.insert_one({"status": "claimed"})
     if failure == "collision":
         await mongo.create_task(
             TaskDefinition(
@@ -228,3 +226,116 @@ async def test_migration_notice_is_owner_scoped_after_migration_switch_is_disabl
     assert (await tasks.get_public_settings(request))["migrated_schedule_count"] == 2
     request = Request({"type": "http", "headers": [(b"x-authenticated-user-sub", b"unknown-owner")]})
     assert (await tasks.get_public_settings(request))["migrated_schedule_count"] == 0
+
+
+@pytest.mark.parametrize("status", ["pending", "claimed", "fired"])
+async def test_cutover_does_not_replay_due_or_uncertain_requests(mongo, status):
+    db = mongo._require_primary()
+    await db.schedules.insert_one(source())
+    await db.schedule_one_off_runs.insert_many([
+        {"one_off_run_id": "boundary", "schedule_id": "sched_example", "run_at": NOW, "status": status},
+        {"one_off_run_id": "future", "schedule_id": "sched_example", "run_at": datetime(2099, 1, 1, tzinfo=timezone.utc), "status": "pending"},
+    ])
+    assert await scheduler_migration.migrate_schedules(mongo) == 1
+    boundary = await db.autonomous_delayed_runs.find_one({"_id": "boundary"})
+    assert boundary["status"] == "failed" and boundary["migration_status"] == status
+    assert (await db.autonomous_delayed_runs.find_one({"_id": "future"}))["status"] == "pending"
+
+
+async def test_copy_resumes_after_source_fenced(mongo, monkeypatch):
+    db = mongo._require_primary()
+    await db.schedules.insert_one(source())
+    await db.schedule_one_off_runs.insert_one({"one_off_run_id": "future", "schedule_id": "sched_example", "run_at": datetime(2099, 1, 1, tzinfo=timezone.utc), "status": "pending"})
+    collection = db.autonomous_delayed_runs
+    class CopyDatabase:
+        def __getitem__(self, name):
+            return collection if name == mongo.settings.mongodb_delayed_runs_collection else db[name]
+
+        def __getattr__(self, name):
+            return getattr(db, name)
+
+    monkeypatch.setattr(mongo, "_require_primary", lambda: CopyDatabase())
+    update = collection.update_one
+    monkeypatch.setattr(collection, "update_one", AsyncMock(side_effect=RuntimeError("interrupted copy")))
+    with pytest.raises(RuntimeError, match="interrupted copy"):
+        await scheduler_migration.migrate_schedules(mongo)
+    fenced = await db.schedules.find_one({})
+    assert fenced["execution_backend"] == "autonomous" and fenced["autonomous_migration_pending"]
+    monkeypatch.setattr(collection, "update_one", update)
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await collection.count_documents({}) == 1
+    assert "autonomous_migration_pending" not in await db.schedules.find_one({})
+    await mongo.delete_task("sched_example")
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await mongo.get_task("sched_example") is None
+
+
+async def test_cutover_cursor_is_strictly_after_exact_cron_boundary(mongo):
+    boundary = NOW.replace(hour=9)
+    mongo.settings.scheduler_migration_cutover_at = boundary
+    doc = source()
+    doc.update(enabled=True, cron="0 9 * * *")
+    await mongo._require_primary().schedules.insert_one(doc)
+    await scheduler_migration.migrate_schedules(mongo)
+    saved = await mongo._tasks().find_one({"_id": doc["schedule_id"]})
+    assert saved["schedule_cursor"]["due_at"] == boundary + timedelta(days=1)
+
+
+@pytest.mark.parametrize("failure_stage", ["lookup", "claim", "finish", "cancel"])
+async def test_dispatch_failure_isolated_and_claims_not_replayed(mongo, monkeypatch, failure_stage):
+    task = scheduler_migration.convert_schedule(source())
+    await mongo.create_task(task)
+    queue = delayed_runs.collection()
+    monkeypatch.setattr(delayed_runs, "collection", lambda: queue)
+    for run_id in ["bad", "good"]:
+        await queue.insert_one({"_id": run_id, "one_off_run_id": run_id, "task_id": task.id, "status": "pending", "run_at": NOW})
+    good_started = asyncio.Event()
+    bad_failed = asyncio.Event()
+    executed = []
+    async def execute(_task, **kwargs):
+        run_id = kwargs["run_id"]
+        executed.append(run_id)
+        if run_id == "good":
+            good_started.set()
+            await bad_failed.wait()
+        elif failure_stage == "cancel":
+            await good_started.wait()
+            bad_failed.set()
+            raise asyncio.CancelledError()
+        return TaskRun(run_id=run_id, task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS)
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    store = MongoTaskStoreAdapter(mongo)
+    calls = 0
+    async def get(task_id):
+        nonlocal calls
+        calls += 1
+        if calls == 1 and failure_stage == "lookup":
+            await good_started.wait()
+            bad_failed.set()
+            raise RuntimeError("lookup unavailable")
+        return await mongo.get_task(task_id)
+    monkeypatch.setattr(store, "get", get)
+    monkeypatch.setattr(delayed_runs, "get_task_store", lambda: store)
+    claim, update = queue.find_one_and_update, queue.update_one
+    async def claim_run(query, *args, **kwargs):
+        result = await claim(query, *args, **kwargs)
+        if query["_id"] == "bad" and failure_stage == "claim":
+            await good_started.wait()
+            bad_failed.set()
+            raise RuntimeError("claim response lost")
+        return result
+    async def update_run(query, change, **kwargs):
+        if query["_id"] == "bad" and change.get("$set", {}).get("status") == "succeeded" and failure_stage == "finish":
+            await good_started.wait()
+            bad_failed.set()
+            raise RuntimeError("terminal write interrupted")
+        return await update(query, change, **kwargs)
+    monkeypatch.setattr(queue, "find_one_and_update", claim_run)
+    monkeypatch.setattr(queue, "update_one", update_run)
+    await asyncio.wait_for(delayed_runs.dispatch_due_runs(), timeout=2)
+    assert (await queue.find_one({"_id": "good"}))["status"] == "succeeded"
+    bad = await queue.find_one({"_id": "bad"})
+    assert bad["status"] == ("pending" if failure_stage == "lookup" else "failed")
+    if failure_stage != "lookup":
+        await delayed_runs.dispatch_due_runs()
+        assert executed.count("bad") == (1 if failure_stage in {"finish", "cancel"} else 0)

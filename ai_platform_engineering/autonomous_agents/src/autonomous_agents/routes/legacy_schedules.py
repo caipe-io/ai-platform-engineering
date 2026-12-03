@@ -56,6 +56,15 @@ def schedule_payload(task: dict) -> dict:
 
 @router.get("/schedules")
 async def list_schedules(request: Request, agent_id: str | None = None) -> dict:
+    """List caller-owned cron tasks, optionally filtered by execution agent.
+
+    Args:
+        request: Authenticated caller request.
+        agent_id: Optional execution agent filter.
+
+    Returns:
+        Scheduler-compatible task records.
+    """
     caller_email, _, _ = tasks._get_caller(request)
     return {
         "items": [
@@ -70,6 +79,15 @@ async def list_schedules(request: Request, agent_id: str | None = None) -> dict:
 
 @router.post("/schedules", status_code=201)
 async def create_schedule(payload: ScheduleCreate, request: Request) -> dict:
+    """Create an owned Autonomous task using Unix cron semantics.
+
+    Args:
+        payload: Schedule definition; weekday zero means Sunday.
+        request: Authenticated caller request.
+
+    Returns:
+        The persisted task through the compatibility contract.
+    """
     try:
         task = TaskCreate(
             name=payload.title,
@@ -86,12 +104,32 @@ async def create_schedule(payload: ScheduleCreate, request: Request) -> dict:
 
 @router.get("/schedules/{task_id}")
 async def get_schedule(task_id: str, request: Request) -> dict:
+    """Read an owned schedule through the compatibility contract.
+
+    Args:
+        task_id: Task identifier.
+        request: Authenticated owner request.
+
+    Returns:
+        The requested task.
+    """
     await _owned_schedule(task_id, request)
     return schedule_payload(await tasks.get_task(task_id, request))
 
 
 @router.patch("/schedules/{task_id}")
 async def patch_schedule(task_id: str, payload: SchedulePatch, request: Request) -> dict:
+    """Update an owned task and synchronize its recurring schedule.
+
+    Args:
+        task_id: Task identifier.
+        payload: Changed fields. Explicit cron expressions use Unix semantics;
+            timezone-only edits preserve the existing dialect.
+        request: Authenticated owner request.
+
+    Returns:
+        The revised task, with prior settings retained in version history.
+    """
     task = await _owned_schedule(task_id, request)
     fields = payload.model_dump(exclude_unset=True)
     replacements = {"agent_id": "dynamic_agent_id", "title": "name", "message_template": "prompt"}
@@ -102,7 +140,7 @@ async def patch_schedule(task_id: str, payload: SchedulePatch, request: Request)
     if "cron" in fields or "tz" in fields:
         updated["trigger"] = {
             "type": "cron",
-            "semantics": "unix",
+            "semantics": "unix" if "cron" in fields else getattr(task.trigger, "semantics", "unix"),
             "schedule": fields.get("cron", getattr(task.trigger, "schedule", "")),
             "timezone": fields.get("tz", getattr(task.trigger, "timezone", "UTC")),
         }
@@ -115,6 +153,15 @@ async def patch_schedule(task_id: str, payload: SchedulePatch, request: Request)
 
 @router.delete("/schedules/{task_id}")
 async def delete_schedule(task_id: str, request: Request) -> dict:
+    """Delete an owned task and cancel pending requests.
+
+    Args:
+        task_id: Task identifier.
+        request: Authenticated owner request.
+
+    Returns:
+        The deleted task identifier.
+    """
     await _owned_schedule(task_id, request)
     await tasks.delete_task(task_id, request)
     return {"deleted": task_id}
@@ -129,6 +176,17 @@ async def _owned_schedule(task_id: str, request: Request) -> TaskDefinition:
 
 @router.post("/schedules/{task_id}/one-off-runs", status_code=201)
 async def create_schedule_one_off(task_id: str, payload: DelayedRunCreate, request: Request) -> dict:
+    """Queue one run of an owned task without changing its recurring trigger.
+
+    Args:
+        task_id: Task identifier.
+        payload: Exactly one timezone-aware run_at or delay_minutes, with an
+            optional prompt override.
+        request: Authenticated owner request.
+
+    Returns:
+        The persisted one-off request.
+    """
     await _owned_schedule(task_id, request)
     return await schedule_one_off(task_id, payload, request)
 
@@ -137,5 +195,15 @@ async def create_schedule_one_off(task_id: str, payload: DelayedRunCreate, reque
 async def list_schedule_one_offs(
     task_id: str, request: Request, status: list[str] | None = Query(default=None)
 ) -> dict:
+    """List an owned task's one-off requests without changing them.
+
+    Args:
+        task_id: Task identifier.
+        request: Authenticated owner request.
+        status: Optional request status filter.
+
+    Returns:
+        Matching requests in descending run-time order.
+    """
     await _owned_schedule(task_id, request)
     return await get_one_off_runs(task_id, request, status)

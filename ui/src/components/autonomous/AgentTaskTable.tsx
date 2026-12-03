@@ -132,8 +132,10 @@ export function AgentTaskTable({
                     </p>
                     {task.trigger.type === "cron" && (
                       <p>
-                        {humanizeCron(task.trigger.schedule, "apscheduler") ??
-                          "Custom schedule"}
+                        {humanizeCron(
+                          task.trigger.schedule,
+                          task.trigger.semantics ?? "apscheduler",
+                        ) ?? "Custom schedule"}
                       </p>
                     )}
                     {timezone && <p>Timezone: {timezone}</p>}

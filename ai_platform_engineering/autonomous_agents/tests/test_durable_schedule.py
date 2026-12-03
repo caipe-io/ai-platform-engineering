@@ -78,3 +78,17 @@ async def test_pause_cancels_queued_recurring_fire_and_preserves_one_off(service
     await service.update_task(task.id, task.model_copy(update={"enabled": False}))
     assert (await queue.find_one({"kind": "scheduled"}))["status"] == "cancelled"
     assert (await queue.find_one({"_id": "one-off"}))["status"] == "pending"
+
+
+@pytest.mark.parametrize("has_cursor", [True, False])
+async def test_invalid_persisted_frequency_does_not_block_valid_admission(service, has_cursor):
+    await set_due(service)
+    invalid = await service._tasks().find_one({"_id": "task-example"})
+    invalid.update(_id="invalid", trigger={"type": "cron", "schedule": "*/5 * * * *", "timezone": "UTC"})
+    if not has_cursor:
+        invalid.pop("schedule_cursor")
+    await service._tasks().insert_one(invalid)
+    await durable_schedule.dispatch_due_schedules()
+    queue = service._require_primary().autonomous_delayed_runs
+    assert await queue.count_documents({"task_id": "invalid"}) == 0
+    assert await queue.count_documents({"task_id": "task-example", "status": "pending"}) == 1
