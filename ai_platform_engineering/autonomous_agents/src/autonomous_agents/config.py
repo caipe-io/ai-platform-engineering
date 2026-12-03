@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     # Cron and interval tasks may not fire more frequently than this. Webhook
     # tasks are event-driven and deliberately exempt.
     minimum_schedule_interval_seconds: int = Field(default=1800, ge=1)
+    max_active_tasks_per_owner: int = Field(default=50, ge=1)
     scheduler_migration_enabled: bool = False
     scheduler_migration_cutover_at: datetime | None = None
     scheduler_schedules_collection: str = "schedules"

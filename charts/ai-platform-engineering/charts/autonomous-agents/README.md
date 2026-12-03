@@ -58,6 +58,7 @@ helm show values oci://ghcr.io/caipe-io/charts/autonomous-agents --version 1.1.0
 | config.CREDENTIAL_KMS_CMK_ID | string | `""` |  |
 | config.CREDENTIAL_KMS_REGION | string | `""` |  |
 | config.DYNAMIC_AGENTS_URL | string | `""` |  |
+| config.MAX_ACTIVE_TASKS_PER_OWNER | string | `"50"` | Enabled tasks per owner across agents and trigger types; paused tasks do not count. |
 | config.MINIMUM_SCHEDULE_INTERVAL_SECONDS | string | `"1800"` |  |
 | config.MONGODB_DATABASE | string | `"caipe"` |  |
 | config.SUPERVISOR_URL | string | `""` |  |

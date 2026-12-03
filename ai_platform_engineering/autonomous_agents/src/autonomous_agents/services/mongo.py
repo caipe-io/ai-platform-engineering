@@ -39,6 +39,7 @@ from autonomous_agents.services.secret_encryption import (
     WebhookSecretProtector,
     build_webhook_secret_protector,
 )
+from autonomous_agents.services.task_admission import admit_active_task
 
 logger = logging.getLogger("autonomous_agents")
 
@@ -353,7 +354,8 @@ class MongoService:
             #      won't walk it for an unfiltered sort.
             await self._runs().create_index([("started_at", -1)])
 
-            # ---- Tasks: only the automatic _id_ index is needed.
+            await self._tasks().create_index([("owner_id", 1), ("enabled", 1)])
+            # ---- Tasks: the automatic _id_ index covers task lookup.
             #      We pin _id = task.id in create_task so Mongo's
             #      built-in unique index covers lookups already.
             # ---- Conversations: filter chip (source + recency).
@@ -453,23 +455,29 @@ class MongoService:
         ])
         return {doc["_id"]: doc["count"] async for doc in cursor}
 
-    async def create_task(self, task: TaskDefinition, *, schedule_from: datetime | None = None) -> TaskDefinition:
+    async def create_task(self, task: TaskDefinition, *, schedule_from: datetime | None = None, grandfather_migration: bool = False) -> TaskDefinition:
         """Insert ``task`` or raise :class:`TaskAlreadyExistsError`.
 
         The typed exception lets the CRUD routes map
         duplicates to HTTP 409 without string-matching.
         """
+        if grandfather_migration and (not task.migration or task.migration.get("source") != "scheduler"):
+            raise ValueError("Only Scheduler migration may preserve tasks above the active limit")
         doc = await self._task_to_doc(task)
         doc["schedule_cursor"] = new_cursor(task, schedule_from or datetime.now(timezone.utc))
-        try:
-            await self._tasks().insert_one(doc)
-        except Exception as exc:  # noqa: BLE001 -- translated below
-            # DuplicateKeyError lives in pymongo.errors, but matching by
-            # class name keeps this module import-light for tests and
-            # mirrors motor's own cross-version compatibility pattern.
-            if exc.__class__.__name__ == "DuplicateKeyError":
-                raise TaskAlreadyExistsError(task.id) from exc
-            raise
+        async with admit_active_task(
+            self._require_primary(), self._tasks(), task.owner_id if task.enabled else None,
+            self.settings.max_active_tasks_per_owner, migrating=grandfather_migration,
+        ):
+            try:
+                await self._tasks().insert_one(doc)
+            except Exception as exc:  # noqa: BLE001 -- translated below
+                # DuplicateKeyError lives in pymongo.errors, but matching by
+                # class name keeps this module import-light for tests and
+                # mirrors motor's own cross-version compatibility pattern.
+                if exc.__class__.__name__ == "DuplicateKeyError":
+                    raise TaskAlreadyExistsError(task.id) from exc
+                raise
         return task
 
     async def update_task(
@@ -512,9 +520,14 @@ class MongoService:
         revision_query: dict[str, Any] = {"revision": task.revision}
         if task.revision == 0:
             revision_query = {"$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
-        saved = await self._tasks().find_one_and_update(
-            {"_id": task_id, **revision_query}, update, return_document=ReturnDocument.AFTER,
-        )
+        async with admit_active_task(
+            self._require_primary(), self._tasks(),
+            previous.owner_id if task.enabled and not previous.enabled else None,
+            self.settings.max_active_tasks_per_owner,
+        ):
+            saved = await self._tasks().find_one_and_update(
+                {"_id": task_id, **revision_query}, update, return_document=ReturnDocument.AFTER,
+            )
         if saved is None:
             raise TaskConflictError(task_id)
         if {"trigger", "enabled"}.intersection(changes):

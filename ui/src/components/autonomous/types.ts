@@ -22,6 +22,7 @@ export interface AutonomousRuntimeSettings {
   minimum_schedule_interval_seconds: number;
   enabled_webhook_providers: WebhookProvider[];
   migrated_schedule_count?: number;
+  max_active_tasks_per_owner?: number;
 }
 
 export type WebhookProvider = "github" | "jira" | "slack" | "pagerduty";

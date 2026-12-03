@@ -46,6 +46,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const { toast } = useToast();
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
   const [migratedCount, setMigratedCount] = useState(0);
+  const [activeTaskLimit, setActiveTaskLimit] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
@@ -137,6 +138,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
           settings.minimum_schedule_interval_seconds,
         );
         setMigratedCount(settings.migrated_schedule_count ?? 0);
+        setActiveTaskLimit(settings.max_active_tasks_per_owner ?? null);
         if (settings.enabled_webhook_providers?.length) {
           setEnabledWebhookProviders(settings.enabled_webhook_providers);
         }
@@ -190,6 +192,8 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       return a.agent.name.localeCompare(b.agent.name);
     });
   }, [agents, tasks]);
+
+  const activeTaskCount = tasks.filter((task) => task.enabled).length;
 
   const markBusy = (id: string, busy: boolean) => {
     setBusyIds((prev) => {
@@ -394,7 +398,12 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <dl className="grid flex-1 grid-cols-2 gap-3 lg:grid-cols-4">
           {[
-            ["Active", tasks.filter((task) => task.enabled).length],
+            [
+              "Active",
+              activeTaskLimit === null
+                ? activeTaskCount
+                : `${activeTaskCount} / ${activeTaskLimit}`,
+            ],
             ["Paused", tasks.filter((task) => !task.enabled).length],
             [
               "Active one-offs",
@@ -440,6 +449,19 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
           Refresh
         </Button>
       </div>
+      {!loading &&
+        activeTaskLimit !== null &&
+        activeTaskCount > activeTaskLimit && (
+          <p
+            role="status"
+            className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            You have {activeTaskCount} active tasks, above your limit of{" "}
+            {activeTaskLimit}. Your existing tasks will keep running. Pause
+            tasks until you are below the limit before activating another.
+            Paused tasks do not count.
+          </p>
+        )}
       {runStatusError && (
         <p role="status" className="text-xs text-muted-foreground">
           Run status could not be loaded. Refresh to retry. Task controls are
