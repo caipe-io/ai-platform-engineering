@@ -53,9 +53,8 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
-          {{- if or .Values.dynamicAgentsAuth.enabled .Values.mongodbSecretRef.name }}
+          {{- if .Values.dynamicAgentsAuth.enabled }}
           env:
-            {{- if .Values.dynamicAgentsAuth.enabled }}
             - name: DYNAMIC_AGENTS_OAUTH2_TOKEN_URL
               value: {{ include "autonomous-agents.dynamicAgentsTokenUrl" . | quote }}
             - name: DYNAMIC_AGENTS_OAUTH2_CLIENT_ID
@@ -71,14 +70,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "autonomous-agents.dynamicAgentsClientSecretName" . | quote }}
                   key: {{ required "dynamicAgentsAuth.clientSecretRef.key is required when dynamicAgentsAuth.enabled=true" .Values.dynamicAgentsAuth.clientSecretRef.key | quote }}
-            {{- end }}
-            {{- if .Values.mongodbSecretRef.name }}
-            - name: MONGODB_URI
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.mongodbSecretRef.name | quote }}
-                  key: {{ required "mongodbSecretRef.key is required when mongodbSecretRef.name is set" .Values.mongodbSecretRef.key | quote }}
-            {{- end }}
           {{- else }}
           env: []
           {{- end }}
