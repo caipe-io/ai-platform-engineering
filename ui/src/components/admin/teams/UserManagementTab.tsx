@@ -39,6 +39,7 @@ interface AdminUserRow {
   lastName: string;
   enabled: boolean;
   attributes: Record<string, string[]>;
+  team_labels?: string[];
   slack_link_status?: "linked" | "unlinked";
   webex_link_status?: "linked" | "unlinked";
 }
@@ -393,7 +394,7 @@ export function UserManagementTab({
               <tr className="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Team label</th>
+                <th className="px-4 py-3">Teams</th>
                 <th className="px-4 py-3">Slack</th>
                 <th className="px-4 py-3">Webex</th>
                 <th className="px-4 py-3 w-20">Enabled</th>
@@ -439,7 +440,11 @@ export function UserManagementTab({
                         {u.email || "—"}
                       </td>
                       <td className="px-4 py-2.5">
-                        {u.attributes?.team_label?.[0]?.trim() || <span className="text-muted-foreground">Unlabeled</span>}
+                        {u.team_labels?.length
+                          ? u.team_labels.join(", ")
+                          : u.attributes?.team_label?.[0]?.trim() || (
+                              <span className="text-muted-foreground">Unlabeled</span>
+                            )}
                       </td>
                       <td className="px-4 py-2.5">
                         {linked ? (
