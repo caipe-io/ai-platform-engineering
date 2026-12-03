@@ -10,7 +10,7 @@ Removing them is a separate follow-up after migration is verified.
 ## Manage a migrated job
 
 1. Open **Autonomous** and expand the relevant agent.
-   Agent headers group active, paused, running and failed counts into compact badges before expansion. Only nonzero counts appear.
+   Agent headers group active, paused, running and failed counts into compact badges before expansion. Only nonzero counts appear, without a separate task total. Empty agents show **No tasks**.
    Select a failed last run to inspect its error or run history.
 2. Select the task name for its settings, previous chats, one-offs and versions.
 3. Use **Edit**, **Pause** or **Resume** to change the recurring job. **Run now**

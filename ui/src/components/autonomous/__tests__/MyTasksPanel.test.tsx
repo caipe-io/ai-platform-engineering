@@ -72,6 +72,7 @@ it("renders a section for every schedulable agent, including empty ones", async 
   await waitFor(() => expect(mockListTasks).toHaveBeenCalled());
   expect(await screen.findByText("Deploy Agent")).toBeInTheDocument();
   expect(screen.getByText("Incident Agent")).toBeInTheDocument();
+  expect(screen.getAllByText("No tasks")).toHaveLength(agents.length);
 });
 
 it("keeps owned history visible when its execution agent is unavailable", async () => {
@@ -227,7 +228,7 @@ it("shows owned task and latest-run counts in collapsed agent headers", async ()
   ]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   const deploy = await screen.findByRole("button", { name: /Deploy Agent.*Failed 1/ });
-  expect(within(deploy).getByText("3 tasks")).toBeInTheDocument();
+  expect(within(deploy).queryByText(/\d+ tasks?/)).not.toBeInTheDocument();
   for (const [title, text] of [["Enabled tasks", "Active 2"], ["Paused tasks", "Paused 1"], ["Tasks whose latest run is running", "Running 1"], ["Tasks whose latest run failed", "Failed 1"]])
     expect(within(deploy).getByTitle(title)).toHaveTextContent(text);
   const incident = screen.getByRole("button", { name: /Incident Agent/ });

@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 
 import { AgentTaskTable } from "./AgentTaskTable";
 import { autonomousApi, AutonomousApiError } from "./api";
@@ -64,7 +65,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   >(DEFAULT_WEBHOOK_PROVIDER_OPTIONS);
   // Sections start COLLAPSED: the page can list many agents, and a wall of
   // expanded task lists buries the one the user came for. The header carries a
-  // task count so nothing is hidden without a signal.
+  // status summary so nothing is hidden without a signal.
   const [expandedAgentIds, setExpandedAgentIds] = useState<Set<string>>(
     new Set(),
   );
@@ -487,10 +488,11 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     </Badge>
                   )}
                   {!available && <Badge variant="outline">Unavailable</Badge>}
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {agentTasks.length}{" "}
-                    {agentTasks.length === 1 ? "task" : "tasks"}
-                  </span>
+                  {agentTasks.length === 0 && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      No tasks
+                    </span>
+                  )}
                   {agentTasks.length > 0 && (
                     <span className="inline-flex flex-wrap items-center gap-1.5">
                       {[
@@ -527,10 +529,11 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                           <span
                             key={label}
                             title={title}
-                            className={badgeVariants({
-                              variant: "outline",
-                              className: `gap-1.5 whitespace-nowrap font-normal ${className}`,
-                            })}
+                            className={cn(
+                              badgeVariants({ variant: "outline" }),
+                              "gap-1.5 whitespace-nowrap font-normal",
+                              className,
+                            )}
                           >
                             {label}{" "}
                             <span className="font-semibold tabular-nums">
