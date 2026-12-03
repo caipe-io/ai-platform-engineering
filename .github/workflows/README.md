@@ -54,14 +54,17 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 - Add dated highlights to `docs/src/roadmap/recent-releases.json`, newest first,
   with the release-notes route and feature IDs from `docs/src/features/catalog.json`.
   The roadmap, Features page, and release notes share those links.
-- `roadmap-tracking.yml` runs after a PR merges to main. Azure OpenAI receives the
-  public PR title, description, changed filenames, open issue titles, and excerpts
-  from tracked epics and their sub-issues. The job reuses the existing
+- `roadmap-tracking.yml` runs after a PR merges to main. A single link in the
+  merged PR description to an open, unlocked issue in this repository gives the
+  job a target. For other work, or to check if a referenced roadmap task is
+  complete, Azure OpenAI receives the public PR title, description, changed
+  filenames, open issue titles, and excerpts from tracked epics and their
+  sub-issues. The job reuses the existing
   `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_VERSION`
   and `AZURE_OPENAI_API_KEY` Actions secrets. The deployment must support JSON mode.
-- Review classifications in each run’s summary. Repository variable
-  `ROADMAP_TRACKING_MODE` defaults to `report`. Set it to `apply` to enable
-  writes or `off` to stop classification.
+- Review the mode and decision in each run’s summary. `ROADMAP_TRACKING_MODE` defaults to
+  `apply`. Set the repository variable to `report` to preview decisions without
+  writing or to `off` to stop tracking.
 - In apply mode, an unambiguous match gets a PR reference on the issue. The bot can
   close a fully delivered leaf sub-issue of an active roadmap epic or record
   previously untracked, shipped work as a completed sub-issue. Existing GitHub
