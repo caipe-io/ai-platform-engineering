@@ -166,6 +166,7 @@ async function openIncident(
   await createInAppNotification({
     eventKey,
     recipientOrganizationAdmins: true,
+    eventType: "service.degraded",
     title: incidentTitle(capability),
     message: capability.detail,
     href: "/admin/operations/health",
@@ -219,6 +220,7 @@ async function closeIncident(input: {
     : input.resolutionNote?.trim() || "Resolved by an authorized platform administrator.";
   await createInAppNotification({
     eventKey: `${input.state.active_event_key}:resolved`,
+    eventType: "service.recovered",
     recipientOrganizationAdmins: true,
     title,
     message,

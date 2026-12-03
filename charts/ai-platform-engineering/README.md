@@ -284,6 +284,10 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | global.mcp.vpa.minAllowed.memory | string | `"128Mi"` |  |
 | global.mcp.vpa.updateMode | string | `"InPlaceOrRecreate"` |  |
 | global.metrics.enabled | bool | `true` |  |
+| global.notifications.enabled | bool | `false` |  |
+| global.notifications.publisherUrl | string | `""` |  |
+| global.notifications.tokenSecret.key | string | `"token"` |  |
+| global.notifications.tokenSecret.name | string | `""` |  |
 | global.openfga.httpUrl | string | `""` |  |
 | global.openfga.storeName | string | `"caipe-openfga"` |  |
 | global.rag.enableGraphRag | bool | `true` |  |

@@ -418,6 +418,8 @@ async function createIndexes(db: Db): Promise<void> {
     // Durable header notifications. Direct, team, organization-admin, and
     // global platform audiences share the feed while read state remains
     // personal to each viewer.
+    defineIndex('notification_resource_follows', { subject: 1, type: 1, enabled: 1 }),
+    defineIndex('notification_resource_follows', { type: 1, id: 1, enabled: 1, followedAt: 1 }),
     defineIndex('in_app_notifications', { event_key: 1 }, { unique: true }),
     defineIndex('in_app_notifications', { callback_marker: 1 }, { sparse: true }),
     defineIndex('in_app_notifications', { recipient_user_subjects: 1, created_at: -1 }),

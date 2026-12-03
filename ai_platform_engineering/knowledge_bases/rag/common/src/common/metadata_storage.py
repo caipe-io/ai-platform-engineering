@@ -1,7 +1,8 @@
 # This file contains metadata storage class for the RAG server
+from __future__ import annotations
+
 import json
-from typing import Optional, List
-from common.mongo_storage import MongoStorage
+from typing import TYPE_CHECKING, Optional, List
 from common.models.rag import DataSourceInfo, IngestorInfo, MCPToolConfig, MCPBuiltinToolsConfig
 from common.constants import (
   REDIS_DATASOURCE_PREFIX,
@@ -10,6 +11,10 @@ from common.constants import (
   REDIS_MCP_TOOL_CONFIG_PREFIX,
   REDIS_MCP_BUILTIN_CONFIG_KEY,
 )
+
+
+if TYPE_CHECKING:
+  from common.mongo_storage import MongoStorage
 
 
 class MetadataStorage:

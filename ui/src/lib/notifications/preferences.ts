@@ -6,6 +6,8 @@ import {
   type NotificationEventType,
 } from "@/lib/notifications/taxonomy";
 
+export type NotificationDefaults = Partial<Record<NotificationEventType, boolean>>;
+
 /** Sparse explicit choices. A missing key means "fall back to the next level". */
 export interface NotificationPreferences {
   categories?: Partial<Record<NotificationCategory, boolean>>;
@@ -14,12 +16,12 @@ export interface NotificationPreferences {
 
 /**
  * Effective setting for one event type: explicit event, then explicit
- * category, then the catalog default. Repeated writes of the same preferences
- * always resolve the same way.
+ * category, then the administrator's default and the catalog fallback.
  */
 export function isNotificationEnabled(
   type: NotificationEventType,
   preferences: NotificationPreferences | null | undefined,
+  defaults?: NotificationDefaults,
 ): boolean {
   const explicitEvent = preferences?.events?.[type];
   if (typeof explicitEvent === "boolean") return explicitEvent;
@@ -28,7 +30,7 @@ export function isNotificationEnabled(
   const explicitCategory = preferences?.categories?.[category];
   if (typeof explicitCategory === "boolean") return explicitCategory;
 
-  return NOTIFICATION_EVENT_CATALOG[type].defaultEnabled;
+  return defaults?.[type] ?? NOTIFICATION_EVENT_CATALOG[type].defaultEnabled;
 }
 
 /** A patch value of `null` removes the explicit override and returns to the default. */

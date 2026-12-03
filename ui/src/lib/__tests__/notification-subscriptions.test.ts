@@ -11,6 +11,7 @@ import {
 
 const mockUpdate = jest.fn().mockResolvedValue({ matchedCount: 1 });
 const mockUser = jest.fn();
+const mockPlatformConfig = jest.fn();
 const mockApp = jest.fn();
 const mockIdentity = jest.fn();
 const mockRoles = jest.fn();
@@ -20,7 +21,8 @@ const mockConfiguredApps = jest.fn();
 jest.mock("@/lib/mongodb", () => ({
   getCollection: async (name: string) => ({
     updateOne: mockUpdate,
-    findOne: (...args: unknown[]) => mockUser(...args),
+    findOne: (...args: unknown[]) =>
+      (name === "platform_config" ? mockPlatformConfig : mockUser)(...args),
     find: (filter: { _id?: { $in: string[] } }) => {
       const load = name === "notification_sources" ? mockRegistrations : mockSubscriptions;
       const toArray = async () => {
@@ -50,6 +52,7 @@ describe("notification subscriptions and app boundaries", () => {
     ]);
     mockConfiguredApps.mockReturnValue([]);
     mockRegistrations.mockResolvedValue([]);
+    mockPlatformConfig.mockResolvedValue(null);
   });
   it("namespaces registrations and rejects duplicate type ids", async () => {
     await registerAppNotificationTypes("example-app", "Example app", [
@@ -110,8 +113,9 @@ describe("notification subscriptions and app boundaries", () => {
       .toEqual(["platform", "app:example-app"]);
     expect(mockRoles).toHaveBeenCalledWith("test-user", true);
   });
-  it("shows a saved platform event opt-out even when the catalog defaults to enabled", async () => {
+  it("shows platform defaults and preserves a saved event opt-out", async () => {
     mockUser.mockResolvedValue(null);
+    mockPlatformConfig.mockResolvedValue({ notification_defaults: { workflow: { completed: true, failed: true } } });
     mockSubscriptions.mockResolvedValue([{
       _id: notificationKey("test-user", "platform", "workflow.failed"),
       enabled: false,
@@ -119,6 +123,23 @@ describe("notification subscriptions and app boundaries", () => {
     const [platform] = await listNotificationSources("test-user", {}, "user", "test-user@example.test");
     expect(platform.events.find((event) => event.id === "workflow.failed")?.subscription.enabled).toBe(false);
     expect(platform.events.find((event) => event.id === "workflow.completed")?.subscription.enabled).toBe(true);
+    expect(platform.events.find((event) => event.id === "workflow.started")?.subscription.enabled).toBe(false);
+  });
+
+  it("rechecks an admin default and a personal opt-in at delivery time", async () => {
+    mockUser.mockResolvedValue({ email: "test-user@example.test" });
+    const allowed = () => deliveryAllowed("test-user", "platform", "workflow.completed", "in_app");
+
+    await expect(allowed()).resolves.toBe(false);
+    mockPlatformConfig.mockResolvedValue({ notification_defaults: { workflow: { completed: true } } });
+    await expect(allowed()).resolves.toBe(true);
+    mockPlatformConfig.mockResolvedValue({ notification_defaults: { workflow: { completed: false } } });
+    await expect(allowed()).resolves.toBe(false);
+    mockUser.mockResolvedValue({
+      email: "test-user@example.test",
+      notification_preferences: { events: { "workflow.completed": true } },
+    });
+    await expect(allowed()).resolves.toBe(true);
   });
 
   it("updates one owned choice without overwriting other events or channels", async () => {

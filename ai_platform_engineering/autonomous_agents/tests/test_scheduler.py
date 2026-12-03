@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from autonomous_agents.models import (
@@ -227,6 +228,32 @@ class TestRunStoreWiring:
         assert runs[0].run_id == run.run_id
         assert runs[0].status == TaskStatus.SUCCESS
         assert runs[0].finished_at is not None
+
+    async def test_terminal_event_names_the_task_owner(
+        self, store: _DictRunStore, task: TaskDefinition, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NOTIFICATIONS_INTERNAL_URL", "https://example.test")
+        monkeypatch.setenv("NOTIFICATIONS_INTERNAL_TOKEN", "example-test-token")
+        task = task.model_copy(update={"owner_sub": "example-owner"})
+
+        with (
+            patch(
+                "autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming",
+                new=AsyncMock(return_value=("private task output", [])),
+            ),
+            patch("autonomous_agents.services.notification_events.httpx.AsyncClient") as client,
+        ):
+            post = AsyncMock(return_value=httpx.Response(202))
+            client.return_value.__aenter__.return_value.post = post
+            run = await execute_task(task)
+
+        post.assert_awaited_once()
+        event = post.await_args.kwargs["json"]
+        assert event["recipients"] == [{"subject": "example-owner"}]
+        assert event["type"] == "agent.completed"
+        assert event["resource"] == {"type": "autonomous_agent", "id": "agent-x"}
+        assert event["attempt_id"] == run.run_id
+        assert "private task output" not in event["data"]["summary"]
 
     async def test_execute_task_records_failure_with_error_message(
         self, store: _DictRunStore, task: TaskDefinition

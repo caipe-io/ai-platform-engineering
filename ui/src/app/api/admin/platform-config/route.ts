@@ -8,6 +8,12 @@ import { normalizeReleaseNotesOverride, validateReleaseNotesOverride, type Relea
 
 import { ApiError,requireRbacPermission,withAuth,withErrorHandler } from '@/lib/api-middleware';
 import { getCollection } from '@/lib/mongodb';
+import {
+  resolveNotificationDefaults,
+  type NotificationDefaultsDocument,
+} from '@/lib/notifications/defaults.server';
+import type { NotificationDefaults } from '@/lib/notifications/preferences';
+import { isNotificationEventType } from '@/lib/notifications/taxonomy';
 import { isValidReleaseNotesRef, parseReleaseNotesRepository } from '@/lib/release-notes-ref';
 import { approvedReleaseNotesRepository, getReleaseNotesAllowedRepositories } from '@/lib/release-notes-config';
 import {
@@ -38,7 +44,7 @@ import { NextRequest,NextResponse } from 'next/server';
 
 const platformConfigCache = createJsonResponseCacheStore();
 
-interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
+interface PlatformConfigDoc extends PlatformDefaultAgentDocument, NotificationDefaultsDocument {
   schedule_editor_agent_id?: unknown;
   slack_victorops_escalation_agent_id?: unknown;
   release_notes?: unknown;
@@ -340,6 +346,7 @@ async function getPlatformConfig(request: NextRequest) {
         slack_victorops_escalation_agent_id: victoropsAgentId ?? victoropsEnvFallback,
         slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
+        notification_defaults: resolveNotificationDefaults(doc?.notification_defaults),
         caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
         release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
         slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
@@ -373,6 +380,21 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       updated_by: user.email,
     };
     let releaseNotesUpdate: Partial<ReleaseNotesNotificationConfig> | undefined;
+    let notificationDefaults: NotificationDefaults | undefined;
+
+    if (Object.prototype.hasOwnProperty.call(body, 'notification_defaults')) {
+      if (!isRecord(body.notification_defaults)) {
+        throw new ApiError('notification_defaults must be an object', 400);
+      }
+      notificationDefaults = {};
+      for (const [type, enabled] of Object.entries(body.notification_defaults)) {
+        if (!isNotificationEventType(type) || typeof enabled !== 'boolean') {
+          throw new ApiError('notification_defaults must map known event types to booleans', 400);
+        }
+        notificationDefaults[type] = enabled;
+        update[`notification_defaults.${type}`] = enabled;
+      }
+    }
 
     const hasDefaultAgentUpdate = Object.prototype.hasOwnProperty.call(body, 'default_agent_id');
     const nextDefaultAgentId = hasDefaultAgentUpdate ? normalizePlatformDefaultAgentId(body.default_agent_id) : null;
@@ -622,6 +644,7 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
               ...(Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') ? { enabled: update['caipe_tour.enabled'] } : {}),
               ...(Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled_tours') ? { enabled_tours: update['caipe_tour.enabled_tours'] } : {}),
             } } : {}),
+        ...(notificationDefaults ? { notification_defaults: notificationDefaults } : {}),
         ...(releaseNotesUpdate ? { release_notes: { ...releaseNotesUpdate, ...(releaseNotesUpdate.override ? { override_revision: releaseNotesOverrideRevision(releaseNotesUpdate.override) } : {}) } } : {}),
         ...(Object.prototype.hasOwnProperty.call(update, 'slack_discovery_cache_ttl_minutes')
           ? { slack_discovery_cache_ttl_minutes: update.slack_discovery_cache_ttl_minutes }

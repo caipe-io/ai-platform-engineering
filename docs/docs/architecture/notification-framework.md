@@ -5,14 +5,16 @@ CAIPE 1.4.0 adds event and preference contracts for the existing inbox.
 ## Event and preference contracts
 
 - A typed platform event catalog defines categories, severity and defaults.
-- Resolution uses event override, category override, then catalog default.
+- A user's event override takes precedence over their category override, the administrator's event default, and the catalog fallback, in that order.
+- Service degradation and recovery alerts default on. Ingestion, workflow, and agent events default off.
+- Admins can change each platform event's default under **Admin → Platform configuration → Defaults**. App subscriptions require a personal opt-in.
 - A `null` patch removes an override; unknown keys and non-boolean values are rejected.
 - These contracts define preference resolution. Delivery through additional
   destinations is tracked in the [Notification Framework proposal](https://github.com/caipe-io/ai-platform-engineering/issues/2934).
 
 ## Solution architecture
 
-![The platform catalog supplies defaults. Preference resolution checks the user's event override, then their category override, then the catalog default.](/diagrams/notification-preferences.svg)
+![The platform catalog supplies defaults. Preference resolution checks the user's event override, then their category override, then the admin or catalog default.](/diagrams/notification-preferences.svg)
 
 [Download editable Excalidraw](/diagrams/notification-preferences.excalidraw)
 
@@ -20,7 +22,7 @@ CAIPE 1.4.0 adds event and preference contracts for the existing inbox.
 
 - `GET/PATCH /api/settings/notification-preferences` addresses the signed-in user only.
 - Revision guards preserve concurrent edits, including first-document creation; persistent conflicts return 409.
-- Existing settings remain intact and missing notification preferences use catalog defaults.
+- Existing settings remain intact and missing notification preferences inherit the effective platform defaults.
 
 ## Envelope and channel contracts
 
@@ -47,7 +49,10 @@ CAIPE 1.4.0 adds event and preference contracts for the existing inbox.
 - Trusted backend producers use `POST /api/internal/notifications/events` with the configured internal publisher token. Keep this endpoint blocked at public ingress.
 - Recipient subject/email must resolve to one canonical user record; mismatches are rejected.
 - Direct publishing persists delivery jobs and reports failures explicitly. Publication failure must not fail the originating task.
-- `NOTIFICATIONS_INTERNAL_TOKEN` enables the internal endpoint; producers are added separately.
+- `NOTIFICATIONS_INTERNAL_TOKEN` enables the endpoint. Ingestion jobs and autonomous runs publish completion and failure events through it.
+- In Helm, set `global.notifications.enabled` and `global.notifications.tokenSecret.name` to use the same existing Secret for the UI and publishers. Set `global.notifications.publisherUrl` when the internal UI service uses a custom URL.
+- For Compose, pass the shared `NOTIFICATIONS_INTERNAL_TOKEN` and `NOTIFICATIONS_INTERNAL_URL` (the server-to-server UI base URL) through the existing environment file. Keep the endpoint private.
+- Publication is best effort until the host accepts the event. The host deduplicates accepted deliveries by resource, run, event type, and recipient.
 - Selecting `NOTIFICATIONS_TRANSPORT=jetstream` before its optional implementation is installed fails publication explicitly; it never falls back to direct delivery.
 
 ## Registered app publishing

@@ -1,4 +1,9 @@
 import { MAX_NOTIFICATION_ID_LENGTH, parseNotificationEnvelope } from "@/lib/notifications/envelope";
+import {
+  isNotificationFollowType,
+  supportsFollowEvent,
+  type NotificationFollowResource,
+} from "./resource-follows";
 
 export const MAX_REQUEST_RECIPIENTS = 50;
 
@@ -13,6 +18,7 @@ export interface NotificationEventRequest {
   base: Record<string, unknown>;
   recipients: RecipientRef[];
   includeOrgAdmins: boolean;
+  resourceFollow?: NotificationFollowResource;
 }
 
 export type NotificationEventRequestResult =
@@ -107,13 +113,6 @@ export function parseNotificationEventRequest(
   }
 
   const includeOrgAdmins = rawIncludeAdmins === true;
-  if (recipients.length === 0 && !includeOrgAdmins) {
-    return {
-      ok: false,
-      error: "at least one recipient or include_org_admins is required",
-    };
-  }
-
   // Validate the event itself now, so a bad envelope is rejected before any
   // recipient lookup. Placeholder recipient values are replaced per recipient.
   const probe = parseNotificationEnvelope({
@@ -123,5 +122,29 @@ export function parseNotificationEventRequest(
   });
   if (probe.ok === false) return { ok: false, error: probe.error };
 
+  const { resource, type } = probe.envelope;
+  if (isNotificationFollowType(resource.type)) {
+    if (!supportsFollowEvent(resource.type, type) || includeOrgAdmins) {
+      return { ok: false, error: "invalid event or audience for a followed resource" };
+    }
+    const validAudience = resource.type === "ingestion_source"
+      ? recipients.length === 0
+      : recipients.length === 1;
+    if (!validAudience) {
+      return { ok: false, error: "an ingestion event uses followers, and an autonomous event names its owner" };
+    }
+    return {
+      ok: true,
+      request: {
+        base,
+        recipients,
+        includeOrgAdmins,
+        resourceFollow: { type: resource.type, id: resource.id },
+      },
+    };
+  }
+  if (recipients.length === 0 && !includeOrgAdmins) {
+    return { ok: false, error: "at least one recipient or include_org_admins is required" };
+  }
   return { ok: true, request: { base, recipients, includeOrgAdmins } };
 }

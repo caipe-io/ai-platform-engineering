@@ -3,7 +3,7 @@
 import { NotificationDeliverySettings } from "./NotificationDeliverySettings";
 import { ReleaseNotesPreview } from "@/components/settings/ReleaseNotesPreview";
 import { AutoSaveStatus } from "@/components/settings/shared/AutoSaveStatus";
-import { SettingsCard } from "@/components/settings/shared/SettingsCard";
+import { NotificationSettingsSection } from "@/components/notifications/NotificationSettingsSection";
 import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
 import { Button } from "@/components/ui/button";
 import { useAdminRole } from "@/hooks/use-admin-role";
@@ -17,7 +17,7 @@ import {
   requestBrowserNotificationPermission,
   type BrowserNotificationCapability,
 } from "@/lib/agent-completion-notifications";
-import { Activity,Bell,BellRing,ChevronsDownUp,ChevronsUpDown,Loader2,Volume2 } from "lucide-react";
+import { BellRing,ChevronsDownUp,ChevronsUpDown,Loader2 } from "lucide-react";
 import { useEffect,useRef,useState } from "react";
 
 type NotificationKey = "release-notes" | "browser-completions" | "completion-chime" | "platform-health";
@@ -277,7 +277,7 @@ export function NotificationsSettings(): React.ReactElement {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <NotificationDeliverySettings />
       {loadError ? (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -310,15 +310,15 @@ export function NotificationsSettings(): React.ReactElement {
         </Button>
       </div>
 
-      <SettingsCard
+      <NotificationSettingsSection
         collapsibleLabel="Agent completions"
         description="Get a quiet signal when a background agent turn finishes. No message content is included in the desktop alert."
         expanded={expandedSections.has("agent-completions")}
         onExpandedChange={(expanded) => setSectionExpanded("agent-completions",expanded)}
-        title={<span className="flex items-center gap-2"><BellRing className="h-5 w-5 text-primary" />Agent completions</span>}
+        title="Agent completions"
       >
-        <div className="space-y-3">
-          <div className="flex items-center gap-4 rounded-lg border border-border/70 p-4">
+        <div className="divide-y divide-border/50">
+          <div className="flex min-h-11 items-center gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Browser notifications</p>
               <p className="text-xs text-muted-foreground">{permissionDescription(capability)}</p>
@@ -337,9 +337,9 @@ export function NotificationsSettings(): React.ReactElement {
             />
           </div>
 
-          <div className="flex items-center gap-4 rounded-lg border border-border/70 p-4">
+          <div className="flex min-h-11 items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 text-sm font-medium"><Volume2 className="h-4 w-4" />Completion chime</p>
+              <p className="text-sm font-medium">Completion chime</p>
               <p className="text-xs text-muted-foreground">Play a short two-note chime with background completion alerts.</p>
               <AutoSaveStatus
                 className="mt-1"
@@ -355,7 +355,7 @@ export function NotificationsSettings(): React.ReactElement {
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             <Button
               disabled={!preferences.browserEnabled && !preferences.chimeEnabled}
               onClick={() => { void testCompletionAlert(); }}
@@ -369,21 +369,21 @@ export function NotificationsSettings(): React.ReactElement {
             {testMessage ? <p aria-live="polite" className="text-xs text-muted-foreground">{testMessage}</p> : null}
           </div>
 
-          <p className="text-xs text-muted-foreground">
+          <p className="pt-2 text-xs text-muted-foreground">
             Alerts work while a CAIPE tab remains open. They are independent of the selected agent harness.
           </p>
         </div>
-      </SettingsCard>
+      </NotificationSettingsSection>
 
-      <SettingsCard
+      <NotificationSettingsSection
         collapsibleLabel="Release notes"
         description="Choose whether CAIPE announces a new release after you sign in."
         expanded={expandedSections.has("release-notes")}
         onExpandedChange={(expanded) => setSectionExpanded("release-notes",expanded)}
-        title={<span className="flex items-center gap-2"><Bell className="h-5 w-5 text-primary" />Release notes</span>}
+        title="Release notes"
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-4 rounded-lg border border-border/70 p-4">
+          <div className="flex min-h-11 items-center gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Notify me about new releases</p>
               <p className="text-xs text-muted-foreground">
@@ -404,15 +404,15 @@ export function NotificationsSettings(): React.ReactElement {
           </div>
           <ReleaseNotesPreview isAdmin={false} />
         </div>
-      </SettingsCard>
-      {isAdmin ? <SettingsCard
+      </NotificationSettingsSection>
+      {isAdmin ? <NotificationSettingsSection
         collapsibleLabel="Platform health"
         description="Choose whether global platform incidents appear in your personal notification feed."
         expanded={expandedSections.has("platform-health")}
         onExpandedChange={(expanded) => setSectionExpanded("platform-health",expanded)}
-        title={<span className="flex items-center gap-2"><Activity className="h-5 w-5 text-primary" />Platform health</span>}
+        title="Platform health"
       >
-        <div className="flex items-center gap-4 rounded-lg border border-border/70 p-4">
+        <div className="flex min-h-11 items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">Notify me about platform health</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -431,7 +431,7 @@ export function NotificationsSettings(): React.ReactElement {
             testId="platform-health-user-pref-toggle"
           />
         </div>
-      </SettingsCard> : null}
+      </NotificationSettingsSection> : null}
     </div>
   );
 }

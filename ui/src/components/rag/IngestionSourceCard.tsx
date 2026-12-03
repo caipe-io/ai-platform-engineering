@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { IngestionSourceConfigWithPermissions } from "@/types/ingestion-source";
 import { Eye, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DatasourceAccessBadges } from "./DatasourceAccessBadges";
 import type { PendingPublicationRequestView } from "@/types/publication-approval";
 
@@ -60,6 +60,7 @@ export interface IngestionSourceCardProps {
   /** Bulk-edit selection — only rendered for sources the caller can manage. */
   selectionMode?: boolean;
   selected?: boolean;
+  followControl?: ReactNode;
   onToggleSelect?: (source: IngestionSourceConfigWithPermissions) => void;
 }
 
@@ -71,6 +72,7 @@ export function IngestionSourceCard({
   pendingPublicationRequest,
   selectionMode,
   selected,
+  followControl,
   onToggleSelect,
 }: IngestionSourceCardProps) {
   const [pendingDelete, setPendingDelete] = useState(false);
@@ -162,6 +164,7 @@ export function IngestionSourceCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {followControl}
           {canManage && onRetry && !source.config_driven && source.status === "failed" && (
             <Button
               variant="outline"

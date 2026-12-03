@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { ResourceFollowButton, useResourceFollows } from "@/components/notifications/ResourceFollowButton";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
@@ -38,6 +39,7 @@ interface MyTasksPanelProps {
  */
 export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const { toast } = useToast();
+  const follows = useResourceFollows("autonomous_agent");
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -330,6 +332,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                   {agentTasks.length} {agentTasks.length === 1 ? "task" : "tasks"}
                 </span>
               </button>
+              <ResourceFollowButton follows={follows} id={agent.id} name={agent.name} />
               <Button size="sm" variant="outline" onClick={() => handleCreate(agent.id)}>
                 + New task
               </Button>

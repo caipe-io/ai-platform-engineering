@@ -1,3 +1,5 @@
+import type { NotificationFollowResource } from "@/lib/notifications/resource-follows";
+
 export type InAppNotificationSeverity =
   | "info"
   | "success"
@@ -25,6 +27,7 @@ export interface InAppNotificationDocument {
   source_label?: string;
   source_id?: string;
   correlation_key?: string;
+  resource_follow?: NotificationFollowResource;
   /** Catalog event type, such as "service.degraded". Lets per-event preferences filter shared entries. */
   event_type?: string;
   lifecycle_status?: InAppNotificationLifecycleStatus;

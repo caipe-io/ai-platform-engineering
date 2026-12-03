@@ -2,6 +2,9 @@ import { channelEnabled } from "@/lib/notifications/channels";
 import { allowedNotificationAppSourceIds, readSourceSubscriptions } from "@/lib/notifications/subscriptions.server";
 import { NOTIFICATION_EVENT_TYPES } from "@/lib/notifications/taxonomy";
 import { getCollection } from "@/lib/mongodb";
+import { loadNotificationDefaults } from "@/lib/notifications/defaults.server";
+import type { NotificationFollowResource } from "@/lib/notifications/resource-follows";
+import { visibleNotificationResources } from "@/lib/notifications/resource-follows.server";
 import {
   isNotificationEnabled,
   type NotificationPreferences,
@@ -41,12 +44,17 @@ export async function inboxViewOptions(userEmail: string, subject?: string): Pro
   if (!normalizedEmail) return { includePlatformNotifications: true, excludedEventTypes: [] };
 
   const settings = await getCollection<UserSettings>("user_settings");
-  const userSettings = await settings.findOne(
-    { user_id: normalizedEmail },
-    { projection: { "notifications.platform_health": 1, notification_preferences: 1 } },
-  );
+  const [userSettings, defaults] = await Promise.all([
+    settings.findOne(
+      { user_id: normalizedEmail },
+      { projection: { "notifications.platform_health": 1, notification_preferences: 1 } },
+    ),
+    loadNotificationDefaults(),
+  ]);
   const preferences: NotificationPreferences | null = userSettings?.notification_preferences ?? null;
-  const excluded = SHARED_INBOX_EVENT_TYPES.filter((type) => !isNotificationEnabled(type, preferences));
+  const excluded = SHARED_INBOX_EVENT_TYPES.filter(
+    (type) => !isNotificationEnabled(type, preferences, defaults),
+  );
   if (subject) {
     const { global, source, events } = await readSourceSubscriptions(subject, "platform", NOTIFICATION_EVENT_TYPES);
     for (const type of NOTIFICATION_EVENT_TYPES) {
@@ -65,10 +73,11 @@ export async function inboxAccessOptions(
   subject: string,
   session: Record<string, unknown>,
   user: { email: string; role?: string },
-): Promise<InboxViewOptions & { allowedAppSourceIds: string[] }> {
-  const [preferences, allowedAppSourceIds] = await Promise.all([
+): Promise<InboxViewOptions & { allowedAppSourceIds: string[]; visibleResources: NotificationFollowResource[] }> {
+  const [preferences, allowedAppSourceIds, visibleResources] = await Promise.all([
     inboxViewOptions(user.email, subject),
     allowedNotificationAppSourceIds(subject, session, user.role),
+    visibleNotificationResources(subject),
   ]);
-  return { ...preferences, allowedAppSourceIds };
+  return { ...preferences, allowedAppSourceIds, visibleResources };
 }

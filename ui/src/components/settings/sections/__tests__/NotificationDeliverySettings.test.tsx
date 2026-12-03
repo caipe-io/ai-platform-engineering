@@ -61,6 +61,27 @@ describe("notification delivery settings", () => {
       ),
     );
   });
+  it("keeps event overrides behind the row disclosure", async () => {
+    render(<NotificationDeliverySettings section="apps" />);
+    const disclosure = await screen.findByRole("button", { name: "Delivery channels for Report ready" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("checkbox", { name: "Report ready: In-app inbox" })).toBeNull();
+
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const inbox = screen.getByRole("checkbox", { name: "Report ready: In-app inbox" });
+    expect(inbox).toBeChecked();
+    fireEvent.click(inbox);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      "/api/notifications/subscriptions",
+      expect.objectContaining({ body: JSON.stringify({
+        sourceId: "app:example-app", eventType: "report.ready", channels: { in_app: false },
+      }) }),
+    ));
+    fireEvent.click(disclosure);
+    expect(screen.queryByRole("checkbox", { name: "Report ready: In-app inbox" })).toBeNull();
+  });
+
   it("keeps a quiet-hours draft across another save and clears it after saving", async () => {
     let quietHours = { enabled: true, start: "21:00", end: "07:00", timeZone: "UTC" };
     const fetchMock = jest.mocked(fetch);

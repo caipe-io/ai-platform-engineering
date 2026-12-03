@@ -1,4 +1,5 @@
 import type { NotificationChannel } from "./channels";
+import type { NotificationFollowResource } from "./resource-follows";
 import type { InAppNotificationSeverity } from "@/types/in-app-notification";
 
 export interface NotificationDispatch {
@@ -14,6 +15,7 @@ export interface NotificationDispatch {
   retentionDays?: number;
   correlationKey?: string;
   channels?: NotificationChannel[];
+  resourceFollow?: NotificationFollowResource & { occurredAt: Date };
 }
 
 export interface NotificationDeliveryState {

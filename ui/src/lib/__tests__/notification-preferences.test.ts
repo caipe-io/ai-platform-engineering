@@ -83,6 +83,17 @@ describe("inboxViewOptions", () => {
     expect(options.excludedEventTypes).toEqual(["service.recovered"]);
   });
 
+  it("applies the admin defaults to shared incidents while honoring a personal opt-in", async () => {
+    mockGetCollection.mockImplementation(async (name: string) => ({
+      findOne: async () => name === "platform_config"
+        ? { notification_defaults: { service: { degraded: false, recovered: false } } }
+        : { notification_preferences: { events: { "service.degraded": true } } },
+    }));
+    await expect(inboxViewOptions("user@example.com")).resolves.toMatchObject({
+      excludedEventTypes: ["service.recovered"],
+    });
+  });
+
   it("still honors the older platform health switch", async () => {
     settingsDoc({ notifications: { platform_health: false } });
     const options = await inboxViewOptions("user@example.com");

@@ -7,6 +7,7 @@ import { getConfiguredAgenticApp } from "@/lib/agentic-apps/config";
 import { getCollection } from "@/lib/mongodb";
 import { originFromNextAuthUrl } from "@/lib/request-origin";
 import { safeNotificationHref } from "./channels";
+import { canReadNotificationResource } from "./resource-follows.server";
 import {
   NOTIFICATION_CALLBACK_FALLBACK,
   notificationCallbackPath,
@@ -51,6 +52,9 @@ export async function resolveNotificationCallback(
         ],
       } as never);
   if (!delivery && !inbox) throw new ApiError("Notification unavailable", 404);
+  const resource = delivery?.resourceFollow ?? inbox?.resource_follow;
+  if (resource && !(await canReadNotificationResource(subject, resource)))
+    throw new ApiError("Notification unavailable", 404);
   const sourceId = delivery?.sourceId ?? inbox?.source_id ?? "platform";
   if (sourceId.startsWith("app:")) {
     const app = getConfiguredAgenticApp(sourceId.slice(4));

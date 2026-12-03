@@ -3,14 +3,14 @@ import { isNotificationEnabled, mergeNotificationPreferences, parseNotificationP
 
 describe("notification preference resolution", () => {
   it("uses the catalog default when no preference is stored", () => {
-    expect(isNotificationEnabled("workflow.completed", null)).toBe(true);
-    expect(isNotificationEnabled("workflow.started", null)).toBe(false);
+    expect(isNotificationEnabled("service.degraded", null)).toBe(true);
+    expect(isNotificationEnabled("workflow.completed", null)).toBe(false);
   });
 
   it("lets a category override the default", () => {
-    const prefs = { categories: { workflow: false } };
-    expect(isNotificationEnabled("workflow.completed", prefs)).toBe(false);
-    expect(isNotificationEnabled("agent.completed", prefs)).toBe(true);
+    const prefs = { categories: { workflow: true } };
+    expect(isNotificationEnabled("workflow.completed", prefs)).toBe(true);
+    expect(isNotificationEnabled("agent.completed", prefs)).toBe(false);
   });
 
   it("lets an explicit event setting win over its category", () => {
@@ -66,7 +66,7 @@ describe("preference merge", () => {
     const current = { events: { "workflow.completed": false } };
     const merged = mergeNotificationPreferences(current, { events: { "workflow.completed": null } });
     expect(merged.events).toEqual({});
-    expect(isNotificationEnabled("workflow.completed", merged)).toBe(true);
+    expect(isNotificationEnabled("workflow.completed", merged)).toBe(false);
     // The stored input is not mutated.
     expect(current.events).toEqual({ "workflow.completed": false });
   });
