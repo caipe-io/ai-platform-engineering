@@ -241,6 +241,32 @@ function TaskDetailsContent({
             </Link>
           )}
 
+          {task.migration && task.last_run && !task.last_run.run_id && (
+            <section
+              className="my-4 space-y-2 rounded-md border border-border p-3 text-sm"
+              aria-label="Last Scheduler run"
+            >
+              <h3 className="font-medium">Last Scheduler run</h3>
+              <p
+                className={
+                  task.last_run.status === "failed"
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+                }
+              >
+                <span className="capitalize">{task.last_run.status}</span>
+                {" · "}
+                <time dateTime={task.last_run.started_at}>
+                  {new Date(task.last_run.started_at).toLocaleString()}
+                </time>
+              </p>
+              {task.last_run.error && (
+                <p className="whitespace-pre-wrap break-words text-destructive">
+                  {task.last_run.error}
+                </p>
+              )}
+            </section>
+          )}
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="block">Schedule: </dt>

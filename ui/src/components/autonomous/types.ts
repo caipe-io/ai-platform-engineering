@@ -185,6 +185,7 @@ export interface AutonomousTask {
     events?: Record<string, unknown>[];
   } | null;
   last_run?: {
+    run_id?: string;
     status?: TaskStatus;
     started_at: string;
     finished_at?: string;

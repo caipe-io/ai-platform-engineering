@@ -447,6 +447,16 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       )}
       {sections.map(({ agent, available, tasks: agentTasks }) => {
         const isExpanded = expandedAgentIds.has(agent.id);
+        const activeCount = agentTasks.filter((task) => task.enabled).length;
+        const countRuns = (status: "running" | "failed") =>
+          latestRuns
+            ? agentTasks.filter(
+                (task) =>
+                  (latestRuns[task.id] ?? task.last_run)?.status === status,
+              ).length
+            : null;
+        const runningCount = countRuns("running");
+        const failedCount = countRuns("failed");
         return (
           <section
             key={agent.id}
@@ -464,21 +474,49 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                 ) : (
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
-                <span
-                  className="truncate text-sm font-semibold"
-                  data-testid="agent-section-name"
-                >
-                  {agent.name}
-                </span>
-                {agent.owner_team_slug && (
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
-                    {agent.owner_team_slug}
-                  </Badge>
-                )}
-                {!available && <Badge variant="outline">Unavailable</Badge>}
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {agentTasks.length}{" "}
-                  {agentTasks.length === 1 ? "task" : "tasks"}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span
+                    className="max-w-full truncate text-sm font-semibold"
+                    data-testid="agent-section-name"
+                  >
+                    {agent.name}
+                  </span>
+                  {agent.owner_team_slug && (
+                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                      {agent.owner_team_slug}
+                    </Badge>
+                  )}
+                  {!available && <Badge variant="outline">Unavailable</Badge>}
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {agentTasks.length}{" "}
+                    {agentTasks.length === 1 ? "task" : "tasks"}
+                  </span>
+                  {agentTasks.length > 0 && (
+                    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>{activeCount} active</span>
+                      <span>{agentTasks.length - activeCount} paused</span>
+                      <span
+                        title="Tasks whose latest run is running"
+                        className={
+                          runningCount
+                            ? "font-medium text-amber-700 dark:text-amber-300"
+                            : undefined
+                        }
+                      >
+                        {runningCount ?? "-"} running
+                      </span>
+                      <span
+                        title="Tasks whose latest run failed"
+                        className={
+                          failedCount
+                            ? "font-medium text-destructive"
+                            : undefined
+                        }
+                      >
+                        {failedCount ?? "-"} failed
+                      </span>
+                    </span>
+                  )}
                 </span>
               </button>
               {available && (

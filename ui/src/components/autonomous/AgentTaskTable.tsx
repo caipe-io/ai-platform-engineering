@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { History, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  History,
+  Pause,
+  Pencil,
+  Play,
+  Trash2,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -146,11 +153,30 @@ export function AgentTaskTable({
                     <button
                       type="button"
                       className="space-y-1 text-left text-xs hover:underline"
+                      aria-label={
+                        run?.status === "failed"
+                          ? `View failed last run for ${task.name}`
+                          : undefined
+                      }
                       onClick={(event) =>
-                        open(task, "history", event.currentTarget)
+                        open(
+                          task,
+                          task.migration && run && !run.run_id
+                            ? "details"
+                            : "history",
+                          event.currentTarget,
+                        )
                       }
                     >
-                      <span className="block capitalize">
+                      <span
+                        className={`flex items-center gap-1 capitalize ${run?.status === "failed" ? "font-medium text-destructive" : ""}`}
+                      >
+                        {run?.status === "failed" && (
+                          <AlertTriangle
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5"
+                          />
+                        )}
                         {run
                           ? run.status
                           : latestRuns

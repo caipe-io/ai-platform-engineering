@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const mockListTasks = jest.fn();
 const mockGetSettings = jest.fn();
@@ -204,8 +204,49 @@ it("keeps task controls available when latest-run summaries fail", async () => {
   mockListLatestRuns.mockRejectedValue(new Error("unavailable"));
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   expect(await screen.findByRole("status")).toHaveTextContent("Run status could not be loaded");
+  const header = screen.getByRole("button", { name: /Deploy Agent/ });
+  expect(within(header).getByText("- running")).toBeInTheDocument();
+  expect(within(header).getByText("- failed")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Deploy Agent"));
   expect(await screen.findByRole("button", { name: "Edit mine" })).toBeEnabled();
+});
+
+it("shows owned task and latest-run counts in collapsed agent headers", async () => {
+  mockListTasks.mockResolvedValue([
+    task("running", "deploy-agent", "test-user@example.com"),
+    { ...task("imported", "deploy-agent", "test-user@example.com"), enabled: false, last_run: { status: "failed" } },
+    { ...task("recovered", "deploy-agent", "test-user@example.com"), last_run: { status: "failed" } },
+    task("foreign", "deploy-agent", "other-user@example.com"),
+    task("other-agent", "incident-agent", "test-user@example.com"),
+  ]);
+  mockListLatestRuns.mockResolvedValue([
+    { task_id: "running", status: "running" },
+    { task_id: "recovered", status: "success" },
+    { task_id: "foreign", status: "failed" },
+    { task_id: "other-agent", status: "failed" },
+  ]);
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  const deploy = await screen.findByRole("button", { name: /Deploy Agent.*1 failed/ });
+  for (const label of ["3 tasks", "2 active", "1 paused", "1 running", "1 failed"])
+    expect(within(deploy).getByText(label)).toBeInTheDocument();
+  const incident = screen.getByRole("button", { name: /Incident Agent/ });
+  expect(within(incident).getByText("1 failed")).toBeInTheDocument();
+  expect(within(incident).getByText("0 running")).toBeInTheDocument();
+  expect(deploy).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByTestId("task-table")).not.toBeInTheDocument();
+});
+
+it("updates the per-agent failure count when its latest run recovers", async () => {
+  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
+  mockListLatestRuns
+    .mockResolvedValueOnce([{ task_id: "mine", status: "failed" }])
+    .mockResolvedValue([{ task_id: "mine", status: "success" }]);
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  await screen.findByRole("button", { name: /Deploy Agent.*1 failed/ });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const header = await screen.findByRole("button", { name: /Deploy Agent.*0 failed/ });
+  expect(within(header).getByText("1 active")).toBeInTheDocument();
+  expect(header).toHaveAttribute("aria-expanded", "false");
 });
 
 it("ignores an older run-summary response after refreshing", async () => {

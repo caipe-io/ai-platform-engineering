@@ -117,3 +117,31 @@ it("distinguishes unavailable summaries from a task that has never run", () => {
   expect(screen.queryByText("No runs yet")).not.toBeInTheDocument();
   expect(screen.getByText("Run status unavailable")).toBeInTheDocument();
 });
+
+it("opens the saved Scheduler failure when there is no native run history", async () => {
+  const user = userEvent.setup();
+  show([{
+    ...task,
+    migration: { source: "scheduler", schedule_id: task.id, migrated_at: "2026-12-01T09:00:00Z" },
+    last_run: { status: "failed", started_at: "2026-11-30T09:00:00Z", error: "The upstream service was unavailable." },
+  }]);
+  const opener = screen.getByRole("button", { name: `View failed last run for ${task.name}` });
+  await user.click(opener);
+  const dialog = screen.getByRole("dialog", { name: task.name });
+  expect(within(dialog).getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("region", { name: "Last Scheduler run" })).toHaveTextContent("The upstream service was unavailable.");
+  expect(within(dialog).queryByRole("list", { name: "Saved runs" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
+it("opens native history for a failed native run", async () => {
+  const user = userEvent.setup();
+  render(<AgentTaskTable tasks={[task]} busyIds={new Set()} latestRuns={{
+    [task.id]: { run_id: "run-a", task_id: task.id, status: "failed", started_at: "2026-12-01T09:00:00Z" },
+  }} runHistoryRefreshKey={0} {...callbacks} />);
+  await user.click(screen.getByRole("button", { name: `View failed last run for ${task.name}` }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("tab", { name: "Run history" })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("list", { name: "Saved runs" })).toBeInTheDocument();
+});
