@@ -205,8 +205,8 @@ it("keeps task controls available when latest-run summaries fail", async () => {
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
   expect(await screen.findByRole("status")).toHaveTextContent("Run status could not be loaded");
   const header = screen.getByRole("button", { name: /Deploy Agent/ });
-  expect(within(header).getByText("- running")).toBeInTheDocument();
-  expect(within(header).getByText("- failed")).toBeInTheDocument();
+  expect(within(header).queryByTitle("Tasks whose latest run is running")).not.toBeInTheDocument();
+  expect(within(header).queryByTitle("Tasks whose latest run failed")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Deploy Agent"));
   expect(await screen.findByRole("button", { name: "Edit mine" })).toBeEnabled();
 });
@@ -226,12 +226,14 @@ it("shows owned task and latest-run counts in collapsed agent headers", async ()
     { task_id: "other-agent", status: "failed" },
   ]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  const deploy = await screen.findByRole("button", { name: /Deploy Agent.*1 failed/ });
-  for (const label of ["3 tasks", "2 active", "1 paused", "1 running", "1 failed"])
-    expect(within(deploy).getByText(label)).toBeInTheDocument();
+  const deploy = await screen.findByRole("button", { name: /Deploy Agent.*Failed 1/ });
+  expect(within(deploy).getByText("3 tasks")).toBeInTheDocument();
+  for (const [title, text] of [["Enabled tasks", "Active 2"], ["Paused tasks", "Paused 1"], ["Tasks whose latest run is running", "Running 1"], ["Tasks whose latest run failed", "Failed 1"]])
+    expect(within(deploy).getByTitle(title)).toHaveTextContent(text);
   const incident = screen.getByRole("button", { name: /Incident Agent/ });
-  expect(within(incident).getByText("1 failed")).toBeInTheDocument();
-  expect(within(incident).getByText("0 running")).toBeInTheDocument();
+  expect(within(incident).getByTitle("Tasks whose latest run failed")).toHaveTextContent("Failed 1");
+  expect(within(incident).queryByTitle("Tasks whose latest run is running")).not.toBeInTheDocument();
+  expect(within(incident).queryByTitle("Paused tasks")).not.toBeInTheDocument();
   expect(deploy).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByTestId("task-table")).not.toBeInTheDocument();
 });
@@ -242,10 +244,11 @@ it("updates the per-agent failure count when its latest run recovers", async () 
     .mockResolvedValueOnce([{ task_id: "mine", status: "failed" }])
     .mockResolvedValue([{ task_id: "mine", status: "success" }]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  await screen.findByRole("button", { name: /Deploy Agent.*1 failed/ });
+  await screen.findByRole("button", { name: /Deploy Agent.*Failed 1/ });
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  const header = await screen.findByRole("button", { name: /Deploy Agent.*0 failed/ });
-  expect(within(header).getByText("1 active")).toBeInTheDocument();
+  const header = screen.getByRole("button", { name: /Deploy Agent/ });
+  await waitFor(() => expect(within(header).queryByTitle("Tasks whose latest run failed")).not.toBeInTheDocument());
+  expect(within(header).getByTitle("Enabled tasks")).toHaveTextContent("Active 1");
   expect(header).toHaveAttribute("aria-expanded", "false");
 });
 

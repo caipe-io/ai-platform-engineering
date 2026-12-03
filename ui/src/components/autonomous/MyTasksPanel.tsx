@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
@@ -492,29 +492,52 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     {agentTasks.length === 1 ? "task" : "tasks"}
                   </span>
                   {agentTasks.length > 0 && (
-                    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>{activeCount} active</span>
-                      <span>{agentTasks.length - activeCount} paused</span>
-                      <span
-                        title="Tasks whose latest run is running"
-                        className={
-                          runningCount
-                            ? "font-medium text-amber-700 dark:text-amber-300"
-                            : undefined
-                        }
-                      >
-                        {runningCount ?? "-"} running
-                      </span>
-                      <span
-                        title="Tasks whose latest run failed"
-                        className={
-                          failedCount
-                            ? "font-medium text-destructive"
-                            : undefined
-                        }
-                      >
-                        {failedCount ?? "-"} failed
-                      </span>
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      {[
+                        {
+                          label: "Active",
+                          count: activeCount,
+                          title: "Enabled tasks",
+                          className:
+                            "border-primary/25 bg-primary/10 text-primary",
+                        },
+                        {
+                          label: "Paused",
+                          count: agentTasks.length - activeCount,
+                          title: "Paused tasks",
+                          className: "bg-muted/50 text-muted-foreground",
+                        },
+                        {
+                          label: "Running",
+                          count: runningCount,
+                          title: "Tasks whose latest run is running",
+                          className:
+                            "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                        },
+                        {
+                          label: "Failed",
+                          count: failedCount,
+                          title: "Tasks whose latest run failed",
+                          className:
+                            "border-destructive/25 bg-destructive/10 text-destructive",
+                        },
+                      ]
+                        .filter(({ count }) => count !== null && count > 0)
+                        .map(({ label, count, title, className }) => (
+                          <span
+                            key={label}
+                            title={title}
+                            className={badgeVariants({
+                              variant: "outline",
+                              className: `gap-1.5 whitespace-nowrap font-normal ${className}`,
+                            })}
+                          >
+                            {label}{" "}
+                            <span className="font-semibold tabular-nums">
+                              {count}
+                            </span>
+                          </span>
+                        ))}
                     </span>
                   )}
                 </span>
