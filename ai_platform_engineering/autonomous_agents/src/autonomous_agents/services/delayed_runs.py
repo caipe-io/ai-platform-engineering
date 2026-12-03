@@ -119,6 +119,23 @@ async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> None:
     )
 
 
+async def _fail_interrupted_claim(run_id: str, token: str) -> None:
+    # A claim may complete after its response is lost. Fence it while pending,
+    # or match our token after claiming, never another dispatcher's claim.
+    now = datetime.now(timezone.utc)
+    await collection().update_one(
+        {"_id": run_id, "$or": [
+            {"status": "pending"}, {"status": "claimed", "dispatch_token": token},
+        ]},
+        {"$set": {
+            "status": "failed",
+            "error": "Dispatch interrupted; execution may have started. Review run history before retrying.",
+            "updated_at": now,
+            "completed_at": now,
+        }},
+    )
+
+
 async def dispatch_due_runs() -> None:
     """Claim each due request once, including requests on paused recurring tasks."""
     now = datetime.now(timezone.utc)
@@ -128,6 +145,7 @@ async def dispatch_due_runs() -> None:
     async def dispatch(candidate: dict[str, Any]) -> None:
         async with semaphore:
             token = str(uuid.uuid4())
+            claim_started = False
             try:
                 task = await get_task_store().get(candidate["task_id"])
                 if task is None or (
@@ -139,6 +157,7 @@ async def dispatch_due_runs() -> None:
                         {"$set": {"status": "cancelled", "updated_at": now}},
                     )
                     return
+                claim_started = True
                 claimed = await collection().find_one_and_update(
                     {"_id": candidate["_id"], "status": "pending"},
                     {"$set": {"status": "claimed", "claimed_at": now, "updated_at": now, "dispatch_token": token}},
@@ -149,17 +168,8 @@ async def dispatch_due_runs() -> None:
             except (Exception, asyncio.CancelledError) as exc:
                 logger.exception("[%s] Dispatch interrupted", candidate["_id"])
                 try:
-                    # A claim write can succeed even if its response is lost.
-                    # Match our token, never another dispatcher's claim.
-                    await collection().update_one(
-                        {"_id": candidate["_id"], "status": "claimed", "dispatch_token": token},
-                        {"$set": {
-                            "status": "failed",
-                            "error": "Dispatch interrupted; execution may have started. Review run history before retrying.",
-                            "updated_at": datetime.now(timezone.utc),
-                            "completed_at": datetime.now(timezone.utc),
-                        }},
-                    )
+                    if claim_started:
+                        await _fail_interrupted_claim(candidate["_id"], token)
                 except Exception:
                     logger.exception("[%s] Could not persist interrupted dispatch", candidate["_id"])
                 if isinstance(exc, asyncio.CancelledError):

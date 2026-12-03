@@ -14,6 +14,7 @@ contexts that never wire up MongoDB. Do not promote these to top-level
 imports.
 """
 
+import asyncio
 import logging
 import re
 import uuid
@@ -460,6 +461,12 @@ async def execute_task(
             await get_task_store().update(task.id, paused)
         except Exception:
             logger.exception("[%s] Failed to auto-pause task after schedule revoke", task.id)
+    except asyncio.CancelledError:
+        error_text = "Execution interrupted; review run history before retrying."
+        run.status = TaskStatus.FAILED
+        run.error = error_text
+        run.retryable = False
+        raise
     except Exception as e:
         error_text = str(e)
         run.status = TaskStatus.FAILED

@@ -8,6 +8,7 @@ helpers. The dynamic-agents client is mocked everywhere so no live runtime is re
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -1062,3 +1063,12 @@ async def test_run_preserves_only_proven_pre_execution_retry_flag(store, task, r
         run = await execute_task(task)
     assert run.status == TaskStatus.FAILED
     assert run.retryable is retryable
+
+
+async def test_cancelled_execution_records_terminal_failure(store, task):
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=AsyncMock(side_effect=asyncio.CancelledError())):
+        with pytest.raises(asyncio.CancelledError):
+            await execute_task(task)
+    run = (await store.list_all())[0]
+    assert run.status == TaskStatus.FAILED and run.finished_at is not None
+    assert not run.retryable

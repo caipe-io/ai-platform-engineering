@@ -339,3 +339,12 @@ async def test_dispatch_failure_isolated_and_claims_not_replayed(mongo, monkeypa
     if failure_stage != "lookup":
         await delayed_runs.dispatch_due_runs()
         assert executed.count("bad") == (1 if failure_stage in {"finish", "cancel"} else 0)
+
+
+async def test_cancelled_claim_fences_late_write_without_touching_another_worker(mongo):
+    queue = delayed_runs.collection()
+    await queue.insert_many([{"_id": "pending", "status": "pending"}, {"_id": "other", "status": "claimed", "dispatch_token": "other-worker"}])
+    await delayed_runs._fail_interrupted_claim("pending", "cancelled-worker")
+    assert await queue.find_one_and_update({"_id": "pending", "status": "pending"}, {"$set": {"status": "claimed", "dispatch_token": "cancelled-worker"}}) is None
+    await delayed_runs._fail_interrupted_claim("other", "cancelled-worker")
+    assert (await queue.find_one({"_id": "other"}))["status"] == "claimed"
