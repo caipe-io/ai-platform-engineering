@@ -74,6 +74,15 @@ it("renders a section for every schedulable agent, including empty ones", async 
   expect(screen.getByText("Incident Agent")).toBeInTheDocument();
 });
 
+it("keeps owned history visible when its execution agent is unavailable", async () => {
+  mockListTasks.mockResolvedValue([task("imported", "removed-agent", "test-user@example.com")]);
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  fireEvent.click(await screen.findByRole("button", { name: /removed-agent/ }));
+  expect(await screen.findByRole("button", { name: "Edit imported" })).toBeEnabled();
+  expect(screen.getByText("Unavailable")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /New task/ })).not.toBeInTheDocument();
+});
+
 it("starts every agent section collapsed", async () => {
   mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
   render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
@@ -187,7 +196,7 @@ it('submits the revision displayed when editing instead of replacing a newer tas
   fireEvent.click(await screen.findByText('Deploy Agent'));
   fireEvent.click(await screen.findByRole('button', { name: 'Edit mine' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
-  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { name: 'Renamed', revision: 4 }));
+  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', expect.objectContaining({ name: 'Renamed', revision: 4 })));
 });
 
 it("keeps task controls available when latest-run summaries fail", async () => {

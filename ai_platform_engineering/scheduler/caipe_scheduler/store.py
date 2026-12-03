@@ -47,10 +47,10 @@ class ScheduleStore:
     }
 
   def count_for_owner(self, owner_sub: str, owner_user_id: str) -> int:
-    return self._col.count_documents(self.owner_filter(owner_sub, owner_user_id))
+    return self._col.count_documents({"execution_backend": {"$ne": "autonomous"}, **self.owner_filter(owner_sub, owner_user_id)})
 
   def get(self, schedule_id: str) -> dict[str, Any] | None:
-    return self._col.find_one({"schedule_id": schedule_id})
+    return self._col.find_one({"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}})
 
   def get_for_owner(
     self,
@@ -62,6 +62,7 @@ class ScheduleStore:
     return self._col.find_one(
       {
         "schedule_id": schedule_id,
+        "execution_backend": {"$ne": "autonomous"},
         **self.owner_filter(owner_sub, owner_user_id),
       }
     )
@@ -73,7 +74,7 @@ class ScheduleStore:
     owner_user_id: str | None = None,
     agent_id: str | None = None,
   ) -> list[dict[str, Any]]:
-    query: dict[str, Any] = {}
+    query: dict[str, Any] = {"execution_backend": {"$ne": "autonomous"}}
     if owner_sub and owner_user_id:
       query.update(self.owner_filter(owner_sub, owner_user_id))
     elif owner_user_id:
@@ -142,7 +143,7 @@ class ScheduleStore:
       }
 
     return self._col.find_one_and_update(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       update,
       return_document=ReturnDocument.AFTER,
     )
@@ -150,7 +151,7 @@ class ScheduleStore:
   def record_change_event(self, schedule_id: str, event: dict[str, Any]) -> None:
     """Append non-restorable history without growing the schedule indefinitely."""
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$push": {
           "events": {
@@ -163,7 +164,7 @@ class ScheduleStore:
 
   def set_cronjob_name(self, schedule_id: str, cronjob_name: str) -> None:
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {"$set": {"cronjob_name": cronjob_name, "updated_at": datetime.now(timezone.utc)}},
     )
 
@@ -176,7 +177,7 @@ class ScheduleStore:
     http_status: int | None = None,
   ) -> None:
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$set": {
           "last_run": {
@@ -205,7 +206,7 @@ class ScheduleStore:
     *,
     statuses: list[str] | None = None,
   ) -> list[dict[str, Any]]:
-    query: dict[str, Any] = {"schedule_id": schedule_id}
+    query: dict[str, Any] = {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}}
     if statuses:
       query["status"] = {"$in": statuses}
     return list(self._one_off_runs.find(query).sort("run_at", -1))
@@ -340,4 +341,4 @@ class ScheduleStore:
     return result.modified_count
 
   def delete(self, schedule_id: str) -> int:
-    return self._col.delete_one({"schedule_id": schedule_id}).deleted_count
+    return self._col.delete_one({"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}}).deleted_count

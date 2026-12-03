@@ -395,3 +395,16 @@ class TestSkillScannerProbes:
         assert "tcpSocket" not in _startup(skill_scanner_container)
         assert "tcpSocket" not in _liveness(skill_scanner_container)
         assert "tcpSocket" not in _readiness(skill_scanner_container)
+
+
+@pytest.mark.parametrize("enabled", ["true", "1", "yes"])
+def test_scheduler_migration_requires_legacy_executor_disabled(enabled: str) -> None:
+    chart = Path(__file__).resolve().parents[1] / "charts" / "ai-platform-engineering"
+    result = subprocess.run([
+        "helm", "template", "example", str(chart),
+        "--set", "global.scheduler.enabled=true",
+        "--set", "scheduler.mongo.uri=mongodb://example.test/caipe",
+        "--set-string", f"autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED={enabled}",
+    ], capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "Scheduler migration requires global.scheduler.enabled=false" in result.stderr

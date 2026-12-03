@@ -1,6 +1,7 @@
 """Configuration settings for Autonomous Agents service."""
 
 import json
+from datetime import datetime
 from functools import lru_cache
 from math import isfinite
 from typing import Annotated, Self
@@ -53,6 +54,22 @@ class Settings(BaseSettings):
     # Cron and interval tasks may not fire more frequently than this. Webhook
     # tasks are event-driven and deliberately exempt.
     minimum_schedule_interval_seconds: int = Field(default=1800, ge=1)
+    scheduler_migration_enabled: bool = False
+    scheduler_migration_cutover_at: datetime | None = None
+    scheduler_schedules_collection: str = "schedules"
+    scheduler_one_off_runs_collection: str = "schedule_one_off_runs"
+    scheduler_users_collection: str = "users"
+    mongodb_delayed_runs_collection: str = "autonomous_delayed_runs"
+    schedule_dispatch_concurrency: int = Field(default=5, ge=1)
+    schedule_dispatch_batch_size: int = Field(default=100, ge=1)
+    schedule_retry_backoff_seconds: int = Field(default=10, ge=1)
+
+    @field_validator("scheduler_migration_cutover_at")
+    @classmethod
+    def validate_migration_cutover(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("SCHEDULER_MIGRATION_CUTOVER_AT must include a timezone")
+        return value
 
     # Dynamic-agents runtime — the single execution backend for autonomous
     # tasks. Every task targets a dynamic_agent_id and runs through this

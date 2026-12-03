@@ -48,6 +48,9 @@ async def test_discovery_and_task_lifecycle_preserve_configuration_and_caller(ap
   server, calls, task = api
   async with Client(server) as client:
     assert {tool.name for tool in await client.list_tools()} == {
+      "restore_task_version",
+      "create_schedule", "list_schedules", "get_schedule", "update_schedule", "pause_schedule",
+      "resume_schedule", "restart_schedule", "schedule_one_off", "list_one_off_runs", "delete_schedule",
       "create_task",
       "list_tasks",
       "list_agents",
@@ -175,3 +178,23 @@ async def test_manual_run_does_not_resume_a_paused_schedule(api: ApiFixture) -> 
     await client.call_tool("run_task", {"args": {"task_id": "example"}})
   assert task["enabled"] is False
   assert [(request.method, request.url.path) for request in calls] == [("POST", "/api/autonomous/tasks/example/run")]
+
+
+@pytest.mark.asyncio
+async def test_installed_schedule_tools_use_the_same_authenticated_api(api: ApiFixture) -> None:
+  server, calls, _ = api
+  async with Client(server) as client:
+    await client.call_tool("create_schedule", {"args": {"agent_id": "example-agent", "title": "Report", "message_template": "Read changes", "cron": "0 9 * * MON", "tz": "UTC"}})
+    assert calls[-1].url.path == "/api/autonomous/schedules"
+    await client.call_tool("list_schedules", {"args": {"agent_id": "example-agent"}})
+    assert calls[-1].url.params["agent_id"] == "example-agent"
+    for name in ["get_schedule", "pause_schedule", "resume_schedule", "restart_schedule", "delete_schedule"]:
+      await client.call_tool(name, {"args": {"schedule_id": "sched_example"}})
+      assert calls[-1].url.path == "/api/autonomous/schedules/sched_example"
+    await client.call_tool("update_schedule", {"args": {"schedule_id": "sched_example", "cron": "0 10 * * FRI"}})
+    assert json.loads(calls[-1].content) == {"cron": "0 10 * * FRI"}
+    await client.call_tool("schedule_one_off", {"args": {"schedule_id": "sched_example", "delay_minutes": 10, "reason": "Check again"}})
+    assert json.loads(calls[-1].content)["delay_minutes"] == 10
+    await client.call_tool("list_one_off_runs", {"args": {"schedule_id": "sched_example", "status": ["pending", "succeeded"]}})
+    assert calls[-1].url.params.get_list("status") == ["pending", "succeeded"]
+  assert all(call.headers["Authorization"] == "Bearer caller-jwt" for call in calls)

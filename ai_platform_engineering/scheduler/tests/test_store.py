@@ -31,6 +31,7 @@ def test_list_filters_by_owner_and_agent():
   )
 
   assert store._col.last_query == {
+    "execution_backend": {"$ne": "autonomous"},
     "$or": [
       {"owner_sub": "keycloak-user-id"},
       {
@@ -48,7 +49,7 @@ def test_list_ignores_empty_optional_filters():
 
   store.list(owner_user_id="", agent_id=None)
 
-  assert store._col.last_query == {}
+  assert store._col.last_query == {"execution_backend": {"$ne": "autonomous"}}
 
 
 def test_record_change_event_caps_embedded_history():
@@ -58,7 +59,7 @@ def test_record_change_event_caps_embedded_history():
 
   store.record_change_event("schedule-1", event)
 
-  assert store._col.last_query == {"schedule_id": "schedule-1"}
+  assert store._col.last_query == {"schedule_id": "schedule-1", "execution_backend": {"$ne": "autonomous"}}
   assert store._col.last_update == {
     "$push": {
       "events": {

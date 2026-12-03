@@ -1,0 +1,6 @@
+{{- /* A migration may never start alongside the legacy execution service. */ -}}
+{{- $config := (index .Values "autonomous-agents").config | default dict -}}
+{{- $migrate := has (lower (toString ($config.SCHEDULER_MIGRATION_ENABLED | default "false"))) (list "1" "on" "t" "true" "y" "yes") -}}
+{{- if and $migrate (dig "scheduler" "enabled" false (.Values.global | default dict)) -}}
+{{- fail "Scheduler migration requires global.scheduler.enabled=false. Suspend scheduler-owned CronJobs and drain runners before cutover." -}}
+{{- end -}}

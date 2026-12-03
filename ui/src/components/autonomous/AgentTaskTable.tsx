@@ -21,6 +21,7 @@ interface AgentTaskTableProps {
   busyIds: Set<string>;
   latestRuns: Record<string, TaskRunSummary> | null;
   runHistoryRefreshKey: number;
+  onTaskChange?: () => void;
   onEdit: (task: AutonomousTask) => void;
   onToggleEnabled: (task: AutonomousTask) => void;
   onDelete: (task: AutonomousTask) => void;
@@ -32,6 +33,7 @@ export function AgentTaskTable({
   busyIds,
   latestRuns,
   runHistoryRefreshKey,
+  onTaskChange,
   onEdit,
   onToggleEnabled,
   onDelete,
@@ -82,7 +84,7 @@ export function AgentTaskTable({
           <tbody className="divide-y divide-border">
             {tasks.map((task) => {
               const busy = busyIds.has(task.id);
-              const run = latestRuns?.[task.id];
+              const run = latestRuns?.[task.id] ?? task.last_run;
               const ack = ackBadgeFor(task.last_ack);
               const timezone =
                 task.trigger.type === "cron"
@@ -239,6 +241,7 @@ export function AgentTaskTable({
         </table>
       </div>
       <TaskDetailsDialog
+        onChange={onTaskChange}
         task={selectedTask}
         view={selection?.view ?? "details"}
         refreshKey={runHistoryRefreshKey}

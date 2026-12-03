@@ -37,6 +37,7 @@ from autonomous_agents.services.chat_history import (
 )
 from autonomous_agents.services.dynamic_agents_client import (
     DynamicAgentsAuthorizationRevokedError,
+    DynamicAgentsClientError,
     invoke_dynamic_agent_streaming,
 )
 from autonomous_agents.services.mongo import RunStore
@@ -463,6 +464,7 @@ async def execute_task(
         error_text = str(e)
         run.status = TaskStatus.FAILED
         run.error = error_text
+        run.retryable = isinstance(e, DynamicAgentsClientError)
         logger.error(f"[{task.id}] Run {run_id} failed: {e}")
     finally:
         run.finished_at = datetime.now(timezone.utc)
