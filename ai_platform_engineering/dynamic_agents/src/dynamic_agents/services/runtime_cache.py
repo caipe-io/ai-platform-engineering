@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
 from pymongo import MongoClient
 
 from dynamic_agents.auth.token_context import get_caller_token
@@ -236,6 +237,8 @@ class AgentRuntimeCache:
                     prom_metrics.runtime_cache_evictions_total.labels(reason="expired").inc()
                     self._update_metrics()
                 else:
+                    if agent_config.subagents:
+                        await runtime.require_subagent_access(user)
                     runtime.touch()
                     logger.debug("Runtime cache hit for agent %s session %s", agent_config.id, session_id)
                     fut.set_result(runtime)
@@ -290,6 +293,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception("Ephemeral runtime initialization failed for agent '%s'", agent_config.id)
             raise RuntimeInitError(agent_config.id, e) from e
@@ -327,6 +333,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception(
                 "Persistent runtime initialization failed for agent '%s'",
@@ -377,6 +386,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception("Runtime initialization failed for agent '%s'", agent_config.id)
             raise RuntimeInitError(agent_config.id, e) from e
