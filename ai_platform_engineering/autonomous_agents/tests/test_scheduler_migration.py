@@ -394,3 +394,31 @@ async def test_failed_deletion_receipt_keeps_imported_task(mongo, monkeypatch):
     with pytest.raises(RuntimeError, match="receipt unavailable"):
         await mongo.delete_task("sched_example")
     assert await mongo.get_task("sched_example") is not None
+
+
+async def test_concurrent_delete_between_retry_check_and_insert_is_not_resurrected(mongo, monkeypatch):
+    db = mongo._require_primary()
+    doc = {**source(), "enabled": True, "execution_backend": "autonomous",
+           "autonomous_task_id": "sched_example", "autonomous_migration_pending": True}
+    await db.schedules.insert_one(doc)
+    await mongo.create_task(scheduler_migration.convert_schedule(doc))
+    reached_insert = asyncio.Event()
+    deleted = asyncio.Event()
+    create = mongo.create_task
+
+    async def delayed_create(task, **kwargs):
+        reached_insert.set()
+        await deleted.wait()
+        return await create(task, **kwargs)
+
+    monkeypatch.setattr(mongo, "create_task", delayed_create)
+    applying = asyncio.create_task(scheduler_migration.migrate_schedules(mongo))
+    await asyncio.wait_for(reached_insert.wait(), timeout=2)
+    await mongo.delete_task("sched_example")
+    receipt = await db.schedules.find_one({"schedule_id": "sched_example"})
+    deleted.set()
+    assert await applying == 0
+    assert await mongo.get_task("sched_example") is None
+    assert await db.autonomous_delayed_runs.count_documents({}) == 0
+    assert await db.schedules.find_one({"schedule_id": "sched_example"}) == receipt
+    assert await scheduler_migration.migrate_schedules(mongo) == 0

@@ -129,20 +129,33 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
         # An interrupted import must not turn that user's schedule back on.
         if await source.find_one({"schedule_id": task.id, "autonomous_task_deleted_at": {"$exists": True}}):
             continue
+        inserted = False
         try:
             await mongo.create_task(task, schedule_from=schedule_from)
-            migrated += 1
+            inserted = True
         except TaskAlreadyExistsError:
             # Resume a validated migration after interruption. One-off copying
             # and source fencing must still finish for an existing definition.
             pass
         # Fence first. A durable pending marker lets an interrupted copy resume
         # without selecting completed receipts or resurrecting deleted tasks.
-        await source.update_one(
-            {"schedule_id": task.id},
+        fenced = await source.update_one(
+            {"schedule_id": task.id, "autonomous_task_deleted_at": {"$exists": False}},
             {"$set": {"execution_backend": "autonomous", "autonomous_task_id": task.id,
                       "autonomous_migration_pending": True}},
         )
+        if not fenced.matched_count:
+            # A concurrent CLI/delete can finish deletion after the precheck
+            # but before insertion. Remove only this import, preserving the
+            # original deletion receipt and any replacement definition.
+            if inserted:
+                await mongo._tasks().delete_one({
+                    "_id": task.id, "migration.source": "scheduler",
+                    "migration.migrated_at": task.migration["migrated_at"],
+                })
+            continue
+        if inserted:
+            migrated += 1
         async for original in one_offs.find({"schedule_id": task.id}):
             doc = {key: value for key, value in original.items() if key != "_id"}
             doc.update(
