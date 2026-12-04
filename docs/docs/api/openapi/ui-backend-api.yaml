@@ -1782,7 +1782,9 @@ paths:
       operationId: feedbackConfig
       summary: Whether Langfuse feedback is enabled
       tags: [platform]
-      security: []
+      security:
+        - SessionCookie: []
+        - OidcBearer: []
       responses:
         "200":
           description: Feedback config
@@ -1790,11 +1792,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FeedbackConfig"
+        "401":
+          description: Authentication required
     post:
       operationId: submitFeedback
       summary: Submit like/dislike to Langfuse when configured
       tags: [platform]
-      security: []
+      security:
+        - SessionCookie: []
+        - OidcBearer: []
       requestBody:
         required: true
         content:
@@ -1810,6 +1816,10 @@ paths:
                 $ref: "#/components/schemas/FeedbackSubmitResponse"
         "400":
           description: Bad request
+        "401":
+          description: Authentication required
+        "403":
+          description: Feedback permission, browser origin, or caller source denied
         "500":
           description: Server error
 
@@ -2072,6 +2082,10 @@ paths:
 
 components:
   securitySchemes:
+    OidcBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
     SessionCookie:
       type: apiKey
       in: cookie

@@ -12,6 +12,7 @@ import requests
 from typing import Optional
 from loguru import logger
 
+from .bff_client import bff_headers, resolve_bff_base_url, service_account_token
 from .session_manager import SessionManager
 from .config_models import Config
 
@@ -87,6 +88,12 @@ def submit_feedback_score(
       comment: Optional feedback comment text.
       message_ts: Optional specific message timestamp.
   """
+  token = service_account_token()
+  feedback_api_url = resolve_bff_base_url()
+  if not token or not feedback_api_url:
+    logger.warning("Slack feedback requires a configured BFF URL and service-account credential")
+    return False
+
   trace_id = None  # Trace ID tracking removed in AG-UI migration
 
   # Resolve user email from Slack
@@ -142,11 +149,12 @@ def submit_feedback_score(
     payload["userEmail"] = user_email
 
   # Call the unified feedback API
-  feedback_api_url = os.environ.get("CAIPE_API_URL", "http://localhost:3000")
   url = f"{feedback_api_url.rstrip('/')}/api/feedback"
 
   try:
-    response = requests.post(url, json=payload, timeout=10)
+    response = requests.post(
+      url, json=payload, headers=bff_headers(bearer_token=token, json_body=True), timeout=10, allow_redirects=False,
+    )
     if response.status_code == 200:
       data = response.json()
       logger.info(f"Feedback API response: {data}")

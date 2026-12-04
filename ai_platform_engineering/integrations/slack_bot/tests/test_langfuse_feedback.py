@@ -3,12 +3,24 @@ Tests for feedback scoring via the unified /api/feedback endpoint.
 """
 
 from unittest.mock import MagicMock, patch
+
+import pytest
+
 from ai_platform_engineering.integrations.slack_bot.utils.scoring import submit_feedback_score
 from ai_platform_engineering.integrations.slack_bot.utils.session_manager import SessionManager
 
 
 class TestScoringUtility:
   """Tests for submit_feedback_score calling the unified /api/feedback endpoint."""
+
+  @pytest.fixture(autouse=True)
+  def service_credential(self, monkeypatch):
+    monkeypatch.delenv("CAIPE_UI_URL", raising=False)
+    with patch(
+      "ai_platform_engineering.integrations.slack_bot.utils.scoring.service_account_token",
+      return_value="test-service-token",
+    ) as token:
+      yield token
 
   def _make_session_manager(self):
     return SessionManager()
@@ -51,6 +63,8 @@ class TestScoringUtility:
     mock_post.assert_called_once()
     url, kwargs = mock_post.call_args[0][0], mock_post.call_args[1]
     assert url == "http://ui:3000/api/feedback"
+    assert kwargs["headers"]["Authorization"] == "Bearer test-service-token"
+    assert kwargs["allow_redirects"] is False
 
     payload = kwargs["json"]
     assert payload["source"] == "slack"
@@ -64,6 +78,16 @@ class TestScoringUtility:
     assert payload["channelName"] == "#test-channel"
     assert payload["threadTs"] == "thread_123"
     assert payload["userId"] == "U123"
+
+  @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
+  def test_missing_credentials_prevent_submission(self, mock_post, monkeypatch, service_credential):
+    monkeypatch.setenv("CAIPE_API_URL", "http://ui:3000")
+    service_credential.return_value = None
+    assert not submit_feedback_score(
+      "thread_123", "U123", "C123", "thumbs_up", self._make_slack_client(),
+      self._make_session_manager(), self._make_config(), "test-conv-id",
+    )
+    mock_post.assert_not_called()
 
   @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
   def test_permalink_links_to_message(self, mock_post, monkeypatch):
