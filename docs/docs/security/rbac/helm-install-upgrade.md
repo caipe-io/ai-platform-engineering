@@ -569,6 +569,18 @@ Verify:
 - Realm roles include only coarse/bootstrap roles for new assignments.
 - Resource-specific Keycloak roles are no longer used for new grants.
 
+#### Require authentication for Slack ratings
+
+Existing self-hosted Slack bots continue to submit ratings with their current configuration.
+The UI accepts legacy server-to-server Slack ratings when `FEEDBACK_REQUIRE_SLACK_AUTH` is
+unset or set to `"false"`. Browser ratings still require a signed-in user.
+
+To require authentication for Slack ratings, set `caipe-ui.config.FEEDBACK_REQUIRE_SLACK_AUTH`
+to `"true"`. If Slack is enabled, first follow
+[Slack Bot OBO Configuration](#slack-bot-obo-configuration) to provision the shared OAuth2
+client secret and enable `SLACK_INTEGRATION_ENABLE_AUTH`. Roll out the updated bot and
+confirm it can obtain a service-account token before enabling this UI setting.
+
 ### 4. Upgrade CAIPE
 
 Upgrade the umbrella chart with RBAC/OpenFGA values and UI OIDC values:
@@ -640,6 +652,7 @@ Run these checks before declaring the install production-ready:
 - AgentGateway calls the OpenFGA bridge for MCP authorization.
 - AgentGateway fails closed when the OpenFGA bridge is unavailable.
 - Slack bot can exchange OBO tokens and route channel messages through OpenFGA channel-to-agent authorization.
+- If the Slack bot is enabled, rate a test reply and confirm the bot receives HTTP `200` from `POST /api/feedback`.
 
 ## Chart Work Still Needed
 

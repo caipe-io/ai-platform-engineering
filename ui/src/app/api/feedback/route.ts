@@ -8,11 +8,13 @@
  * @see https://langfuse.com/docs/observability/features/user-feedback
  */
 
-import { authOptions } from "@/lib/auth-config";
+import { ApiError, requireRbacPermission } from "@/lib/api-middleware";
+import { DEV_AUTH_SUBJECT } from "@/lib/auth/dev-auth-provider";
 import { getCollection,isMongoDBConfigured } from "@/lib/mongodb";
 import { Langfuse } from "langfuse";
-import { getServerSession } from "next-auth";
 import { NextRequest,NextResponse } from "next/server";
+
+import { authenticateChatStreamRequest } from "../v1/chat/_stream-auth";
 
 // Langfuse configuration from environment variables (server-side only)
 const LANGFUSE_SECRET_KEY = process.env.LANGFUSE_SECRET_KEY;
@@ -78,18 +80,56 @@ interface FeedbackResponse {
   langfuseEnabled?: boolean;
 }
 
+async function authenticateFeedbackRequest(request: NextRequest) {
+  const auth = await authenticateChatStreamRequest(request);
+  if (auth instanceof NextResponse) return auth;
+
+  const session = auth.authenticatedUser?.session;
+  if (!session || !auth.subject || auth.subject === DEV_AUTH_SUBJECT) {
+    return NextResponse.json({ success: false, message: "Sign in to submit feedback" }, { status: 401 });
+  }
+
+  const slackClientId = process.env.KEYCLOAK_BOT_CLIENT_ID?.trim() || "caipe-slack-bot";
+  const slack = session.authMethod === "bearer" &&
+    session.isServiceAccount === true && session.serviceAccountClientId === slackClientId;
+  if (auth.isServiceAccount && !slack) {
+    return NextResponse.json({ success: false, message: "This service cannot submit feedback" }, { status: 403 });
+  }
+  return { auth, session, slack };
+}
+
+function allowsLegacySlackRequest(request: NextRequest, rejection: NextResponse): boolean {
+  const requireAuth = process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+  return (requireAuth === undefined || requireAuth === "false")
+    && rejection.status === 401
+    && !request.headers.has("authorization")
+    && !request.headers.has("cookie")
+    && !request.headers.has("origin")
+    && !request.headers.has("sec-fetch-site");
+}
+
 /**
  * POST /api/feedback
  * Submit user feedback for a message — writes to MongoDB + Langfuse
  */
-export async function POST(request: NextRequest): Promise<NextResponse<FeedbackResponse>> {
+export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    // Get user session for logging/attribution
-    const session = await getServerSession(authOptions);
-    // Parse body first so we can use body.userEmail as fallback (Slack callers
-    // resolve the email from the Slack user profile and pass it explicitly).
+    const authentication = await authenticateFeedbackRequest(request);
+    if (authentication instanceof NextResponse && !allowsLegacySlackRequest(request, authentication)) {
+      return authentication;
+    }
+    const caller = authentication instanceof NextResponse ? null : authentication;
+    if (caller && !caller.slack) await requireRbacPermission(caller.session, "feedback", "submit");
+
     const body: FeedbackRequest = await request.json();
-    const userEmail = session?.user?.email || body.userEmail || "anonymous";
+    if (authentication instanceof NextResponse && body?.source !== "slack") return authentication;
+    const slack = caller?.slack ?? true;
+    const source = slack ? "slack" : "web";
+    if ((body.source ?? "web") !== source) {
+      return NextResponse.json({ success: false, message: "Feedback source is not allowed for this caller" }, { status: 403 });
+    }
+    // Browser attribution always comes from the authenticated user.
+    const userEmail = (slack ? body.userEmail : caller?.auth.email) || null;
 
     // Validate required fields
     if (!body.conversationId && !body.traceId && !body.messageId) {
@@ -106,7 +146,6 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
       );
     }
 
-    const source = body.source || "web";
     const rating = body.feedbackType === "like" ? "positive" : "negative";
     // Granular value: use explicit value if valid, else derive from feedbackType
     const scoreValue =
@@ -166,7 +205,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
                 rating,
                 value: scoreValue,
                 comment,
-                user_email: userEmail !== "anonymous" ? userEmail : null,
+                user_email: userEmail,
                 conversation_id: body.conversationId || `slack-${body.threadTs}`,
                 channel_id: body.channelId || null,
                 channel_name: body.channelName || null,
@@ -188,7 +227,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
             value: scoreValue,
             comment,
             user_email: userEmail,
-            user_id: body.userId || null,
+            user_id: slack ? body.userId || null : caller?.auth.subject,
             message_id: body.messageId || null,
             conversation_id: body.conversationId || null,
             channel_id: null,
@@ -209,9 +248,9 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
 
     if (langfuse && langfuseScoreTarget) {
       const metadata: Record<string, string> = {
-        user_email: userEmail,
         source,
       };
+      if (userEmail) metadata.user_email = userEmail;
       if (body.messageId) metadata.message_id = body.messageId;
       if (body.conversationId) metadata.session_id = body.conversationId;
 
@@ -264,12 +303,15 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
       }
     }
 
-    return NextResponse.json({
+    return NextResponse.json<FeedbackResponse>({
       success: true,
       message: "Feedback submitted successfully",
       langfuseEnabled,
     });
   } catch (error) {
+    if (error instanceof ApiError) {
+      return NextResponse.json({ success: false, message: error.message }, { status: error.statusCode });
+    }
     console.error("[Feedback API] Error processing feedback:", error);
 
     return NextResponse.json(
@@ -286,9 +328,12 @@ export async function POST(request: NextRequest): Promise<NextResponse<FeedbackR
  * GET /api/feedback
  * Check if Langfuse feedback is enabled
  */
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  const caller = await authenticateFeedbackRequest(request);
+  if (caller instanceof NextResponse) return caller;
+
   return NextResponse.json({
     enabled: isLangfuseConfigured(),
     host: LANGFUSE_HOST ? new URL(LANGFUSE_HOST).hostname : null,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
