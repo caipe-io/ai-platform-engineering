@@ -199,6 +199,58 @@ describe("GitHub App feedback", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["transport", "timeout", "invalid_response"] as const)(
+    "logs only sanitized context for an authentication %s failure",
+    async (reason) => {
+      const fetchMock = global.fetch as jest.Mock;
+      const log = jest.spyOn(console, "error").mockImplementation(() => {});
+      const timeout = new AbortController();
+      const deadline = jest.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+      const providerError = new Error("Untrusted provider diagnostic");
+      try {
+        if (reason === "invalid_response") {
+          fetchMock.mockResolvedValueOnce(Response.json({ id: 17 }))
+            .mockResolvedValueOnce(new Response("Untrusted response body", { status: 201 }));
+        } else {
+          fetchMock.mockImplementationOnce(async () => {
+            if (reason === "timeout") timeout.abort();
+            throw providerError;
+          });
+        }
+
+        await expect(create()).rejects.toMatchObject({
+          message: "GitHub could not authorize the feedback app for its repository",
+          statusCode: 502,
+        });
+        expect(log.mock.calls).toEqual([[
+          "[feedback/github] GitHub App authentication failed",
+          { operation: reason === "invalid_response" ? "mint_installation_token" : "lookup_installation", reason },
+        ]]);
+        expect(fetchMock).toHaveBeenCalledTimes(reason === "invalid_response" ? 2 : 1);
+      } finally {
+        deadline.mockRestore();
+        log.mockRestore();
+      }
+    },
+  );
+
+  it("preserves caller cancellation during App authentication without logging a failure", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Request cancelled", "AbortError");
+    (global.fetch as jest.Mock).mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(create({}, controller.signal)).rejects.toBe(reason);
+      expect(log).not.toHaveBeenCalled();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("rejects a partial App configuration even with a legacy token configured", async () => {
     delete process.env.FEEDBACK_GITHUB_APP_PRIVATE_KEY;
     await expect(create()).rejects.toMatchObject({ statusCode: 503 });

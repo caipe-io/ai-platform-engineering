@@ -35,6 +35,9 @@ function appJwt(appId: string, privateKey: string): string {
 
 async function appRequest(path: string, jwt: string, signal: AbortSignal, body?: object) {
   signal.throwIfAborted();
+  const operation = body ? "mint_installation_token" : "lookup_installation";
+  const timeout = AbortSignal.timeout(15000);
+  let failure: "transport" | "invalid_response" = "transport";
   try {
     const response = await fetch(`https://api.github.com${path}`, {
       method: body ? "POST" : "GET",
@@ -44,12 +47,19 @@ async function appRequest(path: string, jwt: string, signal: AbortSignal, body?:
       },
       body: body ? JSON.stringify(body) : undefined,
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      signal: AbortSignal.any([signal, timeout]),
     });
-    if (response.ok) return await response.json();
-    console.error("[feedback/github] GitHub App authentication failed", { status: response.status });
+    if (response.ok) {
+      failure = "invalid_response";
+      return await response.json();
+    }
+    console.error("[feedback/github] GitHub App authentication failed", { operation, status: response.status });
   } catch (error) {
     if (signal.aborted) throw error;
+    console.error("[feedback/github] GitHub App authentication failed", {
+      operation,
+      reason: timeout.aborted ? "timeout" : failure,
+    });
   }
   throw new ApiError("GitHub could not authorize the feedback app for its repository", 502);
 }
