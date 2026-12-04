@@ -3,6 +3,10 @@ import type { Document } from "mongodb";
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { hashSubject } from "@/lib/rbac/audit";
 import { listRealmUsersPage } from "@/lib/rbac/keycloak-admin";
+import {
+  listActiveTeamSlugsByUserIdentities,
+  teamMembershipIdentityKey,
+} from "@/lib/rbac/team-membership-source-store";
 
 const ACTIVE_USERS_COLLECTION = "app_usage_active_users_daily";
 const DAY_MS = 86_400_000;
@@ -33,7 +37,7 @@ function utcDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Aggregate daily shell visits by the current Keycloak team_label. */
+/** Aggregate daily shell visits by each user's current active team memberships. */
 export async function readActiveTeamUsage(
   days = RETENTION_DAYS,
   now = new Date(),
@@ -52,14 +56,33 @@ export async function readActiveTeamUsage(
   const start = new Date(Date.parse(`${endDay}T00:00:00.000Z`) - (boundedDays - 1) * DAY_MS);
   const startDay = utcDay(start);
 
-  const usersByHash = new Map<string, string>();
+  const usersByHash = new Map<string, string[]>();
   for (let first = 0; ; first += KEYCLOAK_PAGE_SIZE) {
     const users = await listRealmUsersPage(first, KEYCLOAK_PAGE_SIZE);
-    for (const user of users) {
-      if (user.enabled === false) continue;
+    const enabledUsers = users.filter((user) => user.enabled !== false);
+    const membershipsByIdentity = await listActiveTeamSlugsByUserIdentities(
+      enabledUsers.map((user) => ({
+        userSubject: typeof user.id === "string" ? user.id : undefined,
+        userEmail: typeof user.email === "string" ? user.email : undefined,
+      })),
+    );
+    for (const user of enabledUsers) {
       const id = typeof user.id === "string" ? user.id.trim() : "";
-      const label = attributeString(user.attributes, "team_label");
-      if (id && label) usersByHash.set(hashSubject(id), label);
+      if (!id) continue;
+
+      const identityKey = teamMembershipIdentityKey({
+        userSubject: id,
+        userEmail: typeof user.email === "string" ? user.email : undefined,
+      });
+      const activeTeamSlugs = identityKey ? membershipsByIdentity.get(identityKey) ?? [] : [];
+      const legacyLabel = attributeString(user.attributes, "team_label");
+      const teamLabels =
+        activeTeamSlugs.length > 0
+          ? activeTeamSlugs
+          : legacyLabel
+            ? [legacyLabel]
+            : [];
+      usersByHash.set(hashSubject(id), teamLabels);
     }
     if (users.length < KEYCLOAK_PAGE_SIZE) break;
   }
@@ -84,20 +107,22 @@ export async function readActiveTeamUsage(
   const teamUsers = new Map<string, Set<string>>();
   const teamDays = new Map<string, Set<string>>();
   for (const row of rows) {
-    const team = usersByHash.get(row.subject_hash);
-    if (!team || !dailyUsers.has(row.date)) continue;
+    const teams = usersByHash.get(row.subject_hash);
+    if (!teams?.length || !dailyUsers.has(row.date)) continue;
     dailyUsers.get(row.date)?.add(row.subject_hash);
     const dayTeams = dailyTeams.get(row.date);
     if (!dayTeams) continue;
-    const dayUsers = dayTeams.get(team) ?? new Set<string>();
-    dayUsers.add(row.subject_hash);
-    dayTeams.set(team, dayUsers);
-    const allUsers = teamUsers.get(team) ?? new Set<string>();
-    allUsers.add(row.subject_hash);
-    teamUsers.set(team, allUsers);
-    const activeDays = teamDays.get(team) ?? new Set<string>();
-    activeDays.add(row.date);
-    teamDays.set(team, activeDays);
+    for (const team of teams) {
+      const dayUsers = dayTeams.get(team) ?? new Set<string>();
+      dayUsers.add(row.subject_hash);
+      dayTeams.set(team, dayUsers);
+      const allUsers = teamUsers.get(team) ?? new Set<string>();
+      allUsers.add(row.subject_hash);
+      teamUsers.set(team, allUsers);
+      const activeDays = teamDays.get(team) ?? new Set<string>();
+      activeDays.add(row.date);
+      teamDays.set(team, activeDays);
+    }
   }
 
   result.daily = [...dailyUsers.entries()].map(([date, users]) => ({
