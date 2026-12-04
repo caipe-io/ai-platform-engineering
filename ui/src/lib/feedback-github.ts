@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { feedbackGitHubAuth, feedbackGitHubToken } from "@/lib/feedback-github-auth";
 import { parseFeedbackIssueStyle, parseFeedbackAppContext } from "@/lib/feedback-issue-style";
 import { readVersionInfo } from "@/lib/version";
 
@@ -24,8 +25,8 @@ function repository(value: string | undefined | null): string {
 function settings() {
   const cfg = getServerConfig();
   const repo = repository(process.env.FEEDBACK_GITHUB_REPO);
-  const token = process.env.FEEDBACK_GITHUB_TOKEN?.trim();
-  if (!token) throw new ApiError("The platform feedback GitHub service token is not configured", 503);
+  const auth = feedbackGitHubAuth(process.env.FEEDBACK_GITHUB_TOKEN);
+  if (!auth) throw new ApiError("The platform feedback GitHub credential is not configured", 503);
   const assets = process.env.FEEDBACK_GITHUB_SCREENSHOTS_REPO;
   let style;
   try { style = parseFeedbackIssueStyle(process.env.FEEDBACK_GITHUB_STYLE_JSON ? JSON.parse(process.env.FEEDBACK_GITHUB_STYLE_JSON) : {}); }
@@ -33,7 +34,7 @@ function settings() {
   let features;
   try { features = platformFeedbackFeatures(process.env.FEEDBACK_FEATURES); }
   catch { throw new ApiError("Invalid feedback feature configuration", 503); }
-  return { repo, token, style, assets: assets ? repository(assets) : undefined,
+  return { repo, auth, style, assets: assets ? repository(assets) : undefined,
     label: process.env.FEEDBACK_GITHUB_LABEL || cfg.githubTicketLabel,
     component: platformFeedbackLabel(), features };
 }
@@ -49,24 +50,27 @@ let warnedServiceDeskMisconfigured = false;
 function serviceDeskSettings() {
   const env = process.env;
   const repo = env.FEEDBACK_SERVICE_DESK_REPO || env.FEEDBACK_GITHUB_REPO;
-  const token = (env.FEEDBACK_SERVICE_DESK_TOKEN || env.FEEDBACK_GITHUB_TOKEN)?.trim();
-  return { repo, token, label: env.FEEDBACK_SERVICE_DESK_LABEL?.trim() || "service-desk" };
+  const token = env.FEEDBACK_SERVICE_DESK_TOKEN?.trim();
+  const auth = token ? { token } : feedbackGitHubAuth(env.FEEDBACK_GITHUB_TOKEN);
+  return { repo, auth, label: env.FEEDBACK_SERVICE_DESK_LABEL?.trim() || "service-desk" };
 }
 
-/** Opt-in with FEEDBACK_SERVICE_DESK_ENABLED=true or a dedicated repository; repository and token fall back to the feedback ones. A bad setting hides it instead of failing feedback. */
+/** Opt-in with FEEDBACK_SERVICE_DESK_ENABLED=true or a dedicated repository; defaults to the feedback repository and credential. A bad setting hides it instead of failing feedback. */
 export function serviceDeskCapabilities(): ServiceDeskCapability | undefined {
   const env = process.env;
   if (env.FEEDBACK_HANDLER !== "github" || !(env.FEEDBACK_SERVICE_DESK_ENABLED === "true" || env.FEEDBACK_SERVICE_DESK_REPO)) return undefined;
-  const { repo, token } = serviceDeskSettings();
   const unusable = () => {
     if (env.FEEDBACK_SERVICE_DESK_ENABLED === "true" && !warnedServiceDeskMisconfigured) {
       warnedServiceDeskMisconfigured = true;
-      console.warn("FEEDBACK_SERVICE_DESK_ENABLED is true but the service desk token or repository is missing or invalid; Request help is hidden.");
+      console.warn("FEEDBACK_SERVICE_DESK_ENABLED is true but the service desk credential or repository is missing or invalid; Request help is hidden.");
     }
     return undefined;
   };
-  if (!token) return unusable();
-  try { return { repository: repository(repo), areas: [...SERVICE_DESK_AREAS], severities: [...SERVICE_DESK_SEVERITIES], types: [...SERVICE_DESK_TYPES] }; }
+  try {
+    const { repo, auth } = serviceDeskSettings();
+    if (!auth) return unusable();
+    return { repository: repository(repo), areas: [...SERVICE_DESK_AREAS], severities: [...SERVICE_DESK_SEVERITIES], types: [...SERVICE_DESK_TYPES] };
+  }
   catch { return unusable(); }
 }
 
@@ -93,9 +97,9 @@ export function platformFeedbackCapabilities(): { screenshotsEnabled?: boolean; 
 export function appGitHubFeedbackSettings(app: ConfiguredAgenticApp) {
   const handler = app.installation.feedbackGitHub;
   if (!handler) throw new ApiError("Component feedback handler is not configured", 503);
-  const token = process.env[handler.tokenEnv]?.trim();
-  if (!token || !app.installation.feedbackFeatures?.length) throw new ApiError("Component feedback credential or features are not configured", 503);
-  return { repo: repository(handler.repository), token, style: handler.style ?? {},
+  const auth = feedbackGitHubAuth(process.env[handler.tokenEnv]);
+  if (!auth || !app.installation.feedbackFeatures?.length) throw new ApiError("Component feedback credential or features are not configured", 503);
+  return { repo: repository(handler.repository), auth, style: handler.style ?? {},
     assets: handler.screenshotsRepository ? repository(handler.screenshotsRepository) : undefined,
     label: handler.label || "feedback", component: app.manifest.displayName, features: app.installation.feedbackFeatures };
 }
@@ -125,7 +129,7 @@ async function github(path: string, method: "POST" | "PUT", payload: object, tok
   }
   if (!response.ok) {
     console.error("[feedback/github] Request failed", { status: response.status });
-    throw new ApiError("GitHub could not create the feedback issue. Check the configured repository and service token permissions.", 502);
+    throw new ApiError("GitHub could not create the feedback issue. Check the configured repository and GitHub credential permissions.", 502);
   }
   return response.json().catch(() => { throw new ApiError("GitHub returned an invalid feedback response", 502); });
 }
@@ -177,24 +181,32 @@ export async function createGitHubFeedback(input: unknown, reporter: string, sig
     chat && "\n## Reporter-approved chat excerpt", chat,
     "", "---", `_Submitted via ${platformFeedbackLabel()} Provide Feedback_`].filter((value): value is string => typeof value === "string");
   if (body.join("\n").length > 58000) throw new ApiError("The feedback report is too long", 400);
-  if (data.screenshotDataUrl !== undefined) {
-    if (!cfg.assets) throw new ApiError("Screenshot uploads are not configured for this component", 400);
-    const screenshot = text(data.screenshotDataUrl, "screenshot", 7_000_000, true)!;
-    const match = screenshot.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/);
-    if (!match || Buffer.from(match[2], "base64").toString("base64") !== match[2] || Buffer.from(match[2], "base64").length > 5_000_000) throw new ApiError("Attach a supported image smaller than 5 MB", 400);
-    const path = `feedback/${randomUUID()}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
-    const uploaded = await github(`${cfg.assets}/contents/${path}`, "PUT", { message: "Upload feedback screenshot", content: match[2] }, cfg.token, signal);
+  const assets = cfg.assets;
+  const attachment = data.screenshotDataUrl === undefined ? null : screenshotMatch(data.screenshotDataUrl, assets);
+  const issueToken = await feedbackGitHubToken(cfg.auth, cfg.repo, "issues", signal);
+  if (attachment && assets) {
+    const { extension, content } = attachment;
+    const assetToken = await feedbackGitHubToken(cfg.auth, assets, "contents", signal);
+    const path = `feedback/${randomUUID()}.${extension}`;
+    const uploaded = await github(`${assets}/contents/${path}`, "PUT", { message: "Upload feedback screenshot", content }, assetToken, signal);
     let image: URL;
     try { image = new URL(uploaded.content?.html_url); }
     catch { throw new ApiError("GitHub did not return a screenshot link", 502); }
-    if (image.origin !== "https://github.com" || !image.pathname.toLowerCase().startsWith(`/${cfg.assets.toLowerCase()}/blob/`)) throw new ApiError("GitHub returned an invalid screenshot link", 502);
+    if (image.origin !== "https://github.com" || !image.pathname.toLowerCase().startsWith(`/${assets.toLowerCase()}/blob/`)) throw new ApiError("GitHub returned an invalid screenshot link", 502);
     image.search = "?raw=1";
     body.push("", "## Screenshot", `![Feedback screenshot](${image.href})`);
   }
-  const issue = await github(`${cfg.repo}/issues`, "POST", { title, body: body.join("\n"),
-    labels }, cfg.token, signal);
+  const issue = await github(`${cfg.repo}/issues`, "POST", { title, body: body.join("\n"), labels }, issueToken, signal);
   if (!Number.isSafeInteger(issue?.number) || issue.number < 1) throw new ApiError("GitHub did not return an issue receipt", 502);
   return { id: `#${issue.number}`, url: `https://github.com/${cfg.repo}/issues/${issue.number}`, provider: "github" as const };
+}
+
+function screenshotMatch(value: unknown, assets: string | undefined) {
+  if (!assets) throw new ApiError("Screenshot uploads are not configured for this component", 400);
+  const screenshot = text(value, "screenshot", 7_000_000, true)!;
+  const match = screenshot.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match || Buffer.from(match[2], "base64").toString("base64") !== match[2] || Buffer.from(match[2], "base64").length > 5_000_000) throw new ApiError("Attach a supported image smaller than 5 MB", 400);
+  return { extension: match[1] === "jpeg" ? "jpg" : match[1], content: match[2] };
 }
 
 function oneOf(value: unknown, allowed: readonly string[], name: string): string {
@@ -233,9 +245,10 @@ function neutraliseMentions(markdown: string): string {
 
 export async function createServiceDeskTicket(input: unknown, reporter: string, signal: AbortSignal) {
   const capability = serviceDeskCapabilities();
-  const { token, label } = serviceDeskSettings();
-  if (!capability || !token) throw new ApiError("Request help is not configured", 503);
-  const cfg = { repo: capability.repository, token, label };
+  if (!capability) throw new ApiError("Request help is not configured", 503);
+  const { auth, label } = serviceDeskSettings();
+  if (!auth) throw new ApiError("Request help is not configured", 503);
+  const repo = capability.repository;
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ApiError("Invalid request body", 400);
   const data = input as Record<string, unknown>;
   const title = text(data.title, "title", 120, true)!;
@@ -269,8 +282,9 @@ export async function createServiceDeskTicket(input: unknown, reporter: string, 
     ...areas.filter(area => detailLines.has(area)).flatMap((area, index) => [...index ? [] : ["", "## Details"], "", `**${area}**`, ...detailLines.get(area)!]),
     "", "---", `<sub>Submitted from <${new URL(context).href}> via ${platformFeedbackLabel()} Provide Feedback</sub>`];
   if (body.join("\n").length > 58000) throw new ApiError("The request is too long", 400);
-  const issue = await github(`${cfg.repo}/issues`, "POST", { title: serviceDeskTitle(areas, title), body: body.join("\n"),
-    labels: [cfg.label, "caipe-reported"] }, cfg.token, signal);
+  const token = await feedbackGitHubToken(auth, repo, "issues", signal);
+  const issue = await github(`${repo}/issues`, "POST", { title: serviceDeskTitle(areas, title), body: body.join("\n"),
+    labels: [label, "caipe-reported"] }, token, signal);
   if (!Number.isSafeInteger(issue?.number) || issue.number < 1) throw new ApiError("GitHub did not return an issue receipt", 502);
-  return { id: `#${issue.number}`, url: `https://github.com/${cfg.repo}/issues/${issue.number}`, provider: "github" as const };
+  return { id: `#${issue.number}`, url: `https://github.com/${repo}/issues/${issue.number}`, provider: "github" as const };
 }

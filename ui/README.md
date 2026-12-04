@@ -348,7 +348,8 @@ Each app owns the provider, credentials and destination behind its registered
 ```dotenv
 FEEDBACK_HANDLER=github
 FEEDBACK_GITHUB_REPO=example/feedback
-FEEDBACK_GITHUB_TOKEN=your-server-side-service-token
+FEEDBACK_GITHUB_APP_ID=12345
+FEEDBACK_GITHUB_APP_PRIVATE_KEY=your-server-side-github-app-private-key
 # Optional overrides:
 FEEDBACK_GITHUB_LABEL=feedback
 FEEDBACK_GITHUB_SCREENSHOTS_REPO=example/feedback-assets
@@ -360,13 +361,18 @@ FEEDBACK_GITHUB_SCREENSHOTS_REPO=example/feedback-assets
 - `FEEDBACK_HANDLER=agent` retains Jira/GitHub agent reporting and requires an enabled provider and project/repository. Jira feedback categories are resolved against supported project issue types, rather than used as literal issue-type names.
 - No handler is enabled by default. Missing handler, repository or dedicated
   credential returns 503. `agent` requires an explicit operator opt-in.
-- Repository and token overrides are server-only. The handler uses only `FEEDBACK_GITHUB_REPO` and
-  `FEEDBACK_GITHUB_TOKEN`; legacy provider settings are not fallbacks. Browser payloads cannot choose a repository or token.
+- Store the App ID and PEM private key in the deployment secret store. GRID mints
+  an installation token for the configured feedback repository with `Issues: write`
+  on each submission. GitHub App tokens expire after one hour. The private key still
+  follows the App's key rotation policy.
+- With neither App setting present, `FEEDBACK_GITHUB_TOKEN` supports deployments
+  that use a dedicated service token. Partial App configuration fails closed.
+  The feedback destination and credential are server-owned.
 - **Request help** is an optional third report type for access, budget and setup
   requests. It appears only with `FEEDBACK_HANDLER=github` and either
   `FEEDBACK_SERVICE_DESK_ENABLED=true` or a dedicated `FEEDBACK_SERVICE_DESK_REPO`.
   It uses `FEEDBACK_SERVICE_DESK_REPO` and `FEEDBACK_SERVICE_DESK_TOKEN` when set,
-  and otherwise `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN`. Dedicated service-desk
+  and otherwise the platform feedback repository and credential. Dedicated service-desk
   credentials work without ordinary feedback credentials; in that setup the platform
   offers Request help and disables Bug/Enhancement. Copy and Retry retain the original
   submission and component even if the calling app changes while the request is pending.
@@ -393,11 +399,11 @@ FEEDBACK_GITHUB_SCREENSHOTS_REPO=example/feedback-assets
 - The service credential needs [Issues write permission](https://docs.github.com/en/rest/issues/issues#create-an-issue)
   on the feedback repo. Optional asset uploads also need
   [Contents write permission](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents)
-  on the assets repo. No service token is returned to the browser.
+  on the assets repo. App authentication scopes a separate token to the assets repo when an image is attached.
 
 ### Host-managed app feedback
 
-Configure `FEEDBACK_COMPONENTS_JSON` with installed app IDs mapped to `handler: "github"`, `repository`, `tokenEnv`, and `features`. Optional `screenshotsRepository` and `label` configure issue attachments and labels. The token environment key must match `FEEDBACK_*_TOKEN`; credential values stay in deployment secrets.
+Configure `FEEDBACK_COMPONENTS_JSON` with installed app IDs mapped to `handler: "github"`, `repository`, `tokenEnv`, and `features`. Optional `screenshotsRepository` and `label` configure issue attachments and labels. The token environment key must match `FEEDBACK_*_TOKEN`. The server uses that key for legacy deployments without a configured feedback App.
 
 The canonical app loader applies these registrations to installed components, replacing any legacy app-owned `feedback_path` for that component. The shared `/api/tickets/report` API validates access, features, and authenticated reporter attribution, then creates the issue in the configured repository. Missing credentials fail closed. Apps need neither a feedback endpoint nor GitHub credentials. Other apps may still register their own `feedback_path`.
 
