@@ -24,6 +24,7 @@ from autonomous_agents.config import Settings, get_settings
 from autonomous_agents.models import (
     TaskDefinition,
     TaskRun,
+    TaskRunSummary,
     TaskStatus,
 )
 from autonomous_agents.services.chat_history import (
@@ -125,6 +126,9 @@ class RunStore(Protocol):
         pass
 
     async def list_all(self, limit: int = 500) -> list[TaskRun]:
+        pass
+
+    async def latest_by_tasks(self, task_ids: list[str]) -> list[TaskRunSummary]:
         pass
 
 
@@ -502,6 +506,20 @@ class MongoService:
             .limit(limit)
         )
         return [self._doc_to_run(doc) async for doc in cursor]
+
+    async def latest_runs_by_tasks(self, task_ids: list[str]) -> list[TaskRunSummary]:
+        """One summary per authorized task, independent of global history limits."""
+        if not task_ids:
+            return []
+        fields = {name: 1 for name in TaskRunSummary.model_fields}
+        cursor = self._runs().aggregate([
+            {"$match": {"task_id": {"$in": task_ids}}},
+            {"$sort": {"task_id": 1, "started_at": -1}},
+            {"$project": {"_id": 0, **fields}},
+            {"$group": {"_id": "$task_id", "run": {"$first": "$$ROOT"}}},
+            {"$replaceRoot": {"newRoot": "$run"}},
+        ])
+        return [TaskRunSummary.model_validate(doc) async for doc in cursor]
 
     # ==================================================================
     # Webex thread map (messageId -> task_id, run_id)
@@ -1075,6 +1093,9 @@ class MongoRunStoreAdapter:
 
     async def list_all(self, limit: int = 500) -> list[TaskRun]:
         return await self._mongo.list_runs(limit=limit)
+
+    async def latest_by_tasks(self, task_ids: list[str]) -> list[TaskRunSummary]:
+        return await self._mongo.latest_runs_by_tasks(task_ids)
 
     async def list_by_task(
         self, task_id: str, limit: int = 100

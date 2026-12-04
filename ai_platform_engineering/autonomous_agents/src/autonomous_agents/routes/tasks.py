@@ -24,6 +24,7 @@ from autonomous_agents.models import (
     TaskDefinition,
     TaskRun,
     TaskRunFollowUpCreate,
+    TaskRunSummary,
     WebhookTrigger,
 )
 from autonomous_agents.services.chat_history import conversation_id_for_task
@@ -791,3 +792,16 @@ async def list_all_runs(request: Request) -> list[TaskRun]:
     return _hide_unpublished_chat_links(
         _filter_runs_for_caller(runs, caller_email, is_admin)
     )
+
+
+@router.get("/runs/latest", response_model=list[TaskRunSummary])
+async def list_latest_runs(request: Request) -> list[TaskRunSummary]:
+    """Return lightweight latest-run state for tasks the caller may list."""
+    caller_email, is_admin, _ = _get_caller(request)
+    store = get_task_store()
+    tasks = (
+        await store.list_all()
+        if is_admin or caller_email is None
+        else await store.list_by_owner(caller_email)
+    )
+    return await get_run_store().latest_by_tasks([task.id for task in tasks])

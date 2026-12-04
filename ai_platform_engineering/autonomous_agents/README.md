@@ -451,6 +451,12 @@ agent. Organization admins manage team eligibility under **Admin → Security &
 Policy → Autonomous Enablement**; there is no per-agent enablement switch or
 task-oversight page.
 
+Expand an agent to compare its tasks by schedule, timezone, prompt, last run
+and status. Click a task name for its full prompt and details, or **Run history**
+for past executions in a scrollable dialog. **Edit** opens the task form;
+**Pause/Resume** controls automatic execution. **Run now** can execute a paused
+cron or interval task once while leaving its schedule paused.
+
 Each task must set a `dynamic_agent_id`; new definitions without one are
 rejected. The server generates an immutable task id. No service restart is
 required because create/update/delete operations hot-reload APScheduler or the

@@ -164,13 +164,16 @@ export interface TaskSaveResult {
   webhookSetupSecret?: string;
 }
 
-export interface TaskRun {
+export interface TaskRunSummary {
   run_id: string;
   task_id: string;
-  task_name: string;
   status: TaskStatus;
   started_at: string;
   finished_at?: string | null;
+}
+
+export interface TaskRun extends TaskRunSummary {
+  task_name: string;
   response_preview?: string | null;
   error?: string | null;
   /**

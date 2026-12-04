@@ -414,6 +414,16 @@ class TaskCreate(TaskDefinition):
     id: str = Field(default="", description="Ignored -- the server generates the id.")
 
 
+class TaskRunSummary(BaseModel):
+    """Latest execution state without prompts, responses or stream events."""
+
+    run_id: str
+    task_id: str
+    status: TaskStatus
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
 class TaskRun(BaseModel):
     """Record of a single execution of a task definition."""
     run_id: str

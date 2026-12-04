@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
-import { AgentTaskAccordion } from "./AgentTaskAccordion";
+import { AgentTaskTable } from "./AgentTaskTable";
 import { autonomousApi, AutonomousApiError } from "./api";
 import { isTaskOwnedByAgent } from "./taskOwnership";
 import {
@@ -15,7 +15,7 @@ import {
   TaskFormDialog,
 } from "./TaskFormDialog";
 import { DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS } from "./formState";
-import type { AutonomousTask, TaskSaveResult, WebhookProvider } from "./types";
+import type { AutonomousTask, TaskRunSummary, TaskSaveResult, WebhookProvider } from "./types";
 
 export interface MyTasksAgent {
   id: string;
@@ -46,7 +46,8 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const [editingTask, setEditingTask] = useState<AutonomousTask | null>(null);
   const [dialogAgentId, setDialogAgentId] = useState<string | null>(null);
   const [runHistoryRefreshKey, setRunHistoryRefreshKey] = useState(0);
-  const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
+  const [latestRuns, setLatestRuns] = useState<Record<string, TaskRunSummary> | null>(null);
+  const [runStatusError, setRunStatusError] = useState(false);
   const [minimumScheduleIntervalSeconds, setMinimumScheduleIntervalSeconds] = useState(
     DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS,
   );
@@ -84,14 +85,36 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   }, [fetchTasks]);
 
   useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const runs = await autonomousApi.listLatestRuns();
+        if (!active) return;
+        setLatestRuns(Object.fromEntries(runs.map((run) => [run.task_id, run])));
+        setRunStatusError(false);
+      } catch {
+        if (!active) return;
+        setLatestRuns(null);
+        setRunStatusError(true);
+      } finally {
+        inFlight = false;
+      }
+    };
+    void load();
+    const interval = setInterval(() => void load(), 10000);
+    return () => { active = false; clearInterval(interval); };
+  }, [runHistoryRefreshKey, currentUserEmail]);
+
+  useEffect(() => {
     void autonomousApi
       .getSettings()
       .then((settings) => {
         setMinimumScheduleIntervalSeconds(settings.minimum_schedule_interval_seconds);
         if (settings.enabled_webhook_providers?.length) {
-        if (settings.enabled_webhook_providers.length > 0) {
           setEnabledWebhookProviders(settings.enabled_webhook_providers);
-        }
         }
       })
       .catch(() => {
@@ -167,7 +190,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     } else {
       const created = await autonomousApi.createTask(task);
       setTasks((prev) => [...prev, created.task]);
-      setLastCreatedId(created.task.id);
+      setRunHistoryRefreshKey((n) => n + 1);
       // Reveal the section the new task landed in -- sections default to
       // collapsed, so otherwise a just-created task would be invisible.
       const createdAgentId = created.task.dynamic_agent_id ?? dialogAgentId;
@@ -216,7 +239,6 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     try {
       await autonomousApi.deleteTask(task.id);
       setTasks((prev) => prev.filter((t) => t.id !== task.id));
-      if (lastCreatedId === task.id) setLastCreatedId(null);
       toast(`Task "${task.name}" deleted.`, "success");
     } catch (err) {
       toast(err instanceof AutonomousApiError ? err.message : "Failed to delete task", "error");
@@ -269,6 +291,17 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
 
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <dl className="grid flex-1 grid-cols-3 gap-3">
+          {[
+            ["Active", tasks.filter((task) => task.enabled).length],
+            ["Paused", tasks.filter((task) => !task.enabled).length],
+            ["Failed last run", latestRuns ? tasks.filter((task) => latestRuns[task.id]?.status === "failed").length : "-"],
+          ].map(([label, count]) => <div key={label} className="rounded-lg border border-border bg-card px-4 py-3"><dt className="text-xs uppercase text-muted-foreground">{label}</dt><dd className="mt-1 text-2xl font-semibold">{loading ? "-" : count}</dd></div>)}
+        </dl>
+        <Button variant="outline" size="sm" disabled={loading} onClick={() => { void fetchTasks(); setRunHistoryRefreshKey((n) => n + 1); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
+      </div>
+      {runStatusError && <p role="status" className="text-xs text-muted-foreground">Run status could not be loaded. Refresh to retry. Task controls are still available.</p>}
       {sections.map(({ agent, tasks: agentTasks }) => {
         const isExpanded = expandedAgentIds.has(agent.id);
         return (
@@ -306,14 +339,14 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
               <div className="border-t border-border px-4 py-3">
                 {agentTasks.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
-                    {loading ? "Loading…" : "No tasks yet — create one."}
+                    {loading ? "Loading…" : "No tasks yet. Create one to get started."}
                   </p>
                 ) : (
-                  <AgentTaskAccordion
+                  <AgentTaskTable
                     tasks={agentTasks}
                     busyIds={busyIds}
+                    latestRuns={latestRuns}
                     runHistoryRefreshKey={runHistoryRefreshKey}
-                    defaultExpandedId={lastCreatedId}
                     onEdit={handleEdit}
                     onToggleEnabled={handleToggleEnabled}
                     onDelete={handleDelete}

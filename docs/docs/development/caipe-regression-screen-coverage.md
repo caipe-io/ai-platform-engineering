@@ -219,6 +219,8 @@ Do not renumber existing children when inserting a new assertion.
 | APP-01.03 | Install a disposable app fixture with a gated section and an ungated section. Open the sidebar in separate sessions as an allowed reader and a denied reader according to the fixture's policy | The gated section appears only for the allowed reader. Both readers see the ungated section. Capture both rendered states and the redacted navigation responses. Unit coverage in `ui/src/lib/agentic-apps/__tests__/navigation-visibility.test.ts` uses a mocked proxy |
 | APP-01.04 | As the allowed reader, confirm the gated section appears. Set only the fixture's visibility endpoint to return HTTP 503 and reload the host sidebar to fetch fresh navigation. Restore the endpoint and reload again | The failed check hides the gated section while the ungated section remains visible. The gated section returns after recovery. Capture the fixture's 503 response and the redacted host navigation responses and sidebar states before, during, and after the fault |
 | APP-01.05 | With the fixture healthy, open the gated destination by entering its URL directly in each reader's session. Request its protected data endpoint in both sessions if the destination uses one | The app allows the permitted reader and applies its declared denial response to the denied reader without returning protected data. Record the fixture policy, rendered results, and redacted response statuses and payload evidence from the actual app requests |
+| INT-01.01 | Submit platform feedback and feedback for an installed app with different fixture repositories and GitHub App credentials. Try an unavailable App installation and a client-supplied repository override | Each report creates one issue in its configured repository as the App. Token requests grant Issues write for only that repository. Unauthorized repositories fail without replay through a legacy credential. Coverage in `ui/src/lib/__tests__/feedback-github.test.ts`. |
+| INT-01.02 | Simulate a transport failure, a timeout, a response that cannot be decoded, and caller cancellation during feedback App authentication | Each provider failure returns a generic 502 and logs the authentication operation and a fixed failure reason. Caller cancellation propagates without an error log. Diagnostics omit credentials, request details and raw provider errors. Mocked coverage in `ui/src/lib/__tests__/feedback-github.test.ts`. |
 | OBS-03.01 | Open a Feedback preset deep link with a delayed response. Change filters before it returns, then let both responses finish. Repeat with a failed response and retry | Feedback shows loading until the current response settles, ignores superseded responses, and shows a retry action on failure. Ordinary feedback loads independently of team options. The date and filter URL updates do not repeat the same request |
 | OBS-03.02 | On Feedback and Statistics, change the source and date filters at desktop and narrow widths. Compare the Statistics feedback trend with at least eight fixture buckets. Open Statistics with aggregate usage tracking enabled and disabled and a custom app name | Both pages use the same Source picker and align controls in a single row when space allows. Positive and negative counts and trailing seven-point averages match the fixture. Card titles omit repeated filter ranges. Active Teams appears below Top Users at half width on desktop and uses the configured app name. Disabling tracking hides Active Teams. Statistics omits the app opens card |
 | OBS-03.03 | Warm the statistics and feedback caches. Repeat equivalent requests from two authorized admins. Remove the agent association from a conversation whose feedback a scoped user can read through agent ownership alone. Repeat the request while the original entry is fresh | Equivalent admin requests share statistics, and permission changes take effect on the next request. Feedback pages and statistics omit conversations outside the effective scope. Mocked route coverage in `ui/src/app/api/__tests__/admin-{stats,feedback}.test.ts`. Live verification requires independently authenticated requests and response cache headers |
@@ -232,6 +234,9 @@ Do not renumber existing children when inserting a new assertion.
 | REL-05.03 | Run stable changelog, stable release-note baseline and image-channel regression tests for stable, RC, dev, hotfix and canary versions | Stable history and candidate rollups are preserved; stable notes start at the preceding stable tag even after RC publication; candidates never move image Latest or require a stable blog; retain unit/CI evidence from release-policy and Harness publication tests |
 | REL-05.04 | Exercise manual dispatch from main/tag/feature refs, hotfix merge-back detection, unavailable Git remotes, padded/large suffix histories and each publishing metadata step | Non-main manual dispatches reject before release credentials; hotfix merge-backs do not prepare or auto-promote stable versions; remote errors stop validation; suffixes compare numerically without overflow; every image metadata step independently protects Latest; retain unit/CI evidence from release-policy tests |
 | REL-05.05 | Execute the pinned Docker metadata action with synthetic stable, RC, dev, hotfix, canary, manual and PR contexts; check every build, manifest and prebuild metadata configuration | Automatic Latest is disabled in every invocation; RC/dev/hotfix/canary/PR contexts never emit Latest, including variant aliases; stable versions retain their explicit Latest rule; removing the flavor setting reproduces the RC leak; adapter: [`.github/actions/tests/verify_metadata_action.py`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/actions/tests/verify_metadata_action.py), invoked by the **Verify actual Docker tags for release channels** step in [`.github/workflows/release-policy-tests.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/release-policy-tests.yml) after checking out the pinned action bundle; retain offline action-execution and CI evidence |
+| REL-06.01 | Exercise the post-merge tracker with a PR delivering part of an explicitly referenced epic, in both apply and report modes; repeat with an existing closing link, an edited description, and an ineligible target | Apply adds the PR reference without closing the epic; report makes no writes; GitHub closing links take precedence. An edited description, missing, closed or locked issue, or PR link cannot drive the explicit update. Adapter: `.github/roadmap/{decision,track}.test.mjs`; live evidence requires the workflow summary and issue activity |
+| REL-06.02 | Exercise the post-merge workflow against disposable issues with the repository variable `ROADMAP_TRACKING_MODE` unset, empty, explicitly set to `report`, and explicitly set to `off` | Unset and empty both select `apply`, record the eligible link, and show the effective mode in the workflow summary. Explicit `report` summarizes the decision without writes; explicit `off` reports that tracking is disabled and makes no writes. Retain workflow summaries and issue activity |
+| REL-06.03 | Reference an eligible leaf issue and simulate an Azure HTTP 503 or a context lookup failure; repeat with no verified explicit reference and with a successful classification to close the referenced issue | An optional failure records the verified link and preserves the leaf's open state. Without a verified link, the failure stops the run without writes. A valid same-target close still closes the issue. Adapter: `.github/roadmap/track.test.mjs` |
 | SEC-01.01 | Real approved ordinary-user session: sign in and open a permitted protected page/API | Displayed identity and returned subject agree; screenshot and redacted API evidence |
 | SEC-01.02 | Same session: exercise its actual renewal boundary and revisit a protected API | Session renews per deployed contract without changed identity or widened grants; redacted before/after results |
 | SEC-01.03 | Owned session: log out, revisit protected URL and call protected API | Server and UI enforce logout; no authenticated data reappears through back navigation; API/status and screenshot |
@@ -244,6 +249,7 @@ Do not renumber existing children when inserting a new assertion.
 | RBAC-01.03 | Inject existence-read failure, lost write response before/after commit, and ownership-confirmation failure for a new independent grant | Rows retaining `independent_pending` do not activate the new reason and block later reconciliation. A lost confirmation response may already have committed ownership: verify persisted state and report pending without assuming rollback; both grant APIs return `AUTHZ_WRITE_PENDING`, HTTP 503, no automatic retry; audit uses `PDP_WRITE_PENDING`. Adapters: ownership suite, `ui/src/lib/authz/__tests__/{index,write-pending-http}.test.ts`; these are fault-injection tests, not live SSO acceptance |
 | RBAC-01.04 | Approved disposable authenticated identity: grant/revoke across fresh SSO, role promotion/demotion and requests routed to each UI replica | Actual login and protected HTTP operations agree with intended ownership without test-driven cache invalidation; capture per-replica decisions. Adapter gap: requires approved real identity/session; module probes do not pass this case |
 | RBAC-01.05 | Isolated upgrade fixture: include a revoked ownership record whose tuple is absent and an unattributed existing tuple; follow the upgrade audit in the RBAC workflows guide | Confirmed stale independent reason is revoked through CAS and cannot return on login/demotion; valid login reasons and unattributed grants remain preserved. Operator adapter: `docs/docs/security/rbac/workflows.md`; retain sanitized before/after tuple, ledger and audit evidence |
+| RBAC-01.06 | Install or upgrade to the bundled Keycloak 26.8.2 with upstream IdP disabled. On a fresh install, let the Admin API scope hook start before Keycloak accepts token requests. Once the hook succeeds, reload the Keycloak migration health panel with a fresh service token and repeat reconciliation on the same realm | The hook waits for Keycloak to accept token requests. The platform client can read its existing Admin API resources on both runs. Its realm roles and the default scopes of unlisted clients are preserved. Record the hook result, Admin API status, and value inspection outcome |
 | RUN-01.01 | Each enabled runtime with owned agent and allowed model: send a unique marker prompt | Real selected worker/model completes; runtime binding and persisted response prove execution |
 | RUN-01.02 | Same conversation: ask for the earlier marker without repeating it | Correct marker follows from retained context; both turn records and stream evidence |
 | RUN-01.03 | Same runtime with approved harmless tool: require an actual tool call | Successful tool request/result and caller authorization agree; narrative claims alone fail |
@@ -263,6 +269,66 @@ Do not renumber existing children when inserting a new assertion.
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
 | AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
+| AUTO-04.01 | Run the [task table and latest-run checks](#auto-0401-task-tables-and-latest-runs) below with two ordinary owners, a quiet task and over 500 newer runs on another task | Latest summaries include the quiet task and exclude foreign tasks. Task details and long history stay in bounded dialogs with returned focus. Record the browser, API and persisted-fixture evidence below; mocked tests alone do not establish live coverage. |
+
+### AUTO-04.01: Task tables and latest runs
+
+**Prerequisites:** Autonomous is enabled, owners A and B have existing access,
+and the approved fixture manifest records their tasks and sample run IDs. Keep
+all fixture tasks paused. Owner A owns a quiet task Q with two old runs (the
+newest is failed), a busy task P with **501 newer runs** (the newest is
+successful), and a task N with no runs. Owner B owns task F with one run. The
+browser identity also owns a separate task H with **exactly 50 sample runs** for
+the scrolling check; an explicitly retained review fixture may serve as H.
+Record H and any browser-identity mapping in the manifest. Seed sample history
+through the run-store fixture adapter, rather than executing agents hundreds of
+times. Use synthetic prompts and outputs; preserve unrelated tasks and their
+enabled state.
+
+1. As A, request `GET /api/autonomous/tasks` and
+   `GET /api/autonomous/runs/latest`. Among Q, P, N and F, the task list contains
+   Q, P and N; summaries contain Q's second run and P's 501st run, even though
+   Q's runs precede all 501 busy runs. N has no summary, and F appears in neither
+   response. Summaries contain only `run_id`, `task_id`, `status`, `started_at`
+   and `finished_at`, with no prompts, responses or events.
+2. As B, repeat both requests: only F is returned among Q, P, N and F. A's
+   `GET /api/autonomous/tasks/{F}/runs` and B's equivalent request for Q return
+   **403**. Also check the declared admin behavior separately: an admin may see
+   Q, P and F in latest-run summaries. Use real authenticated caller
+   sessions or approved owner tokens through the UI proxy; do not forge browser
+   sessions. A trusted internal gateway-header test covers only the backend
+   ownership boundary and must be recorded separately from proxy authentication.
+3. In `/autonomous`, expand the fixture agent and compare schedule, timezone,
+   prompt, latest run and status. Q shows its failed run, P its successful run,
+   and N “No runs yet”; the owner's failed-last-run count includes Q. If the
+   browser session differs from API owners A/B, use equivalent owned fixtures
+   and record that mapping. Click Q's name, inspect the full prompt, then press
+   Escape. Focus returns to Q's name.
+4. Open **Run history** for H, reach and expand its oldest of 50 entries, then
+   close by Escape and by the Close button. Do not use P here: its endpoint
+   returns only the 500 newest runs, and the dialog has no pagination.
+   The dialog fits the viewport, history scrolls inside it, the underlying page
+   does not grow, and focus returns to the particular history control clicked.
+5. Remove only manifest-scoped disposable fixtures and verify no residue.
+   Retained review agents, chats and explicitly preserved sample tasks stay in
+   place. Capture cleanup or deliberate retention in the run record.
+
+**Adapters and evidence:**
+
+- `ai_platform_engineering/autonomous_agents/tests/test_latest_runs.py` uses
+  `mongomock_motor` for aggregation and mocked stores with FastAPI `TestClient`
+  for owner/admin routing. This is automated contract coverage, not live MongoDB
+  or authenticated-proxy evidence.
+- `ui/src/components/autonomous/__tests__/AgentTaskTable.test.tsx` and
+  `MyTasksPanel.test.tsx` cover table actions, dialog focus and summary failures
+  in jsdom with mocked history/API data. They do not prove browser geometry.
+- Required live adapters are the authenticated browser and HTTP client against
+  the deployed UI proxy, plus the approved MongoDB run-store fixture adapter.
+  Retain the source/image revisions, owner aliases/roles, fixture manifest,
+  timestamp ordering, HTTP statuses and returned task/run IDs, summary field
+  names, table/dialog screenshots, viewport/dialog/scroll measurements, returned
+  focus and cleanup outcome. Keep identities, credentials and private evidence
+  in the environment-owned run artifacts, not in this register.
 
 Record adapter gaps explicitly. This register and inventory do not restore the old
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port
