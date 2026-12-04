@@ -192,6 +192,33 @@ routes:
       frank_service_account:
         status: 403
         reason: pdp_denied
+  - id: ui-bff-post-api-v1-chat-assistant-actions-openfga-agent-use
+    surface: ui_bff
+    method: POST
+    path: /api/v1/chat/assistant-actions
+    authorization_system: openfga
+    resource: agent
+    scope: use
+    relation: can_use
+    object_type: agent
+    migration_status: migrated
+    notes: Requires an interactive user, agent use, and conversation write access before forwarding a declared action. Success assumes a valid owned conversation and action.
+    expectations:
+      alice_admin:
+        status: 200
+      bob_chat_user:
+        status: 403
+        reason: pdp_denied
+      carol_kb_ingestor:
+        status: 403
+        reason: pdp_denied
+      dave_no_role:
+        status: 403
+        reason: pdp_denied
+      eve_dynamic_agent_user:
+        status: 200
+      frank_service_account:
+        status: 403
   - id: ui-bff-post-api-v1-chat-stream-resume-openfga-agent-use
     surface: ui_bff
     method: POST

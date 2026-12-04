@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Run the demo app: [`ui/examples/external-apps/actions-demo`](../../../../ui/examples/external-apps/actions-demo/README.md).
+- Run the [message actions demo app](https://github.com/caipe-io/ai-platform-engineering/blob/main/ui/examples/external-apps/actions-demo/README.md).
 - It starts a host, a test app with a **Flag answer** dialog action and a **Mark answer** action, and a script that checks the browser flow.
 
 ## Manual check
