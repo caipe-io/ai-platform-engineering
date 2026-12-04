@@ -4,7 +4,8 @@ import asyncio
 import importlib.util
 import shutil
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -59,3 +60,26 @@ def test_invalid_jq_filter_reports_raw_output(server: ModuleType) -> None:
 
     assert result.startswith("⚠️ jq filter failed")
     assert "123456789012" in result
+
+
+def test_aws_cli_passes_quoted_values_and_options_as_arguments(server: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = AsyncMock(return_value=SimpleNamespace(communicate=AsyncMock(return_value=(b"{}", b"")), returncode=0))
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+    monkeypatch.setattr(server, "_get_configured_profiles", lambda: ["example profile"])
+
+    assert asyncio.run(server.aws_cli_execute(
+        command='ec2 describe-instances --filters "Name=tag:Name,Values=example instance"',
+        profile="example profile", region="us-east-2",
+    )) == "{}"
+    assert run.await_args.args == (
+        "aws", "--profile=example profile", "ec2", "describe-instances", "--filters",
+        "Name=tag:Name,Values=example instance", "--region=us-east-2", "--output", "json",
+    )
+
+
+def test_aws_cli_rejects_multiline_input_before_process_start(server: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = AsyncMock()
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+    result = asyncio.run(server.aws_cli_execute(command="sts get-caller-identity\n", profile=""))
+    assert "single line" in result
+    run.assert_not_awaited()

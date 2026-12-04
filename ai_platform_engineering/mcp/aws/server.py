@@ -199,17 +199,21 @@ def _get_configured_profiles() -> list[str]:
 # AWS CLI tool
 # ---------------------------------------------------------------------------
 
-def _validate_aws_command(command: str) -> tuple[bool, str]:
-    command = command.strip()
+def _parse_aws_command(command: str) -> list[str]:
+    if any(char in command for char in ("\r", "\n", "\x00")):
+        raise ValueError("Command must be a single line of text.")
     for char in [";", "|", "&", "`", "$", "<", ">", "\\"]:
         if char in command:
-            return False, f"Command contains shell character '{char}'. Use --query for filtering."
-    parts = command.split()
+            raise ValueError(f"Command contains shell character '{char}'. Use --query for filtering.")
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        raise ValueError("Command contains invalid quoting.") from None
     if not parts:
-        return False, "Empty command provided."
+        raise ValueError("Empty command provided.")
     for pattern in BLOCKED_COMMAND_PATTERNS:
         if re.search(pattern, command, re.IGNORECASE):
-            return False, f"Command matches blocked pattern '{pattern}'. Destructive operations are disabled."
+            raise ValueError(f"Command matches blocked pattern '{pattern}'. Destructive operations are disabled.")
     write_indicators = [
         "create-", "delete-", "put-", "update-", "modify-",
         "attach-", "detach-", "associate-", "disassociate-",
@@ -219,10 +223,9 @@ def _validate_aws_command(command: str) -> tuple[bool, str]:
         "run-", "invoke-", "execute-", "send-",
     ]
     action = parts[1] if len(parts) > 1 else ""
-    for indicator in write_indicators:
-        if indicator in action.lower():
-            return False, f"Write operation '{action}' detected. Only read operations are allowed."
-    return True, ""
+    if any(indicator in action.lower() for indicator in write_indicators):
+        raise ValueError(f"Write operation '{action}' detected. Only read operations are allowed.")
+    return parts
 
 
 async def aws_cli_execute(
@@ -254,28 +257,28 @@ async def aws_cli_execute(
             extracting specific fields, e.g.
             '.Reservations[].Instances[] | {ID: .InstanceId, State: .State.Name}'.
     """
-    is_valid, error_msg = _validate_aws_command(command)
-    if not is_valid:
-        logger.warning("AWS CLI command validation failed: %s", error_msg)
-        return f"❌ Command validation failed: {error_msg}"
+    try:
+        parts = _parse_aws_command(command)
+    except ValueError as exc:
+        logger.warning("AWS CLI command validation failed: %s", exc)
+        return f"❌ Command validation failed: {exc}"
 
     aws_region = region or os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-west-2"))
     output_fmt = "json" if jq_filter else (output_format if output_format in ["json", "text", "table", "yaml"] else "json")
 
     configured_profiles = _get_configured_profiles()
-    profile_prefix = f"--profile {profile} " if (configured_profiles and profile) else ""
-
-    if "--region" in command:
-        full_command = f"aws {profile_prefix}{command} --output {output_fmt}"
-    else:
-        full_command = f"aws {profile_prefix}{command} --region {aws_region} --output {output_fmt}"
-
-    logger.info("Executing AWS CLI: %s", full_command)
+    argv = ["aws"]
+    if configured_profiles and profile:
+        argv.append(f"--profile={profile}")
+    argv.extend(parts)
+    if not any(part == "--region" or part.startswith("--region=") for part in parts):
+        argv.append(f"--region={aws_region}")
+    argv.extend(["--output", output_fmt])
 
     async with _aws_cli_semaphore:
         try:
-            process = await asyncio.create_subprocess_shell(
-                full_command,
+            process = await asyncio.create_subprocess_exec(
+                *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env={**os.environ},
@@ -315,9 +318,8 @@ async def _apply_jq(data: str, jq_filter: str) -> str:
         tmp = fh.name
 
     try:
-        safe_filter = jq_filter.replace("'", "'\"'\"'")
-        proc = await asyncio.create_subprocess_shell(
-            f"jq '{safe_filter}' {tmp}",
+        proc = await asyncio.create_subprocess_exec(
+            "jq", "--", jq_filter, tmp,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
