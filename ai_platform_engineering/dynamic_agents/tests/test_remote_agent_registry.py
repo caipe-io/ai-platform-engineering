@@ -84,7 +84,7 @@ async def test_cache_validation_is_offloaded_and_single_flight() -> None:
         assert release.wait(timeout=5)
         return False
     runtime = SimpleNamespace(model_credentials_current=AsyncMock(return_value=True), _is_streaming=False, is_stale=stale, idle_seconds=0, touch=Mock(), cleanup=AsyncMock())
-    config = SimpleNamespace(id="test-agent")
+    config = SimpleNamespace(id="test-agent", subagents=[])
     cache = AgentRuntimeCache(max_size=2)
     cache._cache["test-agent:test-session"] = runtime
     tasks = [asyncio.create_task(cache.get_or_create(config, [], "test-session")) for _ in range(5)]
