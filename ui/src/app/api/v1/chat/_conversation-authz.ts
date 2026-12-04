@@ -33,6 +33,15 @@ export async function authorizeConversationReadAccess(
   return authorizeConversationAccess(authResult, conversationId, "read", agentId);
 }
 
+export async function authorizeConversationFileAccess(
+  authResult: AuthResult,
+  conversationId: string,
+  agentId: string,
+  permission: "read" | "write",
+): Promise<ConversationAuthorization> {
+  return authorizeConversationAccess(authResult, conversationId, permission, agentId, false);
+}
+
 function checkConversationAgent(conversation: Conversation, agentId?: unknown): ConversationAuthorization {
   const savedAgentId = getAgentId(conversation);
   if (agentId !== undefined && savedAgentId && agentId !== savedAgentId) {
@@ -52,6 +61,7 @@ async function authorizeConversationAccess(
   conversationId: unknown,
   permission: "read" | "write",
   agentId?: unknown,
+  allowSlackInvocation = true,
 ): Promise<ConversationAuthorization> {
   if (typeof conversationId !== "string") {
     return {
@@ -91,7 +101,7 @@ async function authorizeConversationAccess(
   //     which this does not touch — thread history stays ReBAC-protected.
   //   - Metadata mutation is separately gated (owner-only), so routing keys
   //     cannot be injected via this path.
-  if (permission === "write" && conversation.client_type === "slack") {
+  if (allowSlackInvocation && permission === "write" && conversation.client_type === "slack") {
     return checkConversationAgent(conversation, agentId);
   }
 
