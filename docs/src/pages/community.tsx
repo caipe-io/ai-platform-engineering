@@ -19,7 +19,7 @@ const CHANNELS = [
     title: 'Weekly Community Meeting',
     description: 'Every Monday · 12:00–13:00 CST / 10:00–11:00 PST / 19:00–20:00 CET.',
     cta: 'Open LFX Zoom meeting invite',
-    href: 'https://app.lfx.dev/meetings/98086663485?occurrence=1796666400000',
+    href: 'https://app.lfx.dev/meetings/98086663485',
     note: 'View calendar',
     noteHref:
       'https://app.lfx.dev/projects/caipe/calendar',
