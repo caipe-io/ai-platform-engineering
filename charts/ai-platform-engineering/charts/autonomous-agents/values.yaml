@@ -160,6 +160,8 @@ config:
   DYNAMIC_AGENTS_URL: ""
   # Minimum gap between cron/interval fires. Webhook triggers are exempt.
   MINIMUM_SCHEDULE_INTERVAL_SECONDS: "1800"
+  # -- Enabled tasks per owner across agents and trigger types; paused tasks do not count.
+  MAX_ACTIVE_TASKS_PER_OWNER: "50"
   # Reject larger webhook bodies before parsing/signature verification.
   WEBHOOK_MAX_PAYLOAD_BYTES: "1048576"
   # Each task is a single-consumer FIFO. Bound queued work separately from

@@ -131,7 +131,7 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
             continue
         inserted = False
         try:
-            await mongo.create_task(task, schedule_from=schedule_from)
+            await mongo.create_task(task, schedule_from=schedule_from, grandfather_migration=True)
             inserted = True
         except TaskAlreadyExistsError:
             # Resume a validated migration after interruption. One-off copying

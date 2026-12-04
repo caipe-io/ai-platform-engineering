@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from autonomous_agents.config import get_settings
-from autonomous_agents.error_handlers import webhook_secret_encryption_error_handler
+from autonomous_agents.error_handlers import task_admission_error_handler, webhook_secret_encryption_error_handler
 from autonomous_agents.routes import health, legacy_schedules, scheduling, tasks, webex, webhooks
 from autonomous_agents.routes.webex import set_bot_person_id, set_webex_client
 from autonomous_agents.services.chat_history import NoopChatHistoryPublisher
@@ -33,6 +33,7 @@ from autonomous_agents.services.scheduler import (
 )
 from autonomous_agents.services.scheduler_migration import migrate_schedules
 from autonomous_agents.services.secret_encryption import WebhookSecretEncryptionError
+from autonomous_agents.services.task_admission import TaskAdmissionError
 from autonomous_agents.services.task_lifecycle import set_task_store
 from autonomous_agents.services.task_runner import (
     set_chat_history_publisher,
@@ -291,6 +292,8 @@ def create_app() -> FastAPI:
         WebhookSecretEncryptionError,
         webhook_secret_encryption_error_handler,
     )
+
+    app.add_exception_handler(TaskAdmissionError, task_admission_error_handler)
 
     # Add CORS middleware
     app.add_middleware(

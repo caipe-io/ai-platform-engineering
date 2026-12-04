@@ -561,3 +561,26 @@ for preflight, migration, retained history, installed MCP compatibility and roll
 The migration is read-only unless explicitly applied or enabled at service startup.
 Keep one service replica. Startup migration fences legacy records automatically;
 no manual CronJob suspension or runner drain is required.
+
+### Active task limit
+
+`MAX_ACTIVE_TASKS_PER_OWNER` defaults to `50` and must be positive. It counts
+enabled tasks across all agents and trigger types. Paused tasks do not count;
+a failed task still counts while enabled. The UI shows active usage against the
+configured limit. UI and MCP creation, resume and version restoration share the
+backend check. Existing enabled tasks remain editable at capacity.
+
+Scheduler migration preserves every job's enabled state even when combined
+usage exceeds this limit. Existing jobs continue running; users can create
+paused tasks and reduce usage, but must get below the limit to activate another.
+This exception belongs only to the migration operation, not API input.
+
+For Helm, set `autonomous-agents.config.MAX_ACTIVE_TASKS_PER_OWNER: "50"`.
+For Compose, set `MAX_ACTIVE_TASKS_PER_OWNER=50`.
+
+Admission uses the same durable Mongo mutation-lock pattern as other resource
+writes, including on standalone MongoDB. An interrupted or unconfirmed database
+write retains its `autonomous_task_admission_locks` entry to exclude late writes.
+For recovery, stop all Autonomous writers, verify the task's persisted state and
+that no write remains in flight, remove only that owner's matching lock token,
+then restart. Do not expire or delete locks while writers are running.

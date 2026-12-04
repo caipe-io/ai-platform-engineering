@@ -14,6 +14,7 @@ from autonomous_agents.routes import tasks
 from autonomous_agents.services import delayed_runs, scheduler_migration
 from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter, TaskConflictError
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
+from autonomous_agents.services.task_admission import TaskAdmissionError
 from autonomous_agents.services.unix_cron import UnixCronTrigger
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
@@ -422,3 +423,31 @@ async def test_concurrent_delete_between_retry_check_and_insert_is_not_resurrect
     assert await db.autonomous_delayed_runs.count_documents({}) == 0
     assert await db.schedules.find_one({"schedule_id": "sched_example"}) == receipt
     assert await scheduler_migration.migrate_schedules(mongo) == 0
+
+
+async def test_migration_grandfathers_combined_active_usage_without_reenabling_paused_jobs(mongo: MongoService) -> None:
+    mongo.settings.max_active_tasks_per_owner = 1
+    native = TaskDefinition(id="native", name="Native", prompt="Report", owner_id="owner@example.com",
+                            trigger=CronTrigger(schedule="0 9 * * *"))
+    await mongo.create_task(native)
+    enabled = {**source("sched_active"), "enabled": True}
+    await mongo._require_primary().schedules.insert_many([enabled, source("sched_paused")])
+    assert await scheduler_migration.migrate_schedules(mongo, dry_run=True) == 2
+    assert await scheduler_migration.migrate_schedules(mongo) == 2
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    imported = await mongo.get_task("sched_active")
+    paused = await mongo.get_task("sched_paused")
+    assert imported.enabled and not paused.enabled
+    assert (await mongo.get_task("native")).enabled
+    await mongo.update_task(imported.id, imported.model_copy(update={"prompt": "Edited while above limit"}))
+    with pytest.raises(TaskAdmissionError):
+        await mongo.create_task(native.model_copy(update={"id": "new"}))
+    with pytest.raises(TaskAdmissionError):
+        await mongo.update_task(paused.id, paused.model_copy(update={"enabled": True}))
+    await mongo.update_task(native.id, native.model_copy(update={"enabled": False}))
+    # At the limit is still full; grandfathering is not a permanent larger allowance.
+    with pytest.raises(TaskAdmissionError):
+        await mongo.update_task(paused.id, paused.model_copy(update={"enabled": True}))
+    imported = await mongo.get_task(imported.id)
+    await mongo.update_task(imported.id, imported.model_copy(update={"enabled": False}))
+    assert (await mongo.update_task(paused.id, paused.model_copy(update={"enabled": True}))).enabled

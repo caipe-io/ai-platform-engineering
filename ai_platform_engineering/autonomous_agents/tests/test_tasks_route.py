@@ -305,6 +305,7 @@ class TestListAndGet:
         assert response.status_code == 200
         assert response.json() == {
             "minimum_schedule_interval_seconds": 1800,
+            "max_active_tasks_per_owner": 50,
             "migrated_schedule_count": 0,
             "enabled_webhook_providers": ["github", "jira", "slack", "pagerduty"],
         }

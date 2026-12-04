@@ -240,6 +240,7 @@ async def get_public_settings(request: Request) -> dict:
             settings.minimum_schedule_interval_seconds
         ),
         "enabled_webhook_providers": settings.enabled_webhook_providers,
+        "max_active_tasks_per_owner": settings.max_active_tasks_per_owner,
     }
     _, _, sub = _get_caller(request)
     receipt = await get_mongo_service()._require_primary().autonomous_migrations.find_one({"_id": sub}) if sub else None

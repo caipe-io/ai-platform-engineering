@@ -267,3 +267,19 @@ it("ignores an older run-summary response after refreshing", async () => {
   await act(async () => { finishOld([{ task_id: "mine", status: "failed" }]); });
   expect(screen.getByText("Failed last run").parentElement).toHaveTextContent("Failed last run0");
 });
+
+
+it("shows deployed active capacity and preserves tasks above it", async () => {
+  mockGetSettings.mockResolvedValue({ max_active_tasks_per_owner: 1 });
+  mockListTasks.mockResolvedValue([
+    task("first", "deploy-agent", "test-user@example.com"),
+    task("second", "incident-agent", "test-user@example.com"),
+    { ...task("paused", "incident-agent", "test-user@example.com"), enabled: false },
+  ]);
+  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  expect(await screen.findByText("2 / 1")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Your existing tasks will keep running");
+  fireEvent.click(screen.getByText("Deploy Agent"));
+  expect(await screen.findByRole("button", { name: "Edit first" })).toBeEnabled();
+  expect(mockUpdateTask).not.toHaveBeenCalled();
+});
