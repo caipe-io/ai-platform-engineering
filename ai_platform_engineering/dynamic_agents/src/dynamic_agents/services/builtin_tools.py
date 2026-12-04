@@ -168,6 +168,13 @@ def get_builtin_tool_definitions() -> list[BuiltinToolDefinition]:
             config_fields=[],
         ),
         BuiltinToolDefinition(
+            id="ec2_reboot",
+            name="Reboot Owned EC2 Instance",
+            description="Reboot one owned instance through the installed EC2 app after mandatory user approval",
+            enabled_by_default=False,
+            config_fields=[],
+        ),
+        BuiltinToolDefinition(
             id="wait",
             name="Wait",
             description="Pauses execution for a specified duration",

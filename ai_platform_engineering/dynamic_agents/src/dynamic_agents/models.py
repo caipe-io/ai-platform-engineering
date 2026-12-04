@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from dynamic_agents.services.protected_action_models import ProtectedActionConfig
+
 logger = logging.getLogger(__name__)
 
 ReasoningEffort = Literal["low", "medium", "high", "max"]
@@ -382,6 +384,12 @@ class RequestUserInputToolConfig(BaseModel):
     enabled: bool = Field(True, description="Whether the tool is enabled")
 
 
+class Ec2RebootToolConfig(BaseModel):
+    """Opt-in bridge to the installed EC2 app, with mandatory human approval."""
+
+    enabled: bool = Field(False, description="Enable reboot of owned instances through the EC2 app")
+
+
 class SelfIdentityToolConfig(BaseModel):
     """Configuration for the self_identity built-in tool."""
 
@@ -408,6 +416,10 @@ class BuiltinToolsConfig(BaseModel):
     user_info: UserInfoToolConfig | None = Field(
         None,
         description="Configuration for the user_info tool (returns info about the current user)",
+    )
+    ec2_reboot: Ec2RebootToolConfig | None = Field(
+        None,
+        description="Reboot owned EC2 instances through the installed app after mandatory approval",
     )
     wait: WaitToolConfig | None = Field(
         None,
@@ -606,6 +618,10 @@ class DynamicAgentConfigBase(BaseModel):
             "true = all tools from server, false = server disabled, "
             "list = specific tools only, [] = legacy (treated as true)"
         ),
+    )
+    protected_actions: list[ProtectedActionConfig] = Field(
+        default_factory=list,
+        description="Opt-in app/MCP prepare-confirm actions with mandatory ownership verification and approval",
     )
     allowed_remote_agents: list[str] = Field(
         default_factory=list,

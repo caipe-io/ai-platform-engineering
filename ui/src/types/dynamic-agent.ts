@@ -445,6 +445,17 @@ export interface AgentExecutionReadiness {
   message?: string;
 }
 
+/** Ownership narrows backend authorization; matching uses verified bearer claims. */
+export interface ProtectedActionConfig {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  transport:
+    | { kind: "app"; app_id: string; path: string }
+    | { kind: "mcp"; server_id: string; prepare_tool: string; confirm_tool: string };
+  ownership?: { rules: Array<{ resource_key: string; claim: string; email_domain?: string | null }> } | null;
+}
+
 export interface DynamicAgentConfig {
   execution_readiness?: AgentExecutionReadiness;
   /** Deployment-owned, opt-in model-input projection. Not a permission grant. */
@@ -458,6 +469,7 @@ export interface DynamicAgentConfig {
   description?: string;
   system_prompt: string;
   allowed_tools: Record<string, string[] | boolean>; // server_id -> tool names, true=all, false=disabled
+  protected_actions?: ProtectedActionConfig[];
   allowed_remote_agents?: string[];
   remote_agent_timeouts?: Record<string, number>;
   builtin_tools?: BuiltinToolsConfig; // Built-in tools configuration
@@ -544,6 +556,7 @@ export interface DynamicAgentConfigCreate {
   description?: string;
   system_prompt: string;
   allowed_tools?: Record<string, string[] | boolean>;
+  protected_actions?: ProtectedActionConfig[];
   allowed_remote_agents?: string[];
   remote_agent_timeouts?: Record<string, number>;
   builtin_tools?: BuiltinToolsConfig;
@@ -574,6 +587,7 @@ export interface DynamicAgentConfigUpdate {
   description?: string;
   system_prompt?: string;
   allowed_tools?: Record<string, string[] | boolean>;
+  protected_actions?: ProtectedActionConfig[];
   allowed_remote_agents?: string[];
   remote_agent_timeouts?: Record<string, number>;
   builtin_tools?: BuiltinToolsConfig;

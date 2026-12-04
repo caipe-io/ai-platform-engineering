@@ -33,6 +33,24 @@ Dynamic Agents provide a flexible way to create purpose-built AI assistants with
   - Automatic HTML-to-text conversion
   - JSON passthrough for API responses
 
+### Ownership-checked actions with mandatory approval
+
+- Configure `protected_actions` in saved agent YAML/API configuration to expose
+  installed-app or MCP prepare/confirm operations through a shared approval gate.
+- Optional exact claim-to-resource ownership mappings use verified bearer claims
+  and live provider metadata. Missing/conflicting ownership denies; backend
+  authorization and live ownership checks remain authoritative at confirmation.
+- Approval is bound to the exact caller, configuration and checkpointed plan.
+  Edits, malformed/stale cards, replay and expired plans cannot confirm a write.
+  Ordinary `interrupt_on` settings cannot disable the gate. No write retries occur.
+- EC2 is the first typed adapter: opt in with
+  `builtin_tools.ec2_reboot.enabled: true`. The existing EC2 app continues to own
+  configurable tag mappings, profile restrictions and IAM; the runtime carries
+  no AWS credentials.
+- See [protected action configuration and provider contract](PROTECTED_ACTIONS.md)
+  for app/MCP examples, supported transports, security boundaries and regression
+  assertions `RUN-04.01`/`RUN-04.02`.
+
 ### Visibility Model
 | Visibility | Who can see/use | Who can modify |
 |------------|-----------------|----------------|

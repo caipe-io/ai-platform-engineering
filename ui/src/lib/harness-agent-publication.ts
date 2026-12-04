@@ -3,7 +3,7 @@ import { getHarnessEngineConfig, proxyHarnessEngine } from "@/lib/harness-engine
 import { NextResponse } from "next/server";
 
 const RUNTIME_FIELDS = [
-  "name", "description", "system_prompt", "app_context_prompt", "allowed_tools", "allowed_remote_agents",
+  "name", "description", "system_prompt", "app_context_prompt", "protected_actions", "allowed_tools", "allowed_remote_agents",
   "remote_agent_timeouts", "model", "visibility", "shared_with_teams", "subagents", "skills",
   "datasource_ids", "rag_collection_ids", "builtin_tools", "features", "enabled", "interrupt_on", "backend", "ui",
 ] as const;

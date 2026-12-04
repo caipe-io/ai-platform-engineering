@@ -1918,6 +1918,37 @@ describe("dynamic agents RBAC routes", () => {
     expect(findOneAndUpdate).toHaveBeenCalled();
   });
 
+  it.each(["POST", "PUT"])("persists protected action policy through authorized %s", async (method) => {
+    const policy = [{
+      name: "restart_resource", description: "Restart the owned resource?", parameters: { type: "object" },
+      transport: { kind: "app", app_id: "example", path: "/api/action" },
+      ownership: { rules: [{ resource_key: "OwnerId", claim: "sub" }] },
+    }];
+    const existing = { _id: "example", name: "Example", visibility: "team", allowed_tools: {}, owner_team_slug: "primary" };
+    const insertOne = jest.fn();
+    const findOneAndUpdate = jest.fn().mockResolvedValue(existing);
+    mockGetCollection.mockImplementation(async (name: string) => {
+      if (name === "dynamic_agents") return {
+        findOne: jest.fn().mockResolvedValue(method === "POST" ? null : existing), insertOne, findOneAndUpdate,
+      };
+      if (name === "teams") return { findOne: async () => ({
+        _id: "example-team", slug: "primary", members: [{ user_id: user.email, role: "admin" }],
+      }) };
+      throw new Error(`unexpected collection ${name}`);
+    });
+    const route = await import("../route");
+    const handler = method === "POST" ? route.POST : route.PUT;
+    const response = await handler(request("/api/dynamic-agents?id=example", {
+      method, body: JSON.stringify({
+        name: "Example", system_prompt: "Help", model: { id: "example-model", provider: "example" },
+        owner_team_slug: "primary", protected_actions: policy,
+      }),
+    }));
+    expect(response.status).toBe(method === "POST" ? 201 : 200);
+    const saved = method === "POST" ? insertOne.mock.calls[0][0] : findOneAndUpdate.mock.calls[0][1].$set;
+    expect(saved.protected_actions).toEqual(policy);
+  });
+
   it.each([true, false, null, undefined])("persists the model streaming choice %s", async (streaming) => {
     const model = { id: "example-model", provider: "openai", streaming };
     const existing = { _id: "example", name: "Example", visibility: "global", allowed_tools: {}, model };

@@ -18,6 +18,7 @@ from typing import Any, Callable
 import httpx
 from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langgraph.errors import GraphBubbleUp
 
 from dynamic_agents.auth.token_context import current_user_token
 from dynamic_agents.config import get_settings
@@ -26,6 +27,7 @@ from dynamic_agents.services.credential_exchange import CredentialExchangeClient
 from dynamic_agents.services.mcp_endpoint_normalizer import (
     normalize_mcp_endpoint_for_server,
 )
+from dynamic_agents.services.protected_actions import ProtectedActionTool
 
 logger = logging.getLogger(__name__)
 
@@ -1296,6 +1298,10 @@ def wrap_tools_with_error_handling(
         ) -> Any:
             try:
                 return await _orig(*args, **kwargs)
+            except GraphBubbleUp:
+                # Interrupts and parent graph commands are control flow, not
+                # recoverable tool errors. Preserve mandatory approval pauses.
+                raise
             except Exception as exc:
                 msg = _format_tool_error(_name, exc)
                 logger.error(f"[{agent_name}] Tool '{_name}' failed", exc_info=exc)
@@ -1305,7 +1311,8 @@ def wrap_tools_with_error_handling(
                     return (msg, [])
                 return msg
 
-        new_tool = StructuredTool(
+        tool_type = ProtectedActionTool if isinstance(tool, ProtectedActionTool) else StructuredTool
+        new_tool = tool_type(
             name=tool.name,
             description=tool.description or "",
             args_schema=_model_safe_args_schema(tool, agent_name),

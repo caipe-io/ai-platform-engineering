@@ -36,3 +36,19 @@ it("does not opt in an ordinary seeded agent", async () => {
   await seedAgents([agent]);
   expect(mockReplace.mock.calls[0][1].app_context_prompt).toBeUndefined();
 });
+
+it("preserves opt-in protected action policies from operator configuration", async () => {
+  const protectedActions = [{
+    name: "restart_resource", description: "Restart the owned resource?",
+    parameters: { type: "object", properties: { resource_id: { type: "string" } } },
+    transport: { kind: "mcp", server_id: "primary", prepare_tool: "prepare_action", confirm_tool: "confirm_action" },
+    ownership: { rules: [{ resource_key: "OwnerId", claim: "sub" }] },
+  }];
+  await seedAgents([{ ...agent, protected_actions: protectedActions }]);
+  expect(mockReplace.mock.calls[0][1].protected_actions).toEqual(protectedActions);
+});
+
+it("keeps ordinary seeded agents outside the protected-action flow", async () => {
+  await seedAgents([agent]);
+  expect(mockReplace.mock.calls[0][1].protected_actions).toEqual([]);
+});
