@@ -109,21 +109,26 @@ Workflow definitions are stored in MongoDB and can also be bootstrapped through 
 
 ## Passing context between steps
 
-Step prompts use Jinja-compatible templates. The available context includes:
+Step prompts can insert context with `{{ variable }}` references.
 
 | Variable | Purpose |
 |----------|---------|
 | `previous_output` | Output from the most recently completed step |
-| `steps` | Named results and metadata from completed steps |
+| `steps[0].output` | Output from the first step. Use a zero-based index to refer to another step |
 | `user_context` | Context supplied when the workflow run starts |
 
 For example:
 
-```jinja2
+```text
 Review the release evidence below and identify blocking risks:
 
 {{ previous_output }}
 ```
+
+Indexed step references also support `display_text`, `agent_id`, `status`,
+`index`, `error`, and `filesWritten`. A reference to a missing value inserts
+empty text. Convert any saved prompts that use filters, function calls, or
+control blocks to context references before running the workflow again.
 
 ## Run history and timelines
 
