@@ -59,6 +59,17 @@ Sequence diagrams and flow narratives for "what happens when X". Pair this with 
 - Existing open streams are not continuously reauthorized. Downstream app and
   tool services retain their own resource authorization responsibilities.
 
+### Conversation files and workflow artifacts
+
+- Dynamic Agents file reads, writes and deletes require a verified bearer and
+  gateway authorization for the requested action. Storage uses the namespace
+  returned by the gateway.
+- Conversation rewind and interrupt-state reads check the verified caller's
+  access to the stored conversation.
+- Workflow artifact cleanup uses the workflow config and run IDs from the
+  stored record. It deletes files in that exact namespace before removing the
+  run record.
+
 ---
 
 ## Login + First-Time Broker Login

@@ -23,7 +23,7 @@ def test_file_routes_gate_storage_before_access(
 ) -> None:
     app = FastAPI()
     app.include_router(files.router)
-    app.dependency_overrides[get_mongo_service] = lambda: object()
+    app.dependency_overrides[get_mongo_service] = object
     authorize = AsyncMock(side_effect=HTTPException(403, "Access denied"))
     monkeypatch.setattr(files, "require_file_namespace_access", authorize)
     namespace = ["example-agent", "example-conversation", "filesystem"]
