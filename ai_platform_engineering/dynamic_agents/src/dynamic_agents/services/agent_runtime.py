@@ -108,7 +108,7 @@ from dynamic_agents.services.structured_response import (
     create_submit_structured_response_tool,
     extract_response_format,
 )
-from dynamic_agents.services.subagent_dispatch import subagent_factory
+from dynamic_agents.services.subagent_dispatch import restrict_subagent_tools, subagent_factory
 from dynamic_agents.services.tool_call_recovery import ToolCallRecoveryMiddleware
 from dynamic_agents.services.tracing import TracingManager
 
@@ -1453,14 +1453,14 @@ class AgentRuntime:
         # fetch_url tool (disabled by default)
         fetch_url_config = config.builtin_tools.fetch_url
         if fetch_url_config and fetch_url_config.enabled:
-            allowed_domains = fetch_url_config.allowed_domains or "*"
+            allowed_domains = fetch_url_config.allowed_domains
             tools.append(create_fetch_url_tool(allowed_domains=allowed_domains))
             config_summary["fetch_url"] = {"allowed_domains": allowed_domains}
 
         # curl tool (disabled by default) — supports PUT/POST/PATCH/DELETE
         curl_config = config.builtin_tools.curl
         if curl_config and curl_config.enabled:
-            allowed_domains = curl_config.allowed_domains or "*"
+            allowed_domains = curl_config.allowed_domains
             https_only = curl_config.https_only if curl_config.https_only is not None else True
             allow_non_public_urls = curl_config.allow_non_public_urls if curl_config.allow_non_public_urls is not None else False
             tools.append(create_curl_tool(allowed_domains=allowed_domains, https_only=https_only, allow_non_public_urls=allow_non_public_urls))
@@ -1628,7 +1628,7 @@ class AgentRuntime:
                 logger.warning(f"Agent '{self.config.name}': Subagent '{ref.name}' is disabled, skipping")
                 continue
 
-            # Build MCP tools for subagent
+            subagent_config = restrict_subagent_tools(self.config, subagent_config)
             subagent_tools, builtin_tool_names = await self._build_subagent_tools(subagent_config)
             interrupt_config = self._build_interrupt_config(
                 subagent_tools,
