@@ -13,6 +13,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { ApiError } from '@/lib/api-middleware';
 
 // ============================================================================
 // Mocks
@@ -142,12 +143,21 @@ describe('feedback authentication', () => {
     ['a browser session', webSession()],
     ['another service account', slackSession('other-service')],
   ])('rejects Slack attribution from %s', async (_label, identity) => {
-      mockAuthenticate.mockResolvedValue(identity);
-      const res = await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like', source: 'slack' }));
-      expect(res.status).toBe(403);
+    mockAuthenticate.mockResolvedValue(identity);
+    const res = await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like', source: 'slack' }));
+    expect(res.status).toBe(403);
     expect(mockScore).not.toHaveBeenCalled();
     expect(mockInsertOne).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
+  });
+
+  it('denies an authenticated caller without the feedback grant', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockRequirePermission.mockRejectedValue(new ApiError('Feedback permission required', 403));
+    const res = await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like' }));
+    expect(res.status).toBe(403);
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
   });
 
   it('requires authentication to read the feedback configuration', async () => {
