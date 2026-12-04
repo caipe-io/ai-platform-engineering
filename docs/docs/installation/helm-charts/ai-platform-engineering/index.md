@@ -402,16 +402,16 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | mcp-argocd.mcp.mode | string | `"http"` |  |
 | mcp-argocd.mcp.port | int | `8000` |  |
 | mcp-argocd.nameOverride | string | `"mcp-argocd"` |  |
-| mcp-aws.env.RESTRICT_KUBECTL_ATTACH | string | `"false"` | Block kubectl attach (attach to a running process inside a pod). Defaults to false (off). |
-| mcp-aws.env.RESTRICT_KUBECTL_CP | string | `"false"` | Block kubectl cp (copy files out of pods). Defaults to false (off). |
-| mcp-aws.env.RESTRICT_KUBECTL_EXEC | string | `"false"` | Block kubectl exec (shell access inside pods). Defaults to false (off); enable for stricter environments. |
-| mcp-aws.env.RESTRICT_KUBECTL_PORT_FORWARD | string | `"false"` | Block kubectl port-forward (tunnel internal services). Defaults to false (off). |
-| mcp-aws.env.RESTRICT_KUBECTL_PROXY | string | `"true"` | Block kubectl proxy, which exposes the entire Kubernetes API server. Defaults to true (on). |
-| mcp-aws.env.RESTRICT_KUBECTL_SECRETS | string | `"true"` | Block kubectl get/describe secret(s) and redact Secret data from output. Defaults to true (on). |
 | mcp-aws.image.pullPolicy | string | `"IfNotPresent"` |  |
 | mcp-aws.image.repository | string | `"ghcr.io/cnoe-io/agent-aws"` |  |
 | mcp-aws.mcp.agentgateway.enabled | bool | `false` |  |
 | mcp-aws.mcp.agentgateway.protocol | string | `"StreamableHTTP"` |  |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_ATTACH | string | `"true"` | Block kubectl attach (attach to a running process inside a pod). Defaults to true (on); set "false" to opt in. |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_CP | string | `"true"` | Block kubectl cp (copy files out of pods). Defaults to true (on); set "false" to opt in. |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_EXEC | string | `"true"` | Block kubectl exec (shell access inside pods). Defaults to true (on); set "false" to opt in. |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_PORT_FORWARD | string | `"true"` | Block kubectl port-forward (tunnel internal services). Defaults to true (on); set "false" to opt in. |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_PROXY | string | `"true"` | Block kubectl proxy, which exposes the entire Kubernetes API server. Defaults to true (on). |
+| mcp-aws.mcp.env.RESTRICT_KUBECTL_SECRETS | string | `"true"` | Block kubectl get/describe secret(s) and redact Secret data from output. Defaults to true (on). |
 | mcp-aws.mcp.image.pullPolicy | string | `"IfNotPresent"` |  |
 | mcp-aws.mcp.image.repository | string | `"ghcr.io/caipe-io/mcp-aws"` |  |
 | mcp-aws.mcp.image.tag | string | `""` |  |

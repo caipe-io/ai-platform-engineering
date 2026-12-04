@@ -4,7 +4,8 @@ import asyncio
 import importlib.util
 import shutil
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -59,3 +60,74 @@ def test_invalid_jq_filter_reports_raw_output(server: ModuleType) -> None:
 
     assert result.startswith("⚠️ jq filter failed")
     assert "123456789012" in result
+
+
+def test_aws_cli_passes_quoted_values_and_options_as_arguments(server: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = AsyncMock(return_value=SimpleNamespace(communicate=AsyncMock(return_value=(b"{}", b"")), returncode=0))
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+    monkeypatch.setattr(server, "_get_configured_profiles", lambda: ["example profile"])
+
+    assert asyncio.run(server.aws_cli_execute(
+        command='ec2 describe-instances --filters "Name=tag:Name,Values=example instance"',
+        profile="example profile", region="us-east-2",
+    )) == "{}"
+    assert run.await_args.args == (
+        "aws", "--profile=example profile", "ec2", "describe-instances", "--filters",
+        "Name=tag:Name,Values=example instance", "--region=us-east-2", "--output", "json",
+    )
+
+
+def test_aws_cli_rejects_multiline_input_before_process_start(server: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = AsyncMock()
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+    result = asyncio.run(server.aws_cli_execute(command="sts get-caller-identity\n", profile=""))
+    assert "single line" in result
+    run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "s3 sync",
+        "s3 rm",
+        "s3api get-object",
+        "configure list",
+        "--region us-east-2 ec2 describe-instances",
+        "ec2 describe-instances --endpoint-url https://example.test",
+        "ec2 describe-instances --end=https://example.test",
+        "ec2 describe-instances --profile=example",
+        "ec2 describe-instances --cli-input-json=file://example.json",
+        "ec2 describe-instances --filters Name=example,Values@=file://example.txt",
+        "ec2 describe-instances --region=example.test",
+    ],
+)
+def test_aws_cli_rejects_commands_outside_inventory_policy(
+    server: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str,
+) -> None:
+    run = AsyncMock()
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+
+    result = asyncio.run(server.aws_cli_execute(command=command, profile=""))
+
+    assert "validation failed" in result
+    run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("configured", "profile"), [([], "unknown"), (["example"], ""), (["example"], "unknown")])
+def test_aws_cli_requires_allowed_profile(
+    server: ModuleType, monkeypatch: pytest.MonkeyPatch, configured: list[str], profile: str,
+) -> None:
+    run = AsyncMock()
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", run)
+    monkeypatch.setattr(server, "_get_configured_profiles", lambda: configured)
+
+    result = asyncio.run(server.aws_cli_execute(command="sts get-caller-identity", profile=profile))
+
+    assert "configured AWS profile" in result
+    run.assert_not_awaited()
+
+
+def test_jq_has_no_inherited_environment(server: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EXAMPLE_ENV", "example-value")
+    result = asyncio.run(server.aws_cli_execute(command="sts get-caller-identity", profile="", jq_filter="env"))
+    assert result.strip() == "{}"
