@@ -334,3 +334,33 @@ def test_empty_audience_disables_aud_check(
 
     claims = jwks_validate.validate_bearer_jwt(token)
     assert claims["aud"] == "some-other-aud"
+
+
+def test_undersized_rsa_key_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    _clear_kc_env,
+) -> None:
+    """A 1,024-bit RSA signing key is rejected even when the signature is valid."""
+    monkeypatch.setenv("KEYCLOAK_URL", "http://caipe-keycloak:8080")
+    monkeypatch.setenv("OIDC_ISSUER", "https://idp.public.example.com/realms/caipe")
+    monkeypatch.setenv("KEYCLOAK_AUDIENCE", "caipe-platform")
+
+    weak = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    weak_pair = _Keypair(
+        private_pem=weak.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ),
+        public_key=weak.public_key(),
+    )
+
+    class _SigningKey:
+        key = weak_pair.public_key
+
+    monkeypatch.setattr(jwks_validate.PyJWKClient, "get_signing_key_from_jwt", lambda self, _token: _SigningKey())
+    with pytest.warns(jwt.InsecureKeyLengthWarning):
+        token = _mint(weak_pair, issuer="https://idp.public.example.com/realms/caipe")
+
+    with pytest.raises(jwks_validate.InvalidTokenError, match="signing key rejected"):
+        jwks_validate.validate_bearer_jwt(token)

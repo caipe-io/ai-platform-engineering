@@ -208,6 +208,42 @@ class TestOAuth2Mode:
         assert resp.status_code != 401
 
 
+
+    def _verify_with_rsa_key(self, key_size: int) -> bool:
+        import json
+        import time
+        import warnings
+
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        with patch.dict(os.environ, self._BASE_ENV, clear=False):
+            with patch("mcp_agent_auth.middleware.JwksCache"):
+                import mcp_agent_auth.middleware as mam
+                importlib.reload(mam)
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+        jwk["kid"] = "test-key"
+        now = int(time.time())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", jwt.InsecureKeyLengthWarning)
+            token = jwt.encode(
+                {"iss": "https://example.com", "aud": "mcp-server", "sub": "test-user", "iat": now, "exp": now + 600},
+                private_key,
+                algorithm="RS256",
+                headers={"kid": "test-key"},
+            )
+        mam._jwks_cache = MagicMock()
+        mam._jwks_cache.get_jwk.return_value = jwk
+        return mam._verify_jwt(token)
+
+    def test_undersized_rsa_signing_key_rejected(self):
+        assert self._verify_with_rsa_key(1024) is False
+
+    def test_2048_bit_rsa_signing_key_accepted(self):
+        assert self._verify_with_rsa_key(2048) is True
+
 # ---------------------------------------------------------------------------
 # get_request_token
 # ---------------------------------------------------------------------------

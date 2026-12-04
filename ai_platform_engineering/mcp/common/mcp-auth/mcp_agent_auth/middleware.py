@@ -41,7 +41,7 @@ import os
 from typing import Optional
 
 import jwt
-from jwt import InvalidTokenError
+from jwt import InvalidKeyError, InvalidTokenError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
@@ -141,6 +141,7 @@ def _verify_jwt(token: str) -> bool:
             options={
                 "require": ["exp", "iss", "aud"],
                 "verify_signature": True,
+                "enforce_minimum_key_length": True,
                 "verify_exp": True,
                 "verify_nbf": True,
                 "verify_iss": True,
@@ -148,7 +149,7 @@ def _verify_jwt(token: str) -> bool:
             },
             leeway=CLOCK_SKEW_LEEWAY,
         )
-    except InvalidTokenError as exc:
+    except (InvalidTokenError, InvalidKeyError) as exc:
         logger.warning("Token validation failed: %s", exc)
         return False
     except Exception as exc:

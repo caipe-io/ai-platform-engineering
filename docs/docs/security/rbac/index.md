@@ -143,6 +143,7 @@ Key fields for security architects:
 | Threat | Mitigation |
 |--------|-----------|
 | JWT forgery | RS256 signature verified against Keycloak JWKS; private key never leaves Keycloak |
+| Weak IdP signing key | Python verifiers and the OpenFGA bridge reject tokens signed with RSA keys under 2,048 bits ([signing key requirements](../auth-flow.md#signing-key-requirements)) |
 | JWT replay after expiry | `exp` claim enforced at every JWKS validation point |
 | Token theft from browser | NextAuth stores tokens in httpOnly server-side session cookie; raw JWT never in JS context |
 | Bot impersonating arbitrary user via OBO | Keycloak's `token-exchange` permission must be explicitly granted to the bot client; not available by default |

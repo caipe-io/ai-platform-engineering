@@ -692,3 +692,41 @@ def test_identity_confirmation_rejects_unknown_bot() -> None:
     service = WebexBotAdminService(config=_config(), resolver=_Resolver())
     with pytest.raises(ValueError, match="Unknown Webex bot"):
         service.notify_identity_linked(bot_id="missing", webex_user_id="person1234")
+
+
+def _rs256_token(key_size: int, audience: str) -> tuple[str, object]:
+    import time
+    import warnings
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
+    now = int(time.time())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", jwt.InsecureKeyLengthWarning)
+        token = jwt.encode(
+            {"iss": "https://keycloak.example/realms/caipe", "aud": audience, "sub": "service-account", "azp": "caipe-ui", "scope": "admin", "iat": now, "exp": now + 600},
+            private_key,
+            algorithm="RS256",
+        )
+    return token, private_key.public_key()
+
+
+@pytest.mark.parametrize(("key_size", "accepted"), [(1024, False), (2048, True)])
+def test_validator_enforces_minimum_rsa_key_size(monkeypatch: pytest.MonkeyPatch, key_size: int, accepted: bool) -> None:
+    from types import SimpleNamespace
+
+    validator = WebexAdminTokenValidator(
+        issuer="https://keycloak.example/realms/caipe",
+        audience="caipe-webex-bot-admin",
+        jwks_url="https://keycloak.example/jwks",
+    )
+    token, public_key = _rs256_token(key_size, "caipe-webex-bot-admin")
+    monkeypatch.setattr(validator._jwks_client, "get_signing_key_from_jwt", lambda _token: SimpleNamespace(key=public_key))
+
+    if accepted:
+        assert validator.validate(token).subject == "service-account"
+    else:
+        with pytest.raises(WebexAdminAuthError, match="Invalid"):
+            validator.validate(token)

@@ -211,6 +211,7 @@ class OIDCProvider:
         issuer=self.issuer,
         options={
           "verify_signature": True,
+          "enforce_minimum_key_length": True,
           "verify_exp": True,
           "verify_nbf": True,
           "verify_iat": True,
@@ -277,6 +278,7 @@ class OIDCProvider:
         algorithms=[jwk.algorithm_name],
         options={
           "verify_signature": True,
+          "enforce_minimum_key_length": True,
           "verify_exp": True,
           "verify_nbf": True,
           "verify_iat": True,

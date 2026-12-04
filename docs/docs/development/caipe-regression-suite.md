@@ -139,7 +139,7 @@ platform changes use an isolated deployment with explicit scope.
 | IDN-02 | core | Directory-sync preview/apply/reconcile on isolated identities removes stale inherited access, preserves intentional grants and reports partial failures; service outage cannot widen permissions |
 | IDN-03 | core | Secondary identity linking/unlinking and provider callback conflicts preserve the primary identity; foreign-account linking and replay are denied |
 | SVC-01 | service-accounts | Create an owned machine identity scoped only to caller-accessible resources; secret is shown once; unauthorized creation or scope expansion is denied |
-| SVC-02 | service-accounts | Actual token-authenticated model/tool/API requests enforce resource and caller scopes; list/read and invoke permissions remain distinct; expired/invalid tokens fail |
+| SVC-02 | service-accounts | Actual token-authenticated model/tool/API requests enforce resource and caller scopes; list/read and invoke permissions remain distinct; expired/invalid tokens fail. For otherwise valid RSA tokens, reject 1,024-bit keys and accept 2,048-bit keys |
 | SVC-03 | service-accounts | Scope reduction, key rotation, revoke and delete invalidate old access and cached clients; unrelated machine identities keep their grants; no secret appears in audit or responses |
 | CRED-04 | core | Provider connection start/callback/test/disconnect and failed/expired state follow the deployed OAuth/PAT contract; ownership, CSRF and redaction hold without reconnecting existing users |
 | MCP-05 | core | Catalog discovery, tool schema/pagination, supported transport/auth and connection retry work; schema changes, oversized output and unavailable tools yield bounded actionable errors |

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -100,6 +101,7 @@ def test_decode_verified_bearer_uses_jwks_and_claim_validation(
         assert kwargs["algorithms"] == ["RS256"]
         assert kwargs["issuer"] == "https://idp.example.com/realms/caipe"
         assert kwargs["audience"] == ["agentgateway", "caipe-platform"]
+        assert kwargs["options"]["enforce_minimum_key_length"] is True
         return {"sub": "verified-sub"}
 
     monkeypatch.setattr(bridge, "JWT_JWKS_URL", "https://idp.example.com/jwks")
@@ -111,6 +113,75 @@ def test_decode_verified_bearer_uses_jwks_and_claim_validation(
     monkeypatch.setattr(bridge.jwt, "decode", _fake_decode)
 
     assert bridge._decode_verified_bearer_subject("Bearer valid-token") == "verified-sub"
+
+
+
+@pytest.mark.parametrize(("key_size", "expected_sub"), [(1024, None), (2048, "verified-sub")])
+def test_decode_verified_bearer_enforces_minimum_rsa_key_size(
+    monkeypatch: pytest.MonkeyPatch,
+    key_size: int,
+    expected_sub: str | None,
+) -> None:
+    import warnings
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    bridge = _load_bridge_module()
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
+    now = int(time.time())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", jwt.InsecureKeyLengthWarning)
+        token = jwt.encode(
+            {"iss": "https://idp.example.com/realms/caipe", "aud": "agentgateway", "sub": "verified-sub", "iat": now, "exp": now + 600},
+            private_key,
+            algorithm="RS256",
+        )
+
+    class _SigningKey:
+        key = private_key.public_key()
+
+    class _FakeJwksClient:
+        def __init__(self, url: str) -> None:
+            pass
+
+        def get_signing_key_from_jwt(self, _token: str) -> _SigningKey:
+            return _SigningKey()
+
+    monkeypatch.setattr(bridge, "JWT_JWKS_URL", "https://idp.example.com/jwks")
+    monkeypatch.setattr(bridge, "JWT_ISSUER", "https://idp.example.com/realms/caipe")
+    monkeypatch.setattr(bridge, "JWT_AUDIENCES", ("agentgateway",))
+    monkeypatch.setattr(bridge, "JWT_ALGORITHMS", ("RS256",))
+    monkeypatch.setattr(bridge, "_JWKS_CLIENT", None)
+    monkeypatch.setattr(bridge.jwt, "PyJWKClient", _FakeJwksClient, raising=False)
+
+    request = bridge.build_check_request(
+        headers={"authorization": f"Bearer {token}"}, metadata_subject="metadata-sub"
+    )
+    assert bridge.subject_from_check_request(request) == expected_sub
+
+
+def test_lowercase_bearer_uses_service_account_principal(monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge = _load_bridge_module()
+    monkeypatch.setattr(bridge, "JWT_JWKS_URL", "https://example.test/jwks")
+    monkeypatch.setattr(bridge, "_get_jwks_client", lambda: SimpleNamespace(
+        get_signing_key_from_jwt=lambda token: SimpleNamespace(key="test-key")
+    ))
+    claims = {"sub": "test-sub", "preferred_username": "service-account-example"}
+    monkeypatch.setattr(bridge.jwt, "decode", lambda token, key, **kwargs: claims)
+    monkeypatch.setattr(bridge, "BYPASS_SUBS", frozenset())
+    principals = []
+
+    def check_principal(user: str, relation: str, obj: str) -> bool:
+        principals.append(user)
+        return True
+
+    monkeypatch.setattr(bridge, "_check_openfga", check_principal)
+    request = bridge.build_check_request(headers={"authorization": "bearer test-token"}, path="/mcp")
+    response = bridge.OpenFgaAuthorizationService().Check(request, None)
+
+    assert response.status.code == bridge.OK
+    assert principals == ["service_account:test-sub"]
 
 
 def test_metadata_only_request_reaches_openfga(monkeypatch: pytest.MonkeyPatch) -> None:
