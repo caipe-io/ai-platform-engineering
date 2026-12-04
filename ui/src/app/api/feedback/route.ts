@@ -115,7 +115,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ success: false, message: "Feedback source is not allowed for this caller" }, { status: 403 });
     }
     // Only the authenticated Slack integration can attest to its user's identity.
-    const userEmail = (slack && body.userEmail) || auth.email || null;
+    const userEmail = (slack ? body.userEmail : auth.email) || null;
 
     // Validate required fields
     if (!body.conversationId && !body.traceId && !body.messageId) {

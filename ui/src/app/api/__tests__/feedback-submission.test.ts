@@ -101,7 +101,7 @@ function webSession() {
 }
 
 function slackSession(clientId = 'caipe-slack-bot') {
-  return { subject: 'slack-service', isServiceAccount: true, authenticatedUser: {
+  return { subject: 'slack-service', email: 'slack-bot@example.com', isServiceAccount: true, authenticatedUser: {
     session: { authMethod: 'bearer', isServiceAccount: true, serviceAccountClientId: clientId },
   } };
 }
@@ -339,6 +339,25 @@ describe('POST /api/feedback — Slack with channel: 3 Langfuse scores + upsert'
     // $setOnInsert has created_at for first insert only
     expect(update.$setOnInsert).toHaveProperty('created_at');
     expect(options.upsert).toBe(true);
+  });
+
+  it('leaves the Slack user email absent when Slack could not resolve it', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+
+    const response = await POST(makePostRequest({
+      feedbackType: 'like',
+      source: 'slack',
+      threadTs: 'thread-without-email',
+      messageId: 'message-without-email',
+      userId: 'U99',
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mockUpdateOne.mock.calls[0][1].$set.user_email).toBeNull();
+    expect(mockScore).toHaveBeenCalledTimes(2);
+    for (const [score] of mockScore.mock.calls) {
+      expect(score.metadata).not.toHaveProperty('user_email');
+    }
   });
 });
 

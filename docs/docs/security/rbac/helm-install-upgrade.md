@@ -569,6 +569,13 @@ Verify:
 - Realm roles include only coarse/bootstrap roles for new assignments.
 - Resource-specific Keycloak roles are no longer used for new grants.
 
+#### Prepare Slack ratings if the Slack bot is enabled
+
+Before upgrading the UI, follow [Slack Bot OBO Configuration](#slack-bot-obo-configuration) to set
+`SLACK_INTEGRATION_ENABLE_AUTH: "true"` and provision the shared Slack OAuth2 client secret
+for the bot and Keycloak. Roll out the updated Slack bot first and confirm it can obtain
+a service-account token. The upgraded UI requires this token to accept Slack ratings.
+
 ### 4. Upgrade CAIPE
 
 Upgrade the umbrella chart with RBAC/OpenFGA values and UI OIDC values:
@@ -640,6 +647,7 @@ Run these checks before declaring the install production-ready:
 - AgentGateway calls the OpenFGA bridge for MCP authorization.
 - AgentGateway fails closed when the OpenFGA bridge is unavailable.
 - Slack bot can exchange OBO tokens and route channel messages through OpenFGA channel-to-agent authorization.
+- If the Slack bot is enabled, rate a test reply and confirm the bot receives HTTP `200` from `POST /api/feedback`.
 
 ## Chart Work Still Needed
 
