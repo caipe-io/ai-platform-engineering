@@ -13,7 +13,7 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.results import DeleteResult
 
 from common.ingestor_listener import ingestion_claim
-from common.job_manager import JobManager, JobStatus
+from common.job_manager import JobManager, JobStatus, JobTrigger
 from common.metadata_storage import MetadataStorage
 from common.migrations.redis_to_mongo import import_snapshot, snapshot_digest, snapshot_mongo, normalize_snapshot, verify_snapshot
 from common.models.rag import DataSourceInfo
@@ -82,6 +82,26 @@ def test_concurrent_counters_errors_termination_and_history():
     for index in range(4):
       await jobs.upsert_job(f"completed-{index}", datasource_id="source", status=JobStatus.COMPLETED)
     assert len(await jobs.get_jobs_by_datasource("source")) == 2
+  asyncio.run(isolated(scenario))
+
+
+def test_job_history_retains_latest_success_and_trigger() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    jobs = JobManager(storage=storage, max_jobs_per_datasource=2)
+    await jobs.upsert_job("first", datasource_id="source", status=JobStatus.IN_PROGRESS, trigger=JobTrigger.AUTOMATIC)
+    await jobs.upsert_job("first", status=JobStatus.COMPLETED)
+    await jobs.jobs.update_one({"_id": "first"}, {"$set": {"created_at": 1}})
+    for job_id in ("second", "third", "fourth"):
+      await jobs.upsert_job(job_id, datasource_id="source", status=JobStatus.FAILED, trigger=JobTrigger.MANUAL)
+
+    history = await jobs.get_jobs_by_datasource("source")
+    assert history is not None
+    assert len(history) == 3
+    assert history[-1].job_id == "first"
+    assert history[-1].trigger == JobTrigger.AUTOMATIC
+    assert history[-1].completed_at is not None
+    assert all(job.trigger == JobTrigger.MANUAL for job in history[:-1])
+
   asyncio.run(isolated(scenario))
 
 

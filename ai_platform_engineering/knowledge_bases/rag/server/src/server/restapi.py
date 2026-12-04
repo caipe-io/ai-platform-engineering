@@ -23,7 +23,7 @@ import logging
 from langchain_core.documents import Document
 from common.ingestor_listener import ingestion_claim
 from common.metadata_storage import MetadataStorage
-from common.job_manager import JobManager, JobStatus, is_stale_pending_job
+from common.job_manager import JobManager, JobStatus, JobTrigger, is_stale_pending_job
 from common.models.server import (
   ExploreNeighborhoodRequest,
   DocumentIngestRequest,
@@ -215,6 +215,9 @@ async def run_safe_bulk_cleanup() -> tuple[int, int, int]:
   # Process each datasource
   for ds in datasources:
     try:
+      if not ds.auto_reload_enabled:
+        datasources_skipped += 1
+        continue
       # Get the latest job for this datasource
       jobs = await jobmanager.get_jobs_by_datasource(ds.datasource_id)
       latest_job = jobs[0] if jobs else None
@@ -825,6 +828,7 @@ async def create_reload_job(datasource_id: str, resource_label: str) -> str:
     message="Waiting for ingestor to process reload...",
     total=0,
     datasource_id=datasource_id,
+    trigger=JobTrigger.MANUAL,
   )
   if not created:
     raise HTTPException(status_code=500, detail="Failed to create reload job")
@@ -1135,7 +1139,13 @@ async def list_ingestors(user: UserContext = Depends(require_role(Role.READONLY)
     item = ingestor.model_dump()
     if not include_metadata:
       item["description"] = ""
-      item["metadata"] = {}
+      metadata = ingestor.metadata or {}
+      item["metadata"] = {
+        key: metadata[key] for key, kind in (
+          ("schedule_mode", str), ("sync_interval", int), ("exit_after_first_sync", bool)
+        )
+        if type(metadata.get(key)) is kind
+      }
     payload.append(item)
   return JSONResponse(status_code=status.HTTP_200_OK, content=jsonable_encoder(payload))
 
@@ -1212,6 +1222,9 @@ async def upsert_datasource(
       datasource_info.shared_with_teams = existing.shared_with_teams
       datasource_info.search_with_teams = existing.search_with_teams
       datasource_info.search_with_users = existing.search_with_users
+      if existing.source_type in {"web", "confluence", "slack", "jira", "webex"}:
+        datasource_info.reload_interval = existing.reload_interval
+        datasource_info.auto_reload_enabled = existing.auto_reload_enabled
   else:
     # This endpoint replaces the entire DataSourceInfo record, including its
     # connector assignment and source metadata. Only trusted connector workers
@@ -1267,6 +1280,7 @@ class DatasourceUpdateRequest(BaseModel):
   default_chunk_size: Optional[int] = Field(None, ge=100, le=100000)
   default_chunk_overlap: Optional[int] = Field(None, ge=0, le=10000)
   reload_interval: Optional[int] = Field(None, ge=60)
+  auto_reload_enabled: bool = True
   lookback_days: Optional[int] = Field(None, ge=0)
   include_bots: Optional[bool] = None
   jql: Optional[str] = Field(None, min_length=1)
@@ -1483,6 +1497,9 @@ async def rename_datasource(
   if not changes:
     return {"datasource_id": datasource_id, "changed": False}
 
+  if "auto_reload_enabled" in changes and existing.source_type not in {"web", "confluence", "slack", "jira", "webex"}:
+    raise HTTPException(status_code=400, detail="This datasource has no editable reload schedule")
+
   connector_fields = {
     "lookback_days",
     "include_bots",
@@ -1518,7 +1535,7 @@ async def rename_datasource(
   if final_chunk_overlap >= final_chunk_size:
     raise HTTPException(status_code=400, detail="default_chunk_overlap must be smaller than default_chunk_size")
 
-  for field_name in ("name", "description", "default_chunk_size", "default_chunk_overlap", "reload_interval"):
+  for field_name in ("name", "description", "default_chunk_size", "default_chunk_overlap", "reload_interval", "auto_reload_enabled"):
     if field_name in changes:
       setattr(existing, field_name, changes[field_name])
 
@@ -1556,7 +1573,7 @@ async def rename_datasource(
   }.get(existing.source_type)
   if nested_key and isinstance(metadata.get(nested_key), dict):
     nested = dict(metadata[nested_key])
-    for field_name in ("description", "reload_interval"):
+    for field_name in ("description", "reload_interval", "auto_reload_enabled"):
       if field_name in changes:
         nested[field_name] = changes[field_name]
     if existing.source_type == "web":
@@ -2059,7 +2076,7 @@ async def get_jobs_batch(request: JobsBatchRequest, user: UserContext = Depends(
 
 
 @app.post("/v1/job", status_code=status.HTTP_201_CREATED)
-async def create_job(request: Request, datasource_id: str, job_status: Optional[JobStatus] = None, message: Optional[str] = None, total: Optional[int] = None, user: UserContext = Depends(require_authenticated_user)):
+async def create_job(request: Request, datasource_id: str, job_status: Optional[JobStatus] = None, message: Optional[str] = None, total: Optional[int] = None, user: UserContext = Depends(require_authenticated_user), trigger: Optional[JobTrigger] = None):
   """Create a new job for a datasource."""
   if not jobmanager or not metadata_storage:
     raise HTTPException(status_code=500, detail="Server not initialized")
@@ -2075,7 +2092,7 @@ async def create_job(request: Request, datasource_id: str, job_status: Optional[
   job_id = str(uuid.uuid4())
 
   # Create job with datasource_id
-  success = await jobmanager.upsert_job(job_id, status=job_status or JobStatus.PENDING, message=message or "Job created", total=total, datasource_id=datasource_id)
+  success = await jobmanager.upsert_job(job_id, status=job_status or JobStatus.PENDING, message=message or "Job created", total=total, datasource_id=datasource_id, trigger=trigger)
 
   if not success:
     raise HTTPException(status_code=400, detail="Failed to create job")
@@ -2582,6 +2599,7 @@ async def ingest_local_file(
       message="Ingesting uploaded file..." if len(uploads) == 1 else f"Ingesting {len(uploads)} uploaded files...",
       total=len(uploads),
       datasource_id=datasource_id,
+      trigger=JobTrigger.MANUAL,
     )
     if not success:
       raise HTTPException(status_code=500, detail="Failed to create job")
@@ -2714,6 +2732,7 @@ async def reupload_local_file(
       message="Re-uploading file..." if len(uploads) == 1 else f"Re-uploading {len(uploads)} files...",
       total=len(uploads),
       datasource_id=datasource_id,
+      trigger=JobTrigger.MANUAL,
     )
     if not success:
       raise HTTPException(status_code=500, detail="Failed to create job")
@@ -2986,6 +3005,7 @@ async def ingest_url(
     message="Waiting for ingestor to process...",
     total=0,  # Unknown until sitemap is checked
     datasource_id=datasource_id,
+    trigger=JobTrigger.AUTOMATIC if is_trusted_ingestor_service(user) else JobTrigger.MANUAL,
   )
 
   if not success:
@@ -3003,6 +3023,8 @@ async def ingest_url(
     existing_datasource.default_chunk_overlap = url_request.settings.chunk_overlap
     if url_request.reload_interval is not None:
       existing_datasource.reload_interval = url_request.reload_interval
+    if "auto_reload_enabled" in url_request.model_fields_set:
+      existing_datasource.auto_reload_enabled = url_request.auto_reload_enabled
     existing_datasource.last_updated = int(time.time())
     existing_datasource.metadata = {
       **(existing_datasource.metadata or {}),
@@ -3021,6 +3043,7 @@ async def ingest_url(
       default_chunk_size=url_request.settings.chunk_size,
       default_chunk_overlap=url_request.settings.chunk_overlap,
       reload_interval=url_request.reload_interval,
+      auto_reload_enabled=url_request.auto_reload_enabled,
       owner_team_slug=(url_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
       owner_subject=user.subject if not (url_request.owner_team_slug or "").strip() else None,
@@ -3185,6 +3208,9 @@ async def ingest_confluence_page(
       existing_datasource.metadata["allowed_title_patterns"] = confluence_request.allowed_title_patterns
     if confluence_request.denied_title_patterns is not None:
       existing_datasource.metadata["denied_title_patterns"] = confluence_request.denied_title_patterns
+    if "auto_reload_enabled" in confluence_request.model_fields_set:
+      existing_datasource.auto_reload_enabled = confluence_request.auto_reload_enabled
+      existing_datasource.reload_interval = confluence_request.reload_interval
     existing_datasource.metadata["confluence_ingest_request"] = confluence_request.model_dump()
     await metadata_storage.store_datasource_info(existing_datasource)
   else:
@@ -3204,6 +3230,7 @@ async def ingest_confluence_page(
       default_chunk_size=confluence_request.default_chunk_size,
       default_chunk_overlap=confluence_request.default_chunk_overlap,
       reload_interval=confluence_request.reload_interval,
+      auto_reload_enabled=confluence_request.auto_reload_enabled,
       # Config is the source of truth for ownership; OpenFGA is the derived
       # projection (spec 2026-06-03). Persist the same owner/creator the
       # tuples below encode so the sharing panel reflects the owning team.
@@ -3238,6 +3265,7 @@ async def ingest_confluence_page(
     message="Waiting for ingestor to process...",
     total=1,  # Single page ingestion
     datasource_id=datasource_id,
+    trigger=JobTrigger.AUTOMATIC if is_trusted_ingestor_service(user) else JobTrigger.MANUAL,
   )
 
   if not success:
@@ -3331,6 +3359,7 @@ async def ingest_slack_channel(
     message="Waiting for ingestor to process...",
     total=0,
     datasource_id=datasource_id,
+    trigger=JobTrigger.AUTOMATIC if is_trusted_ingestor_service(user) else JobTrigger.MANUAL,
   )
   if not success:
     raise HTTPException(status_code=500, detail="Failed to create job")
@@ -3351,6 +3380,7 @@ async def ingest_slack_channel(
       default_chunk_size=slack_request.default_chunk_size,
       default_chunk_overlap=slack_request.default_chunk_overlap,
       reload_interval=slack_request.reload_interval,
+      auto_reload_enabled=slack_request.auto_reload_enabled,
       owner_team_slug=(slack_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
       owner_subject=user.subject if not (slack_request.owner_team_slug or "").strip() else None,
@@ -3367,6 +3397,10 @@ async def ingest_slack_channel(
     )
     await metadata_storage.store_datasource_info(datasource_info)
     logger.info(f"Created datasource: {datasource_id}")
+  elif "auto_reload_enabled" in slack_request.model_fields_set:
+    existing_datasource.auto_reload_enabled = slack_request.auto_reload_enabled
+    existing_datasource.reload_interval = slack_request.reload_interval
+    await metadata_storage.store_datasource_info(existing_datasource)
 
   await enqueue_ingestor_request(
     ingestor_type=SLACK_INGESTOR_TYPE,
@@ -3454,6 +3488,7 @@ async def ingest_jira_project(
     message="Waiting for ingestor to process...",
     total=0,
     datasource_id=datasource_id,
+    trigger=JobTrigger.AUTOMATIC if is_trusted_ingestor_service(user) else JobTrigger.MANUAL,
   )
   if not success:
     raise HTTPException(status_code=500, detail="Failed to create job")
@@ -3474,6 +3509,7 @@ async def ingest_jira_project(
       default_chunk_size=jira_request.default_chunk_size,
       default_chunk_overlap=jira_request.default_chunk_overlap,
       reload_interval=jira_request.reload_interval,
+      auto_reload_enabled=jira_request.auto_reload_enabled,
       owner_team_slug=(jira_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
       owner_subject=user.subject if not (jira_request.owner_team_slug or "").strip() else None,
@@ -3492,6 +3528,10 @@ async def ingest_jira_project(
     )
     await metadata_storage.store_datasource_info(datasource_info)
     logger.info(f"Created datasource: {datasource_id}")
+  elif "auto_reload_enabled" in jira_request.model_fields_set:
+    existing_datasource.auto_reload_enabled = jira_request.auto_reload_enabled
+    existing_datasource.reload_interval = jira_request.reload_interval
+    await metadata_storage.store_datasource_info(existing_datasource)
 
   await enqueue_ingestor_request(
     ingestor_type=JIRA_INGESTOR_TYPE,
@@ -3579,6 +3619,7 @@ async def ingest_webex_space(
     message="Waiting for ingestor to process...",
     total=0,
     datasource_id=datasource_id,
+    trigger=JobTrigger.AUTOMATIC if is_trusted_ingestor_service(user) else JobTrigger.MANUAL,
   )
   if not success:
     raise HTTPException(status_code=500, detail="Failed to create job")
@@ -3599,6 +3640,7 @@ async def ingest_webex_space(
       default_chunk_size=webex_request.default_chunk_size,
       default_chunk_overlap=webex_request.default_chunk_overlap,
       reload_interval=webex_request.reload_interval,
+      auto_reload_enabled=webex_request.auto_reload_enabled,
       owner_team_slug=(webex_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
       owner_subject=user.subject if not (webex_request.owner_team_slug or "").strip() else None,
@@ -3614,6 +3656,10 @@ async def ingest_webex_space(
     )
     await metadata_storage.store_datasource_info(datasource_info)
     logger.info(f"Created datasource: {datasource_id}")
+  elif "auto_reload_enabled" in webex_request.model_fields_set:
+    existing_datasource.auto_reload_enabled = webex_request.auto_reload_enabled
+    existing_datasource.reload_interval = webex_request.reload_interval
+    await metadata_storage.store_datasource_info(existing_datasource)
 
   await enqueue_ingestor_request(
     ingestor_type=WEBEX_INGESTOR_TYPE,

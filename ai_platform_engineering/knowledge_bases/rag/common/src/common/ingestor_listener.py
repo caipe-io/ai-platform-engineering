@@ -22,7 +22,7 @@ from common.mongo_storage import MongoStorage, CURRENT_CLAIM, LEASE_SECONDS, Ing
 
 from common.constants import MIN_RELOAD_INTERVAL, ingestor_request_queue
 from common.ingestor import Client
-from common.job_manager import JobManager, JobStatus, is_stale_pending_job
+from common.job_manager import CURRENT_JOB_TRIGGER, JobManager, JobStatus, JobTrigger, is_stale_pending_job
 from common.models.rag import DataSourceInfo
 from common.models.server import IngestorRequest
 from common.utils import get_logger
@@ -97,6 +97,7 @@ async def run_standalone_ingestion(datasource_id: str, operation: Callable[[], A
   if os.getenv("RAG_WRITES_PAUSED", "false").lower() == "true":
     return False
   storage = MongoStorage()
+  trigger = CURRENT_JOB_TRIGGER.set(JobTrigger.AUTOMATIC)
   try:
     await storage.setup()
     try:
@@ -105,6 +106,7 @@ async def run_standalone_ingestion(datasource_id: str, operation: Callable[[], A
       logger.exception("Datasource ingestion lost its lease: %s", datasource_id)
       return False
   finally:
+    CURRENT_JOB_TRIGGER.reset(trigger)
     await storage.aclose()
 
 
@@ -135,6 +137,7 @@ async def reload_persisted_datasources(
   reloaded = 0
   skipped = 0
   now = int(time.time())
+  trigger = CURRENT_JOB_TRIGGER.set(CURRENT_JOB_TRIGGER.get() or JobTrigger.AUTOMATIC)
 
   try:
     try:
@@ -146,6 +149,9 @@ async def reload_persisted_datasources(
 
     for datasource in datasources:
       try:
+        if CURRENT_JOB_TRIGGER.get() == JobTrigger.AUTOMATIC and not datasource.auto_reload_enabled:
+          skipped += 1
+          continue
         if datasource.reload_interval < MIN_RELOAD_INTERVAL:
           logger.warning(
             f"Datasource {datasource.datasource_id} has reload_interval "
@@ -199,6 +205,7 @@ async def reload_persisted_datasources(
     )
     return reloaded, skipped
   finally:
+    CURRENT_JOB_TRIGGER.reset(trigger)
     if owned_storage is not None:
       await owned_storage.aclose()
 
@@ -402,7 +409,11 @@ async def run_ingestor_listener(
             result,
           )
         elif request.command == reload_all_command:
-          schedule(partial(reload_all_handler, client), reload_all_command, request.job_id, result)
+          trigger = CURRENT_JOB_TRIGGER.set(JobTrigger.MANUAL)
+          try:
+            schedule(partial(reload_all_handler, client), reload_all_command, request.job_id, result)
+          finally:
+            CURRENT_JOB_TRIGGER.reset(trigger)
         elif request.command == reload_datasource_command:
           if not request.job_id:
             raise ValueError(f"{reload_datasource_command} command is missing job_id")
