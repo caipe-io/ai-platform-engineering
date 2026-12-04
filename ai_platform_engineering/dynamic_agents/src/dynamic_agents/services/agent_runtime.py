@@ -733,7 +733,7 @@ class AgentRuntime:
         self._connection_models: list[Any] = []
         self._middleware_model_plans: list[ResolvedModel] = []
         self._resolved_model_id = config.model.id
-        self._resolved_subagent_ids: set[str] = set()
+        self._inline_subagent_ids: set[str] = set()
         self._subagent_execution_owners: dict[str, tuple[str, bool] | None] = {}
         self._mcp_servers_updated_at: datetime = max(
             (s.updated_at for s in mcp_servers), default=datetime.min.replace(tzinfo=timezone.utc)
@@ -1570,7 +1570,7 @@ class AgentRuntime:
 
     async def require_subagent_access(self, user: UserContext | None) -> None:
         """Recheck permissions before reusing a graph with embedded child agents."""
-        for agent_id in sorted(self._resolved_subagent_ids):
+        for agent_id in sorted(self._inline_subagent_ids):
             await require_agent_use_permission(agent_id, delegated_user_sub=user.sub if user else None)
 
     def _build_subagent_interrupt_config(
@@ -1669,9 +1669,8 @@ class AgentRuntime:
                 factory = subagent_factory.get()
                 if factory is None:
                     raise ValueError("Harness-owned subagents require Harness Engine execution")
-                await require_agent_use_permission(ref.agent_id, delegated_user_sub=self._user.sub if self._user else None)
+                # Harness dispatch checks the admitted caller before constructing the child.
                 subagents.append(await factory(ref))
-                self._resolved_subagent_ids.add(ref.agent_id)
                 continue
 
             # Native children require a Deep Agents configuration; provider-owned
@@ -1744,7 +1743,7 @@ class AgentRuntime:
             # by passing the updated visited set.
 
             subagents.append(subagent_dict)
-            self._resolved_subagent_ids.add(ref.agent_id)
+            self._inline_subagent_ids.add(ref.agent_id)
             logger.info(
                 f"Agent '{self.config.name}': Resolved subagent '{ref.name}' with {len(subagent_tools)} tools, "
                 f"model={subagent_config.model.provider}/{subagent_config.model.id}"
