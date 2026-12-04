@@ -39,6 +39,7 @@ from langgraph.types import Command
 from llm_wrapper.bedrock_family import resolve_bedrock_client
 from pymongo import MongoClient
 
+from dynamic_agents.auth.authz import require_agent_use_permission
 from dynamic_agents.auth.token_context import get_caller_token
 from dynamic_agents.config import Settings, get_settings
 from dynamic_agents.metrics import metrics as prom_metrics
@@ -108,7 +109,7 @@ from dynamic_agents.services.structured_response import (
     create_submit_structured_response_tool,
     extract_response_format,
 )
-from dynamic_agents.services.subagent_dispatch import subagent_factory
+from dynamic_agents.services.subagent_dispatch import restrict_subagent_tools, subagent_factory
 from dynamic_agents.services.tool_call_recovery import ToolCallRecoveryMiddleware
 from dynamic_agents.services.tracing import TracingManager
 
@@ -727,11 +728,12 @@ class AgentRuntime:
         self._workflow_prompt_addendum: str = ""  # System prompt addendum with workflow info
         # Track config timestamps for cache invalidation
         self._config_updated_at: datetime = config.updated_at
-        self._subagent_models: dict[str, ModelConfig] = {}
+        self._subagent_revisions: dict[str, tuple[datetime, ModelConfig]] = {}
         self._model_connection_revisions: dict[str, str] = {}
         self._connection_models: list[Any] = []
         self._middleware_model_plans: list[ResolvedModel] = []
         self._resolved_model_id = config.model.id
+        self._inline_subagent_ids: set[str] = set()
         self._subagent_execution_owners: dict[str, tuple[str, bool] | None] = {}
         self._mcp_servers_updated_at: datetime = max(
             (s.updated_at for s in mcp_servers), default=datetime.min.replace(tzinfo=timezone.utc)
@@ -1453,14 +1455,14 @@ class AgentRuntime:
         # fetch_url tool (disabled by default)
         fetch_url_config = config.builtin_tools.fetch_url
         if fetch_url_config and fetch_url_config.enabled:
-            allowed_domains = fetch_url_config.allowed_domains or "*"
+            allowed_domains = fetch_url_config.allowed_domains
             tools.append(create_fetch_url_tool(allowed_domains=allowed_domains))
             config_summary["fetch_url"] = {"allowed_domains": allowed_domains}
 
         # curl tool (disabled by default) — supports PUT/POST/PATCH/DELETE
         curl_config = config.builtin_tools.curl
         if curl_config and curl_config.enabled:
-            allowed_domains = curl_config.allowed_domains or "*"
+            allowed_domains = curl_config.allowed_domains
             https_only = curl_config.https_only if curl_config.https_only is not None else True
             allow_non_public_urls = curl_config.allow_non_public_urls if curl_config.allow_non_public_urls is not None else False
             tools.append(create_curl_tool(allowed_domains=allowed_domains, https_only=https_only, allow_non_public_urls=allow_non_public_urls))
@@ -1566,6 +1568,59 @@ class AgentRuntime:
                     interrupt_config[full_name] = resolved_cfg
         return interrupt_config
 
+    async def require_subagent_access(self, user: UserContext | None) -> None:
+        """Recheck permissions before reusing a graph with embedded child agents."""
+        for agent_id in sorted(self._inline_subagent_ids):
+            await require_agent_use_permission(agent_id, delegated_user_sub=user.sub if user else None)
+
+    def _build_subagent_interrupt_config(
+        self,
+        tools: list,
+        builtin_tool_names: set[str],
+        child: DynamicAgentConfig,
+    ) -> dict[str, Any]:
+        parent_policy = self._build_interrupt_config(tools, builtin_tool_names)
+        child_policy = self._build_interrupt_config(tools, builtin_tool_names, agent_config=child)
+        combined: dict[str, Any] = {}
+        for tool in tools:
+            parent_setting = parent_policy.get(tool.name)
+            child_setting = child_policy.get(tool.name)
+            if not (parent_setting and child_setting):
+                if parent_setting or child_setting:
+                    combined[tool.name] = parent_setting or child_setting
+                continue
+            if parent_setting is True or child_setting is True:
+                combined[tool.name] = child_setting if parent_setting is True else parent_setting
+                continue
+            shared_decisions = [
+                decision
+                for decision in parent_setting["allowed_decisions"]
+                if decision in child_setting["allowed_decisions"]
+            ]
+            # An incompatible pair may reject the call but may never run it.
+            combined[tool.name] = {"allowed_decisions": shared_decisions or ["reject"]}
+        return combined
+
+    def _subagent_datasource_provider(
+        self,
+        child: DynamicAgentConfig,
+    ) -> Callable[[], list[str]] | None:
+        def scope(config: DynamicAgentConfig) -> Callable[[], list[str]] | None:
+            if config.datasource_ids is None and config.rag_collection_ids is None:
+                return None
+            return self._rag_datasource_provider(config) or (lambda: list(config.datasource_ids or []))
+
+        parent_scope = scope(self.config)
+        child_scope = scope(child)
+        if parent_scope is None or child_scope is None:
+            return parent_scope or child_scope
+
+        def shared_scope() -> list[str]:
+            parent_ids = set(parent_scope())
+            return [source_id for source_id in child_scope() if source_id in parent_ids]
+
+        return shared_scope
+
     async def _resolve_subagents(
         self,
         refs: list[SubAgentRef],
@@ -1614,6 +1669,7 @@ class AgentRuntime:
                 factory = subagent_factory.get()
                 if factory is None:
                     raise ValueError("Harness-owned subagents require Harness Engine execution")
+                # Harness dispatch checks the admitted caller before constructing the child.
                 subagents.append(await factory(ref))
                 continue
 
@@ -1628,19 +1684,20 @@ class AgentRuntime:
                 logger.warning(f"Agent '{self.config.name}': Subagent '{ref.name}' is disabled, skipping")
                 continue
 
-            # Build MCP tools for subagent
+            await require_agent_use_permission(ref.agent_id, delegated_user_sub=self._user.sub if self._user else None)
+            subagent_config = restrict_subagent_tools(self.config, subagent_config)
             subagent_tools, builtin_tool_names = await self._build_subagent_tools(subagent_config)
-            interrupt_config = self._build_interrupt_config(
-                subagent_tools,
-                builtin_tool_names,
-                agent_config=subagent_config,
+            interrupt_config = self._build_subagent_interrupt_config(
+                subagent_tools, builtin_tool_names, subagent_config,
             )
 
             # System prompt from subagent config
             subagent_prompt = subagent_config.system_prompt
 
             # Instantiate subagent LLM (uses its own configured model)
-            self._subagent_models[ref.agent_id] = subagent_config.model.model_copy(deep=True)
+            self._subagent_revisions[ref.agent_id] = (
+                subagent_config.updated_at, subagent_config.model.model_copy(deep=True),
+            )
             subagent_plan = await self._resolve_model_connection(subagent_config.model.id)
             subagent_llm = get_llm(
                 subagent_plan.provider if subagent_plan else subagent_config.model.provider,
@@ -1686,6 +1743,7 @@ class AgentRuntime:
             # by passing the updated visited set.
 
             subagents.append(subagent_dict)
+            self._inline_subagent_ids.add(ref.agent_id)
             logger.info(
                 f"Agent '{self.config.name}': Resolved subagent '{ref.name}' with {len(subagent_tools)} tools, "
                 f"model={subagent_config.model.provider}/{subagent_config.model.id}"
@@ -1745,17 +1803,12 @@ class AgentRuntime:
                     ]
                     logger.warning(f"Subagent '{subagent_config.name}': failed MCP servers: {'; '.join(error_parts)}")
                 mcp_tools, _ = filter_tools_by_allowed(all_tools, subagent_config.allowed_tools)
-                datasource_provider = self._rag_datasource_provider(subagent_config)
-                static_datasource_ids = subagent_config.datasource_ids
-                if static_datasource_ids is None and subagent_config.rag_collection_ids is not None:
-                    static_datasource_ids = []
-                if static_datasource_ids is not None or datasource_provider is not None:
-                    mcp_tools = pin_datasource_filters(
-                        mcp_tools,
-                        static_datasource_ids,
-                        agent_name=subagent_config.name,
-                        datasource_ids_provider=datasource_provider,
-                    )
+                mcp_tools = pin_datasource_filters(
+                    mcp_tools,
+                    None,
+                    agent_name=subagent_config.name,
+                    datasource_ids_provider=self._subagent_datasource_provider(subagent_config),
+                )
                 tools.extend(mcp_tools)
 
         # 2. Add only the remote A2A agents selected on this subagent.
@@ -1857,9 +1910,9 @@ class AgentRuntime:
                 execution = self._mongo_service.get_agent_execution(agent_id)
                 if self._subagent_execution_owner(execution) != owner:
                     return True
-            for agent_id, model in getattr(self, "_subagent_models", {}).items():
+            for agent_id, revision in getattr(self, "_subagent_revisions", {}).items():
                 subagent = self._mongo_service.get_agent(agent_id)
-                if subagent is None or subagent.model != model:
+                if subagent is None or (subagent.updated_at, subagent.model) != revision:
                     return True
         current_mcp_max = max((s.updated_at for s in mcp_servers), default=datetime.min.replace(tzinfo=timezone.utc))
         if current_mcp_max != self._mcp_servers_updated_at:
@@ -2324,6 +2377,11 @@ class AgentRuntime:
                     continue
 
                 action_requests = interrupt_value.get("action_requests", [])
+                review_policies = {
+                    config.get("action_name"): config.get("allowed_decisions")
+                    for config in interrupt_value.get("review_configs", [])
+                    if isinstance(config, dict)
+                }
 
                 # Check for form_input first (request_user_input is always solo)
                 for action in action_requests:
@@ -2348,7 +2406,7 @@ class AgentRuntime:
                     tool_name = action.get("name", "")
                     tool_call_id = action.get("id") or (str(interrupt.id) if action_index == 0 else f"{interrupt.id}:{action_index}")
                     args = action.get("args", {})
-                    allowed_decisions = self._get_allowed_decisions_for_tool(tool_name)
+                    allowed_decisions = review_policies.get(tool_name) or self._get_allowed_decisions_for_tool(tool_name)
                     tool_approvals.append(
                         {
                             "tool_name": tool_name,

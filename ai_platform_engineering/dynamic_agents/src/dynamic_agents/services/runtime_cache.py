@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
 from pymongo import MongoClient
 
 from dynamic_agents.auth.token_context import get_caller_token
@@ -170,9 +171,8 @@ class AgentRuntimeCache:
     ) -> "AgentRuntime":
         """Get an existing runtime or create a new one.
 
-        Uses a single-flight pattern: if multiple concurrent requests arrive
-        for the same key, only the first performs initialization. Others await
-        the same future, receiving the same runtime (or the same exception).
+        Concurrent requests for the same key wait on one initialization.
+        Each caller then validates the runtime under its own reservation.
 
         Raises:
             RuntimeCapacityError: If the cache is full and all runtimes are streaming.
@@ -192,6 +192,11 @@ class AgentRuntimeCache:
             same_format = self._pending_response_formats.get(key) == requested_format
             try:
                 await asyncio.shield(pending)
+            except HTTPException as error:
+                # Authorization belongs to the first caller. The waiter must
+                # acquire its own reservation and check its own permissions.
+                if error.status_code not in (401, 403):
+                    raise
             except RuntimeInitError:
                 if same_format:
                     raise
@@ -236,6 +241,8 @@ class AgentRuntimeCache:
                     prom_metrics.runtime_cache_evictions_total.labels(reason="expired").inc()
                     self._update_metrics()
                 else:
+                    if agent_config.subagents:
+                        await runtime.require_subagent_access(user)
                     runtime.touch()
                     logger.debug("Runtime cache hit for agent %s session %s", agent_config.id, session_id)
                     fut.set_result(runtime)
@@ -290,6 +297,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception("Ephemeral runtime initialization failed for agent '%s'", agent_config.id)
             raise RuntimeInitError(agent_config.id, e) from e
@@ -327,6 +337,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception(
                 "Persistent runtime initialization failed for agent '%s'",
@@ -377,6 +390,9 @@ class AgentRuntimeCache:
         )
         try:
             await runtime.initialize()
+        except HTTPException:
+            await runtime.cleanup()
+            raise
         except Exception as e:
             logger.exception("Runtime initialization failed for agent '%s'", agent_config.id)
             raise RuntimeInitError(agent_config.id, e) from e
