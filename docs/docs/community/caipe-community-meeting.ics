@@ -22,15 +22,15 @@ TZNAME:CEST
 END:DAYLIGHT
 END:VTIMEZONE
 BEGIN:VEVENT
-DTSTART;TZID=Europe/Berlin:20250717T180000
-DTEND;TZID=Europe/Berlin:20250717T190000
-RRULE:FREQ=WEEKLY;BYDAY=TH
+DTSTART;TZID=Europe/Berlin:20261207T190000
+DTEND;TZID=Europe/Berlin:20261207T200000
+RRULE:FREQ=WEEKLY;BYDAY=MO
 SUMMARY:CAIPE Community Weekly Meeting
-DESCRIPTION:Join the CAIPE community for weekly discussions on multi-agent systems, platform engineering, and project updates.\n\nLinks:\n- Getting Started: https://caipe.io/docs/getting-started/quick-start\n- Meeting Recordings: https://caipe.io/docs/community/meeting-recordings\n- Governance: https://github.com/caipe-io/governance\n- Roadmap: https://github.com/orgs/cnoe-io/projects/9\n\nJoin Webex: https://go.webex.com/meet/cnoe
-LOCATION:https://go.webex.com/meet/cnoe
+DESCRIPTION:Join the CAIPE community for weekly discussions on multi-agent systems, platform engineering, and project updates.\n\nLinks:\n- Getting Started: https://caipe.io/docs/getting-started/quick-start\n- Meeting Recordings: https://caipe.io/docs/community/meeting-recordings\n- Governance: https://github.com/caipe-io/governance\n- Roadmap: https://github.com/orgs/caipe-io/projects/1\n\nLFX Zoom meeting invite: https://app.lfx.dev/meetings/98086663485
+LOCATION:https://app.lfx.dev/meetings/98086663485
 ORGANIZER;CN=CAIPE Community:MAILTO:caipe-community@googlegroups.com
 UID:caipe-community-meeting@caipe.io
-SEQUENCE:0
+SEQUENCE:1
 STATUS:CONFIRMED
 BEGIN:VALARM
 TRIGGER:-PT15M
