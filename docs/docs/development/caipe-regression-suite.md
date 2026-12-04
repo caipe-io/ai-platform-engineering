@@ -117,7 +117,7 @@ enough to determine which kind of evidence they provide.
 | WF-04 | core | Create an owned schedule; verify timezone/next run and one bounded real invocation; disable prevents another run; delete cleans jobs and grants |
 | SKL-01 | core | Discover/filter/preview/import or clone a safe skill; edit/save/reload/update/remove it; invalid/flagged packages fail without partial install |
 | SKL-02 | core | Private/team/global skill access and revoke hold in catalog, direct API and execution; installed baseline skills survive upgrade |
-| INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials |
+| INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials. Host-managed feedback uses repository-scoped GitHub App installation tokens when configured |
 | OBS-01 | core | Health, audit and metrics agree with observed operations; mutations have attributable audit records without secrets |
 | RBAC-01 | core | Non-admin admin surfaces and direct mutation APIs enforce their declared boundary; UI hiding alone is insufficient |
 | UX-01 | core | Changed routes/tabs support direct URL, refresh/back, async search, empty/error states, keyboard focus and narrow viewport; no stale page links |
