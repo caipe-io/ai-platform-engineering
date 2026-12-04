@@ -242,7 +242,8 @@ async def test_cutover_does_not_replay_due_or_uncertain_requests(mongo, status):
     assert (await db.autonomous_delayed_runs.find_one({"_id": "future"}))["status"] == "pending"
 
 
-async def test_copy_resumes_after_source_fenced(mongo, monkeypatch):
+@pytest.mark.parametrize("delete_during_interruption", [False, True])
+async def test_copy_resumes_after_source_fenced(mongo, monkeypatch, delete_during_interruption):
     db = mongo._require_primary()
     await db.schedules.insert_one(source())
     await db.schedule_one_off_runs.insert_one({"one_off_run_id": "future", "schedule_id": "sched_example", "run_at": datetime(2099, 1, 1, tzinfo=timezone.utc), "status": "pending"})
@@ -262,6 +263,14 @@ async def test_copy_resumes_after_source_fenced(mongo, monkeypatch):
     fenced = await db.schedules.find_one({})
     assert fenced["execution_backend"] == "autonomous" and fenced["autonomous_migration_pending"]
     monkeypatch.setattr(collection, "update_one", update)
+    if delete_during_interruption:
+        await mongo.delete_task("sched_example")
+        assert (await db.schedules.find_one({}))["autonomous_task_deleted_at"]
+        assert await scheduler_migration.migrate_schedules(mongo, dry_run=True) == 0
+        assert await scheduler_migration.migrate_schedules(mongo) == 0
+        assert await mongo.get_task("sched_example") is None
+        assert await collection.count_documents({}) == 0
+        return
     assert await scheduler_migration.migrate_schedules(mongo) == 0
     assert await collection.count_documents({}) == 1
     assert "autonomous_migration_pending" not in await db.schedules.find_one({})
@@ -348,3 +357,40 @@ async def test_cancelled_claim_fences_late_write_without_touching_another_worker
     assert await queue.find_one_and_update({"_id": "pending", "status": "pending"}, {"$set": {"status": "claimed", "dispatch_token": "cancelled-worker"}}) is None
     await delayed_runs._fail_interrupted_claim("other", "cancelled-worker")
     assert (await queue.find_one({"_id": "other"}))["status"] == "claimed"
+
+
+async def test_deleted_import_does_not_return_if_copy_stopped_before_source_fence(mongo, monkeypatch):
+    db = mongo._require_primary()
+    await db.schedules.insert_one({**source(), "enabled": True})
+    create = mongo.create_task
+
+    async def create_then_delete(task, **kwargs):
+        await create(task, **kwargs)
+        await mongo.delete_task(task.id)
+        raise RuntimeError("import interrupted before fencing")
+
+    monkeypatch.setattr(mongo, "create_task", create_then_delete)
+    with pytest.raises(RuntimeError, match="before fencing"):
+        await scheduler_migration.migrate_schedules(mongo)
+    monkeypatch.setattr(mongo, "create_task", create)
+    receipt = await db.schedules.find_one({})
+    assert receipt["execution_backend"] == "autonomous" and receipt["autonomous_task_deleted_at"]
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await mongo.get_task("sched_example") is None
+
+
+async def test_failed_deletion_receipt_keeps_imported_task(mongo, monkeypatch):
+    db = mongo._require_primary()
+    await db.schedules.insert_one(source())
+    await scheduler_migration.migrate_schedules(mongo)
+    collection = db.schedules
+
+    class DeletionDatabase:
+        def __getitem__(self, name):
+            return collection if name == mongo.settings.scheduler_schedules_collection else db[name]
+
+    monkeypatch.setattr(mongo, "_require_primary", lambda: DeletionDatabase())
+    monkeypatch.setattr(collection, "update_one", AsyncMock(side_effect=RuntimeError("receipt unavailable")))
+    with pytest.raises(RuntimeError, match="receipt unavailable"):
+        await mongo.delete_task("sched_example")
+    assert await mongo.get_task("sched_example") is not None

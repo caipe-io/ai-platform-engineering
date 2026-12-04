@@ -526,6 +526,19 @@ class MongoService:
         return await self._doc_to_task(saved)
 
     async def delete_task(self, task_id: str) -> None:
+        task = await self._tasks().find_one({"_id": task_id}, {"migration": 1})
+        if task is None:
+            raise TaskNotFoundError(task_id)
+        migration = task.get("migration") or {}
+        if migration.get("source") == "scheduler":
+            # Persist deletion intent before removing the imported definition,
+            # including when migration stopped before its copy/receipt finished.
+            await self._require_primary()[self.settings.scheduler_schedules_collection].update_one(
+                {"schedule_id": migration["schedule_id"]},
+                {"$set": {"execution_backend": "autonomous", "autonomous_task_id": task_id,
+                          "autonomous_task_deleted_at": datetime.now(timezone.utc)},
+                 "$unset": {"autonomous_migration_pending": ""}},
+            )
         result = await self._tasks().delete_one({"_id": task_id})
         if result.deleted_count == 0:
             raise TaskNotFoundError(task_id)

@@ -1072,3 +1072,31 @@ async def test_cancelled_execution_records_terminal_failure(store, task):
     run = (await store.list_all())[0]
     assert run.status == TaskStatus.FAILED and run.finished_at is not None
     assert not run.retryable
+
+
+async def test_cancellation_after_initial_run_write_records_terminal_state(store, task):
+    persisted = asyncio.Event()
+    statuses = []
+
+    class InterruptedStore(_DictRunStore):
+        async def record(self, run):
+            statuses.append(run.status)
+            await super().record(run.model_copy(deep=True))
+            if run.status == TaskStatus.RUNNING:
+                persisted.set()
+                await asyncio.Event().wait()
+
+    interrupted = InterruptedStore()
+    set_run_store(interrupted)
+    invoke = AsyncMock()
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=invoke):
+        running = asyncio.create_task(execute_task(task))
+        await asyncio.wait_for(persisted.wait(), timeout=2)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    invoke.assert_not_awaited()
+    assert statuses == [TaskStatus.RUNNING, TaskStatus.FAILED]
+    run = (await interrupted.list_all())[0]
+    assert run.status == TaskStatus.FAILED and run.finished_at is not None
+    assert not run.retryable

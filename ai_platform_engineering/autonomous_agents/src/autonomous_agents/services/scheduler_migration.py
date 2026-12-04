@@ -87,7 +87,7 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
     tasks = []
     cutover = settings.scheduler_migration_cutover_at or datetime.now(timezone.utc)
     schedule_from = cutover + timedelta(microseconds=1)
-    documents = [doc async for doc in source.find({"$or": [
+    documents = [doc async for doc in source.find({"autonomous_task_deleted_at": {"$exists": False}, "$or": [
         {"execution_backend": {"$ne": "autonomous"}}, {"autonomous_migration_pending": True},
     ]})]
     agent_ids = list({doc["agent_id"] for doc in documents if not (doc.get("title") or "").strip()})
@@ -125,6 +125,10 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
         return len(tasks)
     migrated = 0
     for task in tasks:
+        # A deletion after preflight is durable on the retained source record.
+        # An interrupted import must not turn that user's schedule back on.
+        if await source.find_one({"schedule_id": task.id, "autonomous_task_deleted_at": {"$exists": True}}):
+            continue
         try:
             await mongo.create_task(task, schedule_from=schedule_from)
             migrated += 1

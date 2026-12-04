@@ -388,20 +388,18 @@ async def execute_task(
     )
 
     store = get_run_store()
-    # Persist the RUNNING state so observers (UI, CLI) can see in-flight
-    # work, not only completed runs. Failure here MUST NOT abort the
-    # task — see _record_safely.
-    await _record_safely(store, run)
-
-    logger.info(
-        "[%s] Starting run %s%s",
-        task.id,
-        run_id,
-        f" (follow-up to {follow_up.parent_run_id})" if follow_up else "",
-    )
     response_text: str | None = None
     error_text: str | None = None
     try:
+        # Initial persistence may save RUNNING before cancellation interrupts
+        # its summary update. Keep it inside terminal-state finalization too.
+        await _record_safely(store, run)
+        logger.info(
+            "[%s] Starting run %s%s",
+            task.id,
+            run_id,
+            f" (follow-up to {follow_up.parent_run_id})" if follow_up else "",
+        )
         if not effective_task.dynamic_agent_id:
             # Every autonomous task runs against a dynamic agent. A task
             # without a dynamic_agent_id predates the dynamic-only routing
