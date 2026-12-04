@@ -127,17 +127,22 @@ MCP integrations are enabled via Helm tags. Common profiles:
 
 ## Step 4 — Install
 
+The install timeout below gives the bundled Keycloak time to start and its
+Admin API scope hook time to finish.
+
 ```bash
 # Minimal chart install
 helm install ai-platform-engineering \
   oci://ghcr.io/cnoe-io/charts/ai-platform-engineering \
   --version <VERSION> \
+  --timeout 10m \
   --values values-secrets.yaml
 
 # With basic MCP integrations
 helm install ai-platform-engineering \
   oci://ghcr.io/cnoe-io/charts/ai-platform-engineering \
   --version <VERSION> \
+  --timeout 10m \
   --values values-secrets.yaml \
   --set tags.basic=true
 
@@ -145,6 +150,7 @@ helm install ai-platform-engineering \
 helm install ai-platform-engineering \
   oci://ghcr.io/cnoe-io/charts/ai-platform-engineering \
   --version <VERSION> \
+  --timeout 10m \
   --values values-external-secrets.yaml
 ```
 

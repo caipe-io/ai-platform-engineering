@@ -84,6 +84,7 @@ enough to determine which kind of evidence they provide.
 | REL-03 | core | Source-drift validation passes for all current page routes and API families; inspect catch-all destinations, tabs, handlers and feature flags separately |
 | REL-04 | core | Versioned run input generates deterministic offline HTML and a matching release summary; planned-but-missing cases stay NOT_RUN; counts, suite/verdict rollups, cleanup failures and sharing boundaries remain accurate |
 | REL-05 | core | RC entries publish only after required artifact builds succeed for the tagged commit; incremental/full comparison baselines and install commands are exact; stable changelog rollups and latest aliases remain isolated from candidates |
+| REL-06 | core | Merged work links to an explicitly referenced eligible issue; apply records the link, report previews it, and existing closing links take precedence |
 | PRE-01 | core | Verify target, versions, personas and enabled-profile inventory; scope each case's model/tool, destination and cleanup prerequisites |
 | DEP-01 | core | Verify UI/API/worker versions, readiness and critical routes; distinguish deployment health from functional execution |
 | DEP-02 | core | Upgrade an isolated baseline with retained configuration/data; preserve existing models, catalogs, assistant bindings, credentials and volumes; verify rollback compatibility |
@@ -116,7 +117,7 @@ enough to determine which kind of evidence they provide.
 | WF-04 | core | Create an owned schedule; verify timezone/next run and one bounded real invocation; disable prevents another run; delete cleans jobs and grants |
 | SKL-01 | core | Discover/filter/preview/import or clone a safe skill; edit/save/reload/update/remove it; invalid/flagged packages fail without partial install |
 | SKL-02 | core | Private/team/global skill access and revoke hold in catalog, direct API and execution; installed baseline skills survive upgrade |
-| INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials |
+| INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials. Host-managed feedback uses repository-scoped GitHub App installation tokens when configured |
 | OBS-01 | core | Health, audit and metrics agree with observed operations; mutations have attributable audit records without secrets |
 | RBAC-01 | core | Non-admin admin surfaces and direct mutation APIs enforce their declared boundary; UI hiding alone is insufficient |
 | UX-01 | core | Changed routes/tabs support direct URL, refresh/back, async search, empty/error states, keyboard focus and narrow viewport; no stale page links |
@@ -162,7 +163,7 @@ platform changes use an isolated deployment with explicit scope.
 | AUTO-05 | autonomous | Scheduler cutover preserves every owner, agent, enabled state, Unix cron/timezone, attributes, version, one-off and previous chat; repeated or interrupted migration cannot duplicate execution or resurrect deleted tasks; affected owners see the migration notice; the Scheduler disable flag stops legacy dispatch, migrated records are fenced from legacy writes/runs, and installed MCP contracts use the same authenticated Autonomous lifecycle |
 | NOTIF-01 | notifications | Real allowed events create the correct recipient's in-app notification; unread counts, pagination, mark-read and safe deep links persist; other users cannot read or update it |
 | NOTIF-02 | notifications | Preferences, severity/channel filters, deduplication and approved Slack/Webex delivery behave as configured; opt-out and invalid destinations prevent delivery; retries do not duplicate actions |
-| NOTIF-03 | notifications | App-scoped notification publishing validates declared capability, recipient and installation scope; disabled/foreign apps, forged publisher identity and unsafe action links are denied |
+| NOTIF-03 | notifications | App-scoped notification publishing validates declared capability, recipient and installation scope; disabled/foreign apps, forged publisher identity and unsafe action links are denied. App-managed registration retains the recipient's inbox and explicit opt-outs across registration |
 | OBS-02 | core | Audit queries/filtering/pagination and actor/object/run correlation match real success/failure; storage or writer failure is visible; private prompts, credentials and another tenant's records stay concealed |
 | OBS-03 | core | Insights statistics and feedback filters, aggregates, and trends match disposable fixture operations. Feedback reports pending requests and applies only the current results. Cached responses respect current authorization and resource scope. Feedback edits and raw activity enforce ownership and admin policy |
 | DEP-04 | core | Isolated mixed host/app/worker versions and migration interruption preserve compatibility or reject unsupported combinations visibly; compatible restore/revert recovers stored catalogs, bindings and grants |
