@@ -140,7 +140,7 @@ docker pull quay.io/keycloak/keycloak:25.0
 make test-rbac
 ```
 
-This is what CI runs. Locally it brings up the dev compose file with `COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"` (with e2e env vars from `E2E_COMPOSE_ENV` in the Makefile), seeds personas, runs all three test layers, then tears the stack down.
+This is what CI runs. Locally it brings up the dev compose file with `COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"` (with e2e env vars from `E2E_COMPOSE_ENV` in the Makefile), seeds personas, runs all three test layers, then tears the stack down. On failure, `make test-rbac-logs` saves container status and logs to `test-results/docker-logs/` before teardown. MCP-server and bot profiles are left out because their containers exit without external credentials.
 
 ### Run only one layer
 ```bash
@@ -162,7 +162,7 @@ Equivalent for Jest: `make test-rbac-jest -- --testNamePattern "User Story 4"`.
 make test-rbac-up
 
 # Or by hand:
-export COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"
+export COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"
 export E2E_RUN=true
 export MONGODB_HOST_PORT=28017
 export SUPERVISOR_HOST_PORT=28000
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - uses: astral-sh/setup-uv@v4
-      - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot" docker compose -f docker-compose.dev.yaml pull
+      - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag" docker compose -f docker-compose.dev.yaml pull
       - run: make test-rbac
       - if: failure()
         uses: actions/upload-artifact@v4

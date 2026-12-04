@@ -503,7 +503,10 @@ scan-image: ## Scan a single image with grype (make scan-image IMG=ghcr.io/caipe
 
 # Profile selection. Override with E2E_PROFILES=...
 # All profiles live in docker-compose.dev.yaml — no separate e2e compose file.
-E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot
+# No MCP-server or chat-bot profiles: those containers exit without external
+# credentials, which fails `up --wait`, and no Playwright spec calls them.
+E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag
+E2E_LOG_DIR    ?= test-results/docker-logs
 E2E_COMPOSE    := -f docker-compose.dev.yaml
 E2E_KC_URL     ?= http://localhost:7080
 E2E_KC_REALM   ?= cnoe
@@ -527,7 +530,7 @@ E2E_COMPOSE_ENV := \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
   RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
 
-.PHONY: test-rbac test-rbac-lint test-rbac-up test-rbac-down test-rbac-jest test-rbac-pytest test-rbac-e2e
+.PHONY: test-rbac test-rbac-lint test-rbac-up test-rbac-logs test-rbac-down test-rbac-jest test-rbac-pytest test-rbac-e2e
 
 test-rbac-lint: ## Lint the RBAC matrix + realm-config-extras (T009/T011/T012). No services required.
 	@echo "[test-rbac-lint] running matrix linter (T009)…"
@@ -567,6 +570,14 @@ test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + agents + m
 	@echo "[test-rbac-up] running init-idp.sh to seed realm + personas…"
 	@KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) bash deploy/keycloak/init-idp.sh
 	@echo "[test-rbac-up] stack is ready. KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM)"
+
+test-rbac-logs: ## Save e2e stack container status and logs to $(E2E_LOG_DIR). Run before test-rbac-down.
+	@mkdir -p $(E2E_LOG_DIR)
+	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) ps -a > $(E2E_LOG_DIR)/ps.txt 2>&1 || true
+	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) logs --no-color --timestamps > $(E2E_LOG_DIR)/all.log 2>&1 || true
+	@echo "[test-rbac-logs] wrote $(E2E_LOG_DIR)/ps.txt and $(E2E_LOG_DIR)/all.log"
 
 test-rbac-down: ## Tear down the e2e stack (volumes removed).
 	@echo "[test-rbac-down] tearing down e2e stack…"
@@ -673,6 +684,7 @@ test-rbac: ## Full comprehensive RBAC suite: lint + (optional online stack) + py
 	@if [ "$(RBAC_E2E)" = "1" ]; then \
 	   echo "[test-rbac] RBAC_E2E=1 — bringing up stack and running playwright"; \
 	   $(MAKE) test-rbac-up && $(MAKE) test-rbac-e2e || RC=$$?; \
+	   if [ -n "$${RC:-}" ]; then $(MAKE) test-rbac-logs; fi; \
 	   $(MAKE) test-rbac-down; \
 	   exit $${RC:-0}; \
 	 else \
