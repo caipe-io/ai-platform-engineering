@@ -569,12 +569,17 @@ Verify:
 - Realm roles include only coarse/bootstrap roles for new assignments.
 - Resource-specific Keycloak roles are no longer used for new grants.
 
-#### Prepare Slack ratings if the Slack bot is enabled
+#### Require authentication for Slack ratings
 
-Before upgrading the UI, follow [Slack Bot OBO Configuration](#slack-bot-obo-configuration) to set
-`SLACK_INTEGRATION_ENABLE_AUTH: "true"` and provision the shared Slack OAuth2 client secret
-for the bot and Keycloak. Roll out the updated Slack bot first and confirm it can obtain
-a service-account token. The upgraded UI requires this token to accept Slack ratings.
+Existing self-hosted Slack bots continue to submit ratings with their current configuration.
+The UI accepts legacy server-to-server Slack ratings when `FEEDBACK_REQUIRE_SLACK_AUTH` is
+unset or set to `"false"`. Browser ratings still require a signed-in user.
+
+To require authentication for Slack ratings, set `caipe-ui.config.FEEDBACK_REQUIRE_SLACK_AUTH`
+to `"true"`. If Slack is enabled, first follow
+[Slack Bot OBO Configuration](#slack-bot-obo-configuration) to provision the shared OAuth2
+client secret and enable `SLACK_INTEGRATION_ENABLE_AUTH`. Roll out the updated bot and
+confirm it can obtain a service-account token before enabling this UI setting.
 
 ### 4. Upgrade CAIPE
 

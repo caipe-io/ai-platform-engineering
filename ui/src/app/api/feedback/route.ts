@@ -98,24 +98,38 @@ async function authenticateFeedbackRequest(request: NextRequest) {
   return { auth, session, slack };
 }
 
+function allowsLegacySlackRequest(request: NextRequest, rejection: NextResponse): boolean {
+  const requireAuth = process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+  return (requireAuth === undefined || requireAuth === "false")
+    && rejection.status === 401
+    && !request.headers.has("authorization")
+    && !request.headers.has("cookie")
+    && !request.headers.has("origin")
+    && !request.headers.has("sec-fetch-site");
+}
+
 /**
  * POST /api/feedback
  * Submit user feedback for a message — writes to MongoDB + Langfuse
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const caller = await authenticateFeedbackRequest(request);
-    if (caller instanceof NextResponse) return caller;
-    const { auth, session, slack } = caller;
-    if (!slack) await requireRbacPermission(session, "feedback", "submit");
+    const authentication = await authenticateFeedbackRequest(request);
+    if (authentication instanceof NextResponse && !allowsLegacySlackRequest(request, authentication)) {
+      return authentication;
+    }
+    const caller = authentication instanceof NextResponse ? null : authentication;
+    if (caller && !caller.slack) await requireRbacPermission(caller.session, "feedback", "submit");
 
     const body: FeedbackRequest = await request.json();
+    if (authentication instanceof NextResponse && body?.source !== "slack") return authentication;
+    const slack = caller?.slack ?? true;
     const source = slack ? "slack" : "web";
     if ((body.source ?? "web") !== source) {
       return NextResponse.json({ success: false, message: "Feedback source is not allowed for this caller" }, { status: 403 });
     }
-    // Only the authenticated Slack integration can attest to its user's identity.
-    const userEmail = (slack ? body.userEmail : auth.email) || null;
+    // Browser attribution always comes from the authenticated user.
+    const userEmail = (slack ? body.userEmail : caller?.auth.email) || null;
 
     // Validate required fields
     if (!body.conversationId && !body.traceId && !body.messageId) {
@@ -213,7 +227,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             value: scoreValue,
             comment,
             user_email: userEmail,
-            user_id: slack ? body.userId || null : auth.subject,
+            user_id: slack ? body.userId || null : caller?.auth.subject,
             message_id: body.messageId || null,
             conversation_id: body.conversationId || null,
             channel_id: null,

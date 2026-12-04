@@ -85,11 +85,11 @@ beforeAll(async () => {
 // Helpers
 // ============================================================================
 
-function makePostRequest(body: Record<string, unknown>): NextRequest {
+function makePostRequest(body: Record<string, unknown>, headers?: Record<string, string>): NextRequest {
   return new NextRequest('http://localhost:3000/api/feedback', {
     method: 'POST',
     body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
   });
 }
 
@@ -120,17 +120,65 @@ function resetMocks() {
 // ============================================================================
 
 describe('feedback authentication', () => {
-  beforeEach(resetMocks);
+  const originalRequireSlackAuth = process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
 
-  it.each([401, 403])('propagates auth rejection %d without accepting scores or storing ratings', async (status) => {
+  beforeEach(() => {
+    resetMocks();
+    delete process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+  });
+  afterEach(() => {
+    if (originalRequireSlackAuth === undefined) delete process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+    else process.env.FEEDBACK_REQUIRE_SLACK_AUTH = originalRequireSlackAuth;
+  });
+
+  it.each([401, 403])('GRID propagates auth rejection %d before processing Slack ratings', async (status) => {
+    process.env.FEEDBACK_REQUIRE_SLACK_AUTH = 'true';
     mockAuthenticate.mockResolvedValue(NextResponse.json({ success: false }, { status }));
-    const req = makePostRequest({ conversationId: 'conv-1', feedbackType: 'like' });
+    const req = makePostRequest({ conversationId: 'conv-1', feedbackType: 'like', source: 'slack' });
     const parse = jest.spyOn(req, 'json');
     expect((await POST(req)).status).toBe(status);
     expect(parse).not.toHaveBeenCalled();
     expect(mockInsertOne).not.toHaveBeenCalled();
     expect(mockUpdateOne).not.toHaveBeenCalled();
     expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it.each([['like', 'thumbs_up'], ['dislike', 'thumbs_down']])(
+    'accepts an existing Slack %s rating with the default self-hosted configuration',
+    async (feedbackType, value) => {
+      mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+      const res = await POST(makePostRequest({
+        conversationId: 'slack-conversation', threadTs: 'thread', userId: 'U99', feedbackType, source: 'slack',
+      }));
+      expect(res.status).toBe(200);
+      expect(mockUpdateOne.mock.calls[0][1].$set.value).toBe(value);
+      expect(mockScore).toHaveBeenCalledTimes(2);
+      expect(mockScore).toHaveBeenCalledWith(expect.objectContaining({ name: 'all', value }));
+    },
+  );
+
+  it.each([
+    ['authorization', 'Bearer invalid-token'],
+    ['cookie', 'session=expired'],
+    ['origin', 'https://another.example'],
+    ['sec-fetch-site', 'same-origin'],
+  ])('does not use Slack compatibility for a request with a %s header', async (name, value) => {
+    mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+    const res = await POST(makePostRequest({
+      conversationId: 'conv-1', feedbackType: 'like', source: 'slack',
+    }, { [name]: value }));
+    expect(res.status).toBe(401);
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it('accepts the authenticated Slack bot when strict authentication is enabled', async () => {
+    process.env.FEEDBACK_REQUIRE_SLACK_AUTH = 'true';
+    mockAuthenticate.mockResolvedValue(slackSession());
+    const res = await POST(makePostRequest({
+      conversationId: 'slack-conversation', threadTs: 'thread', userId: 'U99', feedbackType: 'like', source: 'slack',
+    }, { authorization: 'Bearer service-token' }));
+    expect(res.status).toBe(200);
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
   });
 
   it('rejects the local anonymous identity', async () => {

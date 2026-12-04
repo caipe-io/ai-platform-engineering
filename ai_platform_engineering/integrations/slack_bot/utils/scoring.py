@@ -12,7 +12,7 @@ import requests
 from typing import Optional
 from loguru import logger
 
-from .bff_client import bff_headers, resolve_bff_base_url, service_account_token
+from .bff_client import auth_enabled, bff_headers, resolve_bff_base_url, service_account_token
 from .session_manager import SessionManager
 from .config_models import Config
 
@@ -89,10 +89,10 @@ def submit_feedback_score(
       message_ts: Optional specific message timestamp.
   """
   token = service_account_token()
-  feedback_api_url = resolve_bff_base_url()
-  if not token or not feedback_api_url:
-    logger.warning("Slack feedback requires a configured BFF URL and service-account credential")
+  if auth_enabled() and not token:
+    logger.warning("Slack feedback could not obtain a service-account credential")
     return False
+  feedback_api_url = resolve_bff_base_url(os.environ.get("CAIPE_API_URL") or None) or "http://localhost:3000"
 
   trace_id = None  # Trace ID tracking removed in AG-UI migration
 

@@ -1797,10 +1797,12 @@ paths:
     post:
       operationId: submitFeedback
       summary: Submit like/dislike to Langfuse when configured
+      description: A credential-free server-to-server Slack rating is accepted only when FEEDBACK_REQUIRE_SLACK_AUTH is unset or false.
       tags: [platform]
       security:
         - SessionCookie: []
         - OidcBearer: []
+        - {}
       requestBody:
         required: true
         content:

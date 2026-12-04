@@ -83,7 +83,8 @@ routes:
     migration_status: migrated
     notes: >-
       Interactive ratings require the organization's can_submit_feedback relation.
-      Only the configured Slack service account can submit Slack ratings.
+      With FEEDBACK_REQUIRE_SLACK_AUTH=true, only the configured Slack service
+      account can submit Slack ratings.
     expectations:
       alice_admin:
         status: 200

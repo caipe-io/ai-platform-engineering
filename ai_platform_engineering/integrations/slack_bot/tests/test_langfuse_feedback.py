@@ -82,12 +82,32 @@ class TestScoringUtility:
   @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
   def test_missing_credentials_prevent_submission(self, mock_post, monkeypatch, service_credential):
     monkeypatch.setenv("CAIPE_API_URL", "http://ui:3000")
+    monkeypatch.setenv("SLACK_INTEGRATION_ENABLE_AUTH", "true")
     service_credential.return_value = None
     assert not submit_feedback_score(
       "thread_123", "U123", "C123", "thumbs_up", self._make_slack_client(),
       self._make_session_manager(), self._make_config(), "test-conv-id",
     )
     mock_post.assert_not_called()
+
+  @pytest.mark.parametrize("configured_url", [None, "http://ui:3000"])
+  @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
+  def test_legacy_bot_submits_with_existing_configuration(self, mock_post, configured_url, monkeypatch, service_credential):
+    monkeypatch.delenv("SLACK_INTEGRATION_ENABLE_AUTH", raising=False)
+    if configured_url:
+      monkeypatch.setenv("CAIPE_API_URL", configured_url)
+    else:
+      monkeypatch.delenv("CAIPE_API_URL", raising=False)
+    service_credential.return_value = None
+    mock_post.return_value.status_code = 200
+    mock_post.return_value.json.return_value = {"success": True}
+
+    assert submit_feedback_score(
+      "thread_123", "U123", "C123", "thumbs_up", self._make_slack_client(),
+      self._make_session_manager(), self._make_config(), "test-conv-id",
+    )
+    assert mock_post.call_args.args == (f"{configured_url or 'http://localhost:3000'}/api/feedback",)
+    assert "Authorization" not in mock_post.call_args.kwargs["headers"]
 
   @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
   def test_permalink_links_to_message(self, mock_post, monkeypatch):
