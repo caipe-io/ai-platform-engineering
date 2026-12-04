@@ -7,7 +7,7 @@ AWS MCP Server that exposes `aws_cli_execute` and `eks_kubectl_execute` as
 
 | Tool | Description |
 |------|-------------|
-| `aws_cli_execute` | Execute read-only AWS CLI commands (`describe-*`, `list-*`, `get-*`). Write/destructive operations are blocked by default. Supports cross-account profiles via `AWS_ACCOUNT_LIST`. |
+| `aws_cli_execute` | Execute allowlisted AWS read operations, such as `ec2 describe-instances`, `eks list-clusters`, and `s3 ls`. Cross-account calls require a profile from `AWS_ACCOUNT_LIST`. |
 | `eks_kubectl_execute` | Execute kubectl commands against an EKS cluster. Handles `aws eks update-kubeconfig` automatically. Secret data is redacted from output before returning to the LLM. |
 
 ## Configuration
