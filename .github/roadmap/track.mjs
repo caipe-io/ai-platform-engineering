@@ -91,12 +91,17 @@ async function decide(item, azureConfigured) {
   const link = item && {action: 'link', target: item.number};
   if (!azureConfigured || (item && !isLeaf(item))) return link;
 
-  const context = collectContext();
-  if (!context || (item && !context.issues.some((issue) => issue.number === item.number && issue.canClose))) {
-    return link;
+  try {
+    const context = collectContext();
+    if (!context || (item && !context.issues.some((issue) => issue.number === item.number && issue.canClose))) {
+      return link;
+    }
+    const decision = await classify(context, process.env);
+    if (!link || (decision?.action === 'close' && decision.target === item.number)) return decision;
+  } catch (error) {
+    if (!link) throw error;
+    report('Optional roadmap classification failed. Using the explicit issue link.');
   }
-  const decision = await classify(context, process.env);
-  if (!link || (decision?.action === 'close' && decision.target === item.number)) return decision;
   return link;
 }
 
