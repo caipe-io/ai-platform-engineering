@@ -70,6 +70,7 @@ helm show values oci://ghcr.io/caipe-io/charts/keycloak --version 1.1.0
 | admin.secretRef | string | `""` |  |
 | admin.username | string | `"admin"` |  |
 | affinity | object | `{}` |  |
+| authReconcile.adminApiClients | list | `["caipe-platform"]` | Admin API service clients that need the built-in kc-admin-api default scope. |
 | authReconcile.enabled | bool | `true` |  |
 | authReconcile.hook.argocdHook | string | `"PreSync"` |  |
 | authReconcile.hook.argocdHookDeletePolicy | string | `"BeforeHookCreation,HookSucceeded"` |  |
@@ -135,7 +136,7 @@ helm show values oci://ghcr.io/caipe-io/charts/keycloak --version 1.1.0
 | idp.secretRef | string | `""` |  |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"quay.io/keycloak/keycloak"` |  |
-| image.tag | string | `"26.8.1"` |  |
+| image.tag | string | `"26.8.2"` |  |
 | ingress.annotations | object | `{}` |  |
 | ingress.className | string | `""` |  |
 | ingress.enabled | bool | `false` |  |
