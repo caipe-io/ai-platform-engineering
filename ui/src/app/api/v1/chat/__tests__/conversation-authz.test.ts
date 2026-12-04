@@ -1,5 +1,9 @@
 /** @jest-environment node */
-import { authorizeConversationReadAccess, authorizeConversationWriteAccess } from "../_conversation-authz";
+import {
+  authorizeConversationFileAccess,
+  authorizeConversationReadAccess,
+  authorizeConversationWriteAccess,
+} from "../_conversation-authz";
 
 const mockFindConversation = jest.fn();
 const mockPermission = jest.fn();
@@ -41,6 +45,14 @@ it("retains the Slack write exception while enforcing its saved agent", async ()
   expect((await authorizeConversationWriteAccess(auth, conversation._id, "agent-secondary")).denial?.status).toBe(409);
   expect((await authorizeConversationWriteAccess(auth, conversation._id, "agent-primary")).denial).toBeNull();
   expect(mockPermission).not.toHaveBeenCalled();
+});
+
+it("requires conversation write permission for Slack file changes", async () => {
+  mockFindConversation.mockResolvedValue({ ...conversation, client_type: "slack" });
+  mockPermission.mockRejectedValue(Object.assign(new Error("Denied"), { statusCode: 403 }));
+  const access = await authorizeConversationFileAccess(auth, conversation._id, "agent-primary", "write");
+  expect(access.denial?.status).toBe(403);
+  expect(mockPermission).toHaveBeenCalledWith(expect.anything(), auth.email, expect.anything(), "write");
 });
 
 it("requires read permission for Slack history and replay", async () => {
