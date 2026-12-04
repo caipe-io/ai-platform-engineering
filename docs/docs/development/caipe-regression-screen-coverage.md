@@ -269,13 +269,46 @@ Do not renumber existing children when inserting a new assertion.
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |
 | WEBEX-01.02 | Approved fixture space mapping: mention bot, then follow up in its thread | Correct scoped route/identity and actual delivery agree with stored host conversation |
 | AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
-| AUTO-01.03 | Migrate due and future one-offs, interrupt a copy after fencing, and dispatch concurrent requests with an isolated failure | Cutover resumes automatically without replaying uncertain effects; invalid frequencies are rejected per task; only pre-execution connection failures retry. Cancellation during initial run persistence still records a terminal failure. Timezone edits preserve weekday semantics and overlapping runs retain the latest-started summary. |
+| AUTO-01.03 | Run the [durable scheduling checks](#auto-0103-durable-scheduling-and-failure-handling) below with an isolated database, native/imported cron fixtures and the configured minimum interval | Invalid frequencies cannot dispatch; timezone edits retain weekday semantics; candidate failures stay isolated; only proven pre-execution failures retry; cancellation records terminal failure; latest-started summaries agree. Retain the listed requests, queue/run records and adapter output. |
 | AUTO-04.01 | Run the [task table and latest-run checks](#auto-0401-task-tables-and-latest-runs) below with two ordinary owners, a quiet task and over 500 newer runs on another task | Latest summaries include the quiet task and exclude foreign tasks. Task details and long history stay in bounded dialogs with returned focus. Record the browser, API and persisted-fixture evidence below; mocked tests alone do not establish live coverage. |
 | AUTO-04.02 | With multiple agents, include enabled, paused, running and failed owned tasks, an imported failure and a foreign task; inspect collapsed headers, refresh after a run recovers, and make the summary request fail | Each agent shows its own active/paused and latest running/failed counts as compact nonzero badges before expansion. Zero counts and redundant task totals are omitted; empty agents show **No tasks**. Foreign tasks are excluded, current summaries override imported state, and unavailable run summaries show an error without inventing counts. Opening an imported failure shows its saved Scheduler error; native failures open native history. Adapters: `MyTasksPanel.test.tsx` and `AgentTaskTable.test.tsx`; retain live header and failure-dialog evidence |
-| AUTO-05.01 | Snapshot existing jobs and histories; deploy migration flags with due/in-flight legacy requests, interrupt an import, and repeat it | Optional preflight makes no writes; cutover needs no manual suspension or drain. Each source job becomes one owned task, source fencing and per-owner notices persist, interrupted copies resume, due/in-flight requests are never replayed, and rerunning preserves edits without recreating tasks deleted during an interrupted copy. Deletion receipts persist before removing imported tasks. Retain before/after record comparisons and migration logs; adapter: `autonomous_agents/tests/test_scheduler_migration.py` |
+| AUTO-05.01 | In an isolated fixture, snapshot jobs/history, deploy migration flags with due/in-flight requests, interrupt a copy and resume it. Edit one imported task; interrupt another import and delete that task; rerun migration again | Preflight is read-only and cutover requires no manual suspension/drain. One owned task per source, source fencing, notices and uncertain-run handling persist. The final rerun preserves the edit and leaves the deleted task absent. Retain original, edited, deletion-receipt and post-rerun records plus queue/history comparisons and migration output; adapter: `autonomous_agents/tests/test_scheduler_migration.py`. |
 | AUTO-05.02 | Open an imported task with attributes, paused state, versions, linked one-offs and a long previous-chat history; edit and restore its settings | Agent grouping, prompt, Unix cron/timezone, attributes and history survive. Histories use bounded scrollable dialogs with returned focus; restored settings create a new version. Retain browser screenshots and persisted definitions; adapter: `TaskDetailsDialog.test.tsx` |
 | AUTO-05.03 | Render migration with Scheduler enabled and disabled; cut over an installation, then try the retained legacy path and run a task through its existing management and execution agents | Conflicting flags reject. Migrated jobs cannot execute through the legacy path; native and compatibility tools preserve caller ownership and use the selected execution agent's tools. Retain rendered flags, gateway/tool traces and completed output |
-| AUTO-05.04 | Migrate a pending one-off, restart before it is due, and observe a bounded recurring fire, overlap and retry | Pending requests survive restart and execute once, paused parents still permit one-offs, recurring admission obeys the imported misfire/overlap/retry policy. Retain queue transitions and run IDs; adapters: `test_durable_schedule.py` and `test_scheduler_migration.py` |
+| AUTO-05.04 | Use an isolated paused Scheduler parent with a future pending one-off and a separate enabled recurring fixture. Migrate both, retain their states, restart before the one-off is due, then observe its run and bounded recurring overlap/retry | The one-off survives restart and executes once while its parent remains paused. The separate recurring fixture obeys imported misfire/overlap/retry policy. Retain parent enabled states before/after, queue transitions and run IDs; adapters: `test_durable_schedule.py` and `test_scheduler_migration.py`. |
+
+### AUTO-01.03: Durable scheduling and failure handling
+
+**Prerequisites:** Use an isolated database and approved fixtures. Record the
+configured minimum interval. Include one valid recurring task, an invalid task
+persisted below that interval, native and imported cron tasks with numeric
+weekdays, overlapping runs, and due one-off requests. Preserve unrelated data.
+
+1. Dispatch the invalid and valid recurring definitions in the same batch.
+   The invalid definition produces no queued fire; the valid task still does.
+2. PATCH only the timezone of the native and imported numeric-weekday tasks.
+   Their cron dialect and next weekday remain unchanged. Check their task-table
+   descriptions against the stored trigger and next-run date.
+3. Dispatch concurrent one-offs while failing a separate candidate's lookup,
+   claim response or terminal write. Cancel one claimed request. Other requests
+   finish; uncertain work becomes terminal without automatic replay.
+4. Exercise a connection failure before sending the execution request, then an
+   SSE error or read timeout after tool events. Only the proven pre-execution
+   connection failure can retry. Cancel another run after its initial RUNNING
+   write but before its summary update. Cancellation propagates and both its
+   run history and task summary become failed.
+5. Finish two overlapping runs in reverse start order. The fallback summary
+   and latest-run API both retain the latest-started run, including when saved
+   summary dates use BSON or JSON representations.
+
+**Evidence:** Retain configuration, timezone PATCH requests/responses and trigger
+records, rejected/accepted queue records, dispatch failures, retry flags, terminal
+run/summary records, and before/after latest-run responses. Store fixture IDs and
+cleanup results in the run manifest. Automated adapters are
+`test_durable_schedule.py`, `test_legacy_schedules.py`,
+`AgentTaskTable.test.tsx`, `test_scheduler_migration.py`,
+`test_dynamic_agents_client.py`, `test_scheduler.py` and `test_mongo_service.py`.
+Mocked adapter output does not establish live API or browser coverage.
 
 ### AUTO-04.01: Task tables and latest runs
 
