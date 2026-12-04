@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import tempfile
 from typing import Optional
 
@@ -27,27 +28,53 @@ from fastmcp import FastMCP
 # Configuration (mirrors tools.py constants; read at server startup)
 # ---------------------------------------------------------------------------
 
-BLOCKED_COMMAND_PATTERNS = [
-    r"--delete-bucket",
-    r"delete-bucket",
-    r"terminate-instances",
-    r"delete-cluster",
-    r"delete-stack",
-    r"delete-db-instance",
-    r"delete-table",
-    r"delete-function",
-    r"delete-role",
-    r"delete-user",
-    r"delete-policy",
-    r"delete-secret",
-    r"delete-key",
-    r"rm\s+--recursive",
-    r"s3\s+rm.*--recursive",
-    r"delete-security-group",
-    r"delete-vpc",
-    r"delete-subnet",
-    r"revoke-security-group",
-]
+# Permit only inventory and metadata operations with no local file output.
+# A read-style AWS API name alone does not restrict what the CLI does locally.
+_AWS_READ_OPERATIONS = {
+    "apigateway": {"get-rest-apis", "get-rest-api", "get-resources", "get-stages"},
+    "apigatewayv2": {"get-apis", "get-api", "get-routes", "get-stages"},
+    "autoscaling": {"describe-auto-scaling-groups", "describe-auto-scaling-instances", "describe-scaling-activities", "describe-policies"},
+    "cloudformation": {"describe-stacks", "describe-stack-events", "describe-stack-resources", "list-stacks", "list-stack-resources"},
+    "cloudfront": {"list-distributions", "get-distribution"},
+    "cloudtrail": {"describe-trails", "list-trails", "get-trail-status"},
+    "cloudwatch": {"describe-alarms", "list-metrics", "get-metric-data", "get-metric-statistics"},
+    "dynamodb": {"list-tables", "describe-table", "list-tags-of-resource", "get-item"},
+    "ec2": {
+        "describe-addresses", "describe-availability-zones", "describe-images", "describe-instance-status",
+        "describe-instance-types", "describe-instances", "describe-internet-gateways", "describe-launch-templates",
+        "describe-launch-template-versions", "describe-nat-gateways", "describe-network-acls",
+        "describe-network-interfaces", "describe-regions", "describe-route-tables", "describe-security-group-rules",
+        "describe-security-groups", "describe-snapshots", "describe-subnets", "describe-tags", "describe-volumes",
+        "describe-vpc-endpoints", "describe-vpcs",
+    },
+    "ecr": {"describe-images", "describe-repositories", "list-images"},
+    "ecs": {"describe-clusters", "describe-services", "describe-task-definition", "describe-tasks", "list-clusters", "list-services", "list-task-definitions", "list-tasks"},
+    "eks": {"describe-addon", "describe-cluster", "describe-nodegroup", "list-addons", "list-clusters", "list-nodegroups"},
+    "elasticache": {"describe-cache-clusters", "describe-replication-groups", "list-tags-for-resource"},
+    "elb": {"describe-load-balancers"},
+    "elbv2": {"describe-listeners", "describe-load-balancers", "describe-rules", "describe-target-groups", "describe-target-health"},
+    "iam": {"get-role", "get-user", "get-policy", "get-policy-version", "list-account-aliases", "list-attached-role-policies", "list-policies", "list-roles", "list-users"},
+    "kms": {"describe-key", "list-aliases", "list-keys"},
+    "lambda": {"get-function-configuration", "list-functions", "list-tags"},
+    "logs": {"describe-log-groups", "describe-log-streams", "get-log-events"},
+    "organizations": {"describe-account", "describe-organization", "list-accounts", "list-accounts-for-parent", "list-organizational-units-for-parent", "list-roots"},
+    "rds": {"describe-db-clusters", "describe-db-instances", "describe-db-snapshots", "list-tags-for-resource"},
+    "route53": {"get-hosted-zone", "list-hosted-zones", "list-resource-record-sets"},
+    "s3": {"ls"},
+    "s3api": {"get-bucket-location", "get-bucket-tagging", "head-object", "list-buckets", "list-object-versions", "list-objects", "list-objects-v2"},
+    "secretsmanager": {"describe-secret", "list-secrets"},
+    "sns": {"get-topic-attributes", "list-subscriptions", "list-topics"},
+    "sqs": {"list-queues"},
+    "ssm": {"describe-instance-information", "describe-parameters", "list-tags-for-resource"},
+    "sts": {"get-caller-identity"},
+    "tagging": {"get-resources", "get-tag-keys", "get-tag-values"},
+}
+_AWS_BLOCKED_OPTIONS = {
+    "--ca-bundle", "--cli-auto-prompt", "--cli-binary-format", "--cli-input-json",
+    "--cli-input-yaml", "--debug", "--endpoint-url", "--no-verify-ssl", "--no-sign-request",
+    "--no-cli-auto-prompt", "--profile",
+}
+_AWS_REGION_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 AWS_CLI_TIMEOUT = int(os.getenv("AWS_CLI_MAX_EXECUTION_TIME", "30"))
 KUBECTL_TIMEOUT = int(os.getenv("KUBECTL_MAX_EXECUTION_TIME", "45"))
@@ -209,22 +236,23 @@ def _parse_aws_command(command: str) -> list[str]:
         parts = shlex.split(command)
     except ValueError:
         raise ValueError("Command contains invalid quoting.") from None
-    if not parts:
-        raise ValueError("Empty command provided.")
-    for pattern in BLOCKED_COMMAND_PATTERNS:
-        if re.search(pattern, command, re.IGNORECASE):
-            raise ValueError(f"Command matches blocked pattern '{pattern}'. Destructive operations are disabled.")
-    write_indicators = [
-        "create-", "delete-", "put-", "update-", "modify-",
-        "attach-", "detach-", "associate-", "disassociate-",
-        "start-", "stop-", "terminate-", "reboot-",
-        "enable-", "disable-", "register-", "deregister-",
-        "add-", "remove-", "copy-", "import-", "export-",
-        "run-", "invoke-", "execute-", "send-",
-    ]
-    action = parts[1] if len(parts) > 1 else ""
-    if any(indicator in action.lower() for indicator in write_indicators):
-        raise ValueError(f"Write operation '{action}' detected. Only read operations are allowed.")
+    if len(parts) < 2 or parts[1] not in _AWS_READ_OPERATIONS.get(parts[0], ()):
+        raise ValueError("Only supported AWS read operations are allowed.")
+    for index, argument in enumerate(parts[2:], start=2):
+        option, separator, value = argument.partition("=")
+        blocked_option = option.startswith("--") and any(
+            blocked.startswith(option) for blocked in _AWS_BLOCKED_OPTIONS
+        )
+        if argument == "--" or option.startswith("--cli-input-") or blocked_option:
+            raise ValueError("AWS CLI configuration overrides are disabled.")
+        if "file://" in argument.lower() or "fileb://" in argument.lower():
+            raise ValueError("AWS CLI local file arguments are disabled.")
+        if option.startswith("--") and "--region".startswith(option):
+            if option != "--region":
+                raise ValueError("Use the full --region option.")
+            region_value = value if separator else (parts[index + 1] if index + 1 < len(parts) else "")
+            if not _AWS_REGION_PATTERN.fullmatch(region_value):
+                raise ValueError("Invalid AWS region.")
     return parts
 
 
@@ -239,8 +267,7 @@ async def aws_cli_execute(
     Execute an AWS CLI read-only command against a specific AWS account.
 
     The 'aws' prefix must be omitted — pass only the service and subcommand.
-    All write/destructive operations (create, delete, update, terminate, …) are
-    blocked. Use describe-*, list-*, get-* operations.
+    Supports an allowlist of AWS inventory and read-only operations.
 
     Args:
         command: AWS CLI command without the 'aws' prefix.
@@ -264,9 +291,13 @@ async def aws_cli_execute(
         return f"❌ Command validation failed: {exc}"
 
     aws_region = region or os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-west-2"))
+    if not _AWS_REGION_PATTERN.fullmatch(aws_region):
+        return "❌ Command validation failed: Invalid AWS region."
     output_fmt = "json" if jq_filter else (output_format if output_format in ["json", "text", "table", "yaml"] else "json")
 
     configured_profiles = _get_configured_profiles()
+    if (configured_profiles or profile) and profile not in configured_profiles:
+        return "❌ Command validation failed: Select a configured AWS profile."
     argv = ["aws"]
     if configured_profiles and profile:
         argv.append(f"--profile={profile}")
@@ -281,7 +312,7 @@ async def aws_cli_execute(
                 *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env={**os.environ},
+                env={**os.environ, "AWS_PAGER": "", "AWS_CLI_AUTO_PROMPT": "off"},
             )
             try:
                 stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=AWS_CLI_TIMEOUT)
@@ -318,12 +349,23 @@ async def _apply_jq(data: str, jq_filter: str) -> str:
         tmp = fh.name
 
     try:
+        jq_path = shutil.which("jq")
+        if jq_path is None:
+            raise FileNotFoundError("jq is not installed")
+        # Imports are only valid at the top level of the jq program.
+        expression = f"(\n{jq_filter}\n)"
         proc = await asyncio.create_subprocess_exec(
-            "jq", "--", jq_filter, tmp,
+            jq_path, "--", expression, tmp,
+            env={},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        jq_out, jq_err = await asyncio.wait_for(proc.communicate(), timeout=JQ_TIMEOUT)
+        try:
+            jq_out, jq_err = await asyncio.wait_for(proc.communicate(), timeout=JQ_TIMEOUT)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return f"⚠️ jq filter timed out, showing raw output:\n\n{data}"
         if proc.returncode == 0:
             return jq_out.decode("utf-8", errors="replace")
         err = jq_err.decode("utf-8", errors="replace")
