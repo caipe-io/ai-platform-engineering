@@ -683,6 +683,64 @@ if [ -n "${RM_CLIENT_ID:-}" ]; then
 fi
 
 # ------------------------------------------------------------------
+# 8c. Optional `obo-groups` client scope on the OBO audience client
+#
+# Bots that set KEYCLOAK_OBO_GROUPS_SCOPE=obo-groups request it on user
+# exchanges so the access token carries `groups` (from idp_groups) and
+# `email_verified`, which the BFF needs for OIDC_REQUIRED_GROUP admission.
+# Optional on the audience client only, so tokens without it stay small.
+# Created if absent and never overwritten. Idempotent.
+# ------------------------------------------------------------------
+OBO_GROUPS_SCOPE_NAME="obo-groups"
+_ensure_obo_groups_scope() {
+  _aud=$(curl -sf -H "${AUTH}" \
+    "${KC_URL}/admin/realms/${REALM}/clients?clientId=${OBO_AUDIENCE_CLIENT_ID}" 2>/dev/null || echo "[]")
+  _aud_id=$(json_field "${_aud}" "id")
+  if [ -z "${_aud_id}" ]; then
+    echo "${TAG}   '${OBO_AUDIENCE_CLIENT_ID}' client not found — skipping ${OBO_GROUPS_SCOPE_NAME} scope."
+    return 0
+  fi
+  _scopes=$(curl -sf -H "${AUTH}" "${KC_URL}/admin/realms/${REALM}/client-scopes" 2>/dev/null || echo "[]")
+  _scope_id=$(echo "${_scopes}" | python3 -c 'import json,sys
+name=sys.argv[1]
+print(next((s["id"] for s in json.load(sys.stdin) if s.get("name")==name),""))' "${OBO_GROUPS_SCOPE_NAME}" 2>/dev/null || echo "")
+  if [ -z "${_scope_id}" ]; then
+    curl -sf -X POST -H "${AUTH}" -H "Content-Type: application/json" \
+      "${KC_URL}/admin/realms/${REALM}/client-scopes" -d '{
+        "name": "obo-groups",
+        "description": "Opt-in: upstream IdP groups and email verification in bot OBO access tokens",
+        "protocol": "openid-connect",
+        "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"},
+        "protocolMappers": [
+          {"name": "idp-groups", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper", "consentRequired": false,
+           "config": {"user.attribute": "idp_groups", "claim.name": "groups", "multivalued": "true", "aggregate.attrs": "true", "jsonType.label": "String",
+                      "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false", "introspection.token.claim": "true"}},
+          {"name": "email-verified", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-property-mapper", "consentRequired": false,
+           "config": {"user.attribute": "emailVerified", "claim.name": "email_verified", "jsonType.label": "boolean",
+                      "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false", "introspection.token.claim": "true"}}
+        ]}' >/dev/null 2>&1 || {
+      echo "${TAG}   WARNING: could not create the ${OBO_GROUPS_SCOPE_NAME} client scope."
+      return 0
+    }
+    _scopes=$(curl -sf -H "${AUTH}" "${KC_URL}/admin/realms/${REALM}/client-scopes" 2>/dev/null || echo "[]")
+    _scope_id=$(echo "${_scopes}" | python3 -c 'import json,sys
+name=sys.argv[1]
+print(next((s["id"] for s in json.load(sys.stdin) if s.get("name")==name),""))' "${OBO_GROUPS_SCOPE_NAME}" 2>/dev/null || echo "")
+    echo "${TAG}   Created client scope '${OBO_GROUPS_SCOPE_NAME}'."
+  fi
+  if [ -z "${_scope_id}" ]; then
+    echo "${TAG}   WARNING: ${OBO_GROUPS_SCOPE_NAME} client scope id not found — skipping binding."
+    return 0
+  fi
+  curl -sf -X PUT -H "${AUTH}" \
+    "${KC_URL}/admin/realms/${REALM}/clients/${_aud_id}/optional-client-scopes/${_scope_id}" >/dev/null 2>&1 \
+    && echo "${TAG}   '${OBO_GROUPS_SCOPE_NAME}' is an optional scope on '${OBO_AUDIENCE_CLIENT_ID}'." \
+    || echo "${TAG}   WARNING: could not bind ${OBO_GROUPS_SCOPE_NAME} to '${OBO_AUDIENCE_CLIENT_ID}'."
+}
+echo "${TAG} Reconciling optional '${OBO_GROUPS_SCOPE_NAME}' scope on '${OBO_AUDIENCE_CLIENT_ID}' ..."
+_ensure_obo_groups_scope
+
+# ------------------------------------------------------------------
 # Phase 3 of spec 2026-05-24-derive-team-from-channel removed the
 # team-personal client scope, the `active_team=__personal__` hardcoded
 # claim mapper, and the optional-scope binding on the bot client. The

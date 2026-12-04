@@ -150,3 +150,36 @@ class TestStaleClaimToleration:
 def test_downstream_auth_headers_only_bearer() -> None:
     headers = downstream_auth_headers("any-token")
     assert headers == {"Authorization": "Bearer any-token"}
+
+
+def _captured_body(cfg: OboExchangeConfig) -> dict[str, str]:
+    captured: dict[str, Any] = {}
+    fake_resp = FakeResponse(200, {"access_token": _make_jwt({"sub": "u1"}), "expires_in": 60})
+
+    class FakeClient:
+        async def __aenter__(self) -> "FakeClient":
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+        async def post(self, url: str, *, data: dict[str, str], **_: object) -> FakeResponse:
+            captured["data"] = data
+            return fake_resp
+
+    with patch.object(obo_exchange.httpx, "AsyncClient", lambda *a, **kw: FakeClient()):
+        asyncio.run(impersonate_user("u1", cfg))
+    return captured["data"]
+
+
+def test_obo_groups_scope_is_off_by_default() -> None:
+    assert "scope" not in _captured_body(_config())
+
+
+def test_obo_groups_scope_is_requested_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KEYCLOAK_OBO_GROUPS_SCOPE", "obo-groups")
+    cfg = OboExchangeConfig(
+        server_url="http://kc.example", realm="caipe", bot_client_id="caipe-webex-bot",
+        bot_client_secret="shh", caipe_platform_audience="caipe-platform",
+    )
+    assert _captured_body(cfg)["scope"] == "obo-groups"

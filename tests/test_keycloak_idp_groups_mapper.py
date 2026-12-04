@@ -89,3 +89,44 @@ def _assert_shared_groups_scope_excludes_access_token(path: Path) -> None:
 def test_shared_groups_scope_keeps_large_idp_groups_out_of_access_tokens() -> None:
     _assert_shared_groups_scope_excludes_access_token(REALM_CONFIG)
     _assert_shared_groups_scope_excludes_access_token(CHART_REALM_CONFIG)
+
+
+INIT_TOKEN_EXCHANGE = INIT_IDP.parent / "init-token-exchange.sh"
+
+
+def _assert_obo_groups_scope_is_optional_on_platform(path: Path) -> None:
+    realm = json.loads(path.read_text())
+    scope = next(scope for scope in realm["clientScopes"] if scope["name"] == "obo-groups")
+    mappers = {mapper["name"]: mapper for mapper in scope["protocolMappers"]}
+
+    groups = mappers["idp-groups"]["config"]
+    assert groups["user.attribute"] == "idp_groups"
+    assert groups["claim.name"] == "groups"
+    assert groups["access.token.claim"] == "true"
+    assert groups["id.token.claim"] == "false"
+    assert mappers["email-verified"]["protocolMapper"] == "oidc-usermodel-property-mapper"
+    assert mappers["email-verified"]["config"]["claim.name"] == "email_verified"
+
+    clients = {client["clientId"]: client for client in realm["clients"]}
+    assert "obo-groups" in clients["caipe-platform"]["optionalClientScopes"]
+    assert "offline_access" in clients["caipe-platform"]["optionalClientScopes"]
+    for client_id, client in clients.items():
+        assert "obo-groups" not in (client.get("defaultClientScopes") or [])
+        if client_id != "caipe-platform":
+            assert "obo-groups" not in (client.get("optionalClientScopes") or [])
+    assert "obo-groups" not in realm.get("defaultDefaultClientScopes", [])
+    assert "obo-groups" not in realm.get("defaultOptionalClientScopes", [])
+
+
+def test_obo_groups_scope_is_opt_in_on_the_obo_audience_only() -> None:
+    _assert_obo_groups_scope_is_optional_on_platform(CHART_REALM_CONFIG)
+    _assert_obo_groups_scope_is_optional_on_platform(REALM_CONFIG)
+
+
+def test_init_token_exchange_installs_obo_groups_scope_on_upgrade() -> None:
+    script = INIT_TOKEN_EXCHANGE.read_text()
+
+    assert "_ensure_obo_groups_scope" in script
+    assert '"name": "obo-groups"' in script
+    assert "optional-client-scopes" in script
+    assert '"user.attribute": "idp_groups"' in script
