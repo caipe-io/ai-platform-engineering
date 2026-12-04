@@ -446,6 +446,10 @@ service:
 ingress:
   enabled: false
   className: ""
+  # -- With F5 NGINX Ingress Controller, set `nginx.org/use-cluster-ip: "true"`
+  # if OIDC discovery or signing-key requests return HTTP 502 while the Keycloak
+  # Service is healthy. This routes requests through the Service's ClusterIP.
+  # For the parent chart, set this under `keycloak.ingress.annotations`.
   annotations: {}
   hosts:
     - host: idp.local

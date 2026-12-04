@@ -131,7 +131,7 @@ helm show values oci://ghcr.io/caipe-io/charts/keycloak --version 1.1.0
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"quay.io/keycloak/keycloak"` |  |
 | image.tag | string | `"26.8.2"` |  |
-| ingress.annotations | object | `{}` |  |
+| ingress.annotations | object | `{}` | With F5 NGINX Ingress Controller, set `nginx.org/use-cluster-ip: "true"` if OIDC discovery or signing-key requests return HTTP 502 while the Keycloak Service is healthy. This routes requests through the Service's ClusterIP. For the parent chart, set this under `keycloak.ingress.annotations`. |
 | ingress.className | string | `""` |  |
 | ingress.enabled | bool | `false` |  |
 | ingress.hosts[0].host | string | `"idp.local"` |  |
