@@ -15,6 +15,7 @@ from pymongo.database import Database
 
 from dynamic_agents.auth.access import can_access_conversation
 from dynamic_agents.auth.auth import UserContext, get_user_context
+from dynamic_agents.auth.authz import require_org_admin_permission
 from dynamic_agents.config import get_settings
 from dynamic_agents.models import ApiResponse
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
@@ -293,7 +294,7 @@ async def rewind_conversation(
 @router.post("/{conversation_id}/clear", response_model=ApiResponse)
 async def clear_conversation_checkpoints(
     conversation_id: str,
-    user: UserContext = Depends(get_user_context),
+    _: None = Depends(require_org_admin_permission),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Clear checkpoint data for a conversation (admin only).
@@ -303,10 +304,8 @@ async def clear_conversation_checkpoints(
 
     The action is logged for audit purposes.
 
-    Requires admin role (checked via X-User-Context from gateway).
+    Requires organization admin permission for the verified bearer.
     """
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="Admin access required")
     if mongo._client is None:
         raise HTTPException(status_code=503, detail="Database not connected")
     db = mongo._db
@@ -336,7 +335,7 @@ async def clear_conversation_checkpoints(
 
     # Log the action for audit
     logger.info(
-        f"Admin {user.email} cleared conversation {conversation_id}: "
+        f"Admin cleared conversation {conversation_id}: "
         f"deleted {checkpoints_result.deleted_count} checkpoints, "
         f"{writes_result.deleted_count} writes, {files_deleted} files"
     )

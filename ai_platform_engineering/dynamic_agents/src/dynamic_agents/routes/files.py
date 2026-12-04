@@ -1,7 +1,8 @@
 """Generic filesystem endpoint for Dynamic Agents.
 
 Provides access to files stored in GridFS by namespace tuple.
-No conversation or agent coupling — callers provide the namespace directly.
+The authorization service checks the caller's conversation or workflow access
+and translates the logical namespace before any GridFS operation.
 
 Endpoints:
   GET    /files/list      — list file paths in a namespace
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pymongo.database import Database
 
-from dynamic_agents.auth.auth import UserContext, get_user_context
+from dynamic_agents.auth.authz import require_file_namespace_access
 from dynamic_agents.config import get_settings
 from dynamic_agents.models import ApiResponse
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
@@ -85,11 +86,10 @@ async def list_files(
     fs_namespace: str = Query(
         ..., description='GridFS namespace as JSON array, e.g. ["configId","runId","filesystem"]'
     ),
-    user: UserContext = Depends(get_user_context),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> FilesListResponse:
     """List files in a GridFS namespace."""
-    namespace = _parse_namespace(fs_namespace)
+    namespace = await require_file_namespace_access(_parse_namespace(fs_namespace), "read")
     db = _get_db(mongo)
 
     store = _get_gridfs_store(db)
@@ -107,11 +107,10 @@ async def get_file_content(
         ..., description='GridFS namespace as JSON array, e.g. ["configId","runId","filesystem"]'
     ),
     path: str = Query(..., description="File path to retrieve"),
-    user: UserContext = Depends(get_user_context),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> FileContentResponse:
     """Get content of a single file from GridFS."""
-    namespace = _parse_namespace(fs_namespace)
+    namespace = await require_file_namespace_access(_parse_namespace(fs_namespace), "read")
     db = _get_db(mongo)
 
     store = _get_gridfs_store(db)
@@ -132,14 +131,15 @@ async def get_file_content(
 @router.put("/content", response_model=ApiResponse)
 async def put_file_content(
     body: FilePutRequest = Body(...),
-    user: UserContext = Depends(get_user_context),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Create or update a file in GridFS."""
     if len(body.fs_namespace) != 3 or not all(isinstance(s, str) for s in body.fs_namespace):
         raise HTTPException(status_code=400, detail="fs_namespace must be an array of exactly 3 strings")
 
-    namespace = (body.fs_namespace[0], body.fs_namespace[1], body.fs_namespace[2])
+    namespace = await require_file_namespace_access(
+        (body.fs_namespace[0], body.fs_namespace[1], body.fs_namespace[2]), "write",
+    )
     db = _get_db(mongo)
 
     store = _get_gridfs_store(db)
@@ -156,11 +156,10 @@ async def delete_file_content(
         ..., description='GridFS namespace as JSON array, e.g. ["configId","runId","filesystem"]'
     ),
     path: str = Query(..., description="File path to delete"),
-    user: UserContext = Depends(get_user_context),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Delete a file from GridFS."""
-    namespace = _parse_namespace(fs_namespace)
+    namespace = await require_file_namespace_access(_parse_namespace(fs_namespace), "write")
     db = _get_db(mongo)
 
     store = _get_gridfs_store(db)
@@ -181,11 +180,10 @@ async def delete_namespace(
     fs_namespace: str = Query(
         ..., description='GridFS namespace as JSON array, e.g. ["configId","runId","filesystem"]'
     ),
-    user: UserContext = Depends(get_user_context),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Delete all files in a GridFS namespace."""
-    namespace = _parse_namespace(fs_namespace)
+    namespace = await require_file_namespace_access(_parse_namespace(fs_namespace), "delete")
     db = _get_db(mongo)
 
     store = _get_gridfs_store(db)

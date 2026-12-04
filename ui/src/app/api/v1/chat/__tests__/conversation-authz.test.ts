@@ -1,5 +1,9 @@
 /** @jest-environment node */
-import { authorizeConversationReadAccess, authorizeConversationWriteAccess } from "../_conversation-authz";
+import {
+  authorizeConversationFileAccess,
+  authorizeConversationReadAccess,
+  authorizeConversationWriteAccess,
+} from "../_conversation-authz";
 
 const mockFindConversation = jest.fn();
 const mockPermission = jest.fn();
@@ -43,6 +47,14 @@ it("retains the Slack write exception while enforcing its saved agent", async ()
   expect(mockPermission).not.toHaveBeenCalled();
 });
 
+it("requires conversation write permission for Slack file changes", async () => {
+  mockFindConversation.mockResolvedValue({ ...conversation, client_type: "slack" });
+  mockPermission.mockRejectedValue(Object.assign(new Error("Denied"), { statusCode: 403 }));
+  const access = await authorizeConversationFileAccess(auth, conversation._id, "agent-primary", "write");
+  expect(access.denial?.status).toBe(403);
+  expect(mockPermission).toHaveBeenCalledWith(expect.anything(), auth.email, expect.anything(), "write");
+});
+
 it("requires read permission for Slack history and replay", async () => {
   mockFindConversation.mockResolvedValue({ ...conversation, client_type: "slack" });
   mockPermission.mockRejectedValue(Object.assign(new Error("Read revoked"), { statusCode: 403 }));
@@ -69,5 +81,12 @@ it("allows reading automated history while keeping interactive writes read-only"
 it("returns 404 for a missing conversation", async () => {
   mockFindConversation.mockResolvedValue(null);
   expect((await authorizeConversationReadAccess(auth, conversation._id, "agent-primary")).denial?.status).toBe(404);
+  expect(mockFindConversation).toHaveBeenCalledWith({ _id: { $eq: conversation._id } });
   expect(mockPermission).not.toHaveBeenCalled();
+});
+
+it.each([authorizeConversationReadAccess, authorizeConversationWriteAccess])("rejects non-string conversation IDs before querying", async authorize => {
+  const response = await authorize(auth, { id: conversation._id });
+  expect(response.denial?.status).toBe(400);
+  expect(mockFindConversation).not.toHaveBeenCalled();
 });
