@@ -82,10 +82,10 @@ JQ_TIMEOUT = 10
 
 RESTRICT_KUBECTL_SECRETS = os.getenv("RESTRICT_KUBECTL_SECRETS", "true").lower() == "true"
 RESTRICT_KUBECTL_PROXY = os.getenv("RESTRICT_KUBECTL_PROXY", "true").lower() == "true"
-RESTRICT_KUBECTL_EXEC = os.getenv("RESTRICT_KUBECTL_EXEC", "false").lower() == "true"
-RESTRICT_KUBECTL_ATTACH = os.getenv("RESTRICT_KUBECTL_ATTACH", "false").lower() == "true"
-RESTRICT_KUBECTL_CP = os.getenv("RESTRICT_KUBECTL_CP", "false").lower() == "true"
-RESTRICT_KUBECTL_PORT_FORWARD = os.getenv("RESTRICT_KUBECTL_PORT_FORWARD", "false").lower() == "true"
+RESTRICT_KUBECTL_EXEC = os.getenv("RESTRICT_KUBECTL_EXEC", "true").lower() == "true"
+RESTRICT_KUBECTL_ATTACH = os.getenv("RESTRICT_KUBECTL_ATTACH", "true").lower() == "true"
+RESTRICT_KUBECTL_CP = os.getenv("RESTRICT_KUBECTL_CP", "true").lower() == "true"
+RESTRICT_KUBECTL_PORT_FORWARD = os.getenv("RESTRICT_KUBECTL_PORT_FORWARD", "true").lower() == "true"
 
 MAX_OUTPUT_SIZE = int(os.getenv("AWS_CLI_MAX_OUTPUT_SIZE", "20000"))
 MAX_CONCURRENT_AWS_CALLS = int(os.getenv("MAX_CONCURRENT_AWS_CALLS", "10"))
@@ -385,34 +385,181 @@ async def _apply_jq(data: str, jq_filter: str) -> str:
 # kubectl restriction helpers
 # ---------------------------------------------------------------------------
 
-def _validate_kubectl_command(kubectl_command: str) -> tuple[bool, str]:
-    stripped = kubectl_command.strip()
-    checks = [
-        (RESTRICT_KUBECTL_SECRETS,
-         [r"^\s*get\s+secrets?(\s|/|$)", r"^\s*describe\s+secrets?(\s|/|$)"],
-         "kubectl get/describe secret(s) is blocked to prevent secret data from reaching the LLM."),
-        (RESTRICT_KUBECTL_PROXY,
-         [r"^\s*proxy(\s|$)"],
-         "kubectl proxy is blocked — it exposes the entire Kubernetes API server."),
-        (RESTRICT_KUBECTL_EXEC,
-         [r"^\s*exec(\s|$)"],
-         "kubectl exec is blocked — it provides shell access inside pods."),
-        (RESTRICT_KUBECTL_ATTACH,
-         [r"^\s*attach(\s|$)"],
-         "kubectl attach is blocked — it attaches to a running process."),
-        (RESTRICT_KUBECTL_CP,
-         [r"^\s*cp(\s|$)"],
-         "kubectl cp is blocked — it can copy files out of pods."),
-        (RESTRICT_KUBECTL_PORT_FORWARD,
-         [r"^\s*port-forward(\s|$)"],
-         "kubectl port-forward is blocked — it tunnels internal services."),
-    ]
-    for enabled, patterns, message in checks:
-        if enabled:
-            for pat in patterns:
-                if re.search(pat, stripped, re.IGNORECASE):
-                    return False, message
-    return True, ""
+# Read-only verbs, and the subcommands allowed for verbs that also have
+# mutating subcommands. Anything else (apply, delete, config, plugins, …) is
+# refused before kubectl starts.
+_KUBECTL_READ_VERBS: dict[str, frozenset[str] | None] = {
+    "api-resources": None,
+    "api-versions": None,
+    "auth": frozenset({"can-i", "whoami"}),
+    "describe": None,
+    "events": None,
+    "explain": None,
+    "get": None,
+    "logs": None,
+    "rollout": frozenset({"history", "status"}),
+    "top": None,
+    "version": None,
+}
+
+# Long flags accepted with read verbs, mapped to whether they take a value.
+# Connection, credential, impersonation, file-input and logging flags are
+# deliberately absent: the tool owns the cluster target and credentials.
+_KUBECTL_READ_FLAGS: dict[str, bool] = {
+    "all-containers": False, "all-namespaces": False, "api-group": True, "api-version": True, "chunk-size": True,
+    "container": True, "containers": False, "field-selector": True, "for": True, "ignore-not-found": False,
+    "label-columns": True, "limit-bytes": True, "list": False, "max-log-requests": True,
+    "namespace": True, "namespaced": False, "no-headers": False, "output": True,
+    "prefix": False, "previous": False, "quiet": False, "recursive": False,
+    "request-timeout": True, "revision": True, "selector": True, "show-kind": False,
+    "show-labels": False, "show-managed-fields": False, "since": True, "since-time": True,
+    "sort-by": True, "subresource": True, "sum": False, "tail": True, "timestamps": False,
+    "types": True, "verbs": True,
+}
+_KUBECTL_READ_SHORT_VALUE_FLAGS = {"L": "label-columns", "c": "container", "l": "selector", "n": "namespace", "o": "output"}
+_KUBECTL_READ_SHORT_BOOL_FLAGS = {"A": "all-namespaces", "p": "previous"}
+
+# Flags refused even for verbs an operator opts into, because they redirect
+# the API server, replace credentials, impersonate, or read or write local files.
+_KUBECTL_BLOCKED_FLAGS = frozenset({
+    "alsologtostderr", "as", "as-group", "as-uid", "cache-dir", "certificate-authority",
+    "client-certificate", "client-key", "cluster", "context", "filename", "insecure-skip-tls-verify",
+    "insecure-skip-tls-verify-backend", "kubeconfig", "kuberc", "kustomize", "log-dir", "log-file",
+    "log-file-max-size", "logtostderr", "one-output", "password", "profile", "profile-output", "raw",
+    "server", "skip-headers", "skip-log-headers", "stderrthreshold", "tls-server-name", "token",
+    "user", "username", "v", "vmodule",
+})
+# Short flags for opted-in verbs: bool shorthands may be combined (-it); a
+# value shorthand consumes the rest of the token or the next argument.
+_KUBECTL_OPT_IN_SHORT_BOOL_FLAGS = frozenset("iqt")
+_KUBECTL_OPT_IN_SHORT_VALUE_FLAGS = frozenset("cn")
+
+_EKS_CLUSTER_NAME_PATTERN = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,99}")
+_KUBECTL_SECRET_RESOURCES = frozenset({"secret", "secrets"})
+
+
+def _kubectl_opt_in_verbs() -> dict[str, tuple[bool, str]]:
+    return {
+        "attach": (RESTRICT_KUBECTL_ATTACH, "kubectl attach is blocked — it attaches to a running process."),
+        "cp": (RESTRICT_KUBECTL_CP, "kubectl cp is blocked — it can copy files out of pods."),
+        "exec": (RESTRICT_KUBECTL_EXEC, "kubectl exec is blocked — it provides shell access inside pods."),
+        "port-forward": (RESTRICT_KUBECTL_PORT_FORWARD, "kubectl port-forward is blocked — it tunnels internal services."),
+        "proxy": (RESTRICT_KUBECTL_PROXY, "kubectl proxy is blocked — it exposes the entire Kubernetes API server."),
+    }
+
+
+def _names_secret_resource(argument: str) -> bool:
+    """True when a resource argument such as 'secrets', 'secret/x' or 'pods,secrets.v1' names Secrets."""
+    for resource in argument.split(","):
+        kind = resource.split("/", 1)[0].split(".", 1)[0].strip().lower()
+        if kind in _KUBECTL_SECRET_RESOURCES:
+            return True
+    return False
+
+
+def _check_kubectl_output_format(value: str) -> None:
+    # *-file formats (jsonpath-file, go-template-file, …) read local files.
+    if "file" in value.lower():
+        raise ValueError("kubectl output formats that read local files are disabled.")
+
+
+def _parse_read_kubectl_arguments(verb: str, arguments: list[str]) -> None:
+    positionals: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
+        if argument == "--":
+            raise ValueError("kubectl argument separator '--' is not supported for read commands.")
+        if argument.startswith("--"):
+            name, separator, value = argument[2:].partition("=")
+            takes_value = _KUBECTL_READ_FLAGS.get(name)
+            if takes_value is None:
+                raise ValueError(f"kubectl flag '--{name}' is not supported.")
+            if takes_value and not separator:
+                if index >= len(arguments):
+                    raise ValueError(f"kubectl flag '--{name}' requires a value.")
+                value = arguments[index]
+                index += 1
+            if name == "output":
+                _check_kubectl_output_format(value)
+            continue
+        if argument.startswith("-") and len(argument) > 1:
+            short = argument[1]
+            rest = argument[2:]
+            if short in _KUBECTL_READ_SHORT_BOOL_FLAGS and not rest:
+                continue
+            if short not in _KUBECTL_READ_SHORT_VALUE_FLAGS:
+                raise ValueError(f"kubectl flag '{argument}' is not supported; use its long form.")
+            value = rest.removeprefix("=")
+            if not rest:
+                if index >= len(arguments):
+                    raise ValueError(f"kubectl flag '-{short}' requires a value.")
+                value = arguments[index]
+                index += 1
+            if short == "o":
+                _check_kubectl_output_format(value)
+            continue
+        positionals.append(argument)
+
+    if RESTRICT_KUBECTL_SECRETS and verb in {"get", "describe"} and any(map(_names_secret_resource, positionals)):
+        raise ValueError("kubectl get/describe secret(s) is blocked to prevent secret data from reaching the LLM.")
+
+
+def _check_opt_in_kubectl_arguments(arguments: list[str]) -> None:
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
+        if argument == "--":
+            return  # Remaining arguments belong to the container command.
+        if argument.startswith("--"):
+            name = argument[2:].partition("=")[0]
+            if name in _KUBECTL_BLOCKED_FLAGS:
+                raise ValueError(f"kubectl flag '--{name}' is disabled.")
+            if name == "output":
+                raise ValueError("kubectl flag '--output' is not supported here.")
+            continue
+        if argument.startswith("-") and len(argument) > 1:
+            for position, short in enumerate(argument[1:], start=1):
+                if short in _KUBECTL_OPT_IN_SHORT_VALUE_FLAGS:
+                    if position == len(argument) - 1:
+                        index += 1  # The value is the next argument.
+                    break
+                if short not in _KUBECTL_OPT_IN_SHORT_BOOL_FLAGS:
+                    raise ValueError(f"kubectl flag '{argument}' is not supported; use its long form.")
+
+
+def _parse_kubectl_command(kubectl_command: str) -> list[str]:
+    """Split and validate a kubectl subcommand; raise ValueError when it is refused."""
+    if any(char in kubectl_command for char in ("\r", "\n", "\x00")):
+        raise ValueError("Command must be a single line of text.")
+    try:
+        parts = shlex.split(kubectl_command)
+    except ValueError:
+        raise ValueError("Command contains invalid quoting.") from None
+    if not parts:
+        raise ValueError("Empty command provided.")
+
+    verb = parts[0]
+    opt_in = _kubectl_opt_in_verbs().get(verb)
+    if opt_in is not None:
+        restricted, message = opt_in
+        if restricted:
+            raise ValueError(message)
+        _check_opt_in_kubectl_arguments(parts[1:])
+        return parts
+
+    if verb not in _KUBECTL_READ_VERBS:
+        raise ValueError("Only supported read-only kubectl commands are allowed.")
+    subcommands = _KUBECTL_READ_VERBS[verb]
+    arguments = parts[1:]
+    if subcommands is not None:
+        if not arguments or arguments[0] not in subcommands:
+            raise ValueError(f"Only 'kubectl {verb} {'|'.join(sorted(subcommands))}' is allowed.")
+        arguments = arguments[1:]
+    _parse_read_kubectl_arguments(verb, arguments)
+    return parts
 
 
 def _redact_json_secrets(obj):
@@ -500,10 +647,15 @@ async def eks_kubectl_execute(
     'aws eks update-kubeconfig' and cleans up the temporary file afterwards.
     Secret data is redacted from all output before returning to the LLM.
 
+    Supports read-only commands: get, describe, logs, top, events, explain,
+    api-resources, api-versions, version, auth can-i/whoami and
+    rollout status/history. Connection, credential, impersonation and
+    local-file flags are refused.
+
     Blocked (configurable via env vars):
       - get/describe secret(s)  — RESTRICT_KUBECTL_SECRETS (default: true)
       - proxy                   — RESTRICT_KUBECTL_PROXY   (default: true)
-      - exec / attach / cp / port-forward — default: false (opt-in)
+      - exec / attach / cp / port-forward — RESTRICT_KUBECTL_* (default: true)
 
     Args:
         cluster_name: EKS cluster name, e.g. 'eks-gitops-1'.
@@ -516,18 +668,27 @@ async def eks_kubectl_execute(
         region: AWS region where the cluster resides. Defaults to the profile
             default or AWS_REGION / AWS_DEFAULT_REGION env var.
     """
-    is_valid, error_msg = _validate_kubectl_command(kubectl_command)
-    if not is_valid:
-        return f"❌ Command blocked: {error_msg}"
+    try:
+        kubectl_args = _parse_kubectl_command(kubectl_command)
+    except ValueError as exc:
+        logger.warning("kubectl command validation failed: %s", exc)
+        return f"❌ Command blocked: {exc}"
+    if not _EKS_CLUSTER_NAME_PATTERN.fullmatch(cluster_name):
+        return "❌ Command blocked: Invalid EKS cluster name."
+    if region is not None and not _AWS_REGION_PATTERN.fullmatch(region):
+        return "❌ Command blocked: Invalid AWS region."
+    configured_profiles = _get_configured_profiles()
+    if (configured_profiles or profile) and profile not in configured_profiles:
+        return "❌ Command blocked: Select a configured AWS profile."
 
     logger.info("EKS kubectl: cluster=%s profile=%s command='%s'", cluster_name, profile, kubectl_command)
 
     async with _kubectl_semaphore:
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, _run_kubectl, cluster_name, kubectl_command, profile, region)
+        return await loop.run_in_executor(None, _run_kubectl, cluster_name, kubectl_args, profile, region)
 
 
-def _run_kubectl(cluster_name: str, kubectl_command: str, profile: str, region: Optional[str]) -> str:
+def _run_kubectl(cluster_name: str, kubectl_args: list[str], profile: str, region: Optional[str]) -> str:
     """Synchronous kubectl execution (run in executor to avoid blocking the event loop)."""
     import subprocess
 
@@ -550,7 +711,7 @@ def _run_kubectl(cluster_name: str, kubectl_command: str, profile: str, region: 
             _safe_unlink(kubeconfig_path)
             return f"❌ Failed to configure kubectl for cluster {cluster_name}: {err}"
 
-        kubectl_parts = ["kubectl"] + shlex.split(kubectl_command)
+        kubectl_parts = ["kubectl", *kubectl_args]
         env = {**os.environ, "KUBECONFIG": kubeconfig_path}
 
         kubectl_result = subprocess.run(kubectl_parts, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -563,11 +724,12 @@ def _run_kubectl(cluster_name: str, kubectl_command: str, profile: str, region: 
         if kubectl_result.returncode != 0:
             return f"❌ kubectl command failed:\n{err_output}"
 
+        # Redact before truncating: a truncated JSON document no longer parses.
+        output = _sanitize_kubectl_output(output)
         if len(output) > MAX_OUTPUT_SIZE:
             output = output[:MAX_OUTPUT_SIZE] + f"\n\n⚠️ Truncated (original: {len(output)} bytes)"
 
-        output = _sanitize_kubectl_output(output)
-        return f"✅ kubectl {kubectl_command}\n\n{output}"
+        return f"✅ kubectl {shlex.join(kubectl_args)}\n\n{output}"
 
     except subprocess.TimeoutExpired:
         _safe_unlink(kubeconfig_path)
