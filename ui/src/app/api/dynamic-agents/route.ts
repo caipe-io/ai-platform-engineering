@@ -600,6 +600,7 @@ async function requireAgentWritePermission(
  * - Global agent → can only use global subagents
  */
 async function validateSubagentVisibility(
+  session: Parameters<typeof requireAgentPermission>[0],
   parentVisibility: VisibilityType,
   subagents: SubAgentRef[],
   collection: Collection<DynamicAgentConfig>,
@@ -607,7 +608,11 @@ async function validateSubagentVisibility(
   if (!subagents || subagents.length === 0) return { valid: true };
 
   for (const ref of subagents) {
-    const sub = await collection.findOne({ _id: ref.agent_id });
+    if (typeof ref?.agent_id !== "string" || !ref.agent_id) {
+      throw new ApiError("Invalid subagent ID", 400);
+    }
+    await requireAgentPermission(session, ref.agent_id, "use");
+    const sub = await collection.findOne({ _id: { $eq: ref.agent_id } });
     if (!sub) {
       return {
         valid: false,
@@ -872,6 +877,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     const subagents: SubAgentRef[] = body.subagents ?? [];
     if (subagents.length > 0) {
       const result = await validateSubagentVisibility(
+        session,
         visibility,
         subagents,
         collection,
@@ -1157,6 +1163,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
 
   if (finalSubagents.length > 0) {
     const result = await validateSubagentVisibility(
+      session,
       finalVisibility,
       finalSubagents,
       collection,
