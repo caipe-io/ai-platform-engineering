@@ -1,4 +1,4 @@
-import { authorizeConversationReadAccess, authorizeConversationWriteAccess } from "@/app/api/v1/chat/_conversation-authz";
+import { authorizeConversationFileAccess } from "@/app/api/v1/chat/_conversation-authz";
 import type { AuthResult } from "@/lib/da-proxy";
 import { getPinnedHarnessGatewayTarget, getHarnessGatewayNativeThread } from "@/lib/harness-gateway";
 import { getHarnessEngineConfig, lookupHarnessSession } from "@/lib/harness-engine-proxy";
@@ -8,7 +8,11 @@ import { requireWorkflowRunAccess, type WorkflowRunAccessDocument } from "@/lib/
 import { NextResponse } from "next/server";
 
 /** Translate only an owned Engine thread; preserve legacy workflow namespaces. */
-export async function resolveHarnessNativeNamespace(raw: string, auth: AuthResult, write = false): Promise<string | NextResponse> {
+export async function resolveHarnessNativeNamespace(
+  raw: string,
+  auth: AuthResult,
+  action: "read" | "write" | "delete" = "read",
+): Promise<string | NextResponse> {
   let namespace: unknown;
   try { namespace = JSON.parse(raw); } catch { return NextResponse.json({ error: "Invalid namespace" }, { status: 400 }); }
   if (!Array.isArray(namespace) || namespace.length !== 3) {
@@ -25,14 +29,15 @@ export async function resolveHarnessNativeNamespace(raw: string, auth: AuthResul
   if (workflow) {
     if (workflow.workflow_config_id !== agentId) return NextResponse.json({ error: "Invalid workflow namespace" }, { status: 403 });
     try {
-      await requireWorkflowRunAccess({ sub: auth.subject, isServiceAccount: auth.isServiceAccount }, workflow, write ? "write" : "read");
+      await requireWorkflowRunAccess({ sub: auth.subject, isServiceAccount: auth.isServiceAccount }, workflow, action);
       return raw;
     } catch (error) {
       if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode });
       throw error;
     }
   }
-  const authorized = await (write ? authorizeConversationWriteAccess : authorizeConversationReadAccess)(auth, threadId, agentId);
+  if (action === "delete") return NextResponse.json({ error: "Namespace deletion requires a workflow run" }, { status: 403 });
+  const authorized = await authorizeConversationFileAccess(auth, threadId, agentId, action);
   if (authorized.denial) return authorized.denial;
   const target = await getPinnedHarnessGatewayTarget(agentId, auth.subject, threadId);
   if (target instanceof NextResponse) return target;
