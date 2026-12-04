@@ -258,12 +258,25 @@ Apps that use the host assistant popup (`ui.assistant.overlay: "host"`) can add 
 agentic_apps:
   packages:
     - package_id: example
+      source: example
       manifest:
+        id: example
+        displayName: Example App
+        description: Demonstrates an action on a host assistant answer.
+        apiVersion: "2.0"
+        version: "1.0.0"
         ui:
+          profiles:
+            - id: hosted
+              mode: iframe
+          routes:
+            - id: home
+              path: /apps/example
           assistant:
             agentId: example-assistant
             label: Example assistant
             name: Example Assistant
+            overlay: host
             streamPath: /api/assistant/stream
             hostOptions:
               version: "1.0"
@@ -281,6 +294,36 @@ agentic_apps:
                       prefill: message
                       optional: true
                       maxLength: 60000
+        api:
+          mounts: []
+        auth:
+          mode: app-scoped-token
+        runtime:
+          kind: proxied-next-zone
+          mountPath: /apps/example
+        surfaces:
+          showInHub: true
+        access:
+          requiredRoles: [user]
+          tokenScopes: [example:write]
+          policyActions:
+            - action: stream
+              method: POST
+              path: /api/assistant/stream
+              defaultEffect: allow
+              requiredScopes: [example:write]
+            - action: flag
+              method: POST
+              path: /api/assistant/actions/flag
+              defaultEffect: allow
+              requiredScopes: [example:write]
+        provides:
+          mcp: []
+          agents: []
+          workflows: []
+        consumes:
+          platformApis: []
+        requestedPermissions: []
 ```
 
 Each `path` follows the `streamPath` rules: it starts with `/api/`, the app declares a runtime, and an allowed `POST` policy action covers it. Without a `dialog` the action runs on click.
