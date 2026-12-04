@@ -23,6 +23,7 @@ type WorkflowRunDocument,
 } from "@/lib/server/workflow-engine";
 import { deleteEventsByRun,readEventsByRun } from "@/lib/server/event-store";
 import { buildWorkflowDaAuthHeaders } from "@/lib/server/workflow-da-auth";
+import { deleteWorkflowRunFiles } from "@/lib/server/workflow-run-files";
 import {
 filterAccessibleWorkflowConfigs,
 requireWorkflowRunAccess,
@@ -100,30 +101,21 @@ async function cleanupExpiredRuns(): Promise<void> {
 
     if (expiredRuns.length === 0) return;
 
-    const daUrl = process.env.DYNAMIC_AGENTS_URL || "http://localhost:8100";
-
+    const removedIds: string[] = [];
     for (const run of expiredRuns) {
-      const runId = run._id as string;
-      // Clean up files (best-effort)
       try {
-        const fsNamespace = JSON.stringify([run.workflow_config_id, runId, "filesystem"]);
-        await fetch(
-          `${daUrl}/api/v1/files/namespace?fs_namespace=${encodeURIComponent(fsNamespace)}`,
-          { method: "DELETE" },
-        );
-      } catch { /* best-effort */ }
-
-      // Clean up events (best-effort)
-      try {
-        await deleteEventsByRun(runId);
-      } catch { /* best-effort */ }
+        await deleteWorkflowRunFiles({ _id: run._id, workflow_config_id: run.workflow_config_id });
+        await deleteEventsByRun(run._id);
+        removedIds.push(run._id);
+      } catch (error) {
+        console.warn("[workflow-cleanup] Could not clean up expired workflow run", run._id, error);
+      }
     }
 
-    // Bulk delete the run documents
-    const ids = expiredRuns.map((r) => r._id);
-    await col.deleteMany({ _id: { $in: ids } });
-
-    console.log(`[workflow-cleanup] Deleted ${expiredRuns.length} expired workflow runs (retention: ${RETENTION_DAYS}d)`);
+    if (removedIds.length) {
+      await col.deleteMany({ _id: { $in: removedIds } });
+      console.log(`[workflow-cleanup] Deleted ${removedIds.length} expired workflow runs (retention: ${RETENTION_DAYS}d)`);
+    }
   } catch (err) {
     console.warn("[workflow-cleanup] Error during cleanup:", err);
   }
@@ -166,24 +158,10 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   await assertWorkflowConfigRunnable(config);
 
-  // Build auth headers for DA server calls. Prefer the incoming Bearer; fall
-  // back to the session's OIDC access token so browser (cookie) sessions still
-  // forward a valid bearer — DA + the BFF per-step CAS gate both need the
-  // run-owner's token.
-  const authHeaders: Record<string, string> = {};
-  const incomingAuth = request.headers.get("Authorization");
-  const sessionAccessToken = typeof (session as { accessToken?: unknown }).accessToken === "string"
-    ? (session as { accessToken?: string }).accessToken
-    : undefined;
-  if (incomingAuth) {
-    authHeaders["Authorization"] = incomingAuth;
-  } else if (sessionAccessToken) {
-    authHeaders["Authorization"] = `Bearer ${sessionAccessToken}`;
+  const authHeaders = buildWorkflowDaAuthHeaders(request, user, session);
+  if (!authHeaders.Authorization) {
+    throw new ApiError("A bearer token is required to execute workflow steps", 401);
   }
-  authHeaders["X-User-Context"] = Buffer.from(JSON.stringify({
-    email: user.email,
-    name: user.name,
-  })).toString("base64");
 
   // Enrich trigger_info with user context
   const enrichedTriggerInfo = {
@@ -373,7 +351,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest) => {
     throw new ApiError("Workflow run ID is required", 400);
   }
 
-  return await withAuth(request, async (_req, user, session) => {
+  return await withAuth(request, async (_req, _user, session) => {
     const col = await getCollection<WorkflowRunDocument>("workflow_runs");
 
     // Load run to get workflow_config_id for file cleanup
@@ -384,20 +362,8 @@ export const DELETE = withErrorHandler(async (request: NextRequest) => {
 
     await requireWorkflowRunAccess(session, run, "delete");
 
-    // Clean up GridFS files via backend
-    try {
-      const daUrl = process.env.DYNAMIC_AGENTS_URL || "http://localhost:8100";
-      const fsNamespace = JSON.stringify([run.workflow_config_id, id, "filesystem"]);
-      await fetch(
-        `${daUrl}/api/v1/files/namespace?fs_namespace=${encodeURIComponent(fsNamespace)}`,
-        {
-          method: "DELETE",
-          headers: buildWorkflowDaAuthHeaders(request, user, session),
-        },
-      );
-    } catch {
-      // Best-effort file cleanup — don't block run deletion
-    }
+    // Keep the run available for retry if file deletion fails.
+    await deleteWorkflowRunFiles(run);
 
     // Clean up stream events
     try {
