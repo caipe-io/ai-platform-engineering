@@ -171,9 +171,8 @@ class AgentRuntimeCache:
     ) -> "AgentRuntime":
         """Get an existing runtime or create a new one.
 
-        Uses a single-flight pattern: if multiple concurrent requests arrive
-        for the same key, only the first performs initialization. Others await
-        the same future, receiving the same runtime (or the same exception).
+        Concurrent requests for the same key wait on one initialization.
+        Each caller then validates the runtime under its own reservation.
 
         Raises:
             RuntimeCapacityError: If the cache is full and all runtimes are streaming.
@@ -193,6 +192,11 @@ class AgentRuntimeCache:
             same_format = self._pending_response_formats.get(key) == requested_format
             try:
                 await asyncio.shield(pending)
+            except HTTPException as error:
+                # Authorization belongs to the first caller. The waiter must
+                # acquire its own reservation and check its own permissions.
+                if error.status_code not in (401, 403):
+                    raise
             except RuntimeInitError:
                 if same_format:
                     raise
