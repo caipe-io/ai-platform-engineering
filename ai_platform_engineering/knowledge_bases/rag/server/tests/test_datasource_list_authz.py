@@ -182,7 +182,13 @@ async def test_ingestor_catalog_redacts_worker_metadata_without_confirmed_org_ad
       ingestor_type="jira",
       ingestor_name="primary",
       description="Issue tracker worker for https://tracker.example.test",
-      metadata={"server_url": "https://tracker.example.test", "project_filter": "PRIMARY"},
+      metadata={
+        "server_url": "https://tracker.example.test",
+        "project_filter": "PRIMARY",
+        "schedule_mode": "datasource",
+        "sync_interval": 0,
+        "exit_after_first_sync": False,
+      },
       last_seen=123,
     )
   ]
@@ -199,7 +205,11 @@ async def test_ingestor_catalog_redacts_worker_metadata_without_confirmed_org_ad
   assert body[0]["ingestor_id"] == "jira:primary"
   assert body[0]["ingestor_type"] == "jira"
   assert body[0]["description"] == ""
-  assert body[0]["metadata"] == {}
+  assert body[0]["metadata"] == {
+    "schedule_mode": "datasource",
+    "sync_interval": 0,
+    "exit_after_first_sync": False,
+  }
 
 
 @pytest.mark.asyncio

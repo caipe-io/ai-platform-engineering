@@ -288,6 +288,24 @@ beforeEach(() => {
     });
   });
 
+  it("persists manual-only scheduling to both the source config and the worker datasource", async () => {
+    const { PATCH } = await import("../route");
+    const response = await PATCH(request("PATCH", { auto_reload_enabled: false }), params());
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({
+      auto_reload_enabled: false,
+      reload_interval: baseSource.reload_interval,
+    });
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/v1/datasource/slack-channel-C1"),
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ auto_reload_enabled: false }),
+      }),
+    );
+  });
+
   // T040
   it("applies mutable fields for an owner-team member and returns the updated record", async () => {
     const { PATCH } = await import("../route");

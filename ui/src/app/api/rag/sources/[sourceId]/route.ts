@@ -129,6 +129,7 @@ const MUTABLE_FIELDS = [
   "default_chunk_size",
   "default_chunk_overlap",
   "reload_interval",
+  "auto_reload_enabled",
   "lookback_days",
   "include_bots",
   "jql",
@@ -264,6 +265,7 @@ function validateMutableFields(
     );
   }
   for (const field of [
+    "auto_reload_enabled",
     "include_bots",
     "include_comments",
     "include_links",
@@ -387,6 +389,7 @@ const RAG_SYNC_FIELDS = new Set([
   "default_chunk_size",
   "default_chunk_overlap",
   "reload_interval",
+  "auto_reload_enabled",
   "lookback_days",
   "include_bots",
   "jql",

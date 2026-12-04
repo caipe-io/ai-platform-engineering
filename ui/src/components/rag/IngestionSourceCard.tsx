@@ -16,6 +16,7 @@ import type { IngestionSourceConfigWithPermissions } from "@/types/ingestion-sou
 import { Eye, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { DatasourceAccessBadges } from "./DatasourceAccessBadges";
+import { formatReloadInterval } from "./DatasourceReloadStatus";
 import type { PendingPublicationRequestView } from "@/types/publication-approval";
 
 const TYPE_LABELS: Record<string, string> = {
@@ -148,6 +149,12 @@ export function IngestionSourceCard({
               </Badge>
             )}
           </div>
+          <p className="text-xs text-muted-foreground">
+            Reload interval · {source.auto_reload_enabled === false
+              ? "Manual only"
+              : `Every ${formatReloadInterval(source.reload_interval)}`}
+            {source.config_driven && " · App config · Read only"}
+          </p>
           {source.description && (
             <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{source.description}</p>
           )}

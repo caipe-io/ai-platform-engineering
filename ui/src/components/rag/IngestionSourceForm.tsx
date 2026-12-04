@@ -61,7 +61,7 @@ WebCrawlMode,
 } from "@/types/ingestion-source";
 import type { PendingPublicationRequestView } from "@/types/publication-approval";
 import { Check, Eye, Loader2, Lock, Plus, X } from "lucide-react";
-import { useEffect,useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { DatasourceAccessFields } from "./DatasourceAccessFields";
 import { PendingPublicationRequestNotice } from "./PendingPublicationRequestNotice";
@@ -157,6 +157,7 @@ export interface IngestionSourceFormValues {
   default_chunk_size: number;
   default_chunk_overlap: number;
   reload_interval: number;
+  auto_reload_enabled: boolean;
   owner_team_slug: string;
   owner_subject: string;
   search_team_slugs: string[];
@@ -203,6 +204,7 @@ function emptyValues(sourceType: IngestionSourceType = "slack_channel"): Ingesti
     default_chunk_size: DEFAULT_CHUNK_SIZE,
     default_chunk_overlap: DEFAULT_CHUNK_OVERLAP,
     reload_interval: DEFAULT_RELOAD_INTERVAL,
+    auto_reload_enabled: true,
     owner_team_slug: "",
     owner_subject: "",
     search_team_slugs: [],
@@ -384,6 +386,7 @@ function valuesFromSource(source: IngestionSourceConfig): IngestionSourceFormVal
     default_chunk_size: source.default_chunk_size,
     default_chunk_overlap: source.default_chunk_overlap,
     reload_interval: source.reload_interval,
+    auto_reload_enabled: source.auto_reload_enabled !== false,
     owner_team_slug: source.owner_team_slug ?? "",
     owner_subject: source.owner_subject ?? "",
     search_team_slugs:
@@ -436,7 +439,12 @@ function buildPayload(values: IngestionSourceFormValues, isEdit: boolean): Recor
     description: values.description.trim(),
     default_chunk_size: values.default_chunk_size,
     default_chunk_overlap: values.default_chunk_overlap,
-    reload_interval: values.reload_interval,
+    ...(isEdit && !values.auto_reload_enabled
+      ? {}
+      : { reload_interval: values.reload_interval }),
+    ...(isEdit || !values.auto_reload_enabled
+      ? { auto_reload_enabled: values.auto_reload_enabled }
+      : {}),
     // Source management has exactly one optional owner team. Search grants
     // are the independent multi-team policy; there is no management-sharing
     // field in the form or PATCH contract.
@@ -771,6 +779,8 @@ export function IngestionSourceForm({
 }: IngestionSourceFormProps) {
   const isEdit = Boolean(initial);
   const isReadOnly = readOnly || initial?.config_driven === true;
+  const reloadIntervalId = useId();
+  const reloadIntervalInput = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<IngestionSourceFormValues>(
     initial
       ? valuesFromSourceWithPendingSearch(initial, pendingPublicationRequest)
@@ -947,6 +957,7 @@ export function IngestionSourceForm({
 
   const handleSave = async (opts?: { forceConfirmNotMember?: boolean }) => {
     if (isReadOnly) return;
+    if (reloadIntervalInput.current?.reportValidity() === false) return;
     setSaving(true);
     setError(null);
     setAuthHeaderSaveError(null);
@@ -956,7 +967,19 @@ export function IngestionSourceForm({
     const confirmNotMember = opts?.forceConfirmNotMember || transferConfirmedNotMember;
     try {
       const payload = {
-        ...buildPayload(values, isEdit),
+        ...buildPayload(
+          !isEdit && !values.auto_reload_enabled
+            ? {
+              ...values,
+              reload_interval: clamp(
+                DEFAULT_RELOAD_INTERVAL,
+                ingestorLimits.shared.min_reload_interval_seconds,
+                ingestorLimits.shared.max_reload_interval_seconds,
+              ),
+            }
+            : values,
+          isEdit,
+        ),
         ...(isEdit && transferRequested
           ? {
               owner_team_slug: values.owner_team_slug || null,
@@ -1299,6 +1322,48 @@ export function IngestionSourceForm({
               placeholder="Optional description"
             />
           </div>
+
+          <fieldset className="space-y-2 rounded-lg border border-border p-3">
+            <legend className="px-1 text-sm font-medium">Reload schedule</legend>
+            <div className="flex items-center gap-2">
+              <input
+                id={`${reloadIntervalId}-enabled`}
+                name="auto_reload_enabled"
+                type="checkbox"
+                checked={values.auto_reload_enabled}
+                onChange={(event) => {
+                  const enabled = event.currentTarget.checked;
+                  setValues((current) => ({ ...current, auto_reload_enabled: enabled }));
+                }}
+              />
+              <Label htmlFor={`${reloadIntervalId}-enabled`}>Automatic reload</Label>
+            </div>
+            {values.auto_reload_enabled ? (
+              <div className="space-y-1.5">
+                <Label htmlFor={reloadIntervalId}>Auto-reload interval (seconds)</Label>
+                <Input
+                  ref={reloadIntervalInput}
+                  id={reloadIntervalId}
+                  name="reload_interval"
+                  type="number"
+                  required
+                  min={ingestorLimits.shared.min_reload_interval_seconds}
+                  max={ingestorLimits.shared.max_reload_interval_seconds}
+                  value={values.reload_interval || ""}
+                  aria-describedby={`${reloadIntervalId}-description`}
+                  onChange={(event) => {
+                    const interval = Number(event.currentTarget.value);
+                    setValues((current) => ({ ...current, reload_interval: interval }));
+                  }}
+                />
+                <p id={`${reloadIntervalId}-description`} className="text-xs text-muted-foreground">
+                  Time between a source update and the next eligible automatic reload.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Manual reloads only.</p>
+            )}
+          </fieldset>
 
           {/* Type-specific identity fields — immutable once created. */}
           {values.source_type === "slack_channel" && (
@@ -2047,7 +2112,7 @@ export function IngestionSourceForm({
             </div>
           )}
 
-          <AdvancedSettings contentClassName="grid gap-3 sm:grid-cols-3">
+          <AdvancedSettings contentClassName="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="chunk-size">Chunk Size</Label>
                 <Input
@@ -2071,19 +2136,6 @@ export function IngestionSourceForm({
                   value={values.default_chunk_overlap}
                   onChange={(e) =>
                     setValues((v) => ({ ...v, default_chunk_overlap: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="reload-interval">Reload Interval (s)</Label>
-                <Input
-                  id="reload-interval"
-                  type="number"
-                  min={ingestorLimits.shared.min_reload_interval_seconds}
-                  max={ingestorLimits.shared.max_reload_interval_seconds}
-                  value={values.reload_interval}
-                  onChange={(e) =>
-                    setValues((v) => ({ ...v, reload_interval: Number(e.target.value) }))
                   }
                 />
               </div>

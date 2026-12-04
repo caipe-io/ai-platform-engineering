@@ -43,6 +43,7 @@ const FIELD_LABELS: Record<string, string> = {
   default_chunk_size: "Default chunk size",
   default_chunk_overlap: "Default chunk overlap",
   reload_interval: "Reload interval",
+  auto_reload_enabled: "Automatic reload",
   lookback_days: "Lookback days",
   include_bots: "Include bots",
   include_comments: "Include comments",
@@ -97,6 +98,7 @@ const RAG_MUTABLE_SOURCE_FIELDS = new Set([
   "default_chunk_size",
   "default_chunk_overlap",
   "reload_interval",
+  "auto_reload_enabled",
   ...APPROVAL_GATED_SOURCE_FIELDS,
 ]);
 
