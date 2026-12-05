@@ -153,6 +153,10 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-046 | `/api/workflow-configs` | WF-01, WF-02, WF-05 |
 | APIF-047 | `/api/workflow-runs` | WF-02, WF-03, WF-05 |
 
+For APIF-005, exercise mixed signing profiles through the runtime proxy. Check
+that `/api/agentic-apps/.well-known/jwks.json` serves only public RS256 keys
+without requiring a browser session and reflects key overlap and retirement.
+
 ## Catch-all and application-owned surfaces
 
 - Enumerate admin destinations from

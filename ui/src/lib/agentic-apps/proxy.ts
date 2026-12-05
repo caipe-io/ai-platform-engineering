@@ -152,6 +152,7 @@ export async function proxyAgenticAppRequest(
   const decisionId = randomUUID();
   const correlationId = request.headers.get("x-correlation-id") ?? randomUUID();
   const authMode = app.manifest.auth.mode;
+  const signingAlgorithm = app.installation.tokenSigningAlgorithm;
   let bearerToken: string;
   if (authMode === "forward-user-access-token") {
     const userAccessToken = readUserAccessToken(session);
@@ -163,16 +164,21 @@ export async function proxyAgenticAppRequest(
     }
     bearerToken = userAccessToken;
   } else {
-    const appToken = await mintAgenticAppToken({
-      appId,
-      subject,
-      name: auth.user.name,
-      email: auth.user.email,
-      scopes,
-      decisionId,
-      correlationId,
-    });
-    bearerToken = appToken.token;
+    try {
+      const appToken = await mintAgenticAppToken({
+        appId,
+        subject,
+        name: auth.user.name,
+        email: auth.user.email,
+        scopes,
+        decisionId,
+        correlationId,
+      }, signingAlgorithm);
+      bearerToken = appToken.token;
+    } catch {
+      console.error("[AgenticApps] Cannot sign app token", { appId });
+      return Response.json({ error: "app_token_unavailable" }, { status: 503 });
+    }
   }
   const target = buildAgenticAppTargetUrl(app, path, request.url);
   const body = shouldForwardBody(request.method)
@@ -196,7 +202,7 @@ export async function proxyAgenticAppRequest(
         assistantContext: { ...assistantClientContext, method: request.method, path: target.pathname,
           bodyHash: createHash("sha256").update(Buffer.from(body ?? new ArrayBuffer(0))).digest("hex"),
           tokenHash: createHash("sha256").update(bearerToken).digest("hex") },
-      });
+      }, signingAlgorithm);
       forwardHeaders.set(ASSISTANT_CONTEXT_HEADER, proof.token);
     } catch {
       console.error("[AppAssistant] Cannot sign native assistant context", { appId });
