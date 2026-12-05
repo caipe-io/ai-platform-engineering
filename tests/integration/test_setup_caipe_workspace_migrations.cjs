@@ -66,10 +66,12 @@ async function run(options = {}) {
       schema_versions: options.unversioned ? [{ current_version: null, target_version: "1.0.0" }] : [],
     } });
   };
-  // Requests made through node:http (Host-pinned token calls) are routed to the
+  // Host-pinned token requests are routed to the
   // same fetch mock, so every assertion above applies to both transports.
   const hostHeaders = [];
-  const http = { request(url, request, onResponse) {
+  const mockTransport = protocol => ({ request(url, request, onResponse) {
+    assert.equal(new URL(url).protocol, protocol);
+    if (protocol === "https:") assert.equal(request.servername, "identity.example.test");
     hostHeaders.push(request.headers.Host);
     assert.ok(request.signal instanceof AbortSignal, "the token request has an absolute deadline");
     const listeners = {};
@@ -91,8 +93,12 @@ async function run(options = {}) {
         }, error => listeners.error?.(error));
       },
     };
-  } };
-  const sandboxRequire = name => (name === "node:http" ? http : require(name));
+  } });
+  const sandboxRequire = name => {
+    if (name === "node:http") return mockTransport("http:");
+    if (name === "node:https") return mockTransport("https:");
+    return require(name);
+  };
   let error;
   try {
     await runInNewContext(script, {
@@ -124,6 +130,14 @@ test("requests the UI token with the browser-facing issuer host when it differs"
   const result = await run({ env: { OIDC_ISSUER: "http://localhost:7080/realms/example" } });
   assert.equal(result.error, undefined);
   assert.deepEqual(result.hostHeaders, ["localhost:7080"], "only the realm token uses the issuer host");
+});
+
+test("uses HTTPS to reach Keycloak while preserving the browser-facing Host", async () => {
+  const result = await run({ env: {
+    KEYCLOAK_URL: "https://identity.example.test", OIDC_ISSUER: "http://localhost:7080/realms/example",
+  } });
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.hostHeaders, ["localhost:7080"]);
 });
 
 test("fails before applying migrations and cleans up when the token response is interrupted", async () => {

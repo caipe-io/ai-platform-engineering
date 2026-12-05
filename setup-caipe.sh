@@ -5309,7 +5309,7 @@ async function main() {
   // Without KC_HOSTNAME (--no-ingress installs), Keycloak stamps a token's iss
   // from the request Host. The UI validates the browser-facing OIDC_ISSUER
   // (http://localhost:<port>), not the in-cluster KEYCLOAK_URL, so request the
-  // UI token with the issuer's Host. fetch() drops Host, hence node:http.
+  // UI token with the issuer's Host. fetch() drops Host, so use the native request API.
   const issuer = URL.canParse(process.env.OIDC_ISSUER || "") ? new URL(process.env.OIDC_ISSUER) : null;
   const issuerHost = issuer?.protocol === "http:" && issuer.host !== new URL(kc).host ? issuer.host : "";
   const postForm = (url, values, host) => {
@@ -5317,7 +5317,13 @@ async function main() {
     if (!host) return fetch(url, { method: "POST", body, signal: AbortSignal.timeout(30000) });
     const payload = body.toString();
     return new Promise((resolve, reject) => {
-      const req = require("node:http").request(url, {
+      const destination = new URL(url);
+      const useTLS = destination.protocol === "https:";
+      const transport = useTLS ? require("node:https") : require("node:http");
+      // Authenticate the Keycloak destination even when the HTTP Host is overridden.
+      const hostname = destination.hostname.replace(/^\[|\]$/g, "");
+      const req = transport.request(destination, {
+        ...(useTLS && { servername: require("node:net").isIP(hostname) ? "" : hostname }),
         method: "POST", signal: AbortSignal.timeout(30000),
         headers: { Host: host, "Content-Type": "application/x-www-form-urlencoded",
           "Content-Length": Buffer.byteLength(payload) },
