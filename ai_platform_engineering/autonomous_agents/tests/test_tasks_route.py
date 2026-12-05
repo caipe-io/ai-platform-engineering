@@ -69,6 +69,9 @@ class _DictTaskStore:
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
         return [t for t in self._tasks.values() if t.owner_id == owner_id]
 
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        return {}
+
     async def get(self, task_id: str) -> TaskDefinition | None:
         return self._tasks.get(task_id)
 
@@ -302,6 +305,7 @@ class TestListAndGet:
         assert response.status_code == 200
         assert response.json() == {
             "minimum_schedule_interval_seconds": 1800,
+            "migrated_schedule_count": 0,
             "enabled_webhook_providers": ["github", "jira", "slack", "pagerduty"],
         }
 

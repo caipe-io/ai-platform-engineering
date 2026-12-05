@@ -8,6 +8,7 @@ helpers. The dynamic-agents client is mocked everywhere so no live runtime is re
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -27,6 +28,7 @@ from autonomous_agents.services.chat_history import (
     conversation_id_for_webhook_run,
     execution_context_id_for_task_run,
 )
+from autonomous_agents.services.dynamic_agents_client import DynamicAgentsClientError
 from autonomous_agents.services.scheduler import (
     get_scheduler,
     register_scheduler_task,
@@ -1053,3 +1055,48 @@ class TestAutoPauseOnAuthorizationRevoke:
         # Auto-paused: the task was persisted with enabled=False.
         assert updated["task_id"] == task.id
         assert updated["task"].enabled is False
+
+
+@pytest.mark.parametrize("retryable", [True, False])
+async def test_run_preserves_only_proven_pre_execution_retry_flag(store, task, retryable):
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=AsyncMock(side_effect=DynamicAgentsClientError("dispatch failed", retryable=retryable))):
+        run = await execute_task(task)
+    assert run.status == TaskStatus.FAILED
+    assert run.retryable is retryable
+
+
+async def test_cancelled_execution_records_terminal_failure(store, task):
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=AsyncMock(side_effect=asyncio.CancelledError())):
+        with pytest.raises(asyncio.CancelledError):
+            await execute_task(task)
+    run = (await store.list_all())[0]
+    assert run.status == TaskStatus.FAILED and run.finished_at is not None
+    assert not run.retryable
+
+
+async def test_cancellation_after_initial_run_write_records_terminal_state(store, task):
+    persisted = asyncio.Event()
+    statuses = []
+
+    class InterruptedStore(_DictRunStore):
+        async def record(self, run):
+            statuses.append(run.status)
+            await super().record(run.model_copy(deep=True))
+            if run.status == TaskStatus.RUNNING:
+                persisted.set()
+                await asyncio.Event().wait()
+
+    interrupted = InterruptedStore()
+    set_run_store(interrupted)
+    invoke = AsyncMock()
+    with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", new=invoke):
+        running = asyncio.create_task(execute_task(task))
+        await asyncio.wait_for(persisted.wait(), timeout=2)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    invoke.assert_not_awaited()
+    assert statuses == [TaskStatus.RUNNING, TaskStatus.FAILED]
+    run = (await interrupted.list_all())[0]
+    assert run.status == TaskStatus.FAILED and run.finished_at is not None
+    assert not run.retryable

@@ -395,3 +395,27 @@ class TestSkillScannerProbes:
         assert "tcpSocket" not in _startup(skill_scanner_container)
         assert "tcpSocket" not in _liveness(skill_scanner_container)
         assert "tcpSocket" not in _readiness(skill_scanner_container)
+
+
+@pytest.mark.parametrize(
+    ("migration", "scheduler", "allowed"),
+    [(value, "true", False) for value in ["1", "on", "t", "true", "y", "yes"]]
+    + [("true", "false", True), ("false", "true", True)],
+)
+def test_scheduler_migration_requires_legacy_executor_disabled(
+    tmp_path: Path, migration: str, scheduler: str, allowed: bool,
+) -> None:
+    # Render the actual guard without requiring unrelated chart dependencies.
+    (tmp_path / "Chart.yaml").write_text("apiVersion: v2\nname: migration-guard\nversion: 0.1.0\n")
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    guard = CHARTS / "ai-platform-engineering/templates/validate-scheduler-migration.yaml"
+    (templates / guard.name).write_text(guard.read_text())
+    result = subprocess.run([
+        "helm", "template", "example", str(tmp_path),
+        "--set", f"global.scheduler.enabled={scheduler}",
+        "--set-string", f"autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED={migration}",
+    ], capture_output=True, text=True, check=False)
+    assert (result.returncode == 0) is allowed, result.stderr
+    if not allowed:
+        assert "Scheduler migration requires global.scheduler.enabled=false" in result.stderr

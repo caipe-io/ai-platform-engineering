@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { History, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  History,
+  Pause,
+  Pencil,
+  Play,
+  Trash2,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +28,7 @@ interface AgentTaskTableProps {
   busyIds: Set<string>;
   latestRuns: Record<string, TaskRunSummary> | null;
   runHistoryRefreshKey: number;
+  onTaskChange?: () => void;
   onEdit: (task: AutonomousTask) => void;
   onToggleEnabled: (task: AutonomousTask) => void;
   onDelete: (task: AutonomousTask) => void;
@@ -32,6 +40,7 @@ export function AgentTaskTable({
   busyIds,
   latestRuns,
   runHistoryRefreshKey,
+  onTaskChange,
   onEdit,
   onToggleEnabled,
   onDelete,
@@ -82,7 +91,7 @@ export function AgentTaskTable({
           <tbody className="divide-y divide-border">
             {tasks.map((task) => {
               const busy = busyIds.has(task.id);
-              const run = latestRuns?.[task.id];
+              const run = latestRuns?.[task.id] ?? task.last_run;
               const ack = ackBadgeFor(task.last_ack);
               const timezone =
                 task.trigger.type === "cron"
@@ -123,8 +132,10 @@ export function AgentTaskTable({
                     </p>
                     {task.trigger.type === "cron" && (
                       <p>
-                        {humanizeCron(task.trigger.schedule, "apscheduler") ??
-                          "Custom schedule"}
+                        {humanizeCron(
+                          task.trigger.schedule,
+                          task.trigger.semantics ?? "apscheduler",
+                        ) ?? "Custom schedule"}
                       </p>
                     )}
                     {timezone && <p>Timezone: {timezone}</p>}
@@ -144,11 +155,30 @@ export function AgentTaskTable({
                     <button
                       type="button"
                       className="space-y-1 text-left text-xs hover:underline"
+                      aria-label={
+                        run?.status === "failed"
+                          ? `View failed last run for ${task.name}`
+                          : undefined
+                      }
                       onClick={(event) =>
-                        open(task, "history", event.currentTarget)
+                        open(
+                          task,
+                          task.migration && run && !run.run_id
+                            ? "details"
+                            : "history",
+                          event.currentTarget,
+                        )
                       }
                     >
-                      <span className="block capitalize">
+                      <span
+                        className={`flex items-center gap-1 capitalize ${run?.status === "failed" ? "font-medium text-destructive" : ""}`}
+                      >
+                        {run?.status === "failed" && (
+                          <AlertTriangle
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5"
+                          />
+                        )}
                         {run
                           ? run.status
                           : latestRuns
@@ -239,6 +269,7 @@ export function AgentTaskTable({
         </table>
       </div>
       <TaskDetailsDialog
+        onChange={onTaskChange}
         task={selectedTask}
         view={selection?.view ?? "details"}
         refreshKey={runHistoryRefreshKey}

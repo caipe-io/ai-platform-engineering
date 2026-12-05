@@ -33,6 +33,7 @@ class CronTrigger(BaseModel):
     """Trigger for cron-scheduled tasks"""
     type: Literal[TriggerType.CRON] = TriggerType.CRON
     schedule: str = Field(..., description="Cron expression e.g. '0 9 * * *'")
+    semantics: Literal["apscheduler", "unix"] = "apscheduler"
     timezone: str = Field(
         default="UTC",
         description=(
@@ -298,6 +299,16 @@ class TaskDefinition(BaseModel):
     )
     enabled: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    edit_agent_id: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    version: int = Field(default=1, ge=1)
+    versions: list[dict[str, Any]] = Field(default_factory=list)
+    migration: dict[str, Any] | None = None
+    last_run: dict[str, Any] | None = None
+    misfire_grace_seconds: int = Field(default=60, ge=1)
+    retry_limit: int = Field(default=0, ge=0, le=10)
     owner_id: str | None = Field(
         default=None,
         description=(
@@ -434,6 +445,7 @@ class TaskRun(BaseModel):
     finished_at: datetime | None = None
     response_preview: str | None = None
     error: str | None = None
+    retryable: bool = False
     # When this run was produced by a follow-up reply (e.g. the Webex
     # bot forwarding an in-thread message), this points at the run
     # the operator was replying to. Lets the UI render a single

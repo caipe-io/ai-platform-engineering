@@ -3,11 +3,49 @@
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.triggers.cron import CronTrigger as APSCronTrigger
+from croniter import CroniterBadDateError, croniter
 
 from autonomous_agents.models import CronTrigger, IntervalTrigger
 
 _CRON_CYCLE_START = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _CRON_CYCLE_END = datetime(2400, 1, 1, tzinfo=timezone.utc)
+
+
+def _validate_unix_cron_frequency(schedule: str, minimum_seconds: int) -> None:
+    fields = schedule.split()
+    if len(fields) != 5 or not croniter.is_valid(schedule):
+        raise ValueError("Expected a valid five-field cron expression")
+    times = []
+    cursor = croniter(f"{fields[0]} {fields[1]} * * *", _CRON_CYCLE_START - timedelta(minutes=1))
+    while True:
+        fire = cursor.get_next(datetime)
+        if fire.date() != _CRON_CYCLE_START.date():
+            break
+        times.append(fire.hour * 3600 + fire.minute * 60)
+    error = f"Cron schedule fires more frequently than the configured minimum of {minimum_seconds} seconds"
+    if any(b - a < minimum_seconds for a, b in zip(times, times[1:])):
+        raise ValueError(error)
+    if 86400 - times[-1] + times[0] >= minimum_seconds:
+        return
+    cursor = croniter(f"0 0 {' '.join(fields[2:])}", _CRON_CYCLE_START - timedelta(minutes=1), max_years_between_matches=400)
+    first = previous = None
+    try:
+        while True:
+            fire = cursor.get_next(datetime)
+            if fire >= _CRON_CYCLE_END:
+                break
+            if previous is not None and (fire - previous).total_seconds() - times[-1] + times[0] < minimum_seconds:
+                raise ValueError(error)
+            first = first or fire
+            previous = fire
+    except CroniterBadDateError:
+        # No further matching date exists in the search window. The checks
+        # below reject an empty cycle and validate the wraparound gap.
+        pass
+    if first is None or previous is None:
+        raise ValueError("Cron schedule does not produce any run times")
+    if (first + timedelta(days=146097) - previous).total_seconds() - times[-1] + times[0] < minimum_seconds:
+        raise ValueError(error)
 
 
 def _cron_field_values(trigger: APSCronTrigger, field_name: str, limit: int) -> list[int]:
@@ -94,7 +132,10 @@ def validate_trigger_frequency(
 ) -> None:
     """Raise ``ValueError`` when a scheduled trigger exceeds the rate limit."""
     if isinstance(trigger, CronTrigger):
-        _validate_cron_frequency(trigger.schedule, minimum_seconds)
+        if trigger.semantics == "unix":
+            _validate_unix_cron_frequency(trigger.schedule, minimum_seconds)
+        else:
+            _validate_cron_frequency(trigger.schedule, minimum_seconds)
         return
 
     interval_seconds = (

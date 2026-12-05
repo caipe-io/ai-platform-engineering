@@ -704,3 +704,29 @@ class TestAutonomousFlag:
             await invoke_dynamic_agent_streaming(prompt="hi", task_id="t1", agent_id="agent-x")
         body = client.stream.call_args.kwargs["json"]
         assert body["autonomous"] is True
+
+
+@pytest.mark.parametrize("failure,expected", [(httpx.ConnectError("refused"), True), (httpx.ConnectTimeout("timeout"), True), (httpx.ReadTimeout("uncertain acceptance"), False), (httpx.WriteError("partial request"), False)])
+async def test_only_pre_execution_connection_failures_are_retryable(configured, failure, expected):
+    factory, client = _mock_streaming_client(None)
+    client.stream.side_effect = failure
+    with patch("autonomous_agents.services.dynamic_agents_client.httpx.AsyncClient", factory):
+        with pytest.raises(DynamicAgentsClientError) as raised:
+            await invoke_dynamic_agent_streaming(prompt="Read status", task_id="example", agent_id="agent-example")
+    assert raised.value.retryable is expected
+
+
+@pytest.mark.parametrize("failure", ["sse", "transport", "http"])
+async def test_started_or_permanent_failures_are_not_retryable(configured, failure):
+    response = _stream_response(404 if failure == "http" else 200, _sse("tool_end", {"tool_call_id": "completed", "result": "done"}) + _sse("error", {"error": "runtime stopped"}))
+    if failure == "transport":
+        async def interrupted():
+            for line in _sse("tool_end", {"tool_call_id": "completed", "result": "done"}):
+                yield line
+            raise httpx.ReadTimeout("stream interrupted")
+        response.aiter_lines.return_value = interrupted()
+    factory, _ = _mock_streaming_client(response)
+    with patch("autonomous_agents.services.dynamic_agents_client.httpx.AsyncClient", factory):
+        with pytest.raises(DynamicAgentsClientError) as raised:
+            await invoke_dynamic_agent_streaming(prompt="Read status", task_id="example", agent_id="agent-example")
+    assert raised.value.retryable is False

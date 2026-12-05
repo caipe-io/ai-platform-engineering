@@ -52,7 +52,7 @@ Identity and access:
   task.
 - A missing or unauthorized agent surfaces as a failed run with a clear
   error rather than silently doing nothing.
-- Cron/interval tasks execute directly from APScheduler. Webhook deliveries
+- Cron/interval admission persists runs in MongoDB before dispatch. Webhook deliveries
   use a bounded, process-local FIFO with one active execution per task.
 - The current deployment is intentionally single-replica. See
   [Current scaling limitation](#current-scaling-limitation).
@@ -553,3 +553,11 @@ docker compose -f docker-compose.dev.yaml exec autonomous-agents \
 Standalone local Docker examples bind only to loopback; only trusted local
 processes may access that listener. Kubernetes ingress must stay scoped to
 webhook routes, as configured by the chart defaults.
+
+## Scheduler cutover
+
+See [Move Scheduler jobs to Autonomous](../../docs/docs/architecture/scheduler-migration.md)
+for preflight, migration, retained history, installed MCP compatibility and rollback.
+The migration is read-only unless explicitly applied or enabled at service startup.
+Keep one service replica. Startup migration fences legacy records automatically;
+no manual CronJob suspension or runner drain is required.

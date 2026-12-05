@@ -174,7 +174,8 @@ async function forward(
     const body = await readBody(request);
     if (body !== undefined) {
       if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
-        const agentId = (body as Record<string, unknown>).dynamic_agent_id;
+        const candidate = body as Record<string, unknown>;
+        const agentId = candidate.dynamic_agent_id ?? candidate.agent_id;
         if (typeof agentId === 'string') {
           const access = await checkOpenFgaTuple({
             user: openFgaUser, relation: 'can_use', object: `agent:${agentId}`,
