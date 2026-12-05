@@ -5318,7 +5318,7 @@ async function main() {
     const payload = body.toString();
     return new Promise((resolve, reject) => {
       const req = require("node:http").request(url, {
-        method: "POST", timeout: 30000,
+        method: "POST", signal: AbortSignal.timeout(30000),
         headers: { Host: host, "Content-Type": "application/x-www-form-urlencoded",
           "Content-Length": Buffer.byteLength(payload) },
       }, res => {
@@ -5329,7 +5329,6 @@ async function main() {
         res.on("end", () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300,
           status: res.statusCode, json: async () => JSON.parse(text) }));
       });
-      req.on("timeout", () => req.destroy(new Error("Keycloak token request timed out")));
       req.on("error", reject);
       req.end(payload);
     });

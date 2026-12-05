@@ -71,10 +71,10 @@ async function run(options = {}) {
   const hostHeaders = [];
   const http = { request(url, request, onResponse) {
     hostHeaders.push(request.headers.Host);
+    assert.ok(request.signal instanceof AbortSignal, "the token request has an absolute deadline");
     const listeners = {};
     return {
       on(event, listener) { listeners[event] = listener; return this; },
-      destroy(error) { listeners.error?.(error); },
       end(payload) {
         fetch(url, { method: request.method, body: new URLSearchParams(payload) }).then(async response => {
           const text = response.status === 401 ? "" : JSON.stringify(await response.json());
