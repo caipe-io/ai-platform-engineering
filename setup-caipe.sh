@@ -5324,6 +5324,7 @@ async function main() {
       }, res => {
         let text = "";
         res.setEncoding("utf8");
+        res.on("error", reject);
         res.on("data", chunk => { text += chunk; });
         res.on("end", () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300,
           status: res.statusCode, json: async () => JSON.parse(text) }));

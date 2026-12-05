@@ -81,6 +81,11 @@ async function run(options = {}) {
           const handlers = {};
           onResponse({ statusCode: response.status, setEncoding() {},
             on(event, handler) { handlers[event] = handler; } });
+          if (options.tokenResponseError) {
+            handlers.data?.(text.slice(0, 1));
+            handlers.error?.(options.tokenResponseError);
+            return;
+          }
           handlers.data?.(text);
           handlers.end?.();
         }, error => listeners.error?.(error));
@@ -119,6 +124,16 @@ test("requests the UI token with the browser-facing issuer host when it differs"
   const result = await run({ env: { OIDC_ISSUER: "http://localhost:7080/realms/example" } });
   assert.equal(result.error, undefined);
   assert.deepEqual(result.hostHeaders, ["localhost:7080"], "only the realm token uses the issuer host");
+});
+
+test("fails before applying migrations and cleans up when the token response is interrupted", async () => {
+  const tokenResponseError = new Error("connection reset during token response");
+  const { error, calls } = await run({
+    tokenResponseError,
+    env: { OIDC_ISSUER: "http://localhost:7080/realms/example" },
+  });
+  assert.equal(error, tokenResponseError);
+  assert.ok(!calls.includes("POST /api/admin/rebac/migrations/apply-all"));
 });
 
 test("keeps fetch when the issuer matches Keycloak or is HTTPS", async () => {
