@@ -66,12 +66,35 @@ async function run(options = {}) {
       schema_versions: options.unversioned ? [{ current_version: null, target_version: "1.0.0" }] : [],
     } });
   };
+  // Requests made through node:http (Host-pinned token calls) are routed to the
+  // same fetch mock, so every assertion above applies to both transports.
+  const hostHeaders = [];
+  const http = { request(url, request, onResponse) {
+    hostHeaders.push(request.headers.Host);
+    const listeners = {};
+    return {
+      on(event, listener) { listeners[event] = listener; return this; },
+      destroy(error) { listeners.error?.(error); },
+      end(payload) {
+        fetch(url, { method: request.method, body: new URLSearchParams(payload) }).then(async response => {
+          const text = response.status === 401 ? "" : JSON.stringify(await response.json());
+          const handlers = {};
+          onResponse({ statusCode: response.status, setEncoding() {},
+            on(event, handler) { handlers[event] = handler; } });
+          handlers.data?.(text);
+          handlers.end?.();
+        }, error => listeners.error?.(error));
+      },
+    };
+  } };
+  const sandboxRequire = name => (name === "node:http" ? http : require(name));
   let error;
   try {
     await runInNewContext(script, {
-      require, Buffer, URLSearchParams, AbortSignal, fetch,
+      require: sandboxRequire, Buffer, URL, URLSearchParams, AbortSignal, fetch,
       process: { stdin: Readable.from([JSON.stringify(credentials)]), env: {
         KEYCLOAK_URL: "http://identity.example.test", KEYCLOAK_REALM: "example", OIDC_CLIENT_ID: "example-ui",
+        ...options.env,
       } },
       console: { log: message => messages.push(message) },
     });
@@ -82,7 +105,7 @@ async function run(options = {}) {
     assert.ok(!String(error?.message).includes(secret));
   }
   assert.ok(calls.includes("DELETE /admin/realms/example/clients/example-uuid"), "temporary client is cleaned up");
-  return { error, output, calls };
+  return { error, output, calls, hostHeaders };
 }
 
 test("applies and verifies workspace updates using the local admin", async () => {
@@ -90,6 +113,25 @@ test("applies and verifies workspace updates using the local admin", async () =>
   assert.equal(result.error, undefined);
   assert.match(result.output, /2 applied/);
   assert.ok(result.calls.includes("GET /api/admin/rebac/migrations"));
+});
+
+test("requests the UI token with the browser-facing issuer host when it differs", async () => {
+  const result = await run({ env: { OIDC_ISSUER: "http://localhost:7080/realms/example" } });
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.hostHeaders, ["localhost:7080"], "only the realm token uses the issuer host");
+});
+
+test("keeps fetch when the issuer matches Keycloak or is HTTPS", async () => {
+  for (const issuer of ["http://identity.example.test/realms/example", "https://identity.example.org/realms/example"]) {
+    const result = await run({ env: { OIDC_ISSUER: issuer } });
+    assert.equal(result.error, undefined);
+    assert.deepEqual(result.hostHeaders, []);
+  }
+});
+
+test("fails setup when the issuer-host token request is rejected", async () => {
+  const { error } = await run({ authFailure: true, env: { OIDC_ISSUER: "http://localhost:7080/realms/example" } });
+  assert.match(error?.message || "", /authentication failed/);
 });
 
 for (const [name, options, message] of [

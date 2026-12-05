@@ -5306,10 +5306,36 @@ async function main() {
   const kc = (process.env.KEYCLOAK_URL || "http://caipe-keycloak:8080").replace(/\/$/, "");
   const realm = encodeURIComponent(process.env.KEYCLOAK_REALM || "caipe");
   const ui = "http://127.0.0.1:3000/api/admin/rebac/migrations";
-  const token = async (realmName, values) => {
-    const r = await fetch(`${kc}/realms/${realmName}/protocol/openid-connect/token`, {
-      method: "POST", body: new URLSearchParams(values), signal: AbortSignal.timeout(30000),
+  // Without KC_HOSTNAME (--no-ingress installs), Keycloak stamps a token's iss
+  // from the request Host. The UI validates the browser-facing OIDC_ISSUER
+  // (http://localhost:<port>), not the in-cluster KEYCLOAK_URL, so request the
+  // UI token with the issuer's Host. fetch() drops Host, hence node:http.
+  const issuer = URL.canParse(process.env.OIDC_ISSUER || "") ? new URL(process.env.OIDC_ISSUER) : null;
+  const issuerHost = issuer?.protocol === "http:" && issuer.host !== new URL(kc).host ? issuer.host : "";
+  const postForm = (url, values, host) => {
+    const body = new URLSearchParams(values);
+    if (!host) return fetch(url, { method: "POST", body, signal: AbortSignal.timeout(30000) });
+    const payload = body.toString();
+    return new Promise((resolve, reject) => {
+      const req = require("node:http").request(url, {
+        method: "POST", timeout: 30000,
+        headers: { Host: host, "Content-Type": "application/x-www-form-urlencoded",
+          "Content-Length": Buffer.byteLength(payload) },
+      }, res => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { text += chunk; });
+        res.on("end", () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode, json: async () => JSON.parse(text) }));
+      });
+      req.on("timeout", () => req.destroy(new Error("Keycloak token request timed out")));
+      req.on("error", reject);
+      req.end(payload);
     });
+  };
+  const token = async (realmName, values) => {
+    const r = await postForm(`${kc}/realms/${realmName}/protocol/openid-connect/token`, values,
+      realmName === "master" ? "" : issuerHost);
     if (!r.ok) throw new Error(`Keycloak authentication failed (HTTP ${r.status})`);
     const body = await r.json();
     if (!body.access_token) throw new Error("Keycloak returned no access token");
@@ -9031,10 +9057,11 @@ ensure_healthy() {
   local timeout=180 interval=10 elapsed=0
 
   while [[ $elapsed -lt $timeout ]]; do
-    # Exclude Terminating pods from counts to avoid inflated totals during rollouts
+    # Exclude Terminating pods (rollouts) and finished Job pods (Completed/
+    # Succeeded, e.g. Keycloak/OpenFGA init jobs) so readiness is reachable.
     local total ready
     total=$(kubectl get pods -n caipe --no-headers 2>/dev/null \
-      | awk '$3!="Terminating"' | wc -l | tr -d ' ')
+      | awk '$3!="Terminating" && $3!="Completed" && $3!="Succeeded"' | wc -l | tr -d ' ')
     ready=$(kubectl get pods -n caipe --no-headers 2>/dev/null \
       | awk '$3=="Running" && $2~"^[0-9]+/[0-9]+$" {split($2,a,"/"); if(a[1]==a[2]) print}' \
       | wc -l | tr -d ' ')
@@ -9043,7 +9070,7 @@ ensure_healthy() {
     if $ENABLE_TRACING; then
       local lf_total lf_ready
       lf_total=$(kubectl get pods -n langfuse --no-headers 2>/dev/null \
-        | awk '$3!="Terminating"' | wc -l | tr -d ' ')
+        | awk '$3!="Terminating" && $3!="Completed" && $3!="Succeeded"' | wc -l | tr -d ' ')
       lf_ready=$(kubectl get pods -n langfuse --no-headers 2>/dev/null \
         | awk '$3=="Running" && $2~"^[0-9]+/[0-9]+$" {split($2,a,"/"); if(a[1]==a[2]) print}' \
         | wc -l | tr -d ' ')
@@ -9065,6 +9092,10 @@ ensure_healthy() {
 
   echo ""
   warn "Not all pods converged within ${timeout}s; continuing anyway"
+  kubectl get pods -n caipe --no-headers 2>/dev/null \
+    | awk '$3!="Terminating" && $3!="Completed" && $3!="Succeeded" {
+        split($2,a,"/"); if ($3!="Running" || a[1]!=a[2]) printf "    not ready: %s (%s, %s)\n", $1, $2, $3
+      }' || true
   run_auto_heal
 }
 
