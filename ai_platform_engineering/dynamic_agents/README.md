@@ -641,3 +641,10 @@ Existing `subagents`, `allowed_remote_agents`, A2A timeout overrides and native
 A2A opt-in settings are preserved. Removing a selection changes only the parent
 reference. Catalog errors retain saved references and leave the other available
 catalog usable. Sharing constraints and server-side authorization still apply.
+
+### Optional Scope alongside Langfuse
+
+`ENABLE_TRACING` controls Langfuse. Set `SCOPE_TRACING_ENABLED=true` and
+`SCOPE_OTLP_ENDPOINT` to export Scope metadata. Both flags can be set together.
+
+See [configuration, lifecycle and capture limits](../harness_engine/README.md#optional-scope-tracing).
