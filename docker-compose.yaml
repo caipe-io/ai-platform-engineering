@@ -1639,6 +1639,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: admin
       KC_URL: http://localhost:7080
       KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-caipe-platform-dev-secret}
       KEYCLOAK_ADMIN_API_CLIENTS: '["caipe-platform"]'
       IDP_ALIAS: ${IDP_ALIAS:-}
       IDP_DISPLAY_NAME: ${IDP_DISPLAY_NAME:-}

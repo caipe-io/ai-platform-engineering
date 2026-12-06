@@ -182,17 +182,37 @@ def test_compose_ui_waits_for_the_admin_api_scope(compose_file: str, service: st
 @pytest.mark.parametrize("compose_file", [*COMPOSE_FILES, "deploy/keycloak/docker-compose.yml"])
 def test_compose_reconciles_configured_admin_client(compose_file: str, monkeypatch: pytest.MonkeyPatch) -> None:
   path = REPO / compose_file
-  init = yaml.safe_load(path.read_text())["services"]["keycloak-init"]
+  services = yaml.safe_load(path.read_text())["services"]
+  init = services["keycloak-init"]
   script = next(volume.split(":")[0] for volume in init["volumes"] if ":/scripts/reconcile-admin-api.py:ro" in volume)
   assert (path.parent / script).resolve() == RECONCILER
   assert "/scripts/reconcile-admin-api.py" in init["entrypoint"][-1]
   assert init["environment"]["KEYCLOAK_ADMIN_CLIENT_ID"] == "${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}"
+  if compose_file in COMPOSE_FILES:
+    for name in ("caipe-ui", "caipe-ui-prod"):
+      if name in services:
+        secret = init["environment"]["KEYCLOAK_ADMIN_CLIENT_SECRET"]
+        assert f"KEYCLOAK_ADMIN_CLIENT_SECRET={secret}" in services[name]["environment"]
+  else:
+    assert "KEYCLOAK_ADMIN_CLIENT_SECRET" not in init["environment"]
+    monkeypatch.delenv("KEYCLOAK_ADMIN_CLIENT_SECRET", raising=False)
   for key, value in init["environment"].items():
     monkeypatch.setenv(key, value)
-  monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "example-admin")
+  monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", " example-admin ")
   main = runpy.run_path(str(RECONCILER))["main"]
   clients: list[str] = []
   monkeypatch.setitem(main.__globals__, "get_admin_token", lambda *_: "test")
   monkeypatch.setitem(main.__globals__, "reconcile", lambda base, realm, ids, token: clients.extend(ids))
   main()
   assert clients == ["caipe-platform", "example-admin"]
+  if compose_file in COMPOSE_FILES:
+    for secret in ("", "   "):
+      clients.clear()
+      monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_SECRET", secret)
+      main()
+      assert clients == ["caipe-platform"]
+    monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_SECRET", "test-secret")
+  clients.clear()
+  monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "   ")
+  main()
+  assert clients == ["caipe-platform"]
