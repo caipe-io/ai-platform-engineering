@@ -39,6 +39,12 @@ upstream identity provider. Existing realm roles still determine permissions.
 The job retries transient token endpoint errors for up to five minutes while
 Keycloak starts. Authentication errors such as HTTP 401 fail immediately.
 
+Docker Compose (`docker-compose.yaml`, `docker-compose.dev.yaml`) runs the same
+`reconcile-admin-api.py` at the end of `keycloak-init`, after `init-idp.sh`,
+for `caipe-platform` and the client selected by `KEYCLOAK_ADMIN_CLIENT_ID`.
+Standalone Compose (`deploy/keycloak/docker-compose.yml`) runs the reconciler
+in its own init service after Keycloak starts.
+
 If additional service-account clients call the Admin REST API, list them along
 with the platform client in the umbrella chart values:
 

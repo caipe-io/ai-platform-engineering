@@ -3,6 +3,7 @@
 import io
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 from urllib.error import HTTPError, URLError
@@ -149,3 +150,49 @@ def test_reconcile_skips_legacy_keycloak_without_scope(monkeypatch: pytest.Monke
   monkeypatch.setattr("urllib.request.urlopen", request)
   reconcile = runpy.run_path(str(RECONCILER))["reconcile"]
   reconcile("http://127.0.0.1:8080", "example", ["example-admin"], "test")
+
+
+REPO = PARENT_CHART.parents[1]
+COMPOSE_FILES = ["docker-compose.yaml", "docker-compose.dev.yaml"]
+
+
+@pytest.mark.parametrize("compose_file", [*COMPOSE_FILES, "docker-compose.caipe-oss.yaml", "deploy/keycloak/docker-compose.yml"])
+def test_compose_keycloak_images_match_the_chart(compose_file: str) -> None:
+  chart_image = yaml.safe_load((CHART / "values.yaml").read_text())["image"]
+  expected = f"{chart_image['repository']}:{chart_image['tag']}"
+  images = set(re.findall(rf"^\s*image:\s*[\"']?({re.escape(chart_image['repository'])}:[^\s\"']+)", (REPO / compose_file).read_text(), re.MULTILINE))
+  assert images == {expected}
+
+
+@pytest.mark.parametrize("compose_file", COMPOSE_FILES)
+def test_compose_keycloak_init_reconciles_the_admin_api_scope(compose_file: str) -> None:
+  init = yaml.safe_load((REPO / compose_file).read_text())["services"]["keycloak-init"]
+  assert init["entrypoint"][-1].endswith("&& python3 /scripts/reconcile-admin-api.py")
+  assert any(volume.startswith(f"./{RECONCILER.relative_to(REPO)}:/scripts/reconcile-admin-api.py") for volume in init["volumes"])
+  assert init["environment"]["KC_URL"] == "http://localhost:7080"
+  assert "caipe-platform" in json.loads(init["environment"]["KEYCLOAK_ADMIN_API_CLIENTS"])
+
+
+@pytest.mark.parametrize(("compose_file", "service"), [("docker-compose.yaml", "caipe-ui"), ("docker-compose.dev.yaml", "caipe-ui"), ("docker-compose.dev.yaml", "caipe-ui-prod")])
+def test_compose_ui_waits_for_the_admin_api_scope(compose_file: str, service: str) -> None:
+  dependency = yaml.safe_load((REPO / compose_file).read_text())["services"][service]["depends_on"]["keycloak-init"]
+  assert dependency == {"condition": "service_completed_successfully", "required": False}
+
+
+@pytest.mark.parametrize("compose_file", [*COMPOSE_FILES, "deploy/keycloak/docker-compose.yml"])
+def test_compose_reconciles_configured_admin_client(compose_file: str, monkeypatch: pytest.MonkeyPatch) -> None:
+  path = REPO / compose_file
+  init = yaml.safe_load(path.read_text())["services"]["keycloak-init"]
+  script = next(volume.split(":")[0] for volume in init["volumes"] if ":/scripts/reconcile-admin-api.py:ro" in volume)
+  assert (path.parent / script).resolve() == RECONCILER
+  assert "/scripts/reconcile-admin-api.py" in init["entrypoint"][-1]
+  assert init["environment"]["KEYCLOAK_ADMIN_CLIENT_ID"] == "${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}"
+  for key, value in init["environment"].items():
+    monkeypatch.setenv(key, value)
+  monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "example-admin")
+  main = runpy.run_path(str(RECONCILER))["main"]
+  clients: list[str] = []
+  monkeypatch.setitem(main.__globals__, "get_admin_token", lambda *_: "test")
+  monkeypatch.setitem(main.__globals__, "reconcile", lambda base, realm, ids, token: clients.extend(ids))
+  main()
+  assert clients == ["caipe-platform", "example-admin"]

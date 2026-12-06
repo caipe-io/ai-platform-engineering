@@ -65,6 +65,8 @@ def main() -> None:
   client_ids = json.loads(os.environ["KEYCLOAK_ADMIN_API_CLIENTS"])
   if not isinstance(client_ids, list) or any(not isinstance(client, str) or not client.strip() for client in client_ids):
     raise SystemExit("[admin-api-scopes] authReconcile.adminApiClients must be a list of nonempty client IDs.")
+  if configured_client := os.environ.get("KEYCLOAK_ADMIN_CLIENT_ID"):
+    client_ids.append(configured_client)
   base = os.environ["KC_URL"].rstrip("/")
   body = urlencode(
     {
