@@ -502,12 +502,12 @@ scan-image: ## Scan a single image with grype (make scan-image IMG=ghcr.io/caipe
 # See docs/docs/specs/102-comprehensive-rbac-tests-and-completion/quickstart.md
 
 # Profile selection. Override with E2E_PROFILES=...
-# All profiles live in docker-compose.dev.yaml — no separate e2e compose file.
+# The E2E override gates UI startup on completion of the RBAC seed.
 # No MCP-server or chat-bot profiles: those containers exit without external
 # credentials, which fails `up --wait`, and no Playwright spec calls them.
 E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag
 E2E_LOG_DIR    ?= test-results/docker-logs
-E2E_COMPOSE    := -f docker-compose.dev.yaml
+E2E_COMPOSE    := -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml
 E2E_KC_URL     ?= http://localhost:7080
 E2E_KC_REALM   ?= cnoe
 E2E_KC_RESOURCE_SERVER_ID ?= caipe-resource-server

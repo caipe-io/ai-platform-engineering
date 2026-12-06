@@ -26,7 +26,7 @@ Runs Jest BFF tests + pytest middleware tests + Playwright E2E suite against a r
 | `uv` | latest | Python virtualenv management. |
 | `kcadm` | comes with Keycloak image | Used by `init-idp.sh` to seed personas; you do not invoke it directly. |
 
-All server-side dependencies are brought up by reusing the existing `docker-compose.dev.yaml` with a curated `COMPOSE_PROFILES` selection (see [spec Clarification 2026-04-22](./spec.md#session-2026-04-22) — there is **no** separate `docker-compose.e2e.yaml` and no overlay file). The e2e lane activates a handful of `${VAR:-default}` substitutions inside `docker-compose.dev.yaml` (host port for Mongo/supervisor, the `RBAC_FALLBACK_*` env+volume, and `E2E_RUN=true`) by exporting env vars from the Makefile (`E2E_COMPOSE_ENV`). Locally you only need Docker + Node + Python.
+The E2E lane uses the services from `docker-compose.dev.yaml`. Its override in `tests/rbac/e2e/compose.yaml` makes UI startup wait for the token-exchange seed to finish. The e2e lane activates a handful of `${VAR:-default}` substitutions inside `docker-compose.dev.yaml` (host port for Mongo/supervisor, the `RBAC_FALLBACK_*` env+volume, and `E2E_RUN=true`) by exporting env vars from the Makefile (`E2E_COMPOSE_ENV`). Locally you only need Docker + Node + Python.
 
 ---
 
@@ -47,7 +47,7 @@ The band is **`28xxx` for the in-stack e2e remaps**. If you need to add another 
 
 ### How it's wired
 
-The Makefile owns the env-var contract. `make test-rbac-up` exports `E2E_COMPOSE_ENV` and runs the dev compose file unchanged:
+The Makefile owns the env-var contract. `make test-rbac-up` exports `E2E_COMPOSE_ENV` and applies the E2E override:
 
 ```makefile
 # Makefile (excerpt — see the full target near "Comprehensive RBAC tests")
@@ -63,7 +63,7 @@ E2E_COMPOSE_ENV := \
 
 test-rbac-up:
 	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose -f docker-compose.dev.yaml up -d --wait
+	   docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait
 ```
 
 Inside `docker-compose.dev.yaml`, each affected port is `${VAR:-default}` so the dev path is byte-identical when those env vars are unset:
@@ -168,7 +168,7 @@ export MONGODB_HOST_PORT=28017
 export SUPERVISOR_HOST_PORT=28000
 export RBAC_FALLBACK_FILE="$PWD/deploy/keycloak/realm-config-extras.json"
 export RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
-docker compose -f docker-compose.dev.yaml up -d --wait
+docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait
 
 # Wait ~30s for Keycloak to be ready
 curl -fs http://localhost:7080/health/ready

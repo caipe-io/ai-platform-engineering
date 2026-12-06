@@ -1,0 +1,6 @@
+services:
+  # The browser suite requires the token-exchange seed before it can use the UI.
+  caipe-ui:
+    depends_on:
+      keycloak-init-token-exchange:
+        condition: service_completed_successfully
