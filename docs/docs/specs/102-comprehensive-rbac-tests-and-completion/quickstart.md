@@ -9,7 +9,7 @@ This is the developer-facing usage doc for the new `make test-rbac` target and t
 ## TL;DR
 
 ```bash
-make test-rbac
+RBAC_E2E=1 make test-rbac
 ```
 
 Runs Jest BFF tests + pytest middleware tests + Playwright E2E suite against a real Keycloak. Should take ≤ 10 minutes locally on M-series Mac.
@@ -137,7 +137,7 @@ docker pull quay.io/keycloak/keycloak:25.0
 
 ### Run everything
 ```bash
-make test-rbac
+RBAC_E2E=1 make test-rbac
 ```
 
 This is what CI runs. Locally it brings up the dev compose file with `COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"` (with e2e env vars from `E2E_COMPOSE_ENV` in the Makefile), seeds personas, runs all three test layers, then tears the stack down. On failure, `make test-rbac-logs` saves container status and logs to `test-results/docker-logs/` before teardown. MCP-server and bot profiles are left out because their containers exit without external credentials.
@@ -281,7 +281,7 @@ jobs:
         with: { node-version: '20' }
       - uses: astral-sh/setup-uv@v4
       - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag" docker compose -f docker-compose.dev.yaml pull
-      - run: make test-rbac
+      - run: RBAC_E2E=1 make test-rbac
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
