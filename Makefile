@@ -509,7 +509,7 @@ E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag
 E2E_LOG_DIR    ?= test-results/docker-logs
 E2E_COMPOSE    := -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml
 E2E_KC_URL     ?= http://localhost:7080
-E2E_KC_REALM   ?= cnoe
+E2E_KC_REALM   ?= caipe
 E2E_KC_RESOURCE_SERVER_ID ?= caipe-resource-server
 E2E_WAIT_SECS  ?= 120
 RBAC_PYTEST_DIRS ?= tests/rbac/unit/py tests/rbac/fixtures
@@ -672,7 +672,8 @@ test-rbac-e2e: ## Run RBAC Playwright e2e suite (tests/rbac/e2e/). Requires `mak
 	     echo "[test-rbac-e2e] installing tests/rbac/e2e/node_modules (one-time)…"; \
 	     cd tests/rbac/e2e && npm install --no-audit --no-fund; cd $(CURDIR); \
 	   fi; \
-	   cd tests/rbac/e2e && npx playwright test --grep @rbac; \
+	   cd tests/rbac/e2e && KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) \
+	     npx playwright test --grep @rbac; \
 	 else \
 	   echo "[test-rbac-e2e] tests/rbac/e2e/ not found; skipping"; \
 	 fi

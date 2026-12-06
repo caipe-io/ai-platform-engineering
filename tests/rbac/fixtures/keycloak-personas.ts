@@ -1,0 +1,134 @@
+/**
+ * Persona provisioning for the RBAC e2e suite.
+ *
+ * `deploy/keycloak/init-idp.sh` no longer seeds demo users, so the suite
+ * creates its own persona accounts through the Keycloak Admin API before any
+ * spec mints a token (see `tests/rbac/e2e/global-setup.ts`).
+ *
+ * Idempotent: an existing user is updated and its password reset, so reruns
+ * against a long-lived stack converge on the same state.
+ *
+ * `frank_service_account` is a client-credentials principal and has no user.
+ */
+
+import { PERSONAS, type PersonaName } from "./keycloak";
+
+const DEFAULT_PASSWORD = "test-password-123"; // test-only, matches keycloak.ts
+
+export interface PersonaUser {
+  readonly username: PersonaName;
+  readonly email: string;
+  readonly firstName: string;
+  readonly lastName: string;
+}
+
+const USER_PERSONAS = PERSONAS.filter(
+  (name): name is Exclude<PersonaName, "frank_service_account"> =>
+    name !== "frank_service_account",
+);
+
+function toTitle(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** `alice_admin` → alice@example.com, "Alice", "Admin". */
+export const PERSONA_USERS: readonly PersonaUser[] = USER_PERSONAS.map((username) => {
+  const [first, ...rest] = username.split("_");
+  return {
+    username,
+    email: `${first}@example.com`,
+    firstName: toTitle(first),
+    lastName: rest.map(toTitle).join(" ") || "Persona",
+  };
+});
+
+function kcBaseUrl(): string {
+  return (process.env.KEYCLOAK_URL ?? "http://localhost:7080").replace(/\/$/, "");
+}
+
+function kcRealm(): string {
+  return process.env.KEYCLOAK_REALM ?? "caipe";
+}
+
+function personaPassword(name: PersonaName): string {
+  return process.env[`${name.toUpperCase()}_PASSWORD`] ?? DEFAULT_PASSWORD;
+}
+
+async function adminToken(): Promise<string> {
+  const body = new URLSearchParams({
+    grant_type: "password",
+    client_id: "admin-cli",
+    username: process.env.KEYCLOAK_ADMIN ?? "admin",
+    password: process.env.KEYCLOAK_ADMIN_PASSWORD ?? "admin",
+  });
+  const resp = await fetch(`${kcBaseUrl()}/realms/master/protocol/openid-connect/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  if (!resp.ok) {
+    throw new Error(`Keycloak admin token request failed: HTTP ${resp.status} — ${await resp.text()}`);
+  }
+  const data = (await resp.json()) as { access_token?: string };
+  if (!data.access_token) throw new Error("Keycloak admin token response had no access_token");
+  return data.access_token;
+}
+
+async function adminCall(
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const resp = await fetch(`${kcBaseUrl()}/admin/realms/${kcRealm()}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!resp.ok && resp.status !== 409) {
+    throw new Error(`Keycloak ${method} ${path} failed: HTTP ${resp.status} — ${await resp.text()}`);
+  }
+  return resp;
+}
+
+async function findUserId(token: string, username: string): Promise<string | undefined> {
+  const resp = await adminCall(
+    token,
+    "GET",
+    `/users?username=${encodeURIComponent(username)}&exact=true`,
+  );
+  const users = (await resp.json()) as Array<{ id: string; username: string }>;
+  return users.find((u) => u.username === username)?.id;
+}
+
+/** Create or reconcile every persona user and set its password. */
+export async function ensurePersonaUsers(): Promise<void> {
+  const token = await adminToken();
+  for (const persona of PERSONA_USERS) {
+    const representation = {
+      username: persona.username,
+      email: persona.email,
+      firstName: persona.firstName,
+      lastName: persona.lastName,
+      enabled: true,
+      emailVerified: true,
+      requiredActions: [],
+    };
+    let id = await findUserId(token, persona.username);
+    if (!id) {
+      await adminCall(token, "POST", "/users", representation);
+      id = await findUserId(token, persona.username);
+    } else {
+      await adminCall(token, "PUT", `/users/${id}`, representation);
+    }
+    if (!id) throw new Error(`Keycloak user ${persona.username} was not found after create`);
+    await adminCall(token, "PUT", `/users/${id}/reset-password`, {
+      type: "password",
+      value: personaPassword(persona.username),
+      temporary: false,
+    });
+  }
+}
