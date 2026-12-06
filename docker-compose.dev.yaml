@@ -2668,6 +2668,10 @@ services:
       # platform-settings grant tuple.
       openfga-init:
         condition: service_completed_successfully
+      # Marks the user-profile reconcile job as a one-shot so that
+      # `docker compose up --wait` accepts its exit instead of failing.
+      keycloak-secondary-auth-profile:
+        condition: service_completed_successfully
     restart: on-failure
     profiles:
       - rbac
