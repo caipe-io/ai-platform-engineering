@@ -146,6 +146,8 @@ def register_tools(server: FastMCP) -> None:
     "Create a new Autonomous task for the authenticated user. "
     "Check list_tasks for an existing match first; requests to change an existing task use update_task, not create_task. "
     "Supports cron, interval and signed webhook triggers. "
+    "For a provider-specific webhook, set trigger.provider to the requested integration, for example github for GitHub. "
+    "A rejection for one webhook provider does not mean that other providers are disabled. "
     "If chat-history publication is enabled, results appear in a separate task chat; otherwise use list_task_runs. "
     "use the returned chat_url exactly as provided rather than inventing a hostname. "
     "Webhook signing credentials are returned once for sender setup."
