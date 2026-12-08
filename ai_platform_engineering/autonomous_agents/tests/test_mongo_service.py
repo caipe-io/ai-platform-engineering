@@ -208,13 +208,15 @@ class TestTaskCrud:
     """``create_task`` / ``get_task`` / ``list_tasks`` / ``update_task`` / ``delete_task``."""
 
     async def test_create_and_get_round_trip(self, service: MongoService):
-        """``create_task`` returns the input and ``get_task`` echoes it back."""
+        """CRUD preserves the definition and projects its durable next fire."""
         task = _task("t1")
         created = await service.create_task(task)
-        assert created == task
+        assert created.model_dump() == task.model_dump()
 
         fetched = await service.get_task("t1")
-        assert fetched == task
+        assert fetched.model_dump() == task.model_dump()
+        assert created.next_run_at is not None and fetched.next_run_at is not None
+        assert created.next_run_at == fetched.next_run_at.replace(tzinfo=timezone.utc)
 
     async def test_get_returns_none_for_missing_task(self, service: MongoService):
         """``get_task`` returns None for unknown ids."""

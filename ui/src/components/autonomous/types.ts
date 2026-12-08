@@ -127,7 +127,7 @@ export interface AutonomousTask {
   llm_provider?: string | null;
   trigger: Trigger;
   enabled: boolean;
-  /** ISO-8601 string from APScheduler; null for webhook/disabled. */
+  /** ISO-8601 next recurring occurrence; null for webhook/disabled. */
   next_run?: string | null;
   /**
    * Most recent supervisor pre-flight acknowledgement for this task.

@@ -9,9 +9,10 @@ from mongomock_motor import AsyncMongoMockClient
 from pymongo.errors import AutoReconnect
 
 from autonomous_agents.config import Settings
-from autonomous_agents.models import CronTrigger, TaskDefinition, TaskRun, TaskStatus
+from autonomous_agents.models import CronTrigger, IntervalTrigger, TaskDefinition, TaskRun, TaskStatus, WebhookTrigger
 from autonomous_agents.services import delayed_runs, durable_schedule
 from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter
+from autonomous_agents.services.task_lifecycle import next_run_iso_for
 
 
 @pytest.fixture
@@ -219,3 +220,89 @@ async def test_prompt_edit_preserves_a_queued_occurrence(service, monkeypatch):
     execute.assert_awaited_once()
     assert execute.call_args.args[0].prompt == "New prompt"
     assert (await service._delayed_runs().find_one({}))["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("change", ["pause", "reschedule", "delete"])
+async def test_claim_rechecks_recurring_definition_after_committed_change(service, monkeypatch, change):
+    await set_due(service)
+    await durable_schedule.dispatch_due_schedule("task-example")
+    queue = service._delayed_runs()
+    monkeypatch.setattr(service, "_delayed_runs", lambda: queue)
+    monkeypatch.setattr(delayed_runs, "get_mongo_service", lambda: service)
+    monkeypatch.setattr(delayed_runs, "get_task_store", lambda: MongoTaskStoreAdapter(service))
+    monkeypatch.setattr(delayed_runs, "_dispatcher", delayed_runs.DelayedRunDispatcher())
+    claim = queue.find_one_and_update
+    monkeypatch.setattr(queue, "update_many", AsyncMock(side_effect=AutoReconnect("cleanup offline")))
+
+    async def claim_after_change(*args, **kwargs):
+        task = await service.get_task("task-example")
+        if change == "delete":
+            await service.delete_task(task.id)
+        else:
+            update = {"enabled": False} if change == "pause" else {"trigger": CronTrigger(schedule="0 10 * * *")}
+            await service.update_task(task.id, task.model_copy(update=update))
+        return await claim(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "find_one_and_update", claim_after_change)
+    execute = AsyncMock()
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    await delayed_runs.dispatch_due_runs()
+    await asyncio.gather(*list(delayed_runs._dispatcher.running.values()))
+    execute.assert_not_awaited()
+    assert (await queue.find_one({}))["status"] == "cancelled"
+
+
+async def test_same_unix_occurrence_with_local_and_utc_representations_is_admitted_once(service, monkeypatch):
+    now = datetime(2027, 6, 1, 8, 0, 30, tzinfo=timezone.utc)
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(durable_schedule, "datetime", FrozenDatetime)
+    await service._tasks().update_one({"_id": "task-example"}, {"$set": {
+        "trigger": {"type": "cron", "schedule": "0 * * * *", "timezone": "Europe/London", "semantics": "unix"},
+        "misfire_grace_seconds": 60,
+        "schedule_cursor.due_at": now.replace(hour=0, second=0),
+    }})
+    # Recovery calculates a London-offset due time; Mongo later returns the
+    # same saved instant in UTC. A completed occurrence must not be reinserted.
+    await durable_schedule.dispatch_due_schedule("task-example")
+    queue = service._delayed_runs()
+    await queue.update_many({}, {"$set": {"status": "succeeded"}})
+    await service._tasks().update_one({"_id": "task-example"}, {"$set": {"schedule_cursor.due_at": now.replace(second=0)}})
+    await durable_schedule.dispatch_due_schedule("task-example")
+    assert await queue.count_documents({}) == 1
+    assert (await queue.find_one({}))["status"] == "succeeded"
+
+
+async def test_next_run_uses_the_durable_cursor_and_survives_prompt_edits(service):
+    task = await service.get_task("task-example")
+    start = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    interval = task.model_copy(update={"id": "interval-example", "trigger": IntervalTrigger(minutes=30)})
+    created = await service.create_task(interval)
+    doc = await service._tasks().find_one({"_id": created.id})
+    assert next_run_iso_for(created) == doc["schedule_cursor"]["due_at"].isoformat()
+    due = start + timedelta(minutes=30)
+    await service._tasks().update_one({"_id": created.id}, {"$set": {"schedule_cursor.due_at": due}})
+    restored = await service.get_task(created.id)
+    edited = await service.update_task(restored.id, restored.model_copy(update={"prompt": "Updated prompt"}))
+    assert next_run_iso_for(edited) == due.isoformat()
+    assert "next_run_at" not in edited.model_dump()
+    assert "next_run_at" not in await service._tasks().find_one({"_id": created.id})
+    assert next_run_iso_for(edited.model_copy(update={"enabled": False})) is None
+    assert next_run_iso_for(edited.model_copy(update={"trigger": WebhookTrigger(provider="github")})) is None
+
+
+async def test_client_projection_cannot_change_cursor_or_version_snapshots(service):
+    task = await service.get_task("task-example")
+    spoofed = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    created = await service.create_task(task.model_copy(update={"id": "projected-example", "next_run_at": spoofed}))
+    assert created.next_run_at is not None and created.next_run_at != spoofed
+    updated = await service.update_task(created.id, created.model_copy(update={"prompt": "Updated prompt", "next_run_at": spoofed}))
+    assert updated.next_run_at == created.next_run_at
+    raw = await service._tasks().find_one({"_id": created.id})
+    assert "next_run_at" not in raw
+    assert all("next_run_at" not in version["definition"] for version in updated.versions)
+    # Even a legacy record containing this key cannot override the cursor.
+    await service._tasks().update_one({"_id": created.id}, {"$set": {"next_run_at": spoofed}})
+    assert (await service.get_task(created.id)).next_run_at == created.next_run_at

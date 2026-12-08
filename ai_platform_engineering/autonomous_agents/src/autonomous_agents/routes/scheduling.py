@@ -96,6 +96,7 @@ async def restore_version(task_id: str, version: int, request: Request) -> dict:
             **snapshot["definition"],
             "id": task.id,
             "version": task.version,
+            "next_run_at": None,
         }
     )
     return await update_task(task_id, restored, request)

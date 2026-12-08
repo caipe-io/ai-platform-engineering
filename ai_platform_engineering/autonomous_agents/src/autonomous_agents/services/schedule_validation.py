@@ -1,15 +1,80 @@
 """Validation helpers for cron and interval trigger frequency."""
 
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 from apscheduler.triggers.cron import CronTrigger as APSCronTrigger
 from croniter import CroniterBadDateError, croniter
 
 from autonomous_agents.models import CronTrigger, IntervalTrigger
-from autonomous_agents.services.unix_cron import validate_unix_cron_expression
+from autonomous_agents.services.unix_cron import UnixCronTrigger, validate_unix_cron_expression
 
 _CRON_CYCLE_START = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _CRON_CYCLE_END = datetime(2400, 1, 1, tzinfo=timezone.utc)
+
+
+@lru_cache(maxsize=128)
+def _offset_transitions(timezone_name: str) -> tuple[datetime, ...]:
+    """Find IANA offset changes over the calendar validation cycle.
+
+    Check UTC days independently of scheduled dates, then locate each offset
+    change to one second. The resulting small windows are shared by all
+    expressions in the same timezone.
+    """
+    if timezone_name == "UTC":
+        return ()
+    zone = ZoneInfo(timezone_name)
+    previous = _CRON_CYCLE_START
+    offset = previous.astimezone(zone).utcoffset()
+    transitions = []
+    while previous < _CRON_CYCLE_END:
+        current = min(previous + timedelta(days=1), _CRON_CYCLE_END)
+        current_offset = current.astimezone(zone).utcoffset()
+        if current_offset != offset:
+            low, high = previous, current
+            while high - low > timedelta(seconds=1):
+                middle = low + (high - low) / 2
+                if middle.astimezone(zone).utcoffset() == offset:
+                    low = middle
+                else:
+                    high = middle
+            transitions.append(high)
+        previous, offset = current, current_offset
+    return tuple(transitions)
+
+
+def _validate_timezone_gaps(schedule: str, semantics: str, timezone_name: str, minimum_seconds: int) -> None:
+    trigger = (
+        UnixCronTrigger(schedule, timezone_name)
+        if semantics == "unix"
+        else APSCronTrigger.from_crontab(schedule, timezone=timezone_name)
+    )
+    # Away from offset transitions, elapsed gaps equal the already checked
+    # wall-clock gaps. Any shorter pair crossing a transition has both fires
+    # within minimum_seconds of it. Add a second for transition search precision.
+    radius = timedelta(seconds=minimum_seconds + 1)
+    for transition in _offset_transitions(timezone_name):
+        previous = trigger.get_next_fire_time(None, transition - radius)
+        while previous is not None and previous.astimezone(timezone.utc) <= transition + radius:
+            previous_utc = previous.astimezone(timezone.utc)
+            current = trigger.get_next_fire_time(previous, previous_utc + timedelta(microseconds=1))
+            if current is None:
+                break
+            if (current.astimezone(timezone.utc) - previous_utc).total_seconds() < minimum_seconds:
+                raise ValueError(
+                    f"Cron schedule fires more frequently than the configured minimum of {minimum_seconds} seconds"
+                )
+            previous = current
+
+
+@lru_cache(maxsize=1024)
+def _validate_cron_configuration(schedule: str, semantics: str, timezone_name: str, minimum_seconds: int) -> None:
+    if semantics == "unix":
+        _validate_unix_cron_frequency(schedule, minimum_seconds)
+    else:
+        _validate_cron_frequency(schedule, minimum_seconds)
+    _validate_timezone_gaps(schedule, semantics, timezone_name, minimum_seconds)
 
 
 def _validate_unix_cron_frequency(schedule: str, minimum_seconds: int) -> None:
@@ -132,10 +197,7 @@ def validate_trigger_frequency(
 ) -> None:
     """Raise ``ValueError`` when a scheduled trigger exceeds the rate limit."""
     if isinstance(trigger, CronTrigger):
-        if trigger.semantics == "unix":
-            _validate_unix_cron_frequency(trigger.schedule, minimum_seconds)
-        else:
-            _validate_cron_frequency(trigger.schedule, minimum_seconds)
+        _validate_cron_configuration(trigger.schedule, trigger.semantics, trigger.timezone, minimum_seconds)
         return
 
     interval_seconds = (

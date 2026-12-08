@@ -43,7 +43,6 @@ from autonomous_agents.services.mongo import (
 from autonomous_agents.services.schedule_triggers import build_trigger, new_cursor
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
 from autonomous_agents.services.scheduler import (
-    get_scheduler,
     register_scheduler_task,
     unregister_scheduler_task,
 )
@@ -262,13 +261,12 @@ async def _safe_publish_preflight_ack(task: TaskDefinition, ack: Acknowledgement
         logger.exception("[%s] publish_preflight_ack failed", task.id)
 
 
-def next_run_iso_for(task_id: str) -> str | None:
-    """Look up the next scheduled fire time for ``task_id``.
+def next_run_iso_for(task: TaskDefinition) -> str | None:
+    """Return the persisted due time, independent of scheduler wakeups.
 
-    Returns ``None`` for webhook-only / disabled / unknown tasks so the
-    UI can render "no upcoming run" without a separate code path.
+    Mongo projects the durable cursor into the non-persisted next_run_at
+    field, so list responses need no additional per-task database query.
     """
-    job = get_scheduler().get_job(task_id)
-    if job is None or job.next_run_time is None:
+    if not task.enabled or isinstance(task.trigger, WebhookTrigger) or task.next_run_at is None:
         return None
-    return job.next_run_time.isoformat()
+    return task.next_run_at.isoformat()

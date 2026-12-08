@@ -463,7 +463,7 @@ class MongoService:
         The typed exception lets the CRUD routes map
         duplicates to HTTP 409 without string-matching.
         """
-        task = task.model_copy(update={"schedule_generation": 0})
+        task = task.model_copy(update={"schedule_generation": 0, "next_run_at": None})
         doc = await self._task_to_doc(task)
         doc["schedule_generation"] = 0
         doc["schedule_cursor"] = new_cursor(task, schedule_from or datetime.now(timezone.utc))
@@ -476,7 +476,9 @@ class MongoService:
             if exc.__class__.__name__ == "DuplicateKeyError":
                 raise TaskAlreadyExistsError(task.id) from exc
             raise
-        return task
+        return task.model_copy(update={
+            "next_run_at": doc["schedule_cursor"]["due_at"] if doc["schedule_cursor"] else None,
+        })
 
     async def update_task(
         self, task_id: str, task: TaskDefinition
@@ -491,7 +493,7 @@ class MongoService:
             raise TaskNotFoundError(task_id)
         if task.revision != previous.revision:
             raise TaskConflictError(task_id)
-        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation"}
+        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation", "next_run_at"}
         before = previous.model_dump(mode="json", exclude=server_fields)
         after = task.model_dump(mode="json", exclude=server_fields)
         # Credentials are never versioned. Restoring a definition preserves
@@ -1146,6 +1148,11 @@ class MongoService:
         task_id = str(doc.get("_id") or doc.get("id") or "")
         task_doc = dict(doc)
         task_doc.pop("_id", None)
+        cursor = task_doc.pop("schedule_cursor", None)
+        due = cursor.get("due_at") if isinstance(cursor, dict) else None
+        if isinstance(due, datetime) and due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        task_doc["next_run_at"] = due
         trigger_value = task_doc.get("trigger")
         if isinstance(trigger_value, dict) and trigger_value.get("type") == "webhook":
             trigger = dict(trigger_value)

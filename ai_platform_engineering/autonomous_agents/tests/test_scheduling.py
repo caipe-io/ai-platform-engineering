@@ -85,6 +85,14 @@ def test_restore_reuses_native_edit_path_and_preserves_task_identity(api):
     assert client.post(f"/tasks/{task.id}/restore/99").status_code == 404
 
 
+def test_restore_discards_a_snapshot_runtime_projection(api):
+    client, task, _, update = api
+    task.versions[0]["definition"]["next_run_at"] = "2099-01-01T00:00:00Z"
+    response = client.post(f"/tasks/{task.id}/restore/1", headers={"X-Authenticated-User-Email": task.owner_id})
+    assert response.status_code == 200
+    assert update.call_args.args[1].next_run_at is None
+
+
 def test_conflicting_one_off_request_returns_conflict(api):
     client, task, create, _ = api
     create.side_effect = scheduling.DelayedRunConflictError("request_id was already used")

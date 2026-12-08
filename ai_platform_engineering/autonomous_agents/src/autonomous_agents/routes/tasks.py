@@ -252,7 +252,7 @@ async def list_tasks(request: Request) -> list[dict]:
     else:
         tasks = await store.list_by_owner(caller_email)
     counts = await store.active_one_off_counts([task.id for task in tasks])
-    return [{**_serialize_task(t, next_run_iso_for(t.id)), "active_one_off_count": counts.get(t.id, 0)} for t in tasks]
+    return [{**_serialize_task(t, next_run_iso_for(t)), "active_one_off_count": counts.get(t.id, 0)} for t in tasks]
 
 
 @router.get("/tasks/{task_id}", response_model=dict)
@@ -264,7 +264,7 @@ async def get_task(task_id: str, request: Request) -> dict:
     caller_email, is_admin, _ = _get_caller(request)
     _assert_task_access(task, caller_email, is_admin)
     counts = await get_task_store().active_one_off_counts([task_id])
-    return {**_serialize_task(task, next_run_iso_for(task_id)), "active_one_off_count": counts.get(task_id, 0)}
+    return {**_serialize_task(task, next_run_iso_for(task)), "active_one_off_count": counts.get(task_id, 0)}
 
 _ID_GENERATION_ATTEMPTS = 5
 
@@ -297,6 +297,7 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
     task = payload.model_copy(update={
         "id": generate_task_id(payload.name), "revision": 0, "version": 1, "versions": [],
         "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc), "last_run": None,
+        "next_run_at": None,
     })
 
     # The service, never the create payload, owns initial webhook credentials.
@@ -411,7 +412,7 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
     schedule_preflight(created.id)
 
     logger.info(f"[{created.id}] Created via API")
-    response = _serialize_task(created, next_run_iso_for(created.id))
+    response = _serialize_task(created, next_run_iso_for(created))
     if generated_webhook_secret is not None and isinstance(
         created.trigger, WebhookTrigger
     ):
@@ -477,6 +478,7 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
                 "owner_id": existing.owner_id, "owner_sub": existing.owner_sub,
                 "created_at": existing.created_at,
                 "versions": existing.versions,
+                "next_run_at": existing.next_run_at,
             }
         )
 
@@ -558,7 +560,7 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
         schedule_preflight(updated.id)
 
     logger.info(f"[{updated.id}] Updated via API")
-    response = _serialize_task(updated, next_run_iso_for(updated.id))
+    response = _serialize_task(updated, next_run_iso_for(updated))
     if generated_webhook_secret is not None and isinstance(
         updated.trigger, WebhookTrigger
     ):

@@ -67,7 +67,7 @@ async def dispatch_due_schedule(task_id: str) -> None:
                 ],
             }
         )
-        run_id = str(uuid5(NAMESPACE_URL, f"autonomous:{task_id}:{due.isoformat()}"))
+        run_id = str(uuid5(NAMESPACE_URL, f"autonomous:{task_id}:{due.astimezone(timezone.utc).isoformat()}"))
         await queue.update_one(
             {"_id": run_id},
             {

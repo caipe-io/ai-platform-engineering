@@ -1,6 +1,6 @@
 """Construct the same trigger for runtime registration and durable admission."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from apscheduler.triggers.base import BaseTrigger
@@ -28,4 +28,9 @@ def new_cursor(task: TaskDefinition, now: datetime) -> dict[str, Any] | None:
     trigger = build_trigger(task) if task.enabled else None
     if trigger is None:
         return None
-    return {"trigger": task.trigger.model_dump(mode="json"), "due_at": trigger.get_next_fire_time(None, now)}
+    due = trigger.get_next_fire_time(None, now)
+    if due is not None:
+        # Match BSON date precision before returning or persisting the cursor.
+        due = due.astimezone(timezone.utc)
+        due = due.replace(microsecond=due.microsecond // 1000 * 1000)
+    return {"trigger": task.trigger.model_dump(mode="json"), "due_at": due}

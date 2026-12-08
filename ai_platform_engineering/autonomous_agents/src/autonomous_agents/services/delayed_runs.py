@@ -129,6 +129,14 @@ async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> dict[st
     return update
 
 
+def _current_schedule_matches(doc: dict[str, Any], task: TaskDefinition | None) -> bool:
+    return task is not None and (
+        doc.get("kind") != "scheduled"
+        or (task.enabled and doc.get("trigger") == task.trigger.model_dump(mode="json")
+            and doc.get("schedule_generation", 0) == task.schedule_generation)
+    )
+
+
 class DelayedRunDispatcher:
     """Own execution slots across polling ticks and retry writes, never effects."""
 
@@ -170,11 +178,7 @@ class DelayedRunDispatcher:
         try:
             task = await get_task_store().get(candidate["task_id"])
             now = datetime.now(timezone.utc)
-            if task is None or (
-                candidate.get("kind") == "scheduled"
-                and (not task.enabled or candidate.get("trigger") != task.trigger.model_dump(mode="json")
-                     or candidate.get("schedule_generation", 0) != task.schedule_generation)
-            ):
+            if not _current_schedule_matches(candidate, task):
                 await collection().update_one(
                     {"_id": run_id, "status": "pending"},
                     {"$set": {"status": "cancelled", "updated_at": now}},
@@ -187,7 +191,15 @@ class DelayedRunDispatcher:
                 return_document=ReturnDocument.AFTER,
             )
             if claimed:
-                update = await _execute_claimed(claimed, task)
+                # A pause or trigger edit may commit while the claim is in
+                # flight, including when its pending-row cleanup is deferred.
+                if claimed.get("kind") == "scheduled":
+                    task = await get_task_store().get(claimed["task_id"])
+                if _current_schedule_matches(claimed, task):
+                    assert task is not None
+                    update = await _execute_claimed(claimed, task)
+                else:
+                    update = {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}
                 self.pending_updates[run_id] = (
                     {"_id": run_id, "status": "claimed", "dispatch_token": token}, update,
                 )
