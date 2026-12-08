@@ -358,3 +358,10 @@ Record adapter gaps explicitly. This register and inventory do not restore the o
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port
 only compatible assertions to current owning suites; track every remaining gap
 in the run report and feature plan.
+
+Scheduling recovery assertions for AUTO-03.01 include terminal-write outages without
+execution replay, concurrent polling under one execution limit, an expired cursor
+with a later eligible occurrence, and durable cleanup after pause or deletion.
+Unix schedules reject random fields and do not synthesize extra fires across DST.
+The task UI must discard superseded one-off responses, refresh counts after a
+closed-dialog run completes, and show signing setup after restoring a webhook.

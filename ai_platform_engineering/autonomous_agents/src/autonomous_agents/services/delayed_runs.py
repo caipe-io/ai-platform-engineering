@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.models import TaskDefinition, TaskStatus
@@ -73,7 +74,7 @@ async def list_delayed_runs(task_id: str, statuses: list[str] | None = None) -> 
     return [doc async for doc in collection().find(query, {"_id": 0}).sort("run_at", -1)]
 
 
-async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> None:
+async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> dict[str, Any]:
     run_id = doc["one_off_run_id"]
     retryable = False
     try:
@@ -108,76 +109,117 @@ async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> None:
                 "run_at": now + timedelta(seconds=get_settings().schedule_retry_backoff_seconds * 2**attempt),
             }
         )
-    await collection().update_one(
-        {"_id": doc["_id"], "status": "claimed", "dispatch_token": doc.get("dispatch_token")},
-        {"$set": update},
-    )
+    return update
 
 
-async def _fail_interrupted_claim(run_id: str, token: str) -> None:
-    # A claim may complete after its response is lost. Fence it while pending,
-    # or match our token after claiming, never another dispatcher's claim.
-    now = datetime.now(timezone.utc)
-    await collection().update_one(
-        {"_id": run_id, "$or": [
-            {"status": "pending"}, {"status": "claimed", "dispatch_token": token},
-        ]},
-        {"$set": {
-            "status": "failed",
-            "error": "Dispatch interrupted; execution may have started. Review run history before retrying.",
-            "updated_at": now,
-            "completed_at": now,
-        }},
-    )
+class DelayedRunDispatcher:
+    """Own execution slots across polling ticks and retry writes, never effects."""
+
+    def __init__(self) -> None:
+        self.running: dict[str, asyncio.Task[None]] = {}
+        self.pending_updates: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+    async def persist(self, run_id: str) -> None:
+        pending = self.pending_updates.get(run_id)
+        if pending is None:
+            return
+        query, update = pending
+        try:
+            await collection().update_one(query, {"$set": update})
+        except PyMongoError:
+            logger.exception("[%s] Dispatch state write deferred until the next poll", run_id)
+        else:
+            if self.pending_updates.get(run_id) is pending:
+                self.pending_updates.pop(run_id, None)
+
+    async def fail_interrupted(self, run_id: str, token: str) -> None:
+        # A claim response can be lost. Fence a still-pending record or our
+        # token, without modifying an execution claimed by another worker.
+        now = datetime.now(timezone.utc)
+        self.pending_updates[run_id] = (
+            {"_id": run_id, "$or": [
+                {"status": "pending"}, {"status": "claimed", "dispatch_token": token},
+            ]},
+            {"status": "failed", "completed_at": now, "updated_at": now,
+             "error": "Dispatch interrupted; execution may have started. Review run history before retrying."},
+        )
+        await self.persist(run_id)
+
+    async def dispatch(self, candidate: dict[str, Any]) -> None:
+        run_id = candidate["_id"]
+        token = str(uuid.uuid4())
+        claim_started = False
+        try:
+            task = await get_task_store().get(candidate["task_id"])
+            now = datetime.now(timezone.utc)
+            if task is None or (
+                candidate.get("kind") == "scheduled"
+                and (not task.enabled or candidate.get("trigger") != task.trigger.model_dump(mode="json"))
+            ):
+                await collection().update_one(
+                    {"_id": run_id, "status": "pending"},
+                    {"$set": {"status": "cancelled", "updated_at": now}},
+                )
+                return
+            claim_started = True
+            claimed = await collection().find_one_and_update(
+                {"_id": run_id, "status": "pending"},
+                {"$set": {"status": "claimed", "claimed_at": now, "updated_at": now, "dispatch_token": token}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if claimed:
+                update = await _execute_claimed(claimed, task)
+                self.pending_updates[run_id] = (
+                    {"_id": run_id, "status": "claimed", "dispatch_token": token}, update,
+                )
+                await self.persist(run_id)
+        except (Exception, asyncio.CancelledError) as exc:
+            logger.exception("[%s] Dispatch interrupted", run_id)
+            if claim_started and run_id not in self.pending_updates:
+                await self.fail_interrupted(run_id, token)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+        finally:
+            self.running.pop(run_id, None)
+
+    async def poll(self) -> None:
+        for run_id in list(self.pending_updates):
+            await self.persist(run_id)
+        settings = get_settings()
+        available = settings.schedule_dispatch_concurrency - len(self.running)
+        if available <= 0:
+            return
+        now = datetime.now(timezone.utc)
+        async for candidate in (
+            collection().find({"status": "pending", "run_at": {"$lte": now}})
+            .sort("run_at", 1).limit(settings.schedule_dispatch_batch_size)
+        ):
+            run_id = candidate["_id"]
+            if run_id in self.running or run_id in self.pending_updates:
+                continue
+            if len(self.running) >= settings.schedule_dispatch_concurrency:
+                break
+            self.running[run_id] = asyncio.create_task(self.dispatch(candidate))
+
+    async def close(self) -> None:
+        workers = list(self.running.values())
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        for run_id in list(self.pending_updates):
+            await self.persist(run_id)
+
+
+_dispatcher = DelayedRunDispatcher()
 
 
 async def dispatch_due_runs() -> None:
-    """Claim each due request once, including requests on paused recurring tasks."""
-    now = datetime.now(timezone.utc)
-    settings = get_settings()
-    semaphore = asyncio.Semaphore(settings.schedule_dispatch_concurrency)
+    """Poll without waiting for executions, retaining the service concurrency cap."""
+    await _dispatcher.poll()
 
-    async def dispatch(candidate: dict[str, Any]) -> None:
-        async with semaphore:
-            token = str(uuid.uuid4())
-            claim_started = False
-            try:
-                task = await get_task_store().get(candidate["task_id"])
-                if task is None or (
-                    candidate.get("kind") == "scheduled"
-                    and (not task.enabled or candidate.get("trigger") != task.trigger.model_dump(mode="json"))
-                ):
-                    await collection().update_one(
-                        {"_id": candidate["_id"], "status": "pending"},
-                        {"$set": {"status": "cancelled", "updated_at": now}},
-                    )
-                    return
-                claim_started = True
-                claimed = await collection().find_one_and_update(
-                    {"_id": candidate["_id"], "status": "pending"},
-                    {"$set": {"status": "claimed", "claimed_at": now, "updated_at": now, "dispatch_token": token}},
-                    return_document=ReturnDocument.AFTER,
-                )
-                if claimed:
-                    await _execute_claimed(claimed, task)
-            except (Exception, asyncio.CancelledError) as exc:
-                logger.exception("[%s] Dispatch interrupted", candidate["_id"])
-                try:
-                    if claim_started:
-                        await _fail_interrupted_claim(candidate["_id"], token)
-                except Exception:
-                    logger.exception("[%s] Could not persist interrupted dispatch", candidate["_id"])
-                if isinstance(exc, asyncio.CancelledError):
-                    raise
 
-    async with asyncio.TaskGroup() as group:
-        async for candidate in (
-            collection()
-            .find({"status": "pending", "run_at": {"$lte": now}})
-            .sort("run_at", 1)
-            .limit(settings.schedule_dispatch_batch_size)
-        ):
-            group.create_task(dispatch(candidate))
+async def shutdown_dispatcher() -> None:
+    await _dispatcher.close()
 
 
 async def recover_interrupted_runs() -> None:

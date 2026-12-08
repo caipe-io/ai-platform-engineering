@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
 from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
 
 from autonomous_agents.config import Settings, get_settings
 from autonomous_agents.models import (
@@ -308,6 +309,9 @@ class MongoService:
     def _tasks(self) -> Any:
         return self._require_primary()[self.settings.mongodb_tasks_collection]
 
+    def _delayed_runs(self) -> Any:
+        return self._require_primary()[self.settings.mongodb_delayed_runs_collection]
+
     def _runs(self) -> Any:
         return self._require_primary()[self.settings.mongodb_collection]
 
@@ -405,7 +409,7 @@ class MongoService:
             )
             # ---- Tasks: owner_id index for per-user task list filtering
             await self._tasks().create_index([("owner_id", 1)])
-            delayed = self._require_primary()[self.settings.mongodb_delayed_runs_collection]
+            delayed = self._delayed_runs()
             await delayed.create_index([("status", 1), ("run_at", 1)])
             await delayed.create_index([("task_id", 1), ("status", 1)])
             await delayed.create_index([("task_id", 1), ("run_at", -1)])
@@ -422,7 +426,7 @@ class MongoService:
     # ==================================================================
 
     async def list_tasks(self) -> list[TaskDefinition]:
-        cursor = self._tasks().find({}, sort=[("_id", 1)])
+        cursor = self._tasks().find({"deletion_pending": {"$ne": True}}, sort=[("_id", 1)])
         return [await self._doc_to_task(doc) async for doc in cursor]
 
     async def list_tasks_by_owner(self, owner_id: str) -> list[TaskDefinition]:
@@ -432,17 +436,17 @@ class MongoService:
         feature) are intentionally excluded — they are only returned by
         ``list_tasks()`` (admin path).
         """
-        cursor = self._tasks().find({"owner_id": owner_id}, sort=[("_id", 1)])
+        cursor = self._tasks().find({"owner_id": owner_id, "deletion_pending": {"$ne": True}}, sort=[("_id", 1)])
         return [await self._doc_to_task(doc) async for doc in cursor]
 
     async def get_task(self, task_id: str) -> TaskDefinition | None:
-        doc = await self._tasks().find_one({"_id": task_id})
+        doc = await self._tasks().find_one({"_id": task_id, "deletion_pending": {"$ne": True}})
         return await self._doc_to_task(doc) if doc else None
 
     async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
         if not task_ids:
             return {}
-        delayed = self._require_primary()[self.settings.mongodb_delayed_runs_collection]
+        delayed = self._delayed_runs()
         cursor = delayed.aggregate([
             {"$match": {
                 "task_id": {"$in": task_ids},
@@ -509,31 +513,61 @@ class MongoService:
             }}
             if {"trigger", "enabled"}.intersection(changes):
                 update["$set"]["schedule_cursor"] = new_cursor(task, now)
+                update["$set"]["schedule_cleanup_revision"] = task.revision + 1
         revision_query: dict[str, Any] = {"revision": task.revision}
         if task.revision == 0:
             revision_query = {"$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
         saved = await self._tasks().find_one_and_update(
-            {"_id": task_id, **revision_query}, update, return_document=ReturnDocument.AFTER,
+            {"_id": task_id, "deletion_pending": {"$ne": True}, **revision_query}, update, return_document=ReturnDocument.AFTER,
         )
         if saved is None:
             raise TaskConflictError(task_id)
-        if {"trigger", "enabled"}.intersection(changes):
-            await self._require_primary()[self.settings.mongodb_delayed_runs_collection].update_many(
-                {"task_id": task_id, "kind": "scheduled", "status": "pending",
-                 "$or": [{"task_revision": {"$lt": saved["revision"]}}, {"task_revision": {"$exists": False}}]},
-                {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}},
-            )
+        if "schedule_cleanup_revision" in saved:
+            await self._try_task_cleanup(saved)
         return await self._doc_to_task(saved)
 
     async def delete_task(self, task_id: str) -> None:
-        result = await self._tasks().delete_one({"_id": task_id})
-        if result.deleted_count == 0:
-            raise TaskNotFoundError(task_id)
-        await self._require_primary()[self.settings.mongodb_delayed_runs_collection].update_many(
-            {"task_id": task_id, "status": "pending"},
-            {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}},
+        # Commit a hidden, disabled tombstone before cleanup. A cleanup outage
+        # must not prevent the route from detaching the committed deletion.
+        deleted = await self._tasks().find_one_and_update(
+            {"_id": task_id, "deletion_pending": {"$ne": True}},
+            {"$set": {"deletion_pending": True, "enabled": False}, "$inc": {"revision": 1}},
+            return_document=ReturnDocument.AFTER,
         )
-        await self._purge_task_history(task_id)
+        if deleted is None:
+            raise TaskNotFoundError(task_id)
+        await self._try_task_cleanup(deleted)
+
+    async def _try_task_cleanup(self, doc: dict[str, Any]) -> None:
+        task_id = doc["_id"]
+        deleting = doc.get("deletion_pending", False)
+        revision = doc.get("schedule_cleanup_revision")
+        query: dict[str, Any] = {"task_id": task_id, "status": "pending"}
+        if not deleting:
+            query.update({"kind": "scheduled", "$or": [
+                {"task_revision": {"$lt": revision}}, {"task_revision": {"$exists": False}},
+            ]})
+        try:
+            await self._delayed_runs().update_many(
+                query, {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}},
+            )
+            if deleting:
+                await self._purge_task_history(task_id)
+                await self._tasks().delete_one({"_id": task_id, "deletion_pending": True})
+            else:
+                await self._tasks().update_one(
+                    {"_id": task_id, "schedule_cleanup_revision": revision},
+                    {"$unset": {"schedule_cleanup_revision": ""}},
+                )
+        except PyMongoError:
+            logger.exception("[%s] Task change committed; persisted cleanup will retry", task_id)
+
+    async def reconcile_task_cleanup(self) -> None:
+        """Resume cancellation and history cleanup after database recovery."""
+        async for doc in self._tasks().find({"$or": [
+            {"deletion_pending": True}, {"schedule_cleanup_revision": {"$exists": True}},
+        ]}):
+            await self._try_task_cleanup(doc)
 
     # ==================================================================
     # Run history

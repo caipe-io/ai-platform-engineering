@@ -2,9 +2,11 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from mongomock_motor import AsyncMongoMockClient
+from pymongo.errors import AutoReconnect
 
 from autonomous_agents.config import Settings
 from autonomous_agents.models import CronTrigger, TaskDefinition
@@ -92,3 +94,62 @@ async def test_invalid_persisted_frequency_does_not_block_valid_admission(servic
     queue = service._require_primary().autonomous_delayed_runs
     assert await queue.count_documents({"task_id": "invalid"}) == 0
     assert await queue.count_documents({"task_id": "task-example", "status": "pending"}) == 1
+
+
+@pytest.mark.parametrize("semantics", ["apscheduler", "unix"])
+async def test_expired_cursor_keeps_a_later_eligible_occurrence(service, monkeypatch, semantics):
+    now = datetime(2026, 12, 1, 3, 0, 30, tzinfo=timezone.utc)
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(durable_schedule, "datetime", FrozenDatetime)
+    await service._tasks().update_one({"_id": "task-example"}, {"$set": {
+        "trigger": {"type": "cron", "schedule": "0 * * * *", "timezone": "UTC", "semantics": semantics},
+        "misfire_grace_seconds": 60,
+        "schedule_cursor.due_at": now.replace(hour=0, second=0),
+    }})
+    await durable_schedule.dispatch_due_schedule("task-example")
+    queued = await service._require_primary().autonomous_delayed_runs.find_one({})
+    assert queued["run_at"] == now.replace(second=0)
+    assert (await service._tasks().find_one({"_id": "task-example"}))["schedule_cursor"]["due_at"] == now.replace(hour=4, second=0)
+
+
+async def test_pause_returns_committed_state_and_retries_cancellation(service, monkeypatch):
+    await set_due(service)
+    await durable_schedule.dispatch_due_schedules()
+    queue = service._require_primary().autonomous_delayed_runs
+    monkeypatch.setattr(service, "_delayed_runs", lambda: queue)
+    cancel = queue.update_many
+    monkeypatch.setattr(queue, "update_many", AsyncMock(side_effect=AutoReconnect("offline")))
+    task = await service.get_task("task-example")
+    saved = await service.update_task(task.id, task.model_copy(update={"enabled": False}))
+    assert not saved.enabled
+    assert (await service._tasks().find_one({"_id": task.id}))["schedule_cleanup_revision"] == saved.revision
+    monkeypatch.setattr(queue, "update_many", cancel)
+    await service.reconcile_task_cleanup()
+    assert (await queue.find_one({}))["status"] == "cancelled"
+    assert "schedule_cleanup_revision" not in await service._tasks().find_one({"_id": task.id})
+
+
+@pytest.mark.parametrize("failure", ["cancel", "history"])
+async def test_delete_is_hidden_and_cleanup_resumes_without_task_access(service, monkeypatch, failure):
+    await set_due(service)
+    await durable_schedule.dispatch_due_schedules()
+    queue = service._require_primary().autonomous_delayed_runs
+    monkeypatch.setattr(service, "_delayed_runs", lambda: queue)
+    if failure == "cancel":
+        target, method = queue, "update_many"
+    else:
+        target, method = service, "_purge_task_history"
+    operation = getattr(target, method)
+    monkeypatch.setattr(target, method, AsyncMock(side_effect=AutoReconnect("offline")))
+    await service.delete_task("task-example")
+    assert await service.get_task("task-example") is None
+    assert not await service.list_tasks()
+    assert not await service.list_tasks_by_owner("owner@example.com")
+    assert (await service._tasks().find_one({"_id": "task-example"}))["deletion_pending"]
+    monkeypatch.setattr(target, method, operation)
+    await service.reconcile_task_cleanup()
+    assert await service._tasks().find_one({"_id": "task-example"}) is None
+    assert (await queue.find_one({}))["status"] == "cancelled"

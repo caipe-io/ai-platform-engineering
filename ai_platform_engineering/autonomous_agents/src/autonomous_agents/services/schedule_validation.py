@@ -6,6 +6,7 @@ from apscheduler.triggers.cron import CronTrigger as APSCronTrigger
 from croniter import CroniterBadDateError, croniter
 
 from autonomous_agents.models import CronTrigger, IntervalTrigger
+from autonomous_agents.services.unix_cron import validate_unix_cron_expression
 
 _CRON_CYCLE_START = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _CRON_CYCLE_END = datetime(2400, 1, 1, tzinfo=timezone.utc)
@@ -13,8 +14,7 @@ _CRON_CYCLE_END = datetime(2400, 1, 1, tzinfo=timezone.utc)
 
 def _validate_unix_cron_frequency(schedule: str, minimum_seconds: int) -> None:
     fields = schedule.split()
-    if len(fields) != 5 or not croniter.is_valid(schedule):
-        raise ValueError("Expected a valid five-field cron expression")
+    validate_unix_cron_expression(schedule)
     times = []
     cursor = croniter(f"{fields[0]} {fields[1]} * * *", _CRON_CYCLE_START - timedelta(minutes=1))
     while True:

@@ -5,6 +5,7 @@ cursor also protect admission if the recovery tick overlaps an APScheduler wake.
 """
 
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -36,10 +37,20 @@ async def dispatch_due_schedule(task_id: str) -> None:
     due = doc["schedule_cursor"]["due_at"]
     if trigger is None:
         return
-    next_due = trigger.get_next_fire_time(due, now)
-    if next_due is not None and next_due < now - timedelta(seconds=task.misfire_grace_seconds):
-        next_due = trigger.get_next_fire_time(None, now)
-    if (now - due).total_seconds() <= task.misfire_grace_seconds:
+    boundary = now - timedelta(seconds=task.misfire_grace_seconds)
+    if due < boundary:
+        if isinstance(task.trigger, IntervalTrigger):
+            steps = math.ceil((boundary - due).total_seconds() / trigger.interval.total_seconds())
+            due += steps * trigger.interval
+        else:
+            due = trigger.get_next_fire_time(None, boundary)
+    if due is None:
+        next_due = None
+    elif due > now:
+        next_due = due
+    else:
+        next_due = trigger.get_next_fire_time(due, now)
+    if due is not None and boundary <= due <= now:
         # Forbid overlapping recurring executions, as the old CronJob did.
         active = await queue.find_one(
             {"task_id": task_id, "kind": "scheduled", "status": {"$in": ["pending", "claimed"]}}
@@ -76,6 +87,7 @@ async def dispatch_due_schedule(task_id: str) -> None:
 
 async def dispatch_due_schedules() -> None:
     mongo = get_mongo_service()
+    await mongo.reconcile_task_cleanup()
     tasks = mongo._tasks()
     now = datetime.now(timezone.utc)
     # Upgrade old Autonomous definitions once. Existing durable cursors are

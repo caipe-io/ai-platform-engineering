@@ -602,3 +602,5 @@ Existing cron definitions retain APScheduler semantics. Clients may explicitly
 set `trigger.semantics="unix"` for Unix cron: weekday zero is Sunday, and
 restricted day-of-month/day-of-week fields use OR. Both dialects preserve their
 configured IANA timezone and enforce the existing minimum recurring interval.
+
+Unix cron uses wall-clock slots in the configured timezone. Nonexistent local times during a daylight-saving jump are skipped; repeated local times run once, at their first occurrence. Random cron fields are rejected so a persisted schedule has stable run times.

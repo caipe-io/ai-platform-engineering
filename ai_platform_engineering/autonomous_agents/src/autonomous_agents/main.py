@@ -17,7 +17,7 @@ from autonomous_agents.error_handlers import webhook_secret_encryption_error_han
 from autonomous_agents.routes import health, scheduling, tasks, webex, webhooks
 from autonomous_agents.routes.webex import set_bot_person_id, set_webex_client
 from autonomous_agents.services.chat_history import NoopChatHistoryPublisher
-from autonomous_agents.services.delayed_runs import dispatch_due_runs, recover_interrupted_runs
+from autonomous_agents.services.delayed_runs import dispatch_due_runs, recover_interrupted_runs, shutdown_dispatcher
 from autonomous_agents.services.durable_schedule import dispatch_due_schedules
 from autonomous_agents.services.mongo import (
     MongoChatHistoryPublisherAdapter,
@@ -267,6 +267,8 @@ async def lifespan(app: FastAPI):
     scheduler = get_scheduler()
     if scheduler.running:
         scheduler.shutdown(wait=False)
+
+    await shutdown_dispatcher()
 
     # Disconnect MongoDB
     reset_mongo_service()
