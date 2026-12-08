@@ -33,6 +33,7 @@ interface AgentTaskTableProps {
   onToggleEnabled: (task: AutonomousTask) => void;
   onDelete: (task: AutonomousTask) => void;
   onTrigger: (task: AutonomousTask) => void;
+  oneOffRequests?: Map<string, string>;
 }
 
 export function AgentTaskTable({
@@ -45,6 +46,7 @@ export function AgentTaskTable({
   onToggleEnabled,
   onDelete,
   onTrigger,
+  oneOffRequests,
 }: AgentTaskTableProps) {
   const [selection, setSelection] = useState<{
     id: string;
@@ -263,6 +265,7 @@ export function AgentTaskTable({
         </table>
       </div>
       <TaskDetailsDialog
+        oneOffRequests={oneOffRequests}
         onChange={onTaskChange}
         task={selectedTask}
         view={selection?.view ?? "details"}

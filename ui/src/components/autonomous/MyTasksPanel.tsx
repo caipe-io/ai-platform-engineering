@@ -50,8 +50,13 @@ interface MyTasksPanelProps {
  */
 export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const { toast } = useToast();
+  // Keep uncertain submissions across dialog and section dismissal for this user.
+  const [oneOffRequests] = useState(() => new Map<string, string>());
+  useEffect(() => {
+    oneOffRequests.clear();
+  }, [currentUserEmail, oneOffRequests]);
   const taskRequest = useRef(0);
-  const taskRequestsInFlight = useRef(0);
+  const taskRequestInFlight = useRef<number | null>(null);
   const foregroundRequestsInFlight = useRef(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
@@ -81,9 +86,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
 
   const fetchTasks = useCallback(
     async (options: { silent?: boolean; poll?: boolean } = {}) => {
-      if (options.poll && taskRequestsInFlight.current > 0) return;
+      if (options.poll && taskRequestInFlight.current === taskRequest.current)
+        return;
       const request = ++taskRequest.current;
-      taskRequestsInFlight.current += 1;
+      taskRequestInFlight.current = request;
       if (!options.silent) {
         foregroundRequestsInFlight.current += 1;
         setLoading(true);
@@ -111,7 +117,8 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
           setTasks([]);
         }
       } finally {
-        taskRequestsInFlight.current -= 1;
+        if (taskRequestInFlight.current === request)
+          taskRequestInFlight.current = null;
         if (!options.silent) {
           foregroundRequestsInFlight.current -= 1;
           setLoading(foregroundRequestsInFlight.current > 0);
@@ -277,7 +284,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       return saved;
     } else {
       const created = await autonomousApi.createTask(task);
-      updateTasks((prev) => [...prev, created.task]);
+      updateTasks((prev) => [
+        ...prev.filter((existing) => existing.id !== created.task.id),
+        created.task,
+      ]);
       setRunHistoryRefreshKey((n) => n + 1);
       // Reveal the section the new task landed in -- sections default to
       // collapsed, so otherwise a just-created task would be invisible.
@@ -604,6 +614,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                   </p>
                 ) : (
                   <AgentTaskTable
+                    oneOffRequests={oneOffRequests}
                     tasks={agentTasks}
                     busyIds={busyIds}
                     latestRuns={latestRuns}

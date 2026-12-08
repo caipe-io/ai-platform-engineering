@@ -29,6 +29,7 @@ interface TaskDetailsDialogProps {
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onChange?: () => void;
+  oneOffRequests?: Map<string, string>;
 }
 export function TaskDetailsDialog({
   task,
@@ -37,23 +38,29 @@ export function TaskDetailsDialog({
   onClose,
   onCloseAutoFocus,
   onChange,
+  oneOffRequests,
 }: TaskDetailsDialogProps) {
+  const [pendingRequests] = useState(() => new Map<string, string>());
+  const [restoring, setRestoring] = useState(false);
   if (!task) return null;
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !restoring) onClose();
       }}
     >
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
+        aria-busy={restoring}
         className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-5xl flex-col overflow-hidden"
       >
         <DialogHeader className="shrink-0 pr-6">
           <DialogTitle className="break-words">{task.name}</DialogTitle>
           <DialogDescription>
-            Task details and execution history
+            {restoring
+              ? "Restoring version. Please wait."
+              : "Task details and execution history"}
           </DialogDescription>
         </DialogHeader>
         <TaskDetailsContent
@@ -62,6 +69,8 @@ export function TaskDetailsDialog({
           initialTab={view}
           refreshKey={refreshKey}
           onChange={onChange}
+          oneOffRequests={oneOffRequests ?? pendingRequests}
+          onRestoringChange={setRestoring}
         />
       </DialogContent>
     </Dialog>
@@ -80,21 +89,45 @@ function displayValue(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
+function parseLocalRunAt(value: string): Date {
+  const date = new Date(value);
+  const localValue =
+    [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-") +
+    "T" +
+    [
+      String(date.getHours()).padStart(2, "0"),
+      String(date.getMinutes()).padStart(2, "0"),
+    ].join(":");
+  if (!Number.isFinite(date.getTime()) || localValue !== value) {
+    throw new Error(
+      "This local time does not exist. Choose a valid date and time.",
+    );
+  }
+  return date;
+}
+
 function TaskDetailsContent({
   task,
   initialTab,
   refreshKey,
   onChange,
+  oneOffRequests,
+  onRestoringChange,
 }: {
   task: AutonomousTask;
   onChange?: () => void;
   initialTab: TaskDetailsTab;
   refreshKey: number;
+  oneOffRequests: Map<string, string>;
+  onRestoringChange: (restoring: boolean) => void;
 }) {
   const [tab, setTab] = useState<TaskDetailsTab>(initialTab);
-  const oneOffRequest = useRef<{ key: string; id: string } | null>(null);
   const runRequest = useRef(0);
-  const runRequestsInFlight = useRef(0);
+  const runRequestInFlight = useRef<number | null>(null);
   const [webhookSetup, setWebhookSetup] = useState<TaskSaveResult | null>(null);
   const [runs, setRuns] = useState<DelayedRun[] | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -112,9 +145,10 @@ function TaskDetailsContent({
       : null;
   const loadRuns = useCallback(
     async (supersede = true) => {
-      if (!supersede && runRequestsInFlight.current > 0) return;
+      if (!supersede && runRequestInFlight.current === runRequest.current)
+        return;
       const request = ++runRequest.current;
-      runRequestsInFlight.current += 1;
+      runRequestInFlight.current = request;
       try {
         const response = await autonomousApi.listDelayedRuns(task.id);
         if (request !== runRequest.current) return;
@@ -126,7 +160,8 @@ function TaskDetailsContent({
           err instanceof Error ? err.message : "Could not load one-off runs.",
         );
       } finally {
-        runRequestsInFlight.current -= 1;
+        if (runRequestInFlight.current === request)
+          runRequestInFlight.current = null;
       }
     },
     [task.id],
@@ -172,7 +207,7 @@ function TaskDetailsContent({
         <WebhookSetupStep
           task={webhookSetup.task}
           generatedSecret={webhookSetup.webhookSetupSecret}
-          webhookUrl={`${window.location.origin}/api/v1/hooks/${encodeURIComponent(task.id)}`}
+          webhookUrl={`/api/v1/hooks/${encodeURIComponent(task.id)}`}
           onSaveProviderSecret={async (secret) => {
             const restored = webhookSetup.task;
             if (restored.trigger.type !== "webhook") return;
@@ -290,9 +325,18 @@ function TaskDetailsContent({
         </TabsContent>
         <TabsContent value="one-offs" className="mt-0 text-sm">
           {runError && (
-            <p role="alert" className="text-destructive">
-              {runError}
-            </p>
+            <div>
+              <p role="alert" className="text-destructive">
+                {runError}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void loadRuns()}
+              >
+                Retry loading one-off runs
+              </Button>
+            </div>
           )}
           {runs === null && !runError && (
             <p role="status" className="text-muted-foreground">
@@ -308,19 +352,28 @@ function TaskDetailsContent({
             onSubmit={(event) => {
               event.preventDefault();
               void mutate(async () => {
+                const date = parseLocalRunAt(runAt);
                 const payload = {
-                  run_at: new Date(runAt).toISOString(),
+                  run_at: date.toISOString(),
                   ...(reason ? { reason } : {}),
                   ...(message ? { message_template: message } : {}),
                 };
-                const key = JSON.stringify(payload);
-                if (oneOffRequest.current?.key !== key)
-                  oneOffRequest.current = { key, id: crypto.randomUUID() };
+                const key = JSON.stringify([
+                  task.owner_sub ?? task.owner_id,
+                  task.id,
+                  payload,
+                ]);
+                let requestId = oneOffRequests.get(key);
+                if (!requestId) {
+                  requestId = crypto.randomUUID();
+                  oneOffRequests.set(key, requestId);
+                }
                 await autonomousApi.scheduleOneOff(task.id, {
                   ...payload,
-                  request_id: oneOffRequest.current.id,
+                  request_id: requestId,
                 });
-                oneOffRequest.current = null;
+                if (oneOffRequests.get(key) === requestId)
+                  oneOffRequests.delete(key);
                 setRunAt("");
                 setReason("");
                 setMessage("");
@@ -366,7 +419,7 @@ function TaskDetailsContent({
                 {run.error && <p className="text-destructive">{run.error}</p>}
                 <details className="mt-1">
                   <summary className="cursor-pointer">Run details</summary>
-                  <p>Request: {run.one_off_run_id}</p>
+                  <p>Run ID: {run.one_off_run_id}</p>
                   {run.completed_at && (
                     <p>
                       Completed: {new Date(run.completed_at).toLocaleString()}
@@ -417,7 +470,10 @@ function TaskDetailsContent({
                     <tbody>
                       {version.changed_fields.map((field) => (
                         <tr key={field} className="align-top">
-                          <th className="break-words pr-2 font-normal">
+                          <th
+                            scope="row"
+                            className="break-words pr-2 font-normal"
+                          >
                             {field.replaceAll("_", " ")}
                           </th>
                           <td className="pr-2">
@@ -458,11 +514,16 @@ function TaskDetailsContent({
                   disabled={busy}
                   onClick={() =>
                     void mutate(async () => {
-                      const saved = await autonomousApi.restoreVersion(
-                        task.id,
-                        version.version,
-                      );
-                      if (saved.webhookSetupRequired) setWebhookSetup(saved);
+                      onRestoringChange(true);
+                      try {
+                        const saved = await autonomousApi.restoreVersion(
+                          task.id,
+                          version.version,
+                        );
+                        if (saved.webhookSetupRequired) setWebhookSetup(saved);
+                      } finally {
+                        onRestoringChange(false);
+                      }
                     })
                   }
                 >

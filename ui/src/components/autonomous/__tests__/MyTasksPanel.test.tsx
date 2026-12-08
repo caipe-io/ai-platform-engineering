@@ -16,6 +16,7 @@ const mockListLatestRuns = jest.fn();
 const mockGetTask = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockCreateTask = jest.fn();
+const mockOneOffRequests = jest.fn();
 jest.mock("@/components/autonomous/api", () => ({
   autonomousApi: {
     getSettings: (...a: unknown[]) => mockGetSettings(...a),
@@ -34,25 +35,30 @@ jest.mock("@/components/autonomous/AgentTaskTable", () => ({
     tasks,
     onToggleEnabled,
     onEdit,
+    oneOffRequests,
   }: {
     tasks: Array<{ id: string }>;
     onToggleEnabled: (task: { id: string }) => void;
     onEdit: (task: { id: string }) => void;
-  }) => (
-    <div data-testid="task-table">
-      {tasks.map((t) => t.id).join(",")}
-      {tasks.map((t) => (
-        <button key={t.id} onClick={() => onToggleEnabled(t)}>
-          Toggle {t.id}
-        </button>
-      ))}
-      {tasks.map((t) => (
-        <button key={t.id} onClick={() => onEdit(t)}>
-          Edit {t.id}
-        </button>
-      ))}
-    </div>
-  ),
+    oneOffRequests: Map<string, string>;
+  }) => {
+    mockOneOffRequests(oneOffRequests);
+    return (
+      <div data-testid="task-table">
+        {tasks.map((t) => t.id).join(",")}
+        {tasks.map((t) => (
+          <button key={t.id} onClick={() => onToggleEnabled(t)}>
+            Toggle {t.id}
+          </button>
+        ))}
+        {tasks.map((t) => (
+          <button key={t.id} onClick={() => onEdit(t)}>
+            Edit {t.id}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 jest.mock("@/components/autonomous/TaskFormDialog", () => ({
   TaskFormDialog: ({ onSubmit }: { onSubmit: (task: unknown) => void }) => (
@@ -269,11 +275,11 @@ describe("pending-ack polling", () => {
       await Promise.resolve();
     });
     const summary = screen.getByText("Active one-offs").parentElement!;
-    expect(summary).toHaveTextContent("1");
+    expect(within(summary).getByRole("definition")).toHaveTextContent(/^1$/);
     await act(async () => {
       jest.advanceTimersByTime(10000);
     });
-    expect(summary).toHaveTextContent("0");
+    expect(within(summary).getByRole("definition")).toHaveTextContent(/^0$/);
   });
 
   it("keeps refreshing task counts after every ack has settled", async () => {
@@ -543,4 +549,96 @@ it("does not let an earlier background list undo a successful pause", async () =
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("does not duplicate a created task returned by a poll before the create response", async () => {
+  jest.useFakeTimers();
+  try {
+    const created = task("created", "deploy-agent", "test-user@example.com");
+    let finishCreate!: (value: unknown) => void;
+    mockCreateTask.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCreate = resolve;
+        }),
+    );
+    mockListTasks.mockResolvedValueOnce([]).mockResolvedValue([created]);
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    await act(async () => {
+      finishCreate({ task: created });
+    });
+    expect(
+      screen.getAllByRole("button", { name: "Toggle created" }),
+    ).toHaveLength(1);
+    const summary = screen.getByText("Active", {
+      selector: "dt",
+    }).parentElement!;
+    expect(within(summary).getByRole("definition")).toHaveTextContent(/^1$/);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("keeps polling after a successful mutation supersedes an unfinished list", async () => {
+  jest.useFakeTimers();
+  try {
+    const mine = task("mine", "deploy-agent", "test-user@example.com");
+    mockListTasks
+      .mockResolvedValueOnce([mine])
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue([{ ...mine, enabled: false }]);
+    mockGetTask.mockResolvedValue(mine);
+    mockUpdateTask.mockResolvedValue({ task: { ...mine, enabled: false } });
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Deploy Agent/ }));
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle mine" }));
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    expect(mockListTasks).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("retains pending request IDs across section dismissal and clears them for another user", async () => {
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "first@example.com"),
+  ]);
+  const { rerender } = render(
+    <MyTasksPanel agents={agents} currentUserEmail="first@example.com" />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Deploy Agent/ }));
+  const requests = mockOneOffRequests.mock.calls.at(-1)[0] as Map<
+    string,
+    string
+  >;
+  requests.set("uncertain", "request-id");
+  fireEvent.click(screen.getByRole("button", { name: /^Deploy Agent/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Deploy Agent/ }));
+  expect(mockOneOffRequests.mock.calls.at(-1)[0]).toBe(requests);
+  expect(requests.get("uncertain")).toBe("request-id");
+  rerender(
+    <MyTasksPanel agents={agents} currentUserEmail="second@example.com" />,
+  );
+  await waitFor(() => expect(requests.size).toBe(0));
 });

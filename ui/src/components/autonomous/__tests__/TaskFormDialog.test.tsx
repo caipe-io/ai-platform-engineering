@@ -220,7 +220,7 @@ it("shows only webhook providers enabled by deployment values", () => {
   expect(screen.queryByRole("option", { name: "Slack" })).not.toBeInTheDocument();
 });
 
-it("stays open after GitHub creation and shows the full URL plus one-time secret", async () => {
+it("stays open after GitHub creation and shows the endpoint path plus one-time secret", async () => {
   const onOpenChange = jest.fn();
   const onSubmit = jest.fn(async (task: AutonomousTask) => ({
     task: {
@@ -243,8 +243,8 @@ it("stays open after GitHub creation and shows the full URL plus one-time secret
   expect(screen.getByRole("note", { name: "Webhook payload requirement" })).toHaveTextContent(
     "set Content type to application/json",
   );
-  expect(screen.getByTestId("webhook-url-value")).toHaveTextContent(
-    "http://localhost/api/v1/hooks/daily-branch-summary-41a9",
+  expect(screen.getByTestId("webhook-endpoint-path-value")).toHaveTextContent(
+    "/api/v1/hooks/daily-branch-summary-41a9",
   );
   expect(screen.getByTestId("signing-secret-value")).not.toHaveTextContent("generated-secret-value");
   fireEvent.click(screen.getByRole("button", { name: /show signing secret/i }));
