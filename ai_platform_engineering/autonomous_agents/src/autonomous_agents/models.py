@@ -301,6 +301,7 @@ class TaskDefinition(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    schedule_generation: int = Field(default=0, ge=0)
     version: int = Field(default=1, ge=1)
     versions: list[dict[str, Any]] = Field(default_factory=list)
     last_run: dict[str, Any] | None = None

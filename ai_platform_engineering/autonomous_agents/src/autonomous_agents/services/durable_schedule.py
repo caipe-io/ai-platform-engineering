@@ -21,7 +21,7 @@ async def dispatch_due_schedule(task_id: str) -> None:
     mongo = get_mongo_service()
     db = mongo._require_primary()
     tasks = db[mongo.settings.mongodb_tasks_collection]
-    queue = db[mongo.settings.mongodb_delayed_runs_collection]
+    queue = mongo._delayed_runs()
     now = datetime.now(timezone.utc)
     doc = await tasks.find_one({"_id": task_id, "enabled": True, "schedule_cursor.due_at": {"$lte": now}})
     if doc is None:
@@ -72,6 +72,7 @@ async def dispatch_due_schedule(task_id: str) -> None:
                     "updated_at": now,
                     "task_version": task.version,
                     "task_revision": task.revision,
+                    "schedule_generation": task.schedule_generation,
                     "trigger": task.trigger.model_dump(mode="json"),
                 }
             },

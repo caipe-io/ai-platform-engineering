@@ -10,8 +10,8 @@ from pymongo.errors import AutoReconnect
 
 from autonomous_agents.config import Settings
 from autonomous_agents.models import CronTrigger, TaskDefinition
-from autonomous_agents.services import durable_schedule
-from autonomous_agents.services.mongo import MongoService
+from autonomous_agents.services import delayed_runs, durable_schedule
+from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter
 
 
 @pytest.fixture
@@ -153,3 +153,32 @@ async def test_delete_is_hidden_and_cleanup_resumes_without_task_access(service,
     await service.reconcile_task_cleanup()
     assert await service._tasks().find_one({"_id": "task-example"}) is None
     assert (await queue.find_one({}))["status"] == "cancelled"
+
+
+async def test_paused_resumed_schedule_rejects_a_late_old_generation(service, monkeypatch):
+    await set_due(service)
+    queue = service._delayed_runs()
+    monkeypatch.setattr(service, "_delayed_runs", lambda: queue)
+    update = queue.update_one
+    async def insert_after_resume(query, change, **kwargs):
+        if "$setOnInsert" in change:
+            task = await service.get_task("task-example")
+            paused = await service.update_task(task.id, task.model_copy(update={"enabled": False}))
+            resumed = await service.update_task(task.id, paused.model_copy(update={"enabled": True}))
+            assert resumed.schedule_generation == task.schedule_generation + 2
+        return await update(query, change, **kwargs)
+    monkeypatch.setattr(queue, "update_one", insert_after_resume)
+    await durable_schedule.dispatch_due_schedule("task-example")
+    assert (await queue.find_one({}))["status"] == "pending"
+    monkeypatch.setattr(delayed_runs, "get_mongo_service", lambda: service)
+    monkeypatch.setattr(delayed_runs, "get_task_store", lambda: MongoTaskStoreAdapter(service))
+    monkeypatch.setattr(delayed_runs, "_dispatcher", delayed_runs.DelayedRunDispatcher())
+    execute = AsyncMock()
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    await delayed_runs.dispatch_due_runs()
+    await asyncio.gather(*list(delayed_runs._dispatcher.running.values()))
+    execute.assert_not_awaited()
+    assert (await queue.find_one({}))["status"] == "cancelled"
+    task = await service.get_task("task-example")
+    changed = await service.update_task(task.id, task.model_copy(update={"prompt": "New prompt"}))
+    assert changed.schedule_generation == task.schedule_generation

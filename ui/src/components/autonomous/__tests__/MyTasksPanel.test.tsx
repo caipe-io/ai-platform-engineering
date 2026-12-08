@@ -260,9 +260,11 @@ describe("pending-ack polling", () => {
     });
     expect(mockListTasks).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      jest.advanceTimersByTime(20000);
-    });
+    for (let tick = 0; tick < 2; tick += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(10000);
+      });
+    }
     expect(mockListTasks).toHaveBeenCalledTimes(3);
   });
 });
@@ -443,4 +445,71 @@ it("ignores an older run-summary response after refreshing", async () => {
   expect(screen.getByText("Failed last run").parentElement).toHaveTextContent(
     "Failed last run0",
   );
+});
+
+it("preserves mounted task controls when a background refresh fails", async () => {
+  jest.useFakeTimers();
+  try {
+    const mine = task("mine", "deploy-agent", "test-user@example.com");
+    mockListTasks
+      .mockResolvedValueOnce([mine])
+      .mockRejectedValue(new Error("offline"));
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Deploy Agent/ }));
+    const table = screen.getByTestId("task-table");
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    expect(screen.getByTestId("task-table")).toBe(table);
+    expect(
+      screen.getByRole("button", { name: "Toggle mine" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "current view is preserved",
+    );
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("does not let an earlier background list undo a successful pause", async () => {
+  jest.useFakeTimers();
+  try {
+    const mine = task("mine", "deploy-agent", "test-user@example.com");
+    let finish!: (value: unknown[]) => void;
+    mockListTasks.mockResolvedValueOnce([mine]).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    mockGetTask.mockResolvedValue(mine);
+    mockUpdateTask.mockResolvedValue({ task: { ...mine, enabled: false } });
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Deploy Agent/ }));
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle mine" }));
+    });
+    await act(async () => {
+      finish([mine]);
+    });
+    expect(
+      screen.getByText("Paused", { selector: "dt" }).parentElement,
+    ).toHaveTextContent("1");
+  } finally {
+    jest.useRealTimers();
+  }
 });

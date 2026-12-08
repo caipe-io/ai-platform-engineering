@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
 import { Badge, badgeVariants } from "@/components/ui/badge";
@@ -44,6 +50,9 @@ interface MyTasksPanelProps {
  */
 export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const { toast } = useToast();
+  const taskRequest = useRef(0);
+  const taskRequestsInFlight = useRef(0);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -70,10 +79,14 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   );
 
   const fetchTasks = useCallback(
-    async (options: { silent?: boolean } = {}) => {
+    async (options: { silent?: boolean; poll?: boolean } = {}) => {
+      if (options.poll && taskRequestsInFlight.current > 0) return;
+      const request = ++taskRequest.current;
+      taskRequestsInFlight.current += 1;
       if (!options.silent) setLoading(true);
       try {
         const all = await autonomousApi.listTasks();
+        if (request !== taskRequest.current) return;
         // This page is always "my tasks", including for admins, so keep only
         // tasks owned by the signed-in user if the backend returns a wider set.
         const mine = currentUserEmail
@@ -81,18 +94,33 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
           : all;
         setTasks(mine);
         setLoadError(null);
+        setRefreshError(null);
       } catch (err) {
-        setLoadError(
+        if (request !== taskRequest.current) return;
+        const message =
           err instanceof AutonomousApiError
             ? err.message
-            : "Failed to load autonomous tasks.",
-        );
-        setTasks([]);
+            : "Failed to load autonomous tasks.";
+        if (options.silent) setRefreshError(message);
+        else {
+          setLoadError(message);
+          setTasks([]);
+        }
       } finally {
-        if (!options.silent) setLoading(false);
+        taskRequestsInFlight.current -= 1;
+        if (request === taskRequest.current && !options.silent)
+          setLoading(false);
       }
     },
     [currentUserEmail],
+  );
+
+  const updateTasks = useCallback(
+    (update: React.SetStateAction<AutonomousTask[]>) => {
+      taskRequest.current += 1;
+      setTasks(update);
+    },
+    [],
   );
 
   useEffect(() => {
@@ -123,7 +151,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     void load();
     const interval = setInterval(() => {
       void load();
-      void fetchTasks({ silent: true });
+      void fetchTasks({ silent: true, poll: true });
     }, 10000);
     return () => {
       active = false;
@@ -156,7 +184,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   useEffect(() => {
     if (!hasPendingAck) return;
     const interval = setInterval(() => {
-      void fetchTasks({ silent: true });
+      void fetchTasks({ silent: true, poll: true });
     }, 5000);
     return () => clearInterval(interval);
   }, [hasPendingAck, fetchTasks]);
@@ -236,12 +264,14 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         revision: editingTask.revision,
       });
       const updated = saved.task;
-      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      updateTasks((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t)),
+      );
       toast(`Task "${updated.name}" updated.`, "success");
       return saved;
     } else {
       const created = await autonomousApi.createTask(task);
-      setTasks((prev) => [...prev, created.task]);
+      updateTasks((prev) => [...prev, created.task]);
       setRunHistoryRefreshKey((n) => n + 1);
       // Reveal the section the new task landed in -- sections default to
       // collapsed, so otherwise a just-created task would be invisible.
@@ -266,7 +296,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       trigger: { ...task.trigger, secret },
     });
     const updated = saved.task;
-    setTasks((prev) =>
+    updateTasks((prev) =>
       prev.map((existing) => (existing.id === updated.id ? updated : existing)),
     );
     toast("Signing secret saved securely.", "success");
@@ -281,7 +311,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         ...current,
         enabled: !task.enabled,
       });
-      setTasks((prev) =>
+      updateTasks((prev) =>
         prev.map((existing) =>
           existing.id === task.id ? saved.task : existing,
         ),
@@ -308,7 +338,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     markBusy(task.id, true);
     try {
       await autonomousApi.deleteTask(task.id);
-      setTasks((prev) => prev.filter((t) => t.id !== task.id));
+      updateTasks((prev) => prev.filter((t) => t.id !== task.id));
       toast(`Task "${task.name}" deleted.`, "success");
     } catch (err) {
       toast(
@@ -333,7 +363,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       setRunHistoryRefreshKey((n) => n + 1);
       try {
         const refreshed = await autonomousApi.getTask(task.id);
-        setTasks((prev) =>
+        updateTasks((prev) =>
           prev.map((t) => (t.id === refreshed.id ? refreshed : t)),
         );
       } catch {
@@ -381,6 +411,18 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
 
   return (
     <div className="space-y-3">
+      {refreshError && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not refresh tasks. Your current view is preserved.{" "}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void fetchTasks({ silent: true })}
+          >
+            Retry refresh
+          </Button>
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <dl className="grid flex-1 grid-cols-2 gap-3 lg:grid-cols-4">
           {[
@@ -565,7 +607,8 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
                     onTaskChange={() => {
-                      void fetchTasks();
+                      taskRequest.current += 1;
+                      void fetchTasks({ silent: true });
                       setRunHistoryRefreshKey((n) => n + 1);
                     }}
                   />

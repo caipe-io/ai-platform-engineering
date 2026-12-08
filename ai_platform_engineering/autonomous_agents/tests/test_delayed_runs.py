@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from mongomock_motor import AsyncMongoMockClient
@@ -67,6 +68,7 @@ async def test_due_one_off_runs_once_on_paused_parent(mongo: MongoService, monke
     created = await delayed_runs.create_delayed_run(
         task,
         delayed_runs.DelayedRunCreate(
+            request_id=uuid4(),
             run_at=NOW - timedelta(seconds=1),
             message_template="Run-specific prompt",
         ),
@@ -74,7 +76,8 @@ async def test_due_one_off_runs_once_on_paused_parent(mongo: MongoService, monke
     await asyncio.gather(delayed_runs.dispatch_due_runs(), delayed_runs.dispatch_due_runs())
     await drain_dispatcher()
     assert execute.await_count == 1
-    assert execute.call_args.args[0].prompt == "Run-specific prompt"
+    assert execute.call_args.args[0].prompt == task.prompt
+    assert execute.call_args.kwargs["prompt_override"] == "Run-specific prompt"
     assert execute.call_args.kwargs["run_id"] == created["one_off_run_id"]
     assert (await delayed_runs.list_delayed_runs(task.id))[0]["status"] == "succeeded"
 
@@ -85,7 +88,7 @@ async def test_interrupted_one_off_is_visible_without_replay(
 ) -> None:
     task = task_definition()
     await mongo.create_task(task)
-    created = await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+    created = await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
     await delayed_runs.collection().update_one(
         {"one_off_run_id": created["one_off_run_id"]}, {"$set": {"status": "claimed"}}
     )
@@ -188,10 +191,10 @@ async def test_poll_fills_free_slot_while_an_execution_is_blocked(mongo, monkeyp
             second_started.set()
         return TaskRun(run_id=kwargs["run_id"], task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS)
     monkeypatch.setattr(delayed_runs, "execute_task", execute)
-    await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+    await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
     await delayed_runs.dispatch_due_runs()
     await asyncio.wait_for(first_started.wait(), 1)
-    await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+    await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
     await delayed_runs.dispatch_due_runs()
     await asyncio.wait_for(second_started.wait(), 1)
     release.set()
@@ -210,10 +213,10 @@ async def test_outage_terminal_writes_recover_without_reexecution(mongo, monkeyp
         raise AutoReconnect("response lost")
     if claim_response_lost:
         monkeypatch.setattr(queue, "find_one_and_update", lost_claim)
-    monkeypatch.setattr(queue, "update_one", AsyncMock(side_effect=AutoReconnect("offline")))
     execute = AsyncMock(return_value=TaskRun(run_id="run", task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS))
     monkeypatch.setattr(delayed_runs, "execute_task", execute)
-    created = await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+    created = await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
+    monkeypatch.setattr(queue, "update_one", AsyncMock(side_effect=AutoReconnect("offline")))
     await delayed_runs.dispatch_due_runs()
     await drain_dispatcher()
     assert (await queue.find_one({"_id": created["one_off_run_id"]}))["status"] == "claimed"
@@ -263,7 +266,7 @@ async def test_concurrent_ticks_share_the_service_execution_limit(mongo, monkeyp
         return TaskRun(run_id=kwargs["run_id"], task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS)
     monkeypatch.setattr(delayed_runs, "execute_task", execute)
     for _ in range(5):
-        await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0))
+        await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
     await asyncio.gather(delayed_runs.dispatch_due_runs(), delayed_runs.dispatch_due_runs())
     await asyncio.wait_for(full.wait(), 1)
     assert count == maximum == 2
@@ -274,3 +277,56 @@ async def test_concurrent_ticks_share_the_service_execution_limit(mongo, monkeyp
         await drain_dispatcher()
     assert count == 5
     assert maximum == 2
+
+
+async def test_shutdown_fences_a_suspended_poll(mongo, monkeypatch):
+    task = task_definition()
+    await mongo.create_task(task)
+    await delayed_runs.create_delayed_run(task, delayed_runs.DelayedRunCreate(delay_minutes=0, request_id=uuid4()))
+    queue = delayed_runs.collection()
+    monkeypatch.setattr(delayed_runs, "collection", lambda: queue)
+    find = queue.find
+    entered, release = asyncio.Event(), asyncio.Event()
+    class Cursor:
+        def __init__(self, cursor): self.cursor = cursor
+        def sort(self, *args): return self
+        def limit(self, *args): return self
+        async def __aiter__(self):
+            entered.set()
+            await release.wait()
+            async for row in self.cursor:
+                yield row
+    monkeypatch.setattr(queue, "find", lambda *a, **k: Cursor(find(*a, **k)))
+    execute = AsyncMock()
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    poll = asyncio.create_task(delayed_runs.dispatch_due_runs())
+    await entered.wait()
+    await delayed_runs.shutdown_dispatcher()
+    release.set()
+    await poll
+    assert not delayed_runs._dispatcher.running
+    execute.assert_not_awaited()
+
+
+async def test_lost_create_response_is_deduplicated_by_request_id(mongo, monkeypatch):
+    task = task_definition()
+    await mongo.create_task(task)
+    queue = delayed_runs.collection()
+    monkeypatch.setattr(delayed_runs, "collection", lambda: queue)
+    update = queue.update_one
+    async def lose_response(*args, **kwargs):
+        await update(*args, **kwargs)
+        raise AutoReconnect("insert response lost")
+    payload = delayed_runs.DelayedRunCreate(delay_minutes=1, request_id=uuid4())
+    monkeypatch.setattr(queue, "update_one", lose_response)
+    with pytest.raises(AutoReconnect):
+        await delayed_runs.create_delayed_run(task, payload)
+    monkeypatch.setattr(queue, "update_one", update)
+    first, second = await asyncio.gather(delayed_runs.create_delayed_run(task, payload), delayed_runs.create_delayed_run(task, payload))
+    assert first["one_off_run_id"] == second["one_off_run_id"]
+    assert first["run_at"] == second["run_at"]
+    assert await queue.count_documents({}) == 1
+    with pytest.raises(delayed_runs.DelayedRunConflictError):
+        await delayed_runs.create_delayed_run(task, payload.model_copy(update={"reason": "Different request"}))
+    await delayed_runs.create_delayed_run(task, payload.model_copy(update={"request_id": uuid4()}))
+    assert await queue.count_documents({}) == 2

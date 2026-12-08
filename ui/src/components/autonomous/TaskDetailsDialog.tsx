@@ -92,7 +92,9 @@ function TaskDetailsContent({
   refreshKey: number;
 }) {
   const [tab, setTab] = useState<TaskDetailsTab>(initialTab);
+  const oneOffRequest = useRef<{ key: string; id: string } | null>(null);
   const runRequest = useRef(0);
+  const runRequestsInFlight = useRef(0);
   const [webhookSetup, setWebhookSetup] = useState<TaskSaveResult | null>(null);
   const [runs, setRuns] = useState<DelayedRun[] | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -108,20 +110,27 @@ function TaskDetailsContent({
     task.trigger.type === "cron" && task.trigger.semantics === "unix"
       ? humanizeCron(task.trigger.schedule)
       : null;
-  const loadRuns = useCallback(async () => {
-    const request = ++runRequest.current;
-    try {
-      const response = await autonomousApi.listDelayedRuns(task.id);
-      if (request !== runRequest.current) return;
-      setRuns(response.items);
-      setRunError(null);
-    } catch (err) {
-      if (request !== runRequest.current) return;
-      setRunError(
-        err instanceof Error ? err.message : "Could not load one-off runs.",
-      );
-    }
-  }, [task.id]);
+  const loadRuns = useCallback(
+    async (supersede = true) => {
+      if (!supersede && runRequestsInFlight.current > 0) return;
+      const request = ++runRequest.current;
+      runRequestsInFlight.current += 1;
+      try {
+        const response = await autonomousApi.listDelayedRuns(task.id);
+        if (request !== runRequest.current) return;
+        setRuns(response.items);
+        setRunError(null);
+      } catch (err) {
+        if (request !== runRequest.current) return;
+        setRunError(
+          err instanceof Error ? err.message : "Could not load one-off runs.",
+        );
+      } finally {
+        runRequestsInFlight.current -= 1;
+      }
+    },
+    [task.id],
+  );
   useEffect(
     () => () => {
       runRequest.current += 1;
@@ -138,11 +147,10 @@ function TaskDetailsContent({
     )
       return;
     const timer = setInterval(() => {
-      void loadRuns();
-      onChange?.();
+      void loadRuns(false);
     }, 5000);
     return () => clearInterval(timer);
-  }, [tab, runs, loadRuns, onChange]);
+  }, [tab, runs, loadRuns]);
   const mutate = async (operation: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -300,11 +308,19 @@ function TaskDetailsContent({
             onSubmit={(event) => {
               event.preventDefault();
               void mutate(async () => {
-                await autonomousApi.scheduleOneOff(task.id, {
+                const payload = {
                   run_at: new Date(runAt).toISOString(),
                   ...(reason ? { reason } : {}),
                   ...(message ? { message_template: message } : {}),
+                };
+                const key = JSON.stringify(payload);
+                if (oneOffRequest.current?.key !== key)
+                  oneOffRequest.current = { key, id: crypto.randomUUID() };
+                await autonomousApi.scheduleOneOff(task.id, {
+                  ...payload,
+                  request_id: oneOffRequest.current.id,
                 });
+                oneOffRequest.current = null;
                 setRunAt("");
                 setReason("");
                 setMessage("");

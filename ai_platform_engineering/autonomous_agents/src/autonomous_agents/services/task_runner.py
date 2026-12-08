@@ -283,6 +283,7 @@ async def execute_task(
     *,
     run_id: str | None = None,
     trigger_instance_id: str | None = None,
+    prompt_override: str | None = None,
 ) -> TaskRun:
     """Run a single task, record the result, and return the TaskRun.
 
@@ -354,11 +355,11 @@ async def execute_task(
     # with the original webhook payload context. The original task
     # definition is left untouched (we work off a model_copy) so this
     # has no persistence side-effects.
-    effective_task = (
-        task.model_copy(update={"prompt": _augment_prompt_for_followup(task.prompt, follow_up)})
-        if follow_up is not None
-        else task
-    )
+    effective_task = task.model_copy(update={"prompt": prompt_override}) if prompt_override is not None else task
+    if follow_up is not None:
+        effective_task = effective_task.model_copy(
+            update={"prompt": _augment_prompt_for_followup(effective_task.prompt, follow_up)}
+        )
     # Use the task owner's email as the identity for this invocation so the
     # dynamic-agents service creates the conversation under the correct user.
     # Fall back to the configured system email for tasks created before the

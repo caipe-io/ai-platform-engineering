@@ -5,6 +5,8 @@ restarts cannot silently discard a request that has not started executing.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -12,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pymongo import ReturnDocument
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.models import TaskDefinition, TaskStatus
@@ -26,6 +28,7 @@ logger = logging.getLogger("autonomous_agents")
 class DelayedRunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    request_id: uuid.UUID
     run_at: datetime | None = None
     delay_minutes: int | None = Field(default=None, ge=0)
     message_template: str | None = None
@@ -43,14 +46,21 @@ class DelayedRunCreate(BaseModel):
 
 def collection() -> Any:
     mongo = get_mongo_service()
-    return mongo._require_primary()[mongo.settings.mongodb_delayed_runs_collection]
+    return mongo._delayed_runs()
+
+
+class DelayedRunConflictError(ValueError):
+    """An idempotency key was reused for a different request."""
 
 
 async def create_delayed_run(task: TaskDefinition, payload: DelayedRunCreate) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
-    run_id = str(uuid.uuid4())
+    run_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"autonomous-one-off:{task.owner_id}:{task.id}:{payload.request_id}"))
+    fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}), sort_keys=True).encode()).hexdigest()
     doc = {
-        **payload.model_dump(exclude={"delay_minutes"}),
+        **payload.model_dump(exclude={"delay_minutes", "request_id"}),
+        "request_id": str(payload.request_id),
+        "request_fingerprint": fingerprint,
         "_id": run_id,
         "one_off_run_id": run_id,
         "task_id": task.id,
@@ -61,9 +71,17 @@ async def create_delayed_run(task: TaskDefinition, payload: DelayedRunCreate) ->
         "created_at": now,
         "updated_at": now,
     }
-    await collection().insert_one(doc)
-    doc.pop("_id")
-    return doc
+    try:
+        await collection().update_one({"_id": run_id}, {"$setOnInsert": doc}, upsert=True)
+    except DuplicateKeyError:
+        # A concurrent upsert may win. Read only the same owned task's key.
+        pass
+    saved = await collection().find_one({"_id": run_id, "task_id": task.id, "owner_id": task.owner_id})
+    if saved is None or saved.get("request_fingerprint") != fingerprint:
+        raise DelayedRunConflictError("request_id was already used for a different one-off request")
+    saved.pop("_id")
+    saved.pop("request_fingerprint", None)
+    return saved
 
 
 async def list_delayed_runs(task_id: str, statuses: list[str] | None = None) -> list[dict[str, Any]]:
@@ -71,15 +89,13 @@ async def list_delayed_runs(task_id: str, statuses: list[str] | None = None) -> 
     query["kind"] = {"$ne": "scheduled"}
     if statuses:
         query["status"] = {"$in": statuses}
-    return [doc async for doc in collection().find(query, {"_id": 0}).sort("run_at", -1)]
+    return [doc async for doc in collection().find(query, {"_id": 0, "request_fingerprint": 0}).sort("run_at", -1)]
 
 
 async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> dict[str, Any]:
     run_id = doc["one_off_run_id"]
     retryable = False
     try:
-        if doc.get("message_template") is not None:
-            task = task.model_copy(update={"prompt": doc["message_template"]})
         result = await execute_task(
             task,
             context=None
@@ -90,6 +106,7 @@ async def _execute_claimed(doc: dict[str, Any], task: TaskDefinition) -> dict[st
                 "metadata": doc.get("metadata", {}),
             },
             run_id=run_id,
+            prompt_override=doc.get("message_template"),
         )
         status = "succeeded" if result.status == TaskStatus.SUCCESS else "failed"
         error = result.error
@@ -116,6 +133,7 @@ class DelayedRunDispatcher:
     """Own execution slots across polling ticks and retry writes, never effects."""
 
     def __init__(self) -> None:
+        self.closing = False
         self.running: dict[str, asyncio.Task[None]] = {}
         self.pending_updates: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
 
@@ -154,7 +172,8 @@ class DelayedRunDispatcher:
             now = datetime.now(timezone.utc)
             if task is None or (
                 candidate.get("kind") == "scheduled"
-                and (not task.enabled or candidate.get("trigger") != task.trigger.model_dump(mode="json"))
+                and (not task.enabled or candidate.get("trigger") != task.trigger.model_dump(mode="json")
+                     or candidate.get("schedule_generation", 0) != task.schedule_generation)
             ):
                 await collection().update_one(
                     {"_id": run_id, "status": "pending"},
@@ -183,6 +202,8 @@ class DelayedRunDispatcher:
             self.running.pop(run_id, None)
 
     async def poll(self) -> None:
+        if self.closing:
+            return
         for run_id in list(self.pending_updates):
             await self.persist(run_id)
         settings = get_settings()
@@ -197,11 +218,14 @@ class DelayedRunDispatcher:
             run_id = candidate["_id"]
             if run_id in self.running or run_id in self.pending_updates:
                 continue
+            if self.closing:
+                return
             if len(self.running) >= settings.schedule_dispatch_concurrency:
                 break
             self.running[run_id] = asyncio.create_task(self.dispatch(candidate))
 
     async def close(self) -> None:
+        self.closing = True
         workers = list(self.running.values())
         for worker in workers:
             worker.cancel()

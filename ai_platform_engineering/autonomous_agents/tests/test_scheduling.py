@@ -1,6 +1,7 @@
 """Native scheduling endpoints preserve ownership and validate one-off requests."""
 
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -32,7 +33,7 @@ def api(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("method,path,payload", [
-    ("POST", "one-off-runs", {"delay_minutes": 5}),
+    ("POST", "one-off-runs", {"delay_minutes": 5, "request_id": str(uuid4())}),
     ("GET", "one-off-runs", None),
     ("POST", "restore/1", None),
 ])
@@ -58,7 +59,7 @@ def test_invalid_one_off_does_not_queue_work(api, payload):
 
 def test_paused_task_one_off_keeps_authenticated_owner(api):
     client, task, create, _ = api
-    response = client.post(f"/tasks/{task.id}/one-off-runs", json={"delay_minutes": 5},
+    response = client.post(f"/tasks/{task.id}/one-off-runs", json={"delay_minutes": 5, "request_id": str(uuid4())},
                            headers={"X-Authenticated-User-Email": task.owner_id})
     assert response.status_code == 201
     assert create.call_args.args[0].owner_sub == "owner-sub"
@@ -74,3 +75,10 @@ def test_restore_reuses_native_edit_path_and_preserves_task_identity(api):
     assert restored.prompt == "Earlier prompt" and restored.version == 2
     assert restored.enabled is False
     assert client.post(f"/tasks/{task.id}/restore/99").status_code == 404
+
+
+def test_conflicting_one_off_request_returns_conflict(api):
+    client, task, create, _ = api
+    create.side_effect = scheduling.DelayedRunConflictError("request_id was already used")
+    response = client.post(f"/tasks/{task.id}/one-off-runs", json={"delay_minutes": 1, "request_id": str(uuid4())}, headers={"X-Authenticated-User-Email": task.owner_id})
+    assert response.status_code == 409

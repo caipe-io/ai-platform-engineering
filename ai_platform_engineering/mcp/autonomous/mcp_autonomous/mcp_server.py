@@ -3,6 +3,7 @@
 """Native task tools routed through the authenticated Autonomous API."""
 
 import functools
+from uuid import UUID
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 import logging
@@ -118,6 +119,7 @@ def _with_chat_url(task: dict[str, Any]) -> dict[str, Any]:
 
 class TaskOneOffArgs(TaskIdArgs):
   model_config = ConfigDict(extra="forbid")
+  request_id: UUID = Field(description="Generate a new UUID once for each intended run. Reuse that UUID when retrying after a timeout; use a new UUID for a distinct run.")
   run_at: datetime | None = None
   delay_minutes: int | None = Field(default=None, ge=0)
   message_template: str | None = None

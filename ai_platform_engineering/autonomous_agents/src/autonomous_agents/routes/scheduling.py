@@ -4,7 +4,12 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from autonomous_agents.models import TaskDefinition
 from autonomous_agents.routes.tasks import _assert_task_access, _get_caller, update_task
-from autonomous_agents.services.delayed_runs import DelayedRunCreate, create_delayed_run, list_delayed_runs
+from autonomous_agents.services.delayed_runs import (
+    DelayedRunConflictError,
+    DelayedRunCreate,
+    create_delayed_run,
+    list_delayed_runs,
+)
 from autonomous_agents.services.task_lifecycle import get_task_store
 
 router = APIRouter(tags=["tasks"])
@@ -45,7 +50,10 @@ async def schedule_one_off(task_id: str, payload: DelayedRunCreate, request: Req
         The persisted request.
     """
     task = await owned_task(task_id, request)
-    return await create_delayed_run(task, payload)
+    try:
+        return await create_delayed_run(task, payload)
+    except DelayedRunConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/tasks/{task_id}/one-off-runs")

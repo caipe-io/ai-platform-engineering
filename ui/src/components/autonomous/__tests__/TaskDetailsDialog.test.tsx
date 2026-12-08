@@ -92,6 +92,7 @@ it("schedules a one-off on a paused task from the modal without changing the rec
   );
   await waitFor(() =>
     expect(mockScheduleOneOff).toHaveBeenCalledWith(task.id, {
+      request_id: expect.any(String),
       run_at: new Date("2026-12-01T10:30").toISOString(),
       reason: "Upstream ready",
     }),
@@ -225,5 +226,62 @@ it("shows the existing webhook setup flow for a restored signing credential", as
   await user.click(screen.getByRole("button", { name: "Show signing secret" }));
   expect(screen.getByTestId("signing-secret-value")).toHaveTextContent(
     "generated-example-key",
+  );
+});
+
+it("does not starve a slow one-off polling response", async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = {
+      one_off_run_id: "slow-run",
+      status: "pending",
+      run_at: "2026-12-10T10:00:00Z",
+    };
+    let finish!: (value: { items: unknown[] }) => void;
+    mockListDelayedRuns
+      .mockResolvedValueOnce({ items: [pending] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    render(<TaskDetailsDialog {...props} view="one-offs" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(mockListDelayedRuns).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finish({ items: [{ ...pending, status: "succeeded" }] });
+    });
+    expect(screen.getByText("succeeded", { exact: true })).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("reuses an idempotency key after an uncertain scheduling response", async () => {
+  const user = userEvent.setup();
+  mockScheduleOneOff.mockRejectedValueOnce(new Error("Request timed out"));
+  render(<TaskDetailsDialog {...props} view="one-offs" />);
+  fireEvent.change(screen.getByLabelText(/Run at/), {
+    target: { value: "2026-12-10T10:00" },
+  });
+  await user.click(
+    screen.getByRole("button", { name: "Schedule one-off run" }),
+  );
+  await screen.findByText("Request timed out");
+  await user.click(
+    screen.getByRole("button", { name: "Schedule one-off run" }),
+  );
+  await waitFor(() => expect(mockScheduleOneOff).toHaveBeenCalledTimes(2));
+  expect(mockScheduleOneOff.mock.calls[0][1].request_id).toBe(
+    mockScheduleOneOff.mock.calls[1][1].request_id,
   );
 });

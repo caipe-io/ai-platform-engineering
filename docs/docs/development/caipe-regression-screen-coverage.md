@@ -214,6 +214,19 @@ Do not renumber existing children when inserting a new assertion.
 
 | Assertion ID | Prerequisites and steps | Expected result / required evidence |
 |---|---|---|
+| AUTO-03.01 | With Autonomous enabled, create a paused task, queue an owned one-off, restart before due, edit then restore settings; attempt the same operations as a foreign owner | One execution, unchanged recurring state and correct version/ownership. Retain browser, native MCP and persistence evidence separately; adapters: `test_scheduling.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
+| AUTO-03.02 | Fail a terminal queue write and interrupted-claim write, restore database access, then poll without restarting | Persist the known outcome or visible interruption without executing again; unit fault adapter: `test_delayed_runs.py::test_outage_terminal_writes_recover_without_reexecution` |
+| AUTO-03.03 | Block one execution, admit another due request on a later tick; overlap polls at the configured execution limit | Free slots are filled without exceeding the shared cap; controlled-event tests in `test_delayed_runs.py` and live persisted run times |
+| AUTO-03.04 | Recover an hourly cursor several hours late while the most recent occurrence remains within grace | Queue that eligible occurrence once and advance to the next future slot; adapter: `test_durable_schedule.py::test_expired_cursor_keeps_a_later_eligible_occurrence` |
+| AUTO-03.05 | Fail queue cancellation or history cleanup after committing pause/delete; restore database access and run reconciliation | Committed state reaches runtime; deleted tasks stay hidden and cleanup finishes; fault tests in `test_durable_schedule.py` |
+| AUTO-03.06 | Iterate Unix cron through the configured timezone's spring DST jump and submit random fields | No synthesized fires or subminimum gaps; random expressions reject; adapter: `test_delayed_runs.py` |
+| AUTO-03.07 | Delay an initial one-off list response or error past a mutation refresh; make interval responses slower than the polling interval | Superseded results cannot replace fresh data; slow polling still makes progress; deferred-response tests in `TaskDetailsDialog.test.tsx` |
+| AUTO-03.08 | Restore webhook settings from cron, then restore an earlier signed-webhook version while already using a signed webhook | Newly generated credentials open existing setup. Existing signing credentials remain unchanged with no setup response; adapters: `test_scheduling.py`, `TaskDetailsDialog.test.tsx`; live requires configured KMS access |
+| AUTO-03.09 | Suspend a queue cursor, close the dispatcher, then release the cursor | No worker is admitted after shutdown begins; event-controlled test in `test_delayed_runs.py` |
+| AUTO-03.10 | Lose a successful one-off POST response; retry with the same request ID, then submit a new request ID | One queue row for retries, conflict on changed payload, separate rows for distinct requests; adapters: `test_delayed_runs.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
+| AUTO-03.11 | Revoke agent access during an extra run with a prompt override | Auto-pause preserves the recurring prompt; adapter: `test_scheduler.py` authorization-revocation test with a separate prompt override |
+| AUTO-03.12 | Suspend recurring admission, pause and resume the task, then insert the old occurrence; repeat with a prompt-only edit | Old schedule generations cannot execute; prompt-only edits and explicit one-offs keep their behavior; adapter: `test_durable_schedule.py` |
+| AUTO-04.02 | Close the task dialog while an extra run is pending and let it finish; fail a later background refresh and delay a task list past a successful mutation | Count returns to zero without refresh; controls and unsaved setup stay mounted on background errors; stale task lists cannot undo mutations; adapters: `MyTasksPanel.test.tsx`, live counter screenshots |
 | APP-01.01 | Install two permitted apps with sidebar sections, one at an iframe mount; open the sidebar in a fresh tab, collapse one app, follow a section link in the other, then reopen the collapsed app and reload | Both start expanded; the first stays collapsed through the document load, the second stays open, and reopening survives reload. Mocked shell-remount coverage in `ui/src/components/layout/__tests__/AppHeader.test.tsx`; live evidence requires observing the sidebar after following the iframe app link |
 | APP-01.02 | With the full sidebar open, activate an app label and its chevron separately, using both pointer and keyboard | The label opens the configured app landing route. The chevron expands and collapses the sections without navigating and announces its expanded state. Component coverage in `ui/src/components/layout/__tests__/AppHeader.test.tsx` |
 | APP-01.03 | Install a disposable app fixture with a gated section and an ungated section. Open the sidebar in separate sessions as an allowed reader and a denied reader according to the fixture's policy | The gated section appears only for the allowed reader. Both readers see the ungated section. Capture both rendered states and the redacted navigation responses. Unit coverage in `ui/src/lib/agentic-apps/__tests__/navigation-visibility.test.ts` uses a mocked proxy |
@@ -358,10 +371,3 @@ Record adapter gaps explicitly. This register and inventory do not restore the o
 Playwright runners, synthetic-cookie helpers or monolithic app endpoints. Port
 only compatible assertions to current owning suites; track every remaining gap
 in the run report and feature plan.
-
-Scheduling recovery assertions for AUTO-03.01 include terminal-write outages without
-execution replay, concurrent polling under one execution limit, an expired cursor
-with a later eligible occurrence, and durable cleanup after pause or deletion.
-Unix schedules reject random fields and do not synthesize extra fires across DST.
-The task UI must discard superseded one-off responses, refresh counts after a
-closed-dialog run completes, and show signing setup after restoring a webhook.

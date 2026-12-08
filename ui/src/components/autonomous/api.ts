@@ -102,7 +102,12 @@ export const autonomousApi = {
     request(`/tasks/${encodeURIComponent(id)}/one-off-runs`),
   scheduleOneOff: (
     id: string,
-    payload: { run_at: string; reason?: string; message_template?: string },
+    payload: {
+      request_id: string;
+      run_at: string;
+      reason?: string;
+      message_template?: string;
+    },
   ): Promise<DelayedRun> =>
     request(`/tasks/${encodeURIComponent(id)}/one-off-runs`, {
       method: "POST",

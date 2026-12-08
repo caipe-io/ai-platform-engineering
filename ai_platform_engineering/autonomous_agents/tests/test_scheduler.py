@@ -1019,8 +1019,9 @@ class TestHotReload:
 class TestAutoPauseOnAuthorizationRevoke:
     """A run denied after entitlement/access revocation auto-pauses the task."""
 
+    @pytest.mark.parametrize("override", [None, "One-off-only prompt"])
     async def test_authorization_revoked_disables_task_and_fails_run(
-        self, store: _DictRunStore, task: TaskDefinition
+        self, store: _DictRunStore, task: TaskDefinition, override
     ):
         from autonomous_agents.services.dynamic_agents_client import (
             DynamicAgentsAuthorizationRevokedError,
@@ -1048,13 +1049,15 @@ class TestAutoPauseOnAuthorizationRevoke:
                 return_value=_FakeTaskStore(),
             ),
         ):
-            run = await execute_task(task)
+            run = await execute_task(task, prompt_override=override)
 
         assert run.status == TaskStatus.FAILED
         assert "revoked" in (run.error or "").lower()
         # Auto-paused: the task was persisted with enabled=False.
         assert updated["task_id"] == task.id
         assert updated["task"].enabled is False
+        assert updated["task"].prompt == task.prompt
+        assert run.request_prompt == (override if override is not None else task.prompt)
 
 
 @pytest.mark.parametrize("retryable", [True, False])

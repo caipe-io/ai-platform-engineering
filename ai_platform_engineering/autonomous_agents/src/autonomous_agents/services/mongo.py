@@ -463,7 +463,9 @@ class MongoService:
         The typed exception lets the CRUD routes map
         duplicates to HTTP 409 without string-matching.
         """
+        task = task.model_copy(update={"schedule_generation": 0})
         doc = await self._task_to_doc(task)
+        doc["schedule_generation"] = 0
         doc["schedule_cursor"] = new_cursor(task, schedule_from or datetime.now(timezone.utc))
         try:
             await self._tasks().insert_one(doc)
@@ -489,7 +491,7 @@ class MongoService:
             raise TaskNotFoundError(task_id)
         if task.revision != previous.revision:
             raise TaskConflictError(task_id)
-        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run"}
+        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation"}
         before = previous.model_dump(mode="json", exclude=server_fields)
         after = task.model_dump(mode="json", exclude=server_fields)
         # Credentials are never versioned. Restoring a definition preserves
@@ -514,6 +516,7 @@ class MongoService:
             if {"trigger", "enabled"}.intersection(changes):
                 update["$set"]["schedule_cursor"] = new_cursor(task, now)
                 update["$set"]["schedule_cleanup_revision"] = task.revision + 1
+                update["$inc"]["schedule_generation"] = 1
         revision_query: dict[str, Any] = {"revision": task.revision}
         if task.revision == 0:
             revision_query = {"$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
