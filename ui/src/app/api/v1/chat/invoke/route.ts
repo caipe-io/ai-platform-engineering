@@ -364,6 +364,7 @@ async function handleScheduledInvoke(
 
   const clientContext = objectValue(body.client_context);
   const scheduleId = stringValue(clientContext.schedule_id);
+  const oneOffRunId = stringValue(clientContext.one_off_run_id);
   const runId = stringValue(body.trace_id) || stringValue(body.conversation_id);
   if (!scheduleId) {
     return NextResponse.json(
@@ -372,11 +373,11 @@ async function handleScheduledInvoke(
     );
   }
 
-  // Owner and agent are resolved ONLY from the schedule DB record, never from
-  // runner-supplied fields. Missing schedule context fails closed.
+  // Owner, agent, and message are resolved ONLY from persisted schedule data,
+  // never from runner-supplied fields. Missing schedule context fails closed.
   let scheduledRun: Awaited<ReturnType<typeof resolveScheduledRunContext>>;
   try {
-    scheduledRun = await resolveScheduledRunContext(scheduleId);
+    scheduledRun = await resolveScheduledRunContext(scheduleId, oneOffRunId);
   } catch (error) {
     console.error("[invoke] Failed to resolve context for schedule:", scheduleId, error);
     return NextResponse.json(
@@ -405,15 +406,23 @@ async function handleScheduledInvoke(
   }
 
   body = {
-    ...body,
+    message: scheduledRun.message,
+    conversation_id: body.conversation_id,
+    trace_id: body.trace_id,
     agent_id: scheduledRun.agentId,
     owner_user_id: scheduledRun.email,
     client_context: {
-      ...clientContext,
       source: "scheduler",
       schedule_id: scheduleId,
       schedule_title: scheduledRun.scheduleTitle,
       run_id: runId,
+      attributes: scheduledRun.attributes,
+      run_type: scheduledRun.runType,
+      one_off_run_id: scheduledRun.oneOffRunId,
+      retry_num: scheduledRun.retryNum,
+      retry_limit: scheduledRun.retryLimit,
+      retry_reason: scheduledRun.retryReason,
+      one_off_metadata: scheduledRun.oneOffMetadata,
       actor_client_id: schedulerActorClientId(),
     },
   };

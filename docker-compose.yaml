@@ -455,7 +455,7 @@ services:
       - SCHEDULER_ENABLED=${SCHEDULER_ENABLED:-true}
       - SCHEDULER_ADMIN_ONLY=${SCHEDULER_ADMIN_ONLY:-false}
       - SCHEDULER_URL=${SCHEDULER_URL:-http://caipe-scheduler:8080}
-      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-}
       - DYNAMIC_AGENTS_ENABLED=${DYNAMIC_AGENTS_ENABLED:-true}
       - SETUP_WIZARD_ENABLED=${SETUP_WIZARD_ENABLED:-true}
       # Compact header shortcut that reuses the existing feedback dialog.
@@ -504,6 +504,8 @@ services:
     volumes:
       - harness_token:/run/harness-engine:ro
       - ./deploy/harness-engine/run-with-token.sh:/opt/harness/run-with-token.sh:ro
+      - scheduler_token:/run/caipe-scheduler:ro
+      - ./deploy/scheduler/run-with-token.sh:/opt/scheduler/run-with-token.sh:ro
       - ${CAIPE_APP_CONFIG_FILE:-${APP_CONFIG_FILE:-./config/app-config.yaml}}:/app/config/app-config.yaml:ro
       - ${AGENTIC_APPS_CONFIG_FILE:-./config/agentic-apps.yaml}:/app/config/agentic-apps.yaml:ro
     healthcheck:
@@ -512,9 +514,11 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
-    command: ["/bin/sh", "/opt/harness/run-with-token.sh", "/app/entrypoint.sh"]
+    command: ["/bin/sh", "/opt/scheduler/run-with-token.sh", "/bin/sh", "/opt/harness/run-with-token.sh", "/app/entrypoint.sh"]
     depends_on:
       harness-token-init:
+        condition: service_completed_successfully
+      scheduler-token-init:
         condition: service_completed_successfully
       audit-service:
         condition: service_healthy
@@ -773,13 +777,30 @@ services:
   ####################################################################################################
   # The Compose backend runs schedule dispatch in-process and does not require
   # a Kubernetes API. Kubernetes installs use the chart's CronJob backend.
+  # Persist a private per-install trigger credential before either consumer starts.
+  scheduler-token-init:
+    image: ghcr.io/caipe-io/caipe-scheduler:${SCHEDULER_IMAGE_TAG:-1.1.1}
+    command: ["python", "/opt/scheduler/init-token.py"]
+    environment:
+      SCHEDULER_SERVICE_TOKEN: ${SCHEDULER_SERVICE_TOKEN:-}
+    network_mode: none
+    read_only: true
+    mem_limit: 64m
+    pids_limit: 32
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - scheduler_token:/home/app
+      - ./deploy/scheduler/init-token.py:/opt/scheduler/init-token.py:ro
+    profiles: [dynamic-agents, caipe-ui, caipe-ui-prod]
+
   caipe-scheduler:
     image: ghcr.io/caipe-io/caipe-scheduler:${SCHEDULER_IMAGE_TAG:-1.1.1}
     container_name: caipe-scheduler
     env_file: [.env]
     environment:
       - SCHEDULER_BACKEND=${SCHEDULER_BACKEND:-local}
-      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-}
       - SCHEDULER_JWT_JWKS_URL=${SCHEDULER_JWT_JWKS_URL:-http://keycloak:7080/realms/caipe/protocol/openid-connect/certs}
       - SCHEDULER_JWT_ISSUER=${SCHEDULER_JWT_ISSUER:-${OIDC_ISSUER:-http://localhost:7080/realms/caipe}}
       - SCHEDULER_JWT_AUDIENCES=${SCHEDULER_JWT_AUDIENCES:-caipe-platform}
@@ -788,7 +809,13 @@ services:
       - CAIPE_API_URL=${SCHEDULER_CAIPE_API_URL:-http://caipe-ui:3000}
       - CAIPE_CHAT_PATH=/api/v1/chat/invoke
       - SCHEDULER_INTERNAL_URL=http://caipe-scheduler:8080
+    command: ["/bin/sh", "/opt/scheduler/run-with-token.sh", "caipe-scheduler"]
+    volumes:
+      - scheduler_token:/run/caipe-scheduler:ro
+      - ./deploy/scheduler/run-with-token.sh:/opt/scheduler/run-with-token.sh:ro
     depends_on:
+      scheduler-token-init:
+        condition: service_completed_successfully
       caipe-mongodb:
         condition: service_healthy
         required: false
@@ -1960,6 +1987,7 @@ services:
 volumes:
   harness_workspace:
   harness_token:
+  scheduler_token:
   mongodb_data:
     driver: local
   mongodb_config:

@@ -79,8 +79,12 @@ def require_service_token(
   settings: Annotated[Settings, Depends(get_settings)] = None,  # type: ignore[assignment]
 ) -> None:
   expected = settings.service_token if settings else ""
-  if not expected:
-    log.error("SCHEDULER_SERVICE_TOKEN is not configured; refusing request.")
+  try:
+    if not settings:
+      raise ValueError("Scheduler settings are unavailable")
+    settings.require_private_service_token()
+  except ValueError:
+    log.error("SCHEDULER_SERVICE_TOKEN is not a private credential; refusing request.")
     raise HTTPException(503, "Scheduler service authentication is not configured.")
   if not x_scheduler_token or not secrets.compare_digest(x_scheduler_token, expected):
     raise HTTPException(401, "Invalid or missing X-Scheduler-Token.")
@@ -112,6 +116,7 @@ def get_owned_schedule(
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
   global _dispatcher, _local_dispatcher
   settings = get_settings()
+  settings.require_private_service_token()
   store = get_store(settings)
   k8s = get_k8s(settings)
   if settings.scheduler_backend == "local":
