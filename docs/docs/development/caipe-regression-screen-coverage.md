@@ -214,7 +214,7 @@ Do not renumber existing children when inserting a new assertion.
 
 | Assertion ID | Prerequisites and steps | Expected result / required evidence |
 |---|---|---|
-| AUTO-03.01 | With Autonomous enabled, create a paused task, queue an owned one-off, restart before due, edit then restore settings; attempt the same operations as a foreign owner | One execution, unchanged recurring state and correct version/ownership. Retain browser, native MCP and persistence evidence separately; adapters: `test_scheduling.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
+| AUTO-03.01 | With Autonomous enabled, create a paused task, queue an owned one-off, restart before due, edit then restore settings; attempt the same operations as a foreign owner | One-off execution leaves recurring settings unchanged. Restore applies the saved schedule and enabled state as a new version while preserving ownership. Use AUTO-03.08's signed-webhook fixture for credential preservation. Retain browser, native MCP and persistence evidence separately; adapters: `test_scheduling.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
 | AUTO-03.02 | Fail a terminal queue write and interrupted-claim write, restore database access, then poll without restarting | Persist the known outcome or visible interruption without executing again; unit fault adapter: `test_delayed_runs.py::test_outage_terminal_writes_recover_without_reexecution` |
 | AUTO-03.03 | Block one execution, admit another due request on a later tick; overlap polls at the configured execution limit | Free slots are filled without exceeding the shared cap; controlled-event tests in `test_delayed_runs.py` and live persisted run times |
 | AUTO-03.04 | Recover an hourly cursor several hours late while the most recent occurrence remains within grace | Queue that eligible occurrence once and advance to the next future slot; adapter: `test_durable_schedule.py::test_expired_cursor_keeps_a_later_eligible_occurrence` |
@@ -291,12 +291,17 @@ Do not renumber existing children when inserting a new assertion.
    and restart Autonomous before it is due. Verify it executes once as the task
    owner, retains its prompt override and leaves the recurring schedule paused.
 2. Edit the prompt and schedule, inspect the saved difference, then restore an
-   earlier version. Verify a new version is created, the current owner and
-   signing secret remain unchanged, and foreign callers cannot list one-offs,
-   queue a run or restore settings.
+   earlier version. Verify its saved schedule and enabled state apply as a new
+   version and the current owner remains unchanged. With a separate signed-webhook
+   fixture whose current trigger is also a signed webhook, restore an earlier
+   webhook version and verify its current signing secret remains unchanged.
+   Verify foreign callers cannot list one-offs, queue a run or restore settings.
 3. Interrupt recurring admission after the queue write but before cursor advance.
-   Verify recovery admits one occurrence. Repeat outside its grace window and
-   while an earlier recurring run is pending; verify no late replay or overlap.
+   Verify recovery retains one admitted occurrence, including when recovery is
+   outside its grace window, and that accepted work executes once. Separately
+   recover an expired cursor with no admitted row and no occurrence within grace;
+   verify it advances without replaying the expired occurrence. While an earlier
+   recurring run is pending, verify another occurrence cannot overlap it.
 4. Restart with an interrupted claimed request. Verify it becomes visibly failed
    without replay. Connection failures before execution may retry within the
    configured bound; ambiguous or cancelled executions must not retry.
