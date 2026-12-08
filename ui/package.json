@@ -154,6 +154,10 @@
     "eslint-plugin-react-hooks": "7.0.1",
     "dompurify": "3.5.0",
     "postcss-selector-parser": "7.1.6",
-    "fast-uri": "3.1.9"
+    "fast-uri": "3.1.9",
+    "glob": "14.0.6",
+    "babel-plugin-istanbul": {
+      "test-exclude": "8.0.0"
+    }
   }
 }
