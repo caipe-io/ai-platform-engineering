@@ -213,4 +213,4 @@ async def test_scheduling_results_reuse_the_task_chat_link(api: ApiFixture) -> N
     ]:
       result = await client.call_tool(name, {"args": args})
       assert result.data["chat_url"] == "/chat/task%20chat"
-  assert all("chat_url" not in json.loads(call.content) for call in calls if call.method == "POST")
+  assert all("chat_url" not in json.loads(call.content) for call in calls if call.method == "POST" and call.content)
