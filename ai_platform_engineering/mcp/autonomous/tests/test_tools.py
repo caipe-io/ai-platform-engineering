@@ -200,3 +200,17 @@ async def test_invalid_one_off_arguments_fail_before_network(api: ApiFixture, pa
     result = await client.call_tool("schedule_one_off", {"args": {"task_id": "example", **payload}}, raise_on_error=False)
   assert result.is_error
   assert not calls
+
+
+@pytest.mark.asyncio
+async def test_scheduling_results_reuse_the_task_chat_link(api: ApiFixture) -> None:
+  server, calls, task = api
+  task["chat_conversation_id"] = "task chat"
+  async with Client(server) as client:
+    for name, args in [
+      ("schedule_one_off", {"task_id": "example", "delay_minutes": 3}),
+      ("restore_task_version", {"task_id": "example", "version": 1}),
+    ]:
+      result = await client.call_tool(name, {"args": args})
+      assert result.data["chat_url"] == "/chat/task%20chat"
+  assert all("chat_url" not in json.loads(call.content) for call in calls if call.method == "POST")

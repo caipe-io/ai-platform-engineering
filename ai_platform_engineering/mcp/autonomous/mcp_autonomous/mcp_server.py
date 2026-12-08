@@ -201,12 +201,14 @@ def register_tools(server: FastMCP) -> None:
   @server.tool(description="Restore saved task settings as a new version, preserving current ownership and signing credentials.")
   @_handle_errors
   async def restore_task_version(args: RestoreVersionArgs) -> dict[str, Any]:
-    return await _call("POST", f"{_task_path(args.task_id)}/restore/{args.version}")
+    return _with_chat_url(await _call("POST", f"{_task_path(args.task_id)}/restore/{args.version}"))
 
   @server.tool(description="Schedule one run of an existing task at run_at or after delay_minutes. It runs even if the recurring schedule is paused.")
   @_handle_errors
   async def schedule_one_off(args: TaskOneOffArgs) -> dict[str, Any]:
-    return await _call("POST", f"{_task_path(args.task_id)}/one-off-runs", args.model_dump(mode="json", exclude_none=True, exclude={"task_id"}))
+    task = await _call("GET", _task_path(args.task_id))
+    queued = await _call("POST", f"{_task_path(args.task_id)}/one-off-runs", args.model_dump(mode="json", exclude_none=True, exclude={"task_id"}))
+    return _with_chat_url({**queued, "chat_conversation_id": task.get("chat_conversation_id")})
 
   @server.tool(description="List delayed one-off requests and their outcomes for a recurring task.")
   @_handle_errors

@@ -569,7 +569,8 @@ last-run status to open its execution history.
 
 Agents with the optional Autonomous MCP can use `schedule_one_off`,
 `list_one_off_runs` and `restore_task_version`. Enable these tools through the
-existing agent editor. Each operation uses an existing `task_id` and the
+existing agent editor, save, then start a new chat. Existing chats retain their
+saved agent tool selection. Each operation uses an existing `task_id` and the
 caller's authenticated identity. One-offs accept exactly one timezone-aware
 `run_at` or nonnegative `delay_minutes`, plus an optional `message_template`,
 `reason` and `metadata`.
