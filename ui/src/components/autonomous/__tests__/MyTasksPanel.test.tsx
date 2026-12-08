@@ -1,7 +1,14 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 const mockListTasks = jest.fn();
 const mockGetSettings = jest.fn();
@@ -22,28 +29,48 @@ jest.mock("@/components/autonomous/api", () => ({
   AutonomousApiError: class extends Error {},
 }));
 jest.mock("@/components/autonomous/AgentTaskTable", () => ({
-  AgentTaskTable: ({ tasks, onToggleEnabled, onEdit }: {
+  AgentTaskTable: ({
+    tasks,
+    onToggleEnabled,
+    onEdit,
+  }: {
     tasks: Array<{ id: string }>;
     onToggleEnabled: (task: { id: string }) => void;
     onEdit: (task: { id: string }) => void;
   }) => (
     <div data-testid="task-table">
       {tasks.map((t) => t.id).join(",")}
-      {tasks.map(t => <button key={t.id} onClick={() => onToggleEnabled(t)}>Toggle {t.id}</button>)}
-      {tasks.map(t => <button key={t.id} onClick={() => onEdit(t)}>Edit {t.id}</button>)}
+      {tasks.map((t) => (
+        <button key={t.id} onClick={() => onToggleEnabled(t)}>
+          Toggle {t.id}
+        </button>
+      ))}
+      {tasks.map((t) => (
+        <button key={t.id} onClick={() => onEdit(t)}>
+          Edit {t.id}
+        </button>
+      ))}
     </div>
   ),
 }));
 jest.mock("@/components/autonomous/TaskFormDialog", () => ({
-  TaskFormDialog: ({ onSubmit }: { onSubmit: (task: unknown) => void }) => <button onClick={() => onSubmit({ name: "Renamed" })}>Save edit</button>,
+  TaskFormDialog: ({ onSubmit }: { onSubmit: (task: unknown) => void }) => (
+    <button onClick={() => onSubmit({ name: "Renamed" })}>Save edit</button>
+  ),
 }));
-jest.mock("@/components/ui/toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+jest.mock("@/components/ui/toast", () => ({
+  useToast: () => ({ toast: jest.fn() }),
+}));
 
 import { MyTasksPanel } from "@/components/autonomous/MyTasksPanel";
 
 const agents = [
   { id: "deploy-agent", name: "Deploy Agent", owner_team_slug: "primary" },
-  { id: "incident-agent", name: "Incident Agent", owner_team_slug: "secondary" },
+  {
+    id: "incident-agent",
+    name: "Incident Agent",
+    owner_team_slug: "secondary",
+  },
 ];
 
 function task(id: string, agentId: string, owner: string) {
@@ -68,15 +95,37 @@ beforeEach(() => {
 });
 
 it("renders a section for every schedulable agent, including empty ones", async () => {
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
   await waitFor(() => expect(mockListTasks).toHaveBeenCalled());
   expect(await screen.findByText("Deploy Agent")).toBeInTheDocument();
   expect(screen.getByText("Incident Agent")).toBeInTheDocument();
+  expect(screen.getAllByText("No tasks")).toHaveLength(agents.length);
+});
+
+it("keeps owned history visible when its execution agent is unavailable", async () => {
+  mockListTasks.mockResolvedValue([
+    task("imported", "removed-agent", "test-user@example.com"),
+  ]);
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  fireEvent.click(await screen.findByRole("button", { name: /removed-agent/ }));
+  expect(
+    await screen.findByRole("button", { name: "Edit imported" }),
+  ).toBeEnabled();
+  expect(screen.getByText("Unavailable")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /New task/ }),
+  ).not.toBeInTheDocument();
 });
 
 it("starts every agent section collapsed", async () => {
-  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "test-user@example.com"),
+  ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
   await waitFor(() => expect(mockListTasks).toHaveBeenCalled());
   await screen.findByText("Deploy Agent");
   // No task list is rendered until a section is opened.
@@ -85,8 +134,12 @@ it("starts every agent section collapsed", async () => {
 });
 
 it("reveals the task list once a section is expanded", async () => {
-  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "test-user@example.com"),
+  ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
   const header = await screen.findByText("Deploy Agent");
   fireEvent.click(header);
   expect(await screen.findByTestId("task-table")).toHaveTextContent("mine");
@@ -98,7 +151,9 @@ it("filters out tasks owned by other users", async () => {
     task("theirs", "deploy-agent", "other-user@example.com"),
   ]);
 
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
   fireEvent.click(await screen.findByText("Deploy Agent"));
   const table = await screen.findByTestId("task-table");
   expect(table).toHaveTextContent("mine");
@@ -106,28 +161,37 @@ it("filters out tasks owned by other users", async () => {
 });
 
 it("orders agents with tasks before empty agents", async () => {
-  mockListTasks.mockResolvedValue([task("t1", "incident-agent", "test-user@example.com")]);
+  mockListTasks.mockResolvedValue([
+    task("t1", "incident-agent", "test-user@example.com"),
+  ]);
 
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
   // Sort order only settles once tasks land, so wait on the ordering itself
   // rather than on a heading that renders before the fetch resolves.
   await waitFor(() =>
-    expect(screen.getAllByTestId("agent-section-name").map((n) => n.textContent)).toEqual([
-      "Incident Agent",
-      "Deploy Agent",
-    ]),
+    expect(
+      screen.getAllByTestId("agent-section-name").map((n) => n.textContent),
+    ).toEqual(["Incident Agent", "Deploy Agent"]),
   );
 });
 
 it("tells a member with no enabled agents to ask their team admin", async () => {
   render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByText(/ask your team admin to turn on autonomous/i)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/ask your team admin to turn on autonomous/i),
+  ).toBeInTheDocument();
 });
 
 it("shows a retry affordance when the task fetch fails", async () => {
   mockListTasks.mockRejectedValue(new Error("boom"));
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByRole("button", { name: /retry/i })).toBeInTheDocument();
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(
+    await screen.findByRole("button", { name: /retry/i }),
+  ).toBeInTheDocument();
 });
 
 describe("pending-ack polling", () => {
@@ -135,15 +199,22 @@ describe("pending-ack polling", () => {
   afterEach(() => jest.useRealTimers());
 
   function pendingTask() {
-    return { ...task("t1", "deploy-agent", "test-user@example.com"), last_ack: { ack_status: "pending" } };
+    return {
+      ...task("t1", "deploy-agent", "test-user@example.com"),
+      last_ack: { ack_status: "pending" },
+    };
   }
 
   it("re-fetches while an ack is in flight so the spinner resolves itself", async () => {
     mockListTasks.mockResolvedValue([pendingTask()]);
-    render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
     // Flush the initial fetch so `tasks` (and therefore the pending-ack
     // effect) has actually settled before the clock moves.
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(mockListTasks).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -154,10 +225,17 @@ describe("pending-ack polling", () => {
 
   it("does not poll once every ack has settled", async () => {
     mockListTasks.mockResolvedValue([
-      { ...task("t1", "deploy-agent", "test-user@example.com"), last_ack: { ack_status: "ok" } },
+      {
+        ...task("t1", "deploy-agent", "test-user@example.com"),
+        last_ack: { ack_status: "ok" },
+      },
     ]);
-    render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-    await act(async () => { await Promise.resolve(); });
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(mockListTasks).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -167,49 +245,180 @@ describe("pending-ack polling", () => {
   });
 });
 
-it('pauses using the latest task configuration and preserves its prompt', async () => {
-  const original = task('mine', 'deploy-agent', 'test-user@example.com');
-  const latest = { ...original, revision: 4, prompt: 'Updated in another session' };
+it("pauses using the latest task configuration and preserves its prompt", async () => {
+  const original = task("mine", "deploy-agent", "test-user@example.com");
+  const latest = {
+    ...original,
+    revision: 4,
+    prompt: "Updated in another session",
+  };
   mockListTasks.mockResolvedValue([original]);
   mockGetTask.mockResolvedValue(latest);
   mockUpdateTask.mockResolvedValue({ task: { ...latest, enabled: false } });
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  fireEvent.click(await screen.findByText('Deploy Agent'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Toggle mine' }));
-  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { ...latest, enabled: false }));
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  fireEvent.click(await screen.findByText("Deploy Agent"));
+  fireEvent.click(await screen.findByRole("button", { name: "Toggle mine" }));
+  await waitFor(() =>
+    expect(mockUpdateTask).toHaveBeenCalledWith("mine", {
+      ...latest,
+      enabled: false,
+    }),
+  );
 });
 
-it('submits the revision displayed when editing instead of replacing a newer task', async () => {
-  const original = { ...task('mine', 'deploy-agent', 'test-user@example.com'), revision: 4 };
+it("submits the revision displayed when editing instead of replacing a newer task", async () => {
+  const original = {
+    ...task("mine", "deploy-agent", "test-user@example.com"),
+    revision: 4,
+  };
   mockListTasks.mockResolvedValue([original]);
-  mockUpdateTask.mockResolvedValue({ task: { ...original, name: 'Renamed', revision: 5 } });
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  fireEvent.click(await screen.findByText('Deploy Agent'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit mine' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
-  await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('mine', { name: 'Renamed', revision: 4 }));
+  mockUpdateTask.mockResolvedValue({
+    task: { ...original, name: "Renamed", revision: 5 },
+  });
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  fireEvent.click(await screen.findByText("Deploy Agent"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit mine" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+  await waitFor(() =>
+    expect(mockUpdateTask).toHaveBeenCalledWith(
+      "mine",
+      expect.objectContaining({ name: "Renamed", revision: 4 }),
+    ),
+  );
 });
 
 it("keeps task controls available when latest-run summaries fail", async () => {
-  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "test-user@example.com"),
+  ]);
   mockListLatestRuns.mockRejectedValue(new Error("unavailable"));
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  expect(await screen.findByRole("status")).toHaveTextContent("Run status could not be loaded");
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Run status could not be loaded",
+  );
+  const header = screen.getByRole("button", { name: /Deploy Agent/ });
+  expect(
+    within(header).queryByTitle("Tasks whose latest run is running"),
+  ).not.toBeInTheDocument();
+  expect(
+    within(header).queryByTitle("Tasks whose latest run failed"),
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Deploy Agent"));
-  expect(await screen.findByRole("button", { name: "Edit mine" })).toBeEnabled();
+  expect(
+    await screen.findByRole("button", { name: "Edit mine" }),
+  ).toBeEnabled();
+});
+
+it("shows owned task and latest-run counts in collapsed agent headers", async () => {
+  mockListTasks.mockResolvedValue([
+    task("running", "deploy-agent", "test-user@example.com"),
+    {
+      ...task("imported", "deploy-agent", "test-user@example.com"),
+      enabled: false,
+      last_run: { status: "failed" },
+    },
+    {
+      ...task("recovered", "deploy-agent", "test-user@example.com"),
+      last_run: { status: "failed" },
+    },
+    task("foreign", "deploy-agent", "other-user@example.com"),
+    task("other-agent", "incident-agent", "test-user@example.com"),
+  ]);
+  mockListLatestRuns.mockResolvedValue([
+    { task_id: "running", status: "running" },
+    { task_id: "recovered", status: "success" },
+    { task_id: "foreign", status: "failed" },
+    { task_id: "other-agent", status: "failed" },
+  ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  const deploy = await screen.findByRole("button", {
+    name: /Deploy Agent.*Failed 1/,
+  });
+  expect(within(deploy).queryByText(/\d+ tasks?/)).not.toBeInTheDocument();
+  for (const [title, text] of [
+    ["Enabled tasks", "Active 2"],
+    ["Paused tasks", "Paused 1"],
+    ["Tasks whose latest run is running", "Running 1"],
+    ["Tasks whose latest run failed", "Failed 1"],
+  ])
+    expect(within(deploy).getByTitle(title)).toHaveTextContent(text);
+  const incident = screen.getByRole("button", { name: /Incident Agent/ });
+  expect(
+    within(incident).getByTitle("Tasks whose latest run failed"),
+  ).toHaveTextContent("Failed 1");
+  expect(
+    within(incident).queryByTitle("Tasks whose latest run is running"),
+  ).not.toBeInTheDocument();
+  expect(within(incident).queryByTitle("Paused tasks")).not.toBeInTheDocument();
+  expect(deploy).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByTestId("task-table")).not.toBeInTheDocument();
+});
+
+it("updates the per-agent failure count when its latest run recovers", async () => {
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "test-user@example.com"),
+  ]);
+  mockListLatestRuns
+    .mockResolvedValueOnce([{ task_id: "mine", status: "failed" }])
+    .mockResolvedValue([{ task_id: "mine", status: "success" }]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  await screen.findByRole("button", { name: /Deploy Agent.*Failed 1/ });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const header = screen.getByRole("button", { name: /Deploy Agent/ });
+  await waitFor(() =>
+    expect(
+      within(header).queryByTitle("Tasks whose latest run failed"),
+    ).not.toBeInTheDocument(),
+  );
+  expect(within(header).getByTitle("Enabled tasks")).toHaveTextContent(
+    "Active 1",
+  );
+  expect(header).toHaveAttribute("aria-expanded", "false");
 });
 
 it("ignores an older run-summary response after refreshing", async () => {
   let finishOld!: (runs: unknown[]) => void;
   let finishNew!: (runs: unknown[]) => void;
-  mockListTasks.mockResolvedValue([task("mine", "deploy-agent", "test-user@example.com")]);
+  mockListTasks.mockResolvedValue([
+    task("mine", "deploy-agent", "test-user@example.com"),
+  ]);
   mockListLatestRuns
-    .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
-    .mockImplementationOnce(() => new Promise((resolve) => { finishNew = resolve; }));
-  render(<MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishNew = resolve;
+        }),
+    );
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  await act(async () => { finishNew([]); });
-  await act(async () => { finishOld([{ task_id: "mine", status: "failed" }]); });
-  expect(screen.getByText("Failed last run").parentElement).toHaveTextContent("Failed last run0");
+  await act(async () => {
+    finishNew([]);
+  });
+  await act(async () => {
+    finishOld([{ task_id: "mine", status: "failed" }]);
+  });
+  expect(screen.getByText("Failed last run").parentElement).toHaveTextContent(
+    "Failed last run0",
+  );
 });

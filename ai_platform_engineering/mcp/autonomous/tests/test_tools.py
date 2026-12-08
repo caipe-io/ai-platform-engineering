@@ -48,6 +48,7 @@ async def test_discovery_and_task_lifecycle_preserve_configuration_and_caller(ap
   server, calls, task = api
   async with Client(server) as client:
     assert {tool.name for tool in await client.list_tools()} == {
+      "restore_task_version", "schedule_one_off", "list_one_off_runs",
       "create_task",
       "list_tasks",
       "list_agents",
@@ -175,3 +176,27 @@ async def test_manual_run_does_not_resume_a_paused_schedule(api: ApiFixture) -> 
     await client.call_tool("run_task", {"args": {"task_id": "example"}})
   assert task["enabled"] is False
   assert [(request.method, request.url.path) for request in calls] == [("POST", "/api/autonomous/tasks/example/run")]
+
+
+@pytest.mark.asyncio
+async def test_native_one_off_and_restore_tools_use_task_ids_and_caller(api: ApiFixture) -> None:
+  server, calls, _ = api
+  async with Client(server) as client:
+    await client.call_tool("schedule_one_off", {"args": {"task_id": "example", "delay_minutes": 5, "reason": "Check again"}})
+    assert calls[-1].url.path == "/api/autonomous/tasks/example/one-off-runs"
+    assert json.loads(calls[-1].content) == {"delay_minutes": 5, "reason": "Check again", "metadata": {}}
+    await client.call_tool("list_one_off_runs", {"args": {"task_id": "example", "status": ["pending", "succeeded"]}})
+    assert calls[-1].url.params.get_list("status") == ["pending", "succeeded"]
+    await client.call_tool("restore_task_version", {"args": {"task_id": "example", "version": 1}})
+    assert calls[-1].url.path == "/api/autonomous/tasks/example/restore/1"
+  assert all(call.headers["Authorization"] == "Bearer caller-jwt" for call in calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{}, {"run_at": "2026-12-10T09:00:00Z", "delay_minutes": 5}, {"run_at": "2026-12-10T09:00:00"}, {"delay_minutes": 5, "owner_id": "other@example.com"}])
+async def test_invalid_one_off_arguments_fail_before_network(api: ApiFixture, payload: dict) -> None:
+  server, calls, _ = api
+  async with Client(server) as client:
+    result = await client.call_tool("schedule_one_off", {"args": {"task_id": "example", **payload}}, raise_on_error=False)
+  assert result.is_error
+  assert not calls

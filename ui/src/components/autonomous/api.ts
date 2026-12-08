@@ -6,8 +6,9 @@ import type {
   AutonomousTask,
   TaskRun,
   TaskRunSummary,
+  DelayedRun,
   TaskSaveResult,
-} from './types';
+} from "./types";
 // Note: ``TaskRun`` is exported because consumers like ``RunHistory``
 // type-narrow on it. Keep this barrel-style re-export below in mind
 // when adjusting the API surface.
@@ -40,27 +41,24 @@ function toTaskSaveResult(saved: TaskMutationResponse): TaskSaveResult {
  * service (see `app/api/autonomous/[...path]/route.ts`).
  */
 
-const BASE = '/api/autonomous';
+const BASE = "/api/autonomous";
 
 export class AutonomousApiError extends Error {
   status: number;
   detail: unknown;
   constructor(status: number, detail: unknown, message: string) {
     super(message);
-    this.name = 'AutonomousApiError';
+    this.name = "AutonomousApiError";
     this.status = status;
     this.detail = detail;
   }
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       ...(init.headers ?? {}),
     },
   });
@@ -90,7 +88,9 @@ async function request<T>(
     throw new AutonomousApiError(
       response.status,
       parsed,
-      typeof detail === 'string' ? detail : `Request failed (${response.status})`,
+      typeof detail === "string"
+        ? detail
+        : `Request failed (${response.status})`,
     );
   }
 
@@ -98,28 +98,57 @@ async function request<T>(
 }
 
 export const autonomousApi = {
-  getSettings: (): Promise<AutonomousRuntimeSettings> => request('/settings'),
-  listTasks: (): Promise<AutonomousTask[]> => request('/tasks'),
-  listLatestRuns: (): Promise<TaskRunSummary[]> => request('/runs/latest'),
-  getTask: (id: string): Promise<AutonomousTask> => request(`/tasks/${encodeURIComponent(id)}`),
+  listDelayedRuns: (id: string): Promise<{ items: DelayedRun[] }> =>
+    request(`/tasks/${encodeURIComponent(id)}/one-off-runs`),
+  scheduleOneOff: (
+    id: string,
+    payload: { run_at: string; reason?: string; message_template?: string },
+  ): Promise<DelayedRun> =>
+    request(`/tasks/${encodeURIComponent(id)}/one-off-runs`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  restoreVersion: (id: string, version: number): Promise<AutonomousTask> =>
+    request(`/tasks/${encodeURIComponent(id)}/restore/${version}`, {
+      method: "POST",
+    }),
+
+  getSettings: (): Promise<AutonomousRuntimeSettings> => request("/settings"),
+  listTasks: (): Promise<AutonomousTask[]> => request("/tasks"),
+  listLatestRuns: (): Promise<TaskRunSummary[]> => request("/runs/latest"),
+  getTask: (id: string): Promise<AutonomousTask> =>
+    request(`/tasks/${encodeURIComponent(id)}`),
   createTask: async (task: AutonomousTask): Promise<TaskSaveResult> =>
-    toTaskSaveResult(await request<TaskMutationResponse>('/tasks', {
-      method: 'POST',
-      body: JSON.stringify(task),
-    })),
-  updateTask: async (id: string, task: AutonomousTask): Promise<TaskSaveResult> =>
-    toTaskSaveResult(await request<TaskMutationResponse>(`/tasks/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(task),
-    })),
+    toTaskSaveResult(
+      await request<TaskMutationResponse>("/tasks", {
+        method: "POST",
+        body: JSON.stringify(task),
+      }),
+    ),
+  updateTask: async (
+    id: string,
+    task: AutonomousTask,
+  ): Promise<TaskSaveResult> =>
+    toTaskSaveResult(
+      await request<TaskMutationResponse>(`/tasks/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(task),
+      }),
+    ),
   deleteTask: (id: string): Promise<void> =>
-    request(`/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    request(`/tasks/${encodeURIComponent(id)}`, { method: "DELETE" }),
   triggerTask: (id: string): Promise<{ status: string; task_id: string }> =>
-    request(`/tasks/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+    request(`/tasks/${encodeURIComponent(id)}/run`, { method: "POST" }),
   listRuns: (id: string): Promise<TaskRun[]> =>
     request(`/tasks/${encodeURIComponent(id)}/runs`),
   listFollowUpChats: (taskId: string): Promise<Record<string, string>> =>
     request(`/tasks/${encodeURIComponent(taskId)}/follow-up-chats`),
-  openFollowUpChat: (taskId: string, runId: string): Promise<{ conversation_id: string; run_id: string }> =>
-    request(`/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/follow-up-chat`, { method: 'POST' }),
+  openFollowUpChat: (
+    taskId: string,
+    runId: string,
+  ): Promise<{ conversation_id: string; run_id: string }> =>
+    request(
+      `/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/follow-up-chat`,
+      { method: "POST" },
+    ),
 };

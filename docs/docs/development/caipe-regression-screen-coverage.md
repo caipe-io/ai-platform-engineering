@@ -272,6 +272,29 @@ Do not renumber existing children when inserting a new assertion.
 | AUTO-01.01 | Read a task, pause it from a second client, then submit the stale edit; repeat through native MCP | The stale write returns 409 and leaves the task paused. MCP rereads and reapplies only requested fields, with bounded retries. Legacy rows without a revision upgrade on their first write. |
 | AUTO-04.01 | Run the [task table and latest-run checks](#auto-0401-task-tables-and-latest-runs) below with two ordinary owners, a quiet task and over 500 newer runs on another task | Latest summaries include the quiet task and exclude foreign tasks. Task details and long history stay in bounded dialogs with returned focus. Record the browser, API and persisted-fixture evidence below; mocked tests alone do not establish live coverage. |
 
+### AUTO-03.01: Persistent scheduling and task versions
+
+1. Create a paused task, schedule an extra run through its dialog or native MCP,
+   and restart Autonomous before it is due. Verify it executes once as the task
+   owner, retains its prompt override and leaves the recurring schedule paused.
+2. Edit the prompt and schedule, inspect the saved difference, then restore an
+   earlier version. Verify a new version is created, the current owner and
+   signing secret remain unchanged, and foreign callers cannot list one-offs,
+   queue a run or restore settings.
+3. Interrupt recurring admission after the queue write but before cursor advance.
+   Verify recovery admits one occurrence. Repeat outside its grace window and
+   while an earlier recurring run is pending; verify no late replay or overlap.
+4. Restart with an interrupted claimed request. Verify it becomes visibly failed
+   without replay. Connection failures before execution may retry within the
+   configured bound; ambiguous or cancelled executions must not retry.
+5. Compare `0 9 * * 0` and restricted day fields in both explicit cron dialects.
+   Verify Sunday/Unix and Monday/APScheduler retain their distinct meanings,
+   including after an edit, while minimum-frequency validation applies to both.
+
+Record browser, native MCP, persisted database and restart evidence separately.
+Automated adapters: `test_delayed_runs.py`, `test_durable_schedule.py`,
+`test_scheduling.py`, MCP `test_tools.py`, and `TaskDetailsDialog.test.tsx`.
+
 ### AUTO-04.01: Task tables and latest runs
 
 **Prerequisites:** Autonomous is enabled, owners A and B have existing access,

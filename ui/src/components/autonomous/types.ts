@@ -9,33 +9,35 @@
  * lockstep -- the FastAPI service is the source of truth.
  */
 
-export type TriggerType = 'cron' | 'interval' | 'webhook';
+export type TriggerType = "cron" | "interval" | "webhook";
 
-export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
+export type TaskStatus =
+  "pending" | "running" | "success" | "failed" | "skipped";
 
 export interface AutonomousRuntimeSettings {
   minimum_schedule_interval_seconds: number;
   enabled_webhook_providers: WebhookProvider[];
 }
 
-export type WebhookProvider = 'github' | 'jira' | 'slack' | 'pagerduty';
+export type WebhookProvider = "github" | "jira" | "slack" | "pagerduty";
 
 export interface CronTrigger {
-  type: 'cron';
+  type: "cron";
   schedule: string;
+  semantics?: "apscheduler" | "unix";
   /** IANA time zone; absent legacy tasks are interpreted as UTC. */
   timezone?: string;
 }
 
 export interface IntervalTrigger {
-  type: 'interval';
+  type: "interval";
   seconds?: number | null;
   minutes?: number | null;
   hours?: number | null;
 }
 
 export interface WebhookFilterCondition {
-  source: 'payload' | 'header';
+  source: "payload" | "header";
   /** Dot path for payload fields, or an HTTP header name. */
   field: string;
   /** Exact accepted values; any one value satisfies this condition. */
@@ -48,7 +50,7 @@ export interface WebhookDeliveryFilter {
 }
 
 export interface WebhookTrigger {
-  type: 'webhook';
+  type: "webhook";
   /**
    * Backend adapter id from autonomous_agents/webhook_providers.yaml.
    * Defaults to "github" server-side for older tasks, but writes should
@@ -89,7 +91,7 @@ export type Trigger = CronTrigger | IntervalTrigger | WebhookTrigger;
  * status badge ("Ack OK / Ack failed / Ack pending") with the
  * ``ack_detail`` and ``dry_run_summary`` rendered in a tooltip.
  */
-export type AcknowledgementStatus = 'ok' | 'warn' | 'failed' | 'pending';
+export type AcknowledgementStatus = "ok" | "warn" | "failed" | "pending";
 
 export interface Acknowledgement {
   ack_status: AcknowledgementStatus;
@@ -155,6 +157,37 @@ export interface AutonomousTask {
    * was exposed on the wire.
    */
   owner_sub?: string | null;
+  active_one_off_count?: number;
+  metadata?: Record<string, unknown>;
+  version?: number;
+  misfire_grace_seconds?: number;
+  retry_limit?: number;
+  versions?: Array<{
+    version: number;
+    superseded_at: string;
+    changed_fields: string[];
+    definition: Partial<AutonomousTask>;
+  }>;
+  created_at?: string;
+  updated_at?: string;
+  last_run?: {
+    run_id?: string;
+    status?: TaskStatus;
+    started_at: string;
+    finished_at?: string;
+    error?: string;
+  } | null;
+}
+
+export interface DelayedRun {
+  one_off_run_id: string;
+  run_at: string;
+  status: string;
+  reason?: string | null;
+  message_template?: string | null;
+  metadata?: Record<string, unknown>;
+  error?: string | null;
+  completed_at?: string | null;
 }
 
 /** A mutation result kept separate so one-time secrets never enter task state. */
@@ -260,7 +293,7 @@ export interface TaskFormState {
   webhookSecret: string;
   webhookFilterEnabled: boolean;
   webhookFilterConditions: Array<{
-    source: 'payload' | 'header';
+    source: "payload" | "header";
     field: string;
     /** Comma-separated exact accepted values. */
     values: string;

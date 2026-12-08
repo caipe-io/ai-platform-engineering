@@ -3,9 +3,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 
 import { AgentTaskTable } from "./AgentTaskTable";
 import { autonomousApi, AutonomousApiError } from "./api";
@@ -15,7 +16,12 @@ import {
   TaskFormDialog,
 } from "./TaskFormDialog";
 import { DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS } from "./formState";
-import type { AutonomousTask, TaskRunSummary, TaskSaveResult, WebhookProvider } from "./types";
+import type {
+  AutonomousTask,
+  TaskRunSummary,
+  TaskSaveResult,
+  WebhookProvider,
+} from "./types";
 
 export interface MyTasksAgent {
   id: string;
@@ -46,39 +52,48 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const [editingTask, setEditingTask] = useState<AutonomousTask | null>(null);
   const [dialogAgentId, setDialogAgentId] = useState<string | null>(null);
   const [runHistoryRefreshKey, setRunHistoryRefreshKey] = useState(0);
-  const [latestRuns, setLatestRuns] = useState<Record<string, TaskRunSummary> | null>(null);
+  const [latestRuns, setLatestRuns] = useState<Record<
+    string,
+    TaskRunSummary
+  > | null>(null);
   const [runStatusError, setRunStatusError] = useState(false);
-  const [minimumScheduleIntervalSeconds, setMinimumScheduleIntervalSeconds] = useState(
-    DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS,
-  );
-  const [enabledWebhookProviders, setEnabledWebhookProviders] = useState<WebhookProvider[]>(
-    DEFAULT_WEBHOOK_PROVIDER_OPTIONS,
-  );
+  const [minimumScheduleIntervalSeconds, setMinimumScheduleIntervalSeconds] =
+    useState(DEFAULT_MINIMUM_SCHEDULE_INTERVAL_SECONDS);
+  const [enabledWebhookProviders, setEnabledWebhookProviders] = useState<
+    WebhookProvider[]
+  >(DEFAULT_WEBHOOK_PROVIDER_OPTIONS);
   // Sections start COLLAPSED: the page can list many agents, and a wall of
   // expanded task lists buries the one the user came for. The header carries a
-  // task count so nothing is hidden without a signal.
-  const [expandedAgentIds, setExpandedAgentIds] = useState<Set<string>>(new Set());
+  // status summary so nothing is hidden without a signal.
+  const [expandedAgentIds, setExpandedAgentIds] = useState<Set<string>>(
+    new Set(),
+  );
 
-  const fetchTasks = useCallback(async (options: { silent?: boolean } = {}) => {
-    if (!options.silent) setLoading(true);
-    try {
-      const all = await autonomousApi.listTasks();
-      // This page is always "my tasks", including for admins, so keep only
-      // tasks owned by the signed-in user if the backend returns a wider set.
-      const mine = currentUserEmail
-        ? all.filter((t) => t.owner_id === currentUserEmail)
-        : all;
-      setTasks(mine);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(
-        err instanceof AutonomousApiError ? err.message : "Failed to load autonomous tasks.",
-      );
-      setTasks([]);
-    } finally {
-      if (!options.silent) setLoading(false);
-    }
-  }, [currentUserEmail]);
+  const fetchTasks = useCallback(
+    async (options: { silent?: boolean } = {}) => {
+      if (!options.silent) setLoading(true);
+      try {
+        const all = await autonomousApi.listTasks();
+        // This page is always "my tasks", including for admins, so keep only
+        // tasks owned by the signed-in user if the backend returns a wider set.
+        const mine = currentUserEmail
+          ? all.filter((t) => t.owner_id === currentUserEmail)
+          : all;
+        setTasks(mine);
+        setLoadError(null);
+      } catch (err) {
+        setLoadError(
+          err instanceof AutonomousApiError
+            ? err.message
+            : "Failed to load autonomous tasks.",
+        );
+        setTasks([]);
+      } finally {
+        if (!options.silent) setLoading(false);
+      }
+    },
+    [currentUserEmail],
+  );
 
   useEffect(() => {
     void fetchTasks();
@@ -93,7 +108,9 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       try {
         const runs = await autonomousApi.listLatestRuns();
         if (!active) return;
-        setLatestRuns(Object.fromEntries(runs.map((run) => [run.task_id, run])));
+        setLatestRuns(
+          Object.fromEntries(runs.map((run) => [run.task_id, run])),
+        );
         setRunStatusError(false);
       } catch {
         if (!active) return;
@@ -105,14 +122,19 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     };
     void load();
     const interval = setInterval(() => void load(), 10000);
-    return () => { active = false; clearInterval(interval); };
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [runHistoryRefreshKey, currentUserEmail]);
 
   useEffect(() => {
     void autonomousApi
       .getSettings()
       .then((settings) => {
-        setMinimumScheduleIntervalSeconds(settings.minimum_schedule_interval_seconds);
+        setMinimumScheduleIntervalSeconds(
+          settings.minimum_schedule_interval_seconds,
+        );
         if (settings.enabled_webhook_providers?.length) {
           setEnabledWebhookProviders(settings.enabled_webhook_providers);
         }
@@ -140,8 +162,25 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const sections = useMemo(() => {
     const byAgent = agents.map((agent) => ({
       agent,
+      available: true,
       tasks: tasks.filter((t) => isTaskOwnedByAgent(t, agent.id)),
     }));
+    // Historical tasks remain inspectable after their execution agent is
+    // removed or is no longer available for automation.
+    for (const task of tasks) {
+      if (byAgent.some((section) => section.tasks.includes(task))) continue;
+      const id = task.dynamic_agent_id ?? task.agent ?? "";
+      let section = byAgent.find((candidate) => candidate.agent.id === id);
+      if (!section) {
+        section = {
+          agent: { id, name: id || "Unassigned agent", owner_team_slug: null },
+          available: false,
+          tasks: [],
+        };
+        byAgent.push(section);
+      }
+      section.tasks.push(task);
+    }
     return byAgent.sort((a, b) => {
       const aEmpty = a.tasks.length === 0 ? 1 : 0;
       const bEmpty = b.tasks.length === 0 ? 1 : 0;
@@ -180,9 +219,19 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     setDialogOpen(true);
   };
 
-  const handleSubmitTask = async (task: AutonomousTask): Promise<TaskSaveResult> => {
+  const handleSubmitTask = async (
+    task: AutonomousTask,
+  ): Promise<TaskSaveResult> => {
     if (editingTask) {
-      const saved = await autonomousApi.updateTask(editingTask.id, { ...task, revision: editingTask.revision });
+      const saved = await autonomousApi.updateTask(editingTask.id, {
+        ...editingTask,
+        ...task,
+        trigger:
+          task.trigger?.type === "cron" && editingTask.trigger.type === "cron"
+            ? { ...task.trigger, semantics: editingTask.trigger.semantics }
+            : (task.trigger ?? editingTask.trigger),
+        revision: editingTask.revision,
+      });
       const updated = saved.task;
       setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       toast(`Task "${updated.name}" updated.`, "success");
@@ -214,7 +263,9 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       trigger: { ...task.trigger, secret },
     });
     const updated = saved.task;
-    setTasks((prev) => prev.map((existing) => (existing.id === updated.id ? updated : existing)));
+    setTasks((prev) =>
+      prev.map((existing) => (existing.id === updated.id ? updated : existing)),
+    );
     toast("Signing secret saved securely.", "success");
     return updated;
   };
@@ -223,25 +274,46 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     markBusy(task.id, true);
     try {
       const current = await autonomousApi.getTask(task.id);
-      const saved = await autonomousApi.updateTask(task.id, { ...current, enabled: !task.enabled });
-      setTasks((prev) => prev.map((existing) => existing.id === task.id ? saved.task : existing));
-      toast(`Task "${saved.task.name}" ${saved.task.enabled ? "resumed" : "paused"}.`, "success");
+      const saved = await autonomousApi.updateTask(task.id, {
+        ...current,
+        enabled: !task.enabled,
+      });
+      setTasks((prev) =>
+        prev.map((existing) =>
+          existing.id === task.id ? saved.task : existing,
+        ),
+      );
+      toast(
+        `Task "${saved.task.name}" ${saved.task.enabled ? "resumed" : "paused"}.`,
+        "success",
+      );
     } catch (err) {
-      toast(err instanceof AutonomousApiError ? err.message : "Failed to update task", "error");
+      toast(
+        err instanceof AutonomousApiError
+          ? err.message
+          : "Failed to update task",
+        "error",
+      );
     } finally {
       markBusy(task.id, false);
     }
   };
 
   const handleDelete = async (task: AutonomousTask) => {
-    if (!window.confirm(`Delete task "${task.name}"? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete task "${task.name}"? This cannot be undone.`))
+      return;
     markBusy(task.id, true);
     try {
       await autonomousApi.deleteTask(task.id);
       setTasks((prev) => prev.filter((t) => t.id !== task.id));
       toast(`Task "${task.name}" deleted.`, "success");
     } catch (err) {
-      toast(err instanceof AutonomousApiError ? err.message : "Failed to delete task", "error");
+      toast(
+        err instanceof AutonomousApiError
+          ? err.message
+          : "Failed to delete task",
+        "error",
+      );
     } finally {
       markBusy(task.id, false);
     }
@@ -251,16 +323,26 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     markBusy(task.id, true);
     try {
       await autonomousApi.triggerTask(task.id);
-      toast(`Triggered "${task.name}". Run history will update shortly.`, "success");
+      toast(
+        `Triggered "${task.name}". Run history will update shortly.`,
+        "success",
+      );
       setRunHistoryRefreshKey((n) => n + 1);
       try {
         const refreshed = await autonomousApi.getTask(task.id);
-        setTasks((prev) => prev.map((t) => (t.id === refreshed.id ? refreshed : t)));
+        setTasks((prev) =>
+          prev.map((t) => (t.id === refreshed.id ? refreshed : t)),
+        );
       } catch {
         // Non-fatal; the next reload picks up the updated next_run.
       }
     } catch (err) {
-      toast(err instanceof AutonomousApiError ? err.message : "Failed to trigger task", "error");
+      toast(
+        err instanceof AutonomousApiError
+          ? err.message
+          : "Failed to trigger task",
+        "error",
+      );
     } finally {
       markBusy(task.id, false);
     }
@@ -270,21 +352,26 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     return (
       <div className="flex items-center gap-2 text-sm text-destructive">
         <span>{loadError}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void fetchTasks()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => void fetchTasks()}
+        >
           Retry
         </Button>
       </div>
     );
   }
 
-  if (agents.length === 0) {
+  if (agents.length === 0 && tasks.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
         {/* Reached by any member of an autonomous-eligible team before their
             team admin has enabled any individual agent (Layer 2). The nav entry
             is deliberately visible in this state so the ask is discoverable. */}
-        No agents have autonomous turned on yet. Ask your team admin to turn on autonomous for the
-        agents your team uses.
+        No agents have autonomous turned on yet. Ask your team admin to turn on
+        autonomous for the agents your team uses.
       </div>
     );
   }
@@ -292,20 +379,77 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <dl className="grid flex-1 grid-cols-3 gap-3">
+        <dl className="grid flex-1 grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             ["Active", tasks.filter((task) => task.enabled).length],
             ["Paused", tasks.filter((task) => !task.enabled).length],
-            ["Failed last run", latestRuns ? tasks.filter((task) => latestRuns[task.id]?.status === "failed").length : "-"],
-          ].map(([label, count]) => <div key={label} className="rounded-lg border border-border bg-card px-4 py-3"><dt className="text-xs uppercase text-muted-foreground">{label}</dt><dd className="mt-1 text-2xl font-semibold">{loading ? "-" : count}</dd></div>)}
+            [
+              "Active one-offs",
+              tasks.reduce(
+                (count, task) => count + (task.active_one_off_count ?? 0),
+                0,
+              ),
+            ],
+            [
+              "Failed last run",
+              latestRuns
+                ? tasks.filter(
+                    (task) =>
+                      (latestRuns[task.id] ?? task.last_run)?.status ===
+                      "failed",
+                  ).length
+                : "-",
+            ],
+          ].map(([label, count]) => (
+            <div
+              key={label}
+              className="rounded-lg border border-border bg-card px-4 py-3"
+            >
+              <dt className="text-xs uppercase text-muted-foreground">
+                {label}
+              </dt>
+              <dd className="mt-1 text-2xl font-semibold">
+                {loading ? "-" : count}
+              </dd>
+            </div>
+          ))}
         </dl>
-        <Button variant="outline" size="sm" disabled={loading} onClick={() => { void fetchTasks(); setRunHistoryRefreshKey((n) => n + 1); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={loading}
+          onClick={() => {
+            void fetchTasks();
+            setRunHistoryRefreshKey((n) => n + 1);
+          }}
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
       </div>
-      {runStatusError && <p role="status" className="text-xs text-muted-foreground">Run status could not be loaded. Refresh to retry. Task controls are still available.</p>}
-      {sections.map(({ agent, tasks: agentTasks }) => {
+      {runStatusError && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Run status could not be loaded. Refresh to retry. Task controls are
+          still available.
+        </p>
+      )}
+      {sections.map(({ agent, available, tasks: agentTasks }) => {
         const isExpanded = expandedAgentIds.has(agent.id);
+        const activeCount = agentTasks.filter((task) => task.enabled).length;
+        const countRuns = (status: "running" | "failed") =>
+          latestRuns
+            ? agentTasks.filter(
+                (task) =>
+                  (latestRuns[task.id] ?? task.last_run)?.status === status,
+              ).length
+            : null;
+        const runningCount = countRuns("running");
+        const failedCount = countRuns("failed");
         return (
-          <section key={agent.id} className="rounded-lg border border-border bg-card">
+          <section
+            key={agent.id}
+            className="rounded-lg border border-border bg-card"
+          >
             <div className="flex items-center justify-between gap-3 px-4 py-3">
               <button
                 type="button"
@@ -318,28 +462,94 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                 ) : (
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
-                <span className="truncate text-sm font-semibold" data-testid="agent-section-name">
-                  {agent.name}
-                </span>
-                {agent.owner_team_slug && (
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
-                    {agent.owner_team_slug}
-                  </Badge>
-                )}
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {agentTasks.length} {agentTasks.length === 1 ? "task" : "tasks"}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span
+                    className="max-w-full truncate text-sm font-semibold"
+                    data-testid="agent-section-name"
+                  >
+                    {agent.name}
+                  </span>
+                  {agent.owner_team_slug && (
+                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                      {agent.owner_team_slug}
+                    </Badge>
+                  )}
+                  {!available && <Badge variant="outline">Unavailable</Badge>}
+                  {agentTasks.length === 0 && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      No tasks
+                    </span>
+                  )}
+                  {agentTasks.length > 0 && (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      {[
+                        {
+                          label: "Active",
+                          count: activeCount,
+                          title: "Enabled tasks",
+                          className:
+                            "border-primary/25 bg-primary/10 text-primary",
+                        },
+                        {
+                          label: "Paused",
+                          count: agentTasks.length - activeCount,
+                          title: "Paused tasks",
+                          className: "bg-muted/50 text-muted-foreground",
+                        },
+                        {
+                          label: "Running",
+                          count: runningCount,
+                          title: "Tasks whose latest run is running",
+                          className:
+                            "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                        },
+                        {
+                          label: "Failed",
+                          count: failedCount,
+                          title: "Tasks whose latest run failed",
+                          className:
+                            "border-destructive/25 bg-destructive/10 text-destructive",
+                        },
+                      ]
+                        .filter(({ count }) => count !== null && count > 0)
+                        .map(({ label, count, title, className }) => (
+                          <span
+                            key={label}
+                            title={title}
+                            className={cn(
+                              badgeVariants({ variant: "outline" }),
+                              "gap-1.5 whitespace-nowrap font-normal",
+                              className,
+                            )}
+                          >
+                            {label}{" "}
+                            <span className="font-semibold tabular-nums">
+                              {count}
+                            </span>
+                          </span>
+                        ))}
+                    </span>
+                  )}
                 </span>
               </button>
-              <Button size="sm" variant="outline" onClick={() => handleCreate(agent.id)}>
-                + New task
-              </Button>
+              {available && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleCreate(agent.id)}
+                >
+                  + New task
+                </Button>
+              )}
             </div>
 
             {isExpanded && (
               <div className="border-t border-border px-4 py-3">
                 {agentTasks.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
-                    {loading ? "Loading…" : "No tasks yet. Create one to get started."}
+                    {loading
+                      ? "Loading…"
+                      : "No tasks yet. Create one to get started."}
                   </p>
                 ) : (
                   <AgentTaskTable
@@ -351,6 +561,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
                     onToggleEnabled={handleToggleEnabled}
                     onDelete={handleDelete}
                     onTrigger={handleTrigger}
+                    onTaskChange={() => {
+                      void fetchTasks();
+                      setRunHistoryRefreshKey((n) => n + 1);
+                    }}
                   />
                 )}
               </div>

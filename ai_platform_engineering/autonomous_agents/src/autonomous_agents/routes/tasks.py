@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from pydantic import ValidationError
@@ -196,13 +197,20 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
         "revision": task.revision,
         "name": task.name,
         "description": task.description,
+        "metadata": task.metadata,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+        "version": task.version,
+        "versions": task.versions,
+        "last_run": task.last_run,
+        "misfire_grace_seconds": task.misfire_grace_seconds,
+        "retry_limit": task.retry_limit,
         "agent": task.agent,
         "dynamic_agent_id": getattr(task, "dynamic_agent_id", None),
         "prompt": task.prompt,
         "llm_provider": task.llm_provider,
         "trigger": _serialize_trigger(task),
         "enabled": task.enabled,
-        "metadata": task.metadata,
         "next_run": next_run_iso,
         "last_ack": ack_dump,
         "chat_conversation_id": (
@@ -243,7 +251,8 @@ async def list_tasks(request: Request) -> list[dict]:
         tasks = await store.list_all()
     else:
         tasks = await store.list_by_owner(caller_email)
-    return [_serialize_task(t, next_run_iso_for(t.id)) for t in tasks]
+    counts = await store.active_one_off_counts([task.id for task in tasks])
+    return [{**_serialize_task(t, next_run_iso_for(t.id)), "active_one_off_count": counts.get(t.id, 0)} for t in tasks]
 
 
 @router.get("/tasks/{task_id}", response_model=dict)
@@ -254,7 +263,8 @@ async def get_task(task_id: str, request: Request) -> dict:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     caller_email, is_admin, _ = _get_caller(request)
     _assert_task_access(task, caller_email, is_admin)
-    return _serialize_task(task, next_run_iso_for(task_id))
+    counts = await get_task_store().active_one_off_counts([task_id])
+    return {**_serialize_task(task, next_run_iso_for(task_id)), "active_one_off_count": counts.get(task_id, 0)}
 
 _ID_GENERATION_ATTEMPTS = 5
 
@@ -284,7 +294,10 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
 
     # The server owns the id. Whatever the client sent is discarded
 
-    task = payload.model_copy(update={"id": generate_task_id(payload.name), "revision": 0})
+    task = payload.model_copy(update={
+        "id": generate_task_id(payload.name), "revision": 0, "version": 1, "versions": [],
+        "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc), "last_run": None,
+    })
 
     # The service, never the create payload, owns initial webhook credentials.
     # This guarantees every newly-created webhook is signed and prevents a
@@ -339,6 +352,10 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
         elif task.owner_id is None:
             task = task.model_copy(update={"owner_id": caller_email, "owner_sub": caller_sub})
 
+    try:
+        validate_task_for_runtime(task)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Task definition could not be scheduled: {exc}") from exc
     store = get_task_store()
     created = None
     for _ in range(_ID_GENERATION_ATTEMPTS):
@@ -456,7 +473,11 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
         # it to None (which would drop the task into the per-owner-unauthorizable
         # path on its next run).
         task = task.model_copy(
-            update={"owner_id": existing.owner_id, "owner_sub": existing.owner_sub}
+            update={
+                "owner_id": existing.owner_id, "owner_sub": existing.owner_sub,
+                "created_at": existing.created_at,
+                "versions": existing.versions,
+            }
         )
 
     if "metadata" not in task.model_fields_set:
@@ -728,7 +749,6 @@ async def trigger_task_manually(
             "Admin %s acted on task %s (%r) owned by %s (action=%s)",
             caller_email, task_id, task.name, task.owner_id, "trigger",
         )
-
     raw = await read_limited_webhook_body(request, max_bytes=32768)
     try:
         data = json.loads(raw) if raw.strip() else None

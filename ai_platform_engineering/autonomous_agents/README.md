@@ -52,7 +52,7 @@ Identity and access:
   task.
 - A missing or unauthorized agent surfaces as a failed run with a clear
   error rather than silently doing nothing.
-- Cron/interval tasks execute directly from APScheduler. Webhook deliveries
+- Cron/interval admission persists runs in MongoDB before dispatch. Webhook deliveries
   use a bounded, process-local FIFO with one active execution per task.
 - The current deployment is intentionally single-replica. See
   [Current scaling limitation](#current-scaling-limitation).
@@ -553,3 +553,51 @@ docker compose -f docker-compose.dev.yaml exec autonomous-agents \
 Standalone local Docker examples bind only to loopback; only trusted local
 processes may access that listener. Kubernetes ingress must stay scoped to
 webhook routes, as configured by the chart defaults.
+
+## One-off runs and saved versions
+
+1. Open **Autonomous**, expand the execution agent and select a task.
+2. In **One-off runs**, choose a date and time, optionally enter a reason or a
+   prompt for that run, then select **Schedule one-off run**. The recurring
+   schedule stays unchanged, including when it is paused.
+3. Edit a task normally. **Version history** shows the previous settings and
+   their changes. Select **Restore version** to apply saved settings as a new
+   version. Current ownership and webhook signing credentials are preserved.
+
+Agent headers show nonzero Active, Paused, Running and Failed badges. Select a
+last-run status to open its execution history.
+
+Agents with the optional Autonomous MCP can use `schedule_one_off`,
+`list_one_off_runs` and `restore_task_version`. Enable these tools through the
+existing agent editor. Each operation uses an existing `task_id` and the
+caller's authenticated identity. One-offs accept exactly one timezone-aware
+`run_at` or nonnegative `delay_minutes`, plus an optional `message_template`,
+`reason` and `metadata`.
+
+### Scheduling persistence
+
+Cron and interval occurrences are saved before dispatch in the existing
+MongoDB database's `autonomous_delayed_runs` collection, alongside explicit
+one-offs. Internal recurring entries are excluded from the one-off list and
+counts. Saved cursors recover eligible missed occurrences after restart;
+occurrences outside `misfire_grace_seconds` are not replayed. Keep one service
+replica. No additional deployment or queue service is required.
+
+Pending work survives restart. A claimed request interrupted by restart becomes
+failed for inspection, since its external actions may already have occurred.
+Automatic retries apply only to connection failures known to precede execution,
+are bounded by the task's `retry_limit`, and use exponential backoff. Pausing or
+retiming cancels obsolete pending recurring occurrences; separate one-offs stay
+queued. Deleting a task cancels its pending requests.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `MONGODB_DELAYED_RUNS_COLLECTION` | `autonomous_delayed_runs` | Persist queued occurrences and one-offs |
+| `SCHEDULE_DISPATCH_CONCURRENCY` | `5` | Bound concurrent queued executions |
+| `SCHEDULE_DISPATCH_BATCH_SIZE` | `100` | Bound requests selected on each dispatch tick |
+| `SCHEDULE_RETRY_BACKOFF_SECONDS` | `10` | Initial delay before a safe connection retry |
+
+Existing cron definitions retain APScheduler semantics. Clients may explicitly
+set `trigger.semantics="unix"` for Unix cron: weekday zero is Sunday, and
+restricted day-of-month/day-of-week fields use OR. Both dialects preserve their
+configured IANA timezone and enforce the existing minimum recurring interval.
