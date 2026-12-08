@@ -53,7 +53,19 @@ async def dispatch_due_schedule(task_id: str) -> None:
     if due is not None and boundary <= due <= now:
         # Forbid overlapping recurring executions, as the old CronJob did.
         active = await queue.find_one(
-            {"task_id": task_id, "kind": "scheduled", "status": {"$in": ["pending", "claimed"]}}
+            {
+                "task_id": task_id,
+                "kind": "scheduled",
+                "$or": [
+                    {"status": "claimed"},
+                    {
+                        "status": "pending",
+                        "schedule_generation": {"$in": [0, None]}
+                        if task.schedule_generation == 0
+                        else task.schedule_generation,
+                    },
+                ],
+            }
         )
         run_id = str(uuid5(NAMESPACE_URL, f"autonomous:{task_id}:{due.isoformat()}"))
         await queue.update_one(

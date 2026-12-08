@@ -52,6 +52,7 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const { toast } = useToast();
   const taskRequest = useRef(0);
   const taskRequestsInFlight = useRef(0);
+  const foregroundRequestsInFlight = useRef(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -83,7 +84,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       if (options.poll && taskRequestsInFlight.current > 0) return;
       const request = ++taskRequest.current;
       taskRequestsInFlight.current += 1;
-      if (!options.silent) setLoading(true);
+      if (!options.silent) {
+        foregroundRequestsInFlight.current += 1;
+        setLoading(true);
+      }
       try {
         const all = await autonomousApi.listTasks();
         if (request !== taskRequest.current) return;
@@ -108,8 +112,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         }
       } finally {
         taskRequestsInFlight.current -= 1;
-        if (request === taskRequest.current && !options.silent)
-          setLoading(false);
+        if (!options.silent) {
+          foregroundRequestsInFlight.current -= 1;
+          setLoading(foregroundRequestsInFlight.current > 0);
+        }
       }
     },
     [currentUserEmail],

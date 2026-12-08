@@ -15,12 +15,13 @@ const mockGetSettings = jest.fn();
 const mockListLatestRuns = jest.fn();
 const mockGetTask = jest.fn();
 const mockUpdateTask = jest.fn();
+const mockCreateTask = jest.fn();
 jest.mock("@/components/autonomous/api", () => ({
   autonomousApi: {
     getSettings: (...a: unknown[]) => mockGetSettings(...a),
     listLatestRuns: (...a: unknown[]) => mockListLatestRuns(...a),
     listTasks: (...a: unknown[]) => mockListTasks(...a),
-    createTask: jest.fn(),
+    createTask: (...a: unknown[]) => mockCreateTask(...a),
     updateTask: (...a: unknown[]) => mockUpdateTask(...a),
     deleteTask: jest.fn(),
     triggerTask: jest.fn(),
@@ -192,6 +193,36 @@ it("shows a retry affordance when the task fetch fails", async () => {
   expect(
     await screen.findByRole("button", { name: /retry/i }),
   ).toBeInTheDocument();
+});
+
+it("finishes loading without discarding a task created before the initial list returns", async () => {
+  let finishInitial!: (tasks: unknown[]) => void;
+  mockListTasks.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishInitial = resolve;
+      }),
+  );
+  const created = task("created", "deploy-agent", "test-user@example.com");
+  mockCreateTask.mockResolvedValue({ task: created });
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  const section = screen.getByText("Deploy Agent").closest("section")!;
+  fireEvent.click(within(section).getByRole("button", { name: /New task/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+  });
+  expect(mockCreateTask).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finishInitial([]);
+  });
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  expect(
+    screen.getByText("Active", { selector: "dt" }).parentElement,
+  ).toHaveTextContent("1");
+  expect(screen.getByTestId("task-table")).toHaveTextContent("created");
 });
 
 describe("pending-ack polling", () => {

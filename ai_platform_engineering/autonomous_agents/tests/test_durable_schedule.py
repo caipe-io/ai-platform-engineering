@@ -9,7 +9,7 @@ from mongomock_motor import AsyncMongoMockClient
 from pymongo.errors import AutoReconnect
 
 from autonomous_agents.config import Settings
-from autonomous_agents.models import CronTrigger, TaskDefinition
+from autonomous_agents.models import CronTrigger, TaskDefinition, TaskRun, TaskStatus
 from autonomous_agents.services import delayed_runs, durable_schedule
 from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter
 
@@ -61,6 +61,26 @@ async def test_recovery_uses_saved_cursor_and_forbids_overlap(service: MongoServ
     queue = service._require_primary().autonomous_delayed_runs
     assert await queue.count_documents({"status": "pending"}) == 1
     assert await queue.count_documents({"status": "skipped"}) == 1
+
+
+@pytest.mark.parametrize("generation,previous_generation,status,expected", [
+    (2, 0, "pending", "pending"),
+    (2, 0, "claimed", "skipped"),
+    (2, 2, "pending", "skipped"),
+    (0, None, "pending", "skipped"),
+])
+async def test_overlap_ignores_only_obsolete_pending_generations(
+    service, generation, previous_generation, status, expected,
+):
+    await service._tasks().update_one({"_id": "task-example"}, {"$set": {"schedule_generation": generation}})
+    await set_due(service)
+    queue = service._delayed_runs()
+    previous = {"_id": "previous", "task_id": "task-example", "kind": "scheduled", "status": status}
+    if previous_generation is not None:
+        previous["schedule_generation"] = previous_generation
+    await queue.insert_one(previous)
+    await durable_schedule.dispatch_due_schedule("task-example")
+    assert (await queue.find_one({"_id": {"$ne": "previous"}}))["status"] == expected
 
 
 async def test_expired_misfire_advances_without_replaying(service: MongoService) -> None:
@@ -179,6 +199,23 @@ async def test_paused_resumed_schedule_rejects_a_late_old_generation(service, mo
     await asyncio.gather(*list(delayed_runs._dispatcher.running.values()))
     execute.assert_not_awaited()
     assert (await queue.find_one({}))["status"] == "cancelled"
+
+
+async def test_prompt_edit_preserves_a_queued_occurrence(service, monkeypatch):
+    await set_due(service)
+    await durable_schedule.dispatch_due_schedule("task-example")
     task = await service.get_task("task-example")
     changed = await service.update_task(task.id, task.model_copy(update={"prompt": "New prompt"}))
     assert changed.schedule_generation == task.schedule_generation
+    monkeypatch.setattr(delayed_runs, "get_mongo_service", lambda: service)
+    monkeypatch.setattr(delayed_runs, "get_task_store", lambda: MongoTaskStoreAdapter(service))
+    monkeypatch.setattr(delayed_runs, "_dispatcher", delayed_runs.DelayedRunDispatcher())
+    execute = AsyncMock(return_value=TaskRun(
+        run_id="run", task_id=task.id, task_name=task.name, status=TaskStatus.SUCCESS,
+    ))
+    monkeypatch.setattr(delayed_runs, "execute_task", execute)
+    await delayed_runs.dispatch_due_runs()
+    await asyncio.gather(*list(delayed_runs._dispatcher.running.values()))
+    execute.assert_awaited_once()
+    assert execute.call_args.args[0].prompt == "New prompt"
+    assert (await service._delayed_runs().find_one({}))["status"] == "succeeded"

@@ -51,7 +51,15 @@ def test_foreign_task_is_rejected_before_read_or_write(api, method, path, payloa
                                        {"delay_minutes": 5, "owner_id": "other@example.com"}])
 def test_invalid_one_off_does_not_queue_work(api, payload):
     client, task, create, _ = api
-    response = client.post(f"/tasks/{task.id}/one-off-runs", json=payload,
+    response = client.post(f"/tasks/{task.id}/one-off-runs", json={"request_id": str(uuid4()), **payload},
+                           headers={"X-Authenticated-User-Email": task.owner_id})
+    assert response.status_code == 422
+    create.assert_not_awaited()
+
+
+def test_missing_one_off_request_id_does_not_queue_work(api):
+    client, task, create, _ = api
+    response = client.post(f"/tasks/{task.id}/one-off-runs", json={"delay_minutes": 5},
                            headers={"X-Authenticated-User-Email": task.owner_id})
     assert response.status_code == 422
     create.assert_not_awaited()
