@@ -122,7 +122,7 @@ class TaskOneOffArgs(TaskIdArgs):
   request_id: UUID = Field(description="Generate a new UUID once for each intended run. Reuse that UUID when retrying after a timeout; use a new UUID for a distinct run.")
   run_at: datetime | None = None
   delay_minutes: int | None = Field(default=None, ge=0)
-  message_template: str | None = None
+  message_template: str | None = Field(default=None, description="Optional complete prompt for this one run only. Include it when the user requests run-specific instructions; the saved recurring task prompt stays unchanged.")
   reason: str | None = Field(default=None, max_length=200)
   metadata: dict[str, Any] = Field(default_factory=dict)
 
