@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -61,7 +62,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockListDelayedRuns.mockResolvedValue({ items: [] });
   mockScheduleOneOff.mockResolvedValue({ one_off_run_id: "run-example" });
-  mockRestoreVersion.mockResolvedValue(task);
+  mockRestoreVersion.mockResolvedValue({ task });
 });
 
 it("does not mount or fetch histories before the modal opens, or while only details are selected", () => {
@@ -165,4 +166,64 @@ it("returns keyboard focus to the task row after closing its modal", async () =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it.each([false, true])(
+  "ignores a superseded one-off response (error: %s)",
+  async (lateError) => {
+    const user = userEvent.setup();
+    let finishInitial!: (value: { items: unknown[] }) => void;
+    let rejectInitial!: (error: Error) => void;
+    mockListDelayedRuns.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finishInitial = resolve;
+          rejectInitial = reject;
+        }),
+    );
+    mockListDelayedRuns.mockResolvedValue({
+      items: [
+        {
+          one_off_run_id: "new-run",
+          status: "pending",
+          run_at: "2026-12-10T10:00:00Z",
+        },
+      ],
+    });
+    render(<TaskDetailsDialog {...props} view="one-offs" />);
+    fireEvent.change(screen.getByLabelText(/Run at/), {
+      target: { value: "2026-12-10T10:00" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Schedule one-off run" }),
+    );
+    await screen.findByText("pending", { exact: true });
+    await act(async () => {
+      if (lateError) rejectInitial(new Error("Earlier request failed"));
+      else finishInitial({ items: [] });
+    });
+    expect(
+      screen.queryByText("Earlier request failed"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("pending", { exact: true })).toBeInTheDocument();
+  },
+);
+
+it("shows the existing webhook setup flow for a restored signing credential", async () => {
+  const user = userEvent.setup();
+  mockRestoreVersion.mockResolvedValue({
+    task: {
+      ...task,
+      trigger: { type: "webhook", provider: "github", has_secret: true },
+    },
+    webhookSetupRequired: true,
+    webhookSetupSecret: "generated-example-key",
+  });
+  render(<TaskDetailsDialog {...props} view="versions" />);
+  await user.click(screen.getByRole("button", { name: "Restore version 1" }));
+  expect(await screen.findByTestId("signing-secret-value")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show signing secret" }));
+  expect(screen.getByTestId("signing-secret-value")).toHaveTextContent(
+    "generated-example-key",
+  );
 });

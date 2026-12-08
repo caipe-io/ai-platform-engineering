@@ -223,7 +223,29 @@ describe("pending-ack polling", () => {
     expect(mockListTasks.mock.calls.length).toBeGreaterThan(1);
   });
 
-  it("does not poll once every ack has settled", async () => {
+  it("clears the active one-off counter after completion while the dialog is closed", async () => {
+    const pending = {
+      ...task("t1", "deploy-agent", "test-user@example.com"),
+      active_one_off_count: 1,
+    };
+    mockListTasks
+      .mockResolvedValueOnce([pending])
+      .mockResolvedValue([{ ...pending, active_one_off_count: 0 }]);
+    render(
+      <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const summary = screen.getByText("Active one-offs").parentElement!;
+    expect(summary).toHaveTextContent("1");
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    expect(summary).toHaveTextContent("0");
+  });
+
+  it("keeps refreshing task counts after every ack has settled", async () => {
     mockListTasks.mockResolvedValue([
       {
         ...task("t1", "deploy-agent", "test-user@example.com"),
@@ -241,7 +263,7 @@ describe("pending-ack polling", () => {
     await act(async () => {
       jest.advanceTimersByTime(20000);
     });
-    expect(mockListTasks).toHaveBeenCalledTimes(1);
+    expect(mockListTasks).toHaveBeenCalledTimes(3);
   });
 });
 

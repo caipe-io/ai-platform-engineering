@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,8 +16,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { humanizeCron } from "@/lib/cron-humanize";
 import { autonomousApi } from "./api";
 import { RunHistory } from "./RunHistory";
+import { WebhookSetupStep } from "./WebhookSetupStep";
 import { describeTrigger } from "./taskPresentation";
-import type { AutonomousTask, DelayedRun } from "./types";
+import type { AutonomousTask, DelayedRun, TaskSaveResult } from "./types";
 
 export type TaskDetailsView = "details" | "history" | "one-offs" | "versions";
 type TaskDetailsTab = TaskDetailsView;
@@ -91,6 +92,8 @@ function TaskDetailsContent({
   refreshKey: number;
 }) {
   const [tab, setTab] = useState<TaskDetailsTab>(initialTab);
+  const runRequest = useRef(0);
+  const [webhookSetup, setWebhookSetup] = useState<TaskSaveResult | null>(null);
   const [runs, setRuns] = useState<DelayedRun[] | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [runAt, setRunAt] = useState("");
@@ -106,15 +109,25 @@ function TaskDetailsContent({
       ? humanizeCron(task.trigger.schedule)
       : null;
   const loadRuns = useCallback(async () => {
+    const request = ++runRequest.current;
     try {
-      setRuns((await autonomousApi.listDelayedRuns(task.id)).items);
+      const response = await autonomousApi.listDelayedRuns(task.id);
+      if (request !== runRequest.current) return;
+      setRuns(response.items);
       setRunError(null);
     } catch (err) {
+      if (request !== runRequest.current) return;
       setRunError(
         err instanceof Error ? err.message : "Could not load one-off runs.",
       );
     }
   }, [task.id]);
+  useEffect(
+    () => () => {
+      runRequest.current += 1;
+    },
+    [],
+  );
   useEffect(() => {
     if (tab === "one-offs") void loadRuns();
   }, [tab, loadRuns]);
@@ -145,6 +158,28 @@ function TaskDetailsContent({
       setBusy(false);
     }
   };
+  if (webhookSetup) {
+    return (
+      <div className="min-h-0 overflow-y-auto">
+        <WebhookSetupStep
+          task={webhookSetup.task}
+          generatedSecret={webhookSetup.webhookSetupSecret}
+          webhookUrl={`${window.location.origin}/api/v1/hooks/${encodeURIComponent(task.id)}`}
+          onSaveProviderSecret={async (secret) => {
+            const restored = webhookSetup.task;
+            if (restored.trigger.type !== "webhook") return;
+            const saved = await autonomousApi.updateTask(restored.id, {
+              ...restored,
+              trigger: { ...restored.trigger, secret },
+            });
+            setWebhookSetup(saved);
+            onChange?.();
+          }}
+          onDone={() => setWebhookSetup(null)}
+        />
+      </div>
+    );
+  }
   return (
     <Tabs
       value={tab}
@@ -406,9 +441,13 @@ function TaskDetailsContent({
                   variant="outline"
                   disabled={busy}
                   onClick={() =>
-                    void mutate(() =>
-                      autonomousApi.restoreVersion(task.id, version.version),
-                    )
+                    void mutate(async () => {
+                      const saved = await autonomousApi.restoreVersion(
+                        task.id,
+                        version.version,
+                      );
+                      if (saved.webhookSetupRequired) setWebhookSetup(saved);
+                    })
                   }
                 >
                   Restore version {version.version}

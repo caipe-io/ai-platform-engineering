@@ -121,12 +121,15 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
       }
     };
     void load();
-    const interval = setInterval(() => void load(), 10000);
+    const interval = setInterval(() => {
+      void load();
+      void fetchTasks({ silent: true });
+    }, 10000);
     return () => {
       active = false;
       clearInterval(interval);
     };
-  }, [runHistoryRefreshKey, currentUserEmail]);
+  }, [runHistoryRefreshKey, currentUserEmail, fetchTasks]);
 
   useEffect(() => {
     void autonomousApi

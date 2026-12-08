@@ -108,10 +108,18 @@ export const autonomousApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  restoreVersion: (id: string, version: number): Promise<AutonomousTask> =>
-    request(`/tasks/${encodeURIComponent(id)}/restore/${version}`, {
-      method: "POST",
-    }),
+  restoreVersion: async (
+    id: string,
+    version: number,
+  ): Promise<TaskSaveResult> =>
+    toTaskSaveResult(
+      await request<TaskMutationResponse>(
+        `/tasks/${encodeURIComponent(id)}/restore/${version}`,
+        {
+          method: "POST",
+        },
+      ),
+    ),
 
   getSettings: (): Promise<AutonomousRuntimeSettings> => request("/settings"),
   listTasks: (): Promise<AutonomousTask[]> => request("/tasks"),
