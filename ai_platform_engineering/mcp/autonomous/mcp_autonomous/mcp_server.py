@@ -25,6 +25,7 @@ _CRON_HELP = (
   "Cron uses Autonomous/APScheduler syntax: weekday 0 is Monday and 6 is Sunday. "
   "Use named weekdays such as MON-FRI or FRI to avoid Unix cron numbering. "
   "Day-of-month and weekday restrictions both apply. "
+  "Use * for unrestricted fields; Quartz ? syntax is unsupported. "
   "Set trigger.semantics=unix only when Unix semantics are explicitly required: "
   "weekday 0 is Sunday and restricted day-of-month/day-of-week fields use OR."
 )

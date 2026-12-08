@@ -40,7 +40,7 @@ from autonomous_agents.services.mongo import (
     TaskNotFoundError,
     TaskStore,
 )
-from autonomous_agents.services.schedule_triggers import new_cursor
+from autonomous_agents.services.schedule_triggers import build_trigger, new_cursor
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
 from autonomous_agents.services.scheduler import (
     get_scheduler,
@@ -107,6 +107,10 @@ def validate_task_for_runtime(task: TaskDefinition) -> None:
     This is intentionally side-effect free so update routes can reject malformed
     trigger edits before replacing the stored task definition.
     """
+    # Paused tasks still need a valid cron expression so one-off execution and
+    # later activation do not leave an invalid saved recurring definition.
+    if isinstance(task.trigger, CronTrigger):
+        build_trigger(task)
     if not task.enabled:
         return
     if isinstance(task.trigger, (CronTrigger, IntervalTrigger)):

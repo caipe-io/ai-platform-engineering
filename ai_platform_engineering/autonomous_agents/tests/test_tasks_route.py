@@ -1764,3 +1764,12 @@ async def test_preflight_conflict_preserves_only_acknowledgements_for_current_ta
         assert saved is None or saved.last_ack is None
         assert attempts == (3 if change == "busy" else 1)
         publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize("schedule", ["0 9 ? * MON-FRI", "not a cron"])
+def test_invalid_paused_cron_is_rejected_before_persistence(client: TestClient, schedule: str) -> None:
+    payload = _cron_task("paused-invalid")
+    payload.update(enabled=False, trigger={"type": "cron", "schedule": schedule, "timezone": "UTC"})
+    response = client.post("/api/v1/tasks", json=payload)
+    assert response.status_code == 400
+    assert client.get("/api/v1/tasks").json() == []
