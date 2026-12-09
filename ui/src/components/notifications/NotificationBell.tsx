@@ -255,7 +255,13 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
                           </span>
                         ) : null}
                         {!notification.read && (
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+                          <>
+                            <span className="sr-only">Unread</span>
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full bg-primary"
+                            />
+                          </>
                         )}
                       </span>
                       <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
