@@ -77,7 +77,10 @@ describe("LLMModelsTab deep links", () => {
 
 it.each([false, true])("tests the edited provider when changed=%s", async changed => {
   global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "POST") return { ok: true, json: async () => ({ success: true, data: { success: true, category: "success", message: "Example", elapsed_ms: 1 } }) } as Response;
+    if (init?.method === "POST") {
+      const body = { success: true, data: { success: true, category: "success", message: "Example", elapsed_ms: 1 } };
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) } as Response;
+    }
     if (String(url).includes("connections")) return { json: async () => ({ success: true, data: { connections: [] } }) } as Response;
     if (String(url).includes("?id=")) return { json: async () => ({ success: true, data: model }) } as Response;
     return { json: async () => ({ success: true, data: { items: [model] } }) } as Response;
