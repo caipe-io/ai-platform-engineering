@@ -33,7 +33,6 @@ from autonomous_agents.services.mongo import (
     TaskAlreadyExistsError,
     TaskConflictError,
     TaskNotFoundError,
-    get_mongo_service,
 )
 from autonomous_agents.services.task_id import generate_task_id
 from autonomous_agents.services.task_lifecycle import (
@@ -232,19 +231,15 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
 
 
 @router.get("/settings", response_model=dict)
-async def get_public_settings(request: Request) -> dict:
+async def get_public_settings() -> dict:
     """Return non-sensitive runtime constraints needed by the task form."""
     settings = get_settings()
-    response = {
+    return {
         "minimum_schedule_interval_seconds": (
             settings.minimum_schedule_interval_seconds
         ),
         "enabled_webhook_providers": settings.enabled_webhook_providers,
     }
-    _, _, sub = _get_caller(request)
-    receipt = await get_mongo_service()._require_primary().autonomous_migrations.find_one({"_id": sub}) if sub else None
-    response["migrated_schedule_count"] = len(receipt.get("task_ids", [])) if receipt else 0
-    return response
 
 
 @router.get("/tasks", response_model=list[dict])

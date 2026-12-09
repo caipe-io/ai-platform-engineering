@@ -55,7 +55,8 @@ run that already fetched its settings may finish, and a boundary occurrence may
 be missed. Its owner can inspect the chat before choosing **Run now**.
 
 After deployment, owners manage the imported tasks in **Autonomous**. The migration
-switch can be disabled in both components afterward; per-owner notices and source receipts remain.
+switch can be disabled in both components afterward. Source receipts remain, and
+owners see the notice while they still have migrated tasks.
 Disabling the switch does not transfer execution back to Scheduler.
 
 ## Existing agents and history

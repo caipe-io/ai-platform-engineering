@@ -12,7 +12,6 @@ from starlette.requests import Request
 from autonomous_agents.config import Settings
 from autonomous_agents.models import CronTrigger, TaskDefinition
 from autonomous_agents.routes import scheduling as scheduling_routes
-from autonomous_agents.routes import tasks
 from autonomous_agents.services import delayed_runs, scheduler_migration
 from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter
 
@@ -101,7 +100,6 @@ async def test_legacy_owner_resolves_verified_mapping_and_dry_run_is_read_only(m
     assert await db.autonomous_tasks.count_documents({}) == 0
     assert await scheduler_migration.migrate_schedules(mongo) == 1
     assert (await mongo.get_task(doc["schedule_id"])).owner_sub == "verified-owner"
-    assert (await db.autonomous_migrations.find_one({"_id": "verified-owner"}))["task_ids"] == [doc["schedule_id"]]
 
 
 async def test_ambiguous_verified_subjects_block_migration(mongo: MongoService) -> None:
@@ -151,21 +149,6 @@ async def test_preflight_failure_writes_nothing(mongo: MongoService, failure: st
         await scheduler_migration.migrate_schedules(mongo)
     assert await db.schedules.count_documents({"execution_backend": "autonomous"}) == 0
     assert await db.autonomous_tasks.count_documents({"migration.source": "scheduler"}) == 0
-
-
-async def test_migration_notice_is_owner_scoped_after_migration_switch_is_disabled(
-    mongo: MongoService, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await mongo._require_primary().autonomous_migrations.insert_many([
-        {"_id": "primary-owner", "task_ids": ["first", "second"]},
-        {"_id": "other-owner", "task_ids": ["private"]},
-    ])
-    monkeypatch.setattr(tasks, "get_mongo_service", lambda: mongo)
-    monkeypatch.setattr(tasks, "get_settings", lambda: Settings(scheduler_migration_enabled=False))
-    request = Request({"type": "http", "headers": [(b"x-authenticated-user-sub", b"primary-owner")]})
-    assert (await tasks.get_public_settings(request))["migrated_schedule_count"] == 2
-    request = Request({"type": "http", "headers": [(b"x-authenticated-user-sub", b"unknown-owner")]})
-    assert (await tasks.get_public_settings(request))["migrated_schedule_count"] == 0
 
 
 @pytest.mark.parametrize("status", ["pending", "claimed", "fired"])
@@ -361,24 +344,6 @@ async def test_source_and_requests_are_fenced_before_native_creation(mongo, monk
     assert await scheduler_migration.migrate_schedules(mongo) == 1
     copied = await db.autonomous_delayed_runs.find_one({"_id": "future"})
     assert copied["metadata"] == {"retry_num": 2, "retry_limit": 4}
-
-
-async def test_completed_receipts_backfill_only_source_fences_and_history_labels(mongo):
-    db = mongo._require_primary()
-    await db.schedules.insert_one(source())
-    await scheduler_migration.migrate_schedules(mongo)
-    task = await mongo.get_task("sched_example")
-    await mongo.update_task(task.id, task.model_copy(update={"prompt": "Keep my later edit"}))
-    before = await mongo._tasks().find_one({"_id": task.id})
-    await db.schedule_one_off_runs.insert_one({"one_off_run_id": "old", "schedule_id": task.id, "status": "succeeded"})
-    assert await scheduler_migration.migrate_schedules(mongo) == 0
-    assert (await db.schedule_one_off_runs.find_one({}))["execution_backend"] == "autonomous"
-    assert await mongo._tasks().find_one({"_id": task.id}) == before
-    await mongo._tasks().update_one({"_id": task.id}, {"$set": {"versions.0.changed_fields": ["cron", "tz", "message_template"]}})
-    await scheduler_migration.migrate_schedules(mongo)
-    saved = await mongo.get_task(task.id)
-    assert saved.versions[0]["changed_fields"] == ["prompt", "trigger"]
-    assert saved.prompt == "Keep my later edit" and saved.version == task.version + 1
 
 
 async def test_one_off_collision_is_rejected_before_source_writes(mongo):

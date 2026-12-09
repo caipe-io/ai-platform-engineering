@@ -171,19 +171,6 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
     # concurrently deleted by its owner, before its post-create check runs.
     # Reconcile these excluded source rows before startup loads any tasks.
     await _reconcile_deleted_schedules(mongo)
-    # Older migration builds completed the parent receipt without fencing its
-    # one-off records. Backfill only source markers, never native definitions.
-    async for completed in source.find({"execution_backend": "autonomous"}, {"schedule_id": 1}):
-        await one_offs.update_many({"schedule_id": completed["schedule_id"]}, {"$set": {"execution_backend": "autonomous"}})
-    # Normalize only historical field labels from earlier migration builds.
-    # Compare-and-swap preserves any concurrent user edit and its new version.
-    async for existing in mongo._tasks().find({"migration.source": "scheduler"}):
-        versions = [{**version, "changed_fields": _changed_fields(version.get("changed_fields", []))}
-                    for version in existing.get("versions", [])]
-        if versions != existing.get("versions", []):
-            await mongo._tasks().update_one(
-                {"_id": existing["_id"], "versions": existing.get("versions", [])}, {"$set": {"versions": versions}},
-            )
     migrated = 0
     for task, original in zip(tasks, documents, strict=True):
         # First fence the source with its version and a durable, automatic time.
@@ -253,11 +240,6 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
                     "completed_at": datetime.now(timezone.utc),
                 })
             await delayed.update_one({"_id": doc["_id"]}, {"$setOnInsert": doc}, upsert=True)
-        await db.autonomous_migrations.update_one(
-            {"_id": task.owner_sub},
-            {"$setOnInsert": {"owner_id": task.owner_id, "migrated_at": datetime.now(timezone.utc)},
-             "$addToSet": {"task_ids": task.id}}, upsert=True,
-        )
         await source.update_one({"schedule_id": task.id}, {"$unset": {"autonomous_migration_pending": ""}})
     return migrated
 

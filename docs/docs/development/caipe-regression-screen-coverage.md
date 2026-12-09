@@ -359,7 +359,11 @@ enabled state.
    returns only the 500 newest runs, and the dialog has no pagination.
    The dialog fits the viewport, history scrolls inside it, the underlying page
    does not grow, and focus returns to the particular history control clicked.
-5. Remove only manifest-scoped disposable fixtures and verify no residue.
+5. With an owned Scheduler-imported task, verify the migration notice appears.
+   Remove the last disposable imported task and refresh: the notice disappears.
+   Foreign imported tasks do not show it. A settings-request failure does not
+   change notice visibility; it follows the authenticated owner's task list.
+6. Remove only manifest-scoped disposable fixtures and verify no residue.
    Retained review agents, chats and explicitly preserved sample tasks stay in
    place. Capture cleanup or deliberate retention in the run record.
 
