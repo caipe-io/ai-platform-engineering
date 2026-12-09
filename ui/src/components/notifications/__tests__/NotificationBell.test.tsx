@@ -204,3 +204,44 @@ it("restores unread state when the mark all read request cannot be sent", async 
   expect(await screen.findByRole("alert")).toBeInTheDocument();
   expect(screen.getByText("2 unread")).toBeInTheDocument();
 });
+
+it("stays on the selected page when mark all read fails after paging", async () => {
+  let failReadAll: () => void = () => undefined;
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/notifications/read-all") {
+      return new Promise<Response>((resolve) => {
+        failReadAll = () => resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
+      });
+    }
+    const page = new URL(url, "http://localhost").searchParams.get("page") === "2" ? 2 : 1;
+    return { ok: true, json: async () => ({
+      notifications: [{
+        id: `notification-page-${page}`, title: `Example page ${page}`, message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+      }],
+      unread_count: 2,
+      pagination: { page, page_size: 10, total: 11, total_pages: 2 },
+    }) } as Response;
+  });
+  global.fetch = fetchMock;
+  render(<NotificationBell enabled />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 unread notifications" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Next/ }));
+  expect(await screen.findByText("Example page 2")).toBeInTheDocument();
+
+  failReadAll();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not mark all notifications as read. Try again.",
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/notifications?page=2&page_size=10",
+    expect.anything(),
+  ));
+  expect(screen.getByText("Example page 2")).toBeInTheDocument();
+  expect(screen.queryByText("Example page 1")).not.toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+});
