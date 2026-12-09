@@ -25,6 +25,30 @@ def _changed_fields(fields: list[str]) -> list[str]:
     return sorted({_FIELD_NAMES.get(field, field) for field in fields})
 
 
+async def _reconcile_deleted_schedules(mongo: MongoService) -> None:
+    """Fence imports left behind by a crash after a concurrent user deletion."""
+    source = mongo._require_primary()[mongo.settings.scheduler_schedules_collection]
+    async for deleted in source.find({"autonomous_task_deleted_at": {"$exists": True}}):
+        schedule_id = deleted["schedule_id"]
+        query = {
+            "_id": deleted.get("autonomous_task_id", schedule_id),
+            "migration.source": "scheduler",
+            "migration.schedule_id": schedule_id,
+        }
+        # Match the migration identity atomically so unrelated native tasks
+        # cannot be deleted. Persist the normal disabled tombstone first;
+        # cleanup remains retryable if another database failure interrupts it.
+        fenced = await mongo._tasks().find_one_and_update(
+            {**query, "deletion_pending": {"$ne": True}},
+            {"$set": {"deletion_pending": True, "enabled": False}, "$inc": {"revision": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if fenced is None:
+            fenced = await mongo._tasks().find_one({**query, "deletion_pending": True})
+        if fenced is not None:
+            await mongo._try_task_cleanup(fenced)
+
+
 def convert_schedule(doc: dict[str, Any]) -> TaskDefinition:
     if not doc.get("owner_sub") or not doc.get("owner_user_id"):
         raise ValueError(f"Schedule {doc['schedule_id']} has no verified owner identity")
@@ -143,6 +167,10 @@ async def migrate_schedules(mongo: MongoService, *, dry_run: bool = False) -> in
                 raise ValueError(f"Autonomous one-off ID collision: {existing['_id']}")
     if dry_run:
         return len(tasks)
+    # A previous process can die after inserting a replacement for a task
+    # concurrently deleted by its owner, before its post-create check runs.
+    # Reconcile these excluded source rows before startup loads any tasks.
+    await _reconcile_deleted_schedules(mongo)
     # Older migration builds completed the parent receipt without fencing its
     # one-off records. Backfill only source markers, never native definitions.
     async for completed in source.find({"execution_backend": "autonomous"}, {"schedule_id": 1}):

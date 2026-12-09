@@ -303,6 +303,49 @@ async def test_concurrent_delete_between_retry_check_and_insert_is_not_resurrect
     assert await scheduler_migration.migrate_schedules(mongo) == 0
 
 
+@pytest.mark.parametrize("cleanup_unavailable", [False, True])
+async def test_startup_recovers_insert_crash_after_concurrent_delete(mongo, monkeypatch, cleanup_unavailable):
+    db = mongo._require_primary()
+    doc = {**source(), "enabled": True, "execution_backend": "autonomous",
+           "autonomous_task_id": "sched_example", "autonomous_migration_pending": True}
+    await db.schedules.insert_one(doc)
+    await mongo.create_task(scheduler_migration.convert_schedule(doc))
+    create = mongo.create_task
+
+    async def insert_after_delete_then_crash(task, **kwargs):
+        await mongo.delete_task(task.id)
+        await create(task, **kwargs)
+        raise RuntimeError("process died before post-create deletion check")
+
+    monkeypatch.setattr(mongo, "create_task", insert_after_delete_then_crash)
+    with pytest.raises(RuntimeError, match="process died"):
+        await scheduler_migration.migrate_schedules(mongo)
+    monkeypatch.setattr(mongo, "create_task", create)
+    assert (await mongo.get_task(doc["schedule_id"])).enabled
+    receipt = await db.schedules.find_one({"schedule_id": doc["schedule_id"]})
+    assert receipt["autonomous_task_deleted_at"]
+    assert await scheduler_migration.migrate_schedules(mongo, dry_run=True) == 0
+    assert (await mongo.get_task(doc["schedule_id"])).enabled
+
+    # A source tombstone with a reused ID must not delete an unrelated native task.
+    await db.schedules.insert_one({**source("native-kept"), "autonomous_task_deleted_at": NOW})
+    await mongo.create_task(TaskDefinition(id="native-kept", name="Native", prompt="Keep me",
+                                         trigger=CronTrigger(schedule="0 9 * * *")))
+    purge = mongo._purge_task_history
+    if cleanup_unavailable:
+        monkeypatch.setattr(mongo, "_purge_task_history", AsyncMock(side_effect=AutoReconnect("cleanup unavailable")))
+    assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await mongo.get_task(doc["schedule_id"]) is None
+    assert [task.id for task in await mongo.list_tasks()] == ["native-kept"]
+    if cleanup_unavailable:
+        pending = await mongo._tasks().find_one({"_id": doc["schedule_id"]})
+        assert pending["deletion_pending"] and not pending["enabled"]
+        monkeypatch.setattr(mongo, "_purge_task_history", purge)
+        assert await scheduler_migration.migrate_schedules(mongo) == 0
+    assert await mongo._tasks().find_one({"_id": doc["schedule_id"]}) is None
+    assert await db.schedules.find_one({"schedule_id": doc["schedule_id"]}) == receipt
+
+
 async def test_source_and_requests_are_fenced_before_native_creation(mongo, monkeypatch):
     db = mongo._require_primary()
     await db.schedules.insert_one(source())
