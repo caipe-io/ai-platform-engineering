@@ -80,7 +80,7 @@
     "lucide-react": "1.34.0",
     "marked": "18.0.11",
     "marked-shiki": "1.2.1",
-    "mongodb": "7.6.0",
+    "mongodb": "7.8.0",
     "morphdom": "2.7.8",
     "next": "16.4.6",
     "next-auth": "4.24.15",
