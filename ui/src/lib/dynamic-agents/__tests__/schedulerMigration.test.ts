@@ -418,3 +418,45 @@ it.each(["__proto__", "constructor", "toString"])(
     ).toThrow("no Autonomous equivalent");
   },
 );
+
+it("publishes a seeded platform agent using its existing system owner without assigning a user identity", async () => {
+  process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
+  const seeded = {
+    ...source("seeded-manager", { scheduler: ["get_schedule"] }),
+    owner_id: "system",
+    config_driven: true,
+  };
+  delete seeded.owner_subject;
+  documents = [seeded];
+  jest
+    .mocked(prepareAgentExecution)
+    .mockResolvedValue({ version: 8, revision: 8 });
+  expect(await migrateSchedulerAgentTools()).toBe(1);
+  expect(prepareAgentExecution).toHaveBeenCalledWith(
+    expect.objectContaining({
+      _id: seeded._id,
+      owner_id: "system",
+      allowed_tools: { autonomous: ["get_task"] },
+    }),
+    "system",
+  );
+  expect(documents[0].owner_id).toBe("system");
+  expect(documents[0]).not.toHaveProperty("owner_subject");
+  expect(documents[0].execution_blueprint_version).toBe(8);
+  expect(
+    jest.mocked(reconcileAgentRelationships).mock.calls[0][0],
+  ).not.toHaveProperty("ownerSubject");
+});
+
+it("does not guess a human publication subject when identity metadata is missing", async () => {
+  process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
+  const owned = source("owned-manager", { scheduler: ["get_schedule"] });
+  delete owned.owner_subject;
+  documents = [owned];
+  await expect(migrateSchedulerAgentTools()).rejects.toThrow(
+    "verified publication actor",
+  );
+  expect(prepareAgentExecution).not.toHaveBeenCalled();
+  expect(reconcileAgentRelationships).not.toHaveBeenCalled();
+  expect(updateOne).not.toHaveBeenCalled();
+});
