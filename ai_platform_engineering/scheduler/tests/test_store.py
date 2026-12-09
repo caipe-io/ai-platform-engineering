@@ -154,6 +154,31 @@ def test_parent_fence_blocks_unmarked_one_offs() -> None:
   assert store._one_off_runs.count_documents({}) == 1
 
 
+def test_deleted_parent_requests_do_not_block_later_work() -> None:
+  store = _stateful_store()
+  now = datetime.now(timezone.utc).replace(microsecond=0)
+  store.insert({"schedule_id": "valid"})
+  store.insert({"schedule_id": "migrated", "execution_backend": "autonomous"})
+  store._one_off_runs.insert_many([
+    {"one_off_run_id": "deleted", "schedule_id": "deleted", "status": "pending", "run_at": now - timedelta(minutes=3)},
+    {"one_off_run_id": "migrated", "schedule_id": "migrated", "status": "pending", "run_at": now - timedelta(minutes=2)},
+    {"one_off_run_id": "valid", "schedule_id": "valid", "status": "pending", "run_at": now - timedelta(minutes=1)},
+    {"one_off_run_id": "fenced-deleted", "schedule_id": "deleted", "status": "pending", "run_at": now,
+     "execution_backend": "autonomous"},
+  ])
+  migrated = store._one_off_runs.find_one({"one_off_run_id": "migrated"})
+  fenced = store._one_off_runs.find_one({"one_off_run_id": "fenced-deleted"})
+  assert store.next_pending_one_off_run_at() == now - timedelta(minutes=1)
+
+  claimed = store.claim_due_one_off_runs(limit=1, claim_timeout_seconds=60)
+
+  assert [row["one_off_run_id"] for row in claimed] == ["valid"]
+  assert store._one_off_runs.find_one({"one_off_run_id": "deleted"})["status"] == "failed"
+  assert store._one_off_runs.find_one({"one_off_run_id": "migrated"}) == migrated
+  assert store._one_off_runs.find_one({"one_off_run_id": "fenced-deleted"}) == fenced
+  assert store.next_pending_one_off_run_at() is None
+
+
 def test_migrated_claim_is_not_reset_for_legacy_retry() -> None:
   store = _stateful_store()
   store.insert({"schedule_id": "example"})

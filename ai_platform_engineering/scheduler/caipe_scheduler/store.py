@@ -11,6 +11,10 @@ from pymongo.collection import Collection
 from caipe_scheduler.config import Settings
 
 
+class ParentScheduleUnavailableError(ValueError):
+  """The parent was deleted or migrated before a one-off could be created."""
+
+
 class ScheduleStore:
   def __init__(self, settings: Settings):
     self._client: MongoClient[dict[str, Any]] = MongoClient(settings.mongodb_uri)
@@ -194,7 +198,7 @@ class ScheduleStore:
   # - one-off runs -
   def create_one_off_run(self, doc: dict[str, Any]) -> dict[str, Any]:
     if not self.get(doc["schedule_id"]):
-      raise ValueError("Parent schedule is unavailable.")
+      raise ParentScheduleUnavailableError("Parent schedule is unavailable.")
     now = datetime.now(timezone.utc)
     doc.setdefault("created_at", now)
     doc.setdefault("updated_at", now)
@@ -220,12 +224,11 @@ class ScheduleStore:
     return doc if doc and self.get(doc["schedule_id"]) else None
 
   def next_pending_one_off_run_at(self) -> datetime | None:
-    doc = self._one_off_runs.find_one(
+    docs = self._one_off_runs.find(
       {"status": "pending", "execution_backend": {"$ne": "autonomous"}},
-      sort=[("run_at", 1)],
-      projection={"run_at": 1},
-    )
-    return doc.get("run_at") if doc else None
+      projection={"run_at": 1, "schedule_id": 1},
+    ).sort("run_at", 1)
+    return next((doc.get("run_at") for doc in docs if self.get(doc["schedule_id"])), None)
 
   def claim_due_one_off_runs(
     self,
@@ -248,17 +251,21 @@ class ScheduleStore:
       },
     )
 
-    candidates = list(
+    candidates = (
       self._one_off_runs.find(
         {"status": "pending", "run_at": {"$lte": now}, "execution_backend": {"$ne": "autonomous"}},
         projection={"_id": 0},
       )
       .sort("run_at", 1)
-      .limit(limit)
     )
     claimed: list[dict[str, Any]] = []
     for candidate in candidates:
       if not self.get(candidate["schedule_id"]):
+        if not self._col.find_one({"schedule_id": candidate["schedule_id"]}, {"_id": 1}):
+          self.mark_one_off_failed(
+            candidate["one_off_run_id"],
+            error=f"Parent schedule {candidate['schedule_id']} not found.",
+          )
         continue
       doc = self._one_off_runs.find_one_and_update(
         {
@@ -278,6 +285,8 @@ class ScheduleStore:
       )
       if doc:
         claimed.append(doc)
+        if len(claimed) >= limit:
+          break
     return claimed
 
   def mark_one_off_fired(self, one_off_run_id: str, *, job_name: str) -> None:

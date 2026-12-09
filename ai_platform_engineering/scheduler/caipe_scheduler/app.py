@@ -49,7 +49,7 @@ from caipe_scheduler.reconciler import (
   reconcile_cronjob_runner_images,
   reconcile_cronjobs_on_startup,
 )
-from caipe_scheduler.store import ScheduleStore
+from caipe_scheduler.store import ParentScheduleUnavailableError, ScheduleStore
 from caipe_scheduler.validation import validate_cron, validate_message, validate_tz
 
 log = logging.getLogger(__name__)
@@ -402,7 +402,10 @@ def create_schedule_one_off_run(
     "retry_num": body.retry_num,
     "retry_limit": body.retry_limit,
   }
-  created = store.create_one_off_run(doc)
+  try:
+    created = store.create_one_off_run(doc)
+  except ParentScheduleUnavailableError as exc:
+    raise HTTPException(404, "Schedule not found.") from exc
   wake_dispatcher()
   return ScheduleOneOffRun.model_validate(created)
 
