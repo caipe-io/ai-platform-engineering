@@ -12,7 +12,7 @@ from starlette.requests import Request
 from autonomous_agents.config import Settings
 from autonomous_agents.models import CronTrigger, TaskDefinition
 from autonomous_agents.routes import scheduling as scheduling_routes
-from autonomous_agents.services import delayed_runs, scheduler_migration
+from autonomous_agents.services import delayed_runs, scheduler, scheduler_migration
 from autonomous_agents.services.mongo import MongoService, MongoTaskStoreAdapter
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
@@ -320,6 +320,16 @@ async def test_startup_recovers_insert_crash_after_concurrent_delete(mongo, monk
     assert await scheduler_migration.migrate_schedules(mongo) == 0
     assert await mongo.get_task(doc["schedule_id"]) is None
     assert [task.id for task in await mongo.list_tasks()] == ["native-kept"]
+    # Exercise the same adapter and real registration used after lifespan migration.
+    runtime_tasks = await MongoTaskStoreAdapter(mongo).list_all()
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    runtime_scheduler = scheduler.get_scheduler()
+    try:
+        scheduler.register_scheduler_tasks(runtime_tasks)
+        assert runtime_scheduler.running
+        assert {job.id for job in runtime_scheduler.get_jobs()} == {"native-kept"}
+    finally:
+        runtime_scheduler.shutdown(wait=False)
     if cleanup_unavailable:
         pending = await mongo._tasks().find_one({"_id": doc["schedule_id"]})
         assert pending["deletion_pending"] and not pending["enabled"]
