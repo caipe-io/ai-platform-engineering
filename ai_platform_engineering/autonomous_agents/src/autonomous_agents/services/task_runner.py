@@ -14,6 +14,7 @@ contexts that never wire up MongoDB. Do not promote these to top-level
 imports.
 """
 
+import asyncio
 import logging
 import re
 import uuid
@@ -37,6 +38,7 @@ from autonomous_agents.services.chat_history import (
 )
 from autonomous_agents.services.dynamic_agents_client import (
     DynamicAgentsAuthorizationRevokedError,
+    DynamicAgentsClientError,
     invoke_dynamic_agent_streaming,
 )
 from autonomous_agents.services.mongo import RunStore
@@ -281,6 +283,7 @@ async def execute_task(
     *,
     run_id: str | None = None,
     trigger_instance_id: str | None = None,
+    prompt_override: str | None = None,
 ) -> TaskRun:
     """Run a single task, record the result, and return the TaskRun.
 
@@ -352,11 +355,11 @@ async def execute_task(
     # with the original webhook payload context. The original task
     # definition is left untouched (we work off a model_copy) so this
     # has no persistence side-effects.
-    effective_task = (
-        task.model_copy(update={"prompt": _augment_prompt_for_followup(task.prompt, follow_up)})
-        if follow_up is not None
-        else task
-    )
+    effective_task = task.model_copy(update={"prompt": prompt_override}) if prompt_override is not None else task
+    if follow_up is not None:
+        effective_task = effective_task.model_copy(
+            update={"prompt": _augment_prompt_for_followup(effective_task.prompt, follow_up)}
+        )
     # Use the task owner's email as the identity for this invocation so the
     # dynamic-agents service creates the conversation under the correct user.
     # Fall back to the configured system email for tasks created before the
@@ -386,20 +389,18 @@ async def execute_task(
     )
 
     store = get_run_store()
-    # Persist the RUNNING state so observers (UI, CLI) can see in-flight
-    # work, not only completed runs. Failure here MUST NOT abort the
-    # task — see _record_safely.
-    await _record_safely(store, run)
-
-    logger.info(
-        "[%s] Starting run %s%s",
-        task.id,
-        run_id,
-        f" (follow-up to {follow_up.parent_run_id})" if follow_up else "",
-    )
     response_text: str | None = None
     error_text: str | None = None
     try:
+        # Initial persistence may save RUNNING before cancellation interrupts
+        # its summary update. Keep it inside terminal-state finalization too.
+        await _record_safely(store, run)
+        logger.info(
+            "[%s] Starting run %s%s",
+            task.id,
+            run_id,
+            f" (follow-up to {follow_up.parent_run_id})" if follow_up else "",
+        )
         if not effective_task.dynamic_agent_id:
             # Every autonomous task runs against a dynamic agent. A task
             # without a dynamic_agent_id predates the dynamic-only routing
@@ -459,10 +460,17 @@ async def execute_task(
             await get_task_store().update(task.id, paused)
         except Exception:
             logger.exception("[%s] Failed to auto-pause task after schedule revoke", task.id)
+    except asyncio.CancelledError:
+        error_text = "Execution interrupted; review run history before retrying."
+        run.status = TaskStatus.FAILED
+        run.error = error_text
+        run.retryable = False
+        raise
     except Exception as e:
         error_text = str(e)
         run.status = TaskStatus.FAILED
         run.error = error_text
+        run.retryable = isinstance(e, DynamicAgentsClientError) and e.retryable
         logger.error(f"[{task.id}] Run {run_id} failed: {e}")
     finally:
         run.finished_at = datetime.now(timezone.utc)

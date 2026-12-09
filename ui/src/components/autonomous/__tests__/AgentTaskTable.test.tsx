@@ -117,3 +117,53 @@ it("distinguishes unavailable summaries from a task that has never run", () => {
   expect(screen.queryByText("No runs yet")).not.toBeInTheDocument();
   expect(screen.getByText("Run status unavailable")).toBeInTheDocument();
 });
+
+it("opens native history for a failed native run", async () => {
+  const user = userEvent.setup();
+  render(
+    <AgentTaskTable
+      tasks={[task]}
+      busyIds={new Set()}
+      latestRuns={{
+        [task.id]: {
+          run_id: "run-a",
+          task_id: task.id,
+          status: "failed",
+          started_at: "2026-12-01T09:00:00Z",
+        },
+      }}
+      runHistoryRefreshKey={0}
+      {...callbacks}
+    />,
+  );
+  await user.click(
+    screen.getByRole("button", {
+      name: `View failed last run for ${task.name}`,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(
+    within(dialog).getByRole("tab", { name: "Run history" }),
+  ).toHaveAttribute("aria-selected", "true");
+  expect(
+    within(dialog).getByRole("list", { name: "Saved runs" }),
+  ).toBeInTheDocument();
+});
+
+it.each([
+  ["apscheduler", "Mon"],
+  ["unix", "Sun"],
+] as const)("renders %s numeric weekdays correctly", (semantics, day) => {
+  show([
+    {
+      ...task,
+      trigger: {
+        type: "cron",
+        schedule: "0 9 * * 0",
+        timezone: "UTC",
+        semantics,
+      },
+    },
+  ]);
+  expect(screen.getByText(`At 9:00 AM on ${day}`)).toBeInTheDocument();
+});

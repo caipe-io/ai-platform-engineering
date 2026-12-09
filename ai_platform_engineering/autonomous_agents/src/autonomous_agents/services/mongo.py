@@ -20,6 +20,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
+from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
+
 from autonomous_agents.config import Settings, get_settings
 from autonomous_agents.models import (
     TaskDefinition,
@@ -31,6 +34,7 @@ from autonomous_agents.services.chat_history import (
     MessageKind,
     conversation_id_for_task,
 )
+from autonomous_agents.services.schedule_triggers import new_cursor
 from autonomous_agents.services.secret_encryption import (
     WebhookSecretEncryptionError,
     WebhookSecretProtector,
@@ -89,6 +93,10 @@ class TaskStore(Protocol):
         pass
 
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
+        pass
+
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        """Count pending or running explicit one-offs for the selected tasks."""
         pass
 
     async def get(self, task_id: str) -> TaskDefinition | None:
@@ -177,7 +185,7 @@ class MongoService:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def connect(self) -> bool:
+    async def connect(self, *, ensure_indexes: bool = True) -> bool:
         """Open a motor client against ``MONGODB_URI`` and ping it.
 
         Returns ``True`` if both the connection and the initial
@@ -225,7 +233,8 @@ class MongoService:
                 db_name,
                 chat_db_name,
             )
-            await self._ensure_indexes()
+            if ensure_indexes:
+                await self._ensure_indexes()
             return True
         except Exception as exc:  # noqa: BLE001 -- connect() contract: never raise
             # Reset partial state so reset_mongo_service()+retry actually
@@ -299,6 +308,9 @@ class MongoService:
 
     def _tasks(self) -> Any:
         return self._require_primary()[self.settings.mongodb_tasks_collection]
+
+    def _delayed_runs(self) -> Any:
+        return self._require_primary()[self.settings.mongodb_delayed_runs_collection]
 
     def _runs(self) -> Any:
         return self._require_primary()[self.settings.mongodb_collection]
@@ -397,6 +409,11 @@ class MongoService:
             )
             # ---- Tasks: owner_id index for per-user task list filtering
             await self._tasks().create_index([("owner_id", 1)])
+            delayed = self._delayed_runs()
+            await delayed.create_index([("status", 1), ("run_at", 1)])
+            await delayed.create_index([("task_id", 1), ("status", 1)])
+            await delayed.create_index([("task_id", 1), ("run_at", -1)])
+            await self._tasks().create_index([("enabled", 1), ("schedule_cursor.due_at", 1)])
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "MongoService.ensure_indexes swallowed: %s -- queries will "
@@ -409,7 +426,7 @@ class MongoService:
     # ==================================================================
 
     async def list_tasks(self) -> list[TaskDefinition]:
-        cursor = self._tasks().find({}, sort=[("_id", 1)])
+        cursor = self._tasks().find({"deletion_pending": {"$ne": True}}, sort=[("_id", 1)])
         return [await self._doc_to_task(doc) async for doc in cursor]
 
     async def list_tasks_by_owner(self, owner_id: str) -> list[TaskDefinition]:
@@ -419,20 +436,37 @@ class MongoService:
         feature) are intentionally excluded — they are only returned by
         ``list_tasks()`` (admin path).
         """
-        cursor = self._tasks().find({"owner_id": owner_id}, sort=[("_id", 1)])
+        cursor = self._tasks().find({"owner_id": owner_id, "deletion_pending": {"$ne": True}}, sort=[("_id", 1)])
         return [await self._doc_to_task(doc) async for doc in cursor]
 
     async def get_task(self, task_id: str) -> TaskDefinition | None:
-        doc = await self._tasks().find_one({"_id": task_id})
+        doc = await self._tasks().find_one({"_id": task_id, "deletion_pending": {"$ne": True}})
         return await self._doc_to_task(doc) if doc else None
 
-    async def create_task(self, task: TaskDefinition) -> TaskDefinition:
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        if not task_ids:
+            return {}
+        delayed = self._delayed_runs()
+        cursor = delayed.aggregate([
+            {"$match": {
+                "task_id": {"$in": task_ids},
+                "status": {"$in": ["pending", "claimed", "fired"]},
+                "kind": {"$ne": "scheduled"},
+            }},
+            {"$group": {"_id": "$task_id", "count": {"$sum": 1}}},
+        ])
+        return {doc["_id"]: doc["count"] async for doc in cursor}
+
+    async def create_task(self, task: TaskDefinition, *, schedule_from: datetime | None = None) -> TaskDefinition:
         """Insert ``task`` or raise :class:`TaskAlreadyExistsError`.
 
         The typed exception lets the CRUD routes map
         duplicates to HTTP 409 without string-matching.
         """
+        task = task.model_copy(update={"schedule_generation": 0, "next_run_at": None})
         doc = await self._task_to_doc(task)
+        doc["schedule_generation"] = 0
+        doc["schedule_cursor"] = new_cursor(task, schedule_from or datetime.now(timezone.utc))
         try:
             await self._tasks().insert_one(doc)
         except Exception as exc:  # noqa: BLE001 -- translated below
@@ -442,7 +476,9 @@ class MongoService:
             if exc.__class__.__name__ == "DuplicateKeyError":
                 raise TaskAlreadyExistsError(task.id) from exc
             raise
-        return task
+        return task.model_copy(update={
+            "next_run_at": doc["schedule_cursor"]["due_at"] if doc["schedule_cursor"] else None,
+        })
 
     async def update_task(
         self, task_id: str, task: TaskDefinition
@@ -452,23 +488,91 @@ class MongoService:
             raise ValueError(
                 f"path task_id '{task_id}' does not match body id '{task.id}'"
             )
-        updated = task.model_copy(update={"revision": task.revision + 1})
-        doc = await self._task_to_doc(updated)
-        query: dict[str, Any] = {"_id": task_id, "revision": task.revision}
-        if task.revision == 0:
-            query = {"_id": task_id, "$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
-        result = await self._tasks().replace_one(query, doc, upsert=False)
-        if result.matched_count == 0:
-            if await self._tasks().find_one({"_id": task_id}, {"_id": 1}) is None:
-                raise TaskNotFoundError(task_id)
+        previous = await self.get_task(task_id)
+        if previous is None:
+            raise TaskNotFoundError(task_id)
+        if task.revision != previous.revision:
             raise TaskConflictError(task_id)
-        return updated
+        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation", "next_run_at"}
+        before = previous.model_dump(mode="json", exclude=server_fields)
+        after = task.model_dump(mode="json", exclude=server_fields)
+        # Credentials are never versioned. Restoring a definition preserves
+        # its current encrypted signing secret through the update route.
+        before["trigger"].pop("secret", None)
+        after["trigger"].pop("secret", None)
+        changes = sorted(key for key in before if before[key] != after[key])
+        doc = await self._task_to_doc(task)
+        for key in server_fields - {"last_ack"}:
+            doc.pop(key, None)
+        doc.pop("_id", None)
+        update: dict[str, Any] = {"$set": doc, "$inc": {"revision": 1}}
+        if changes:
+            now = datetime.now(timezone.utc)
+            update["$set"].update({"updated_at": now, "version": previous.version + 1})
+            update["$push"] = {"versions": {
+                "version": previous.version,
+                "superseded_at": now,
+                "changed_fields": changes,
+                "definition": before,
+            }}
+            if {"trigger", "enabled"}.intersection(changes):
+                update["$set"]["schedule_cursor"] = new_cursor(task, now)
+                update["$set"]["schedule_cleanup_revision"] = task.revision + 1
+                update["$inc"]["schedule_generation"] = 1
+        revision_query: dict[str, Any] = {"revision": task.revision}
+        if task.revision == 0:
+            revision_query = {"$or": [{"revision": 0}, {"revision": {"$exists": False}}]}
+        saved = await self._tasks().find_one_and_update(
+            {"_id": task_id, "deletion_pending": {"$ne": True}, **revision_query}, update, return_document=ReturnDocument.AFTER,
+        )
+        if saved is None:
+            raise TaskConflictError(task_id)
+        if "schedule_cleanup_revision" in saved:
+            await self._try_task_cleanup(saved)
+        return await self._doc_to_task(saved)
 
     async def delete_task(self, task_id: str) -> None:
-        result = await self._tasks().delete_one({"_id": task_id})
-        if result.deleted_count == 0:
+        # Commit a hidden, disabled tombstone before cleanup. A cleanup outage
+        # must not prevent the route from detaching the committed deletion.
+        deleted = await self._tasks().find_one_and_update(
+            {"_id": task_id, "deletion_pending": {"$ne": True}},
+            {"$set": {"deletion_pending": True, "enabled": False}, "$inc": {"revision": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if deleted is None:
             raise TaskNotFoundError(task_id)
-        await self._purge_task_history(task_id)
+        await self._try_task_cleanup(deleted)
+
+    async def _try_task_cleanup(self, doc: dict[str, Any]) -> None:
+        task_id = doc["_id"]
+        deleting = doc.get("deletion_pending", False)
+        revision = doc.get("schedule_cleanup_revision")
+        query: dict[str, Any] = {"task_id": task_id, "status": "pending"}
+        if not deleting:
+            query.update({"kind": "scheduled", "$or": [
+                {"task_revision": {"$lt": revision}}, {"task_revision": {"$exists": False}},
+            ]})
+        try:
+            await self._delayed_runs().update_many(
+                query, {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}},
+            )
+            if deleting:
+                await self._purge_task_history(task_id)
+                await self._tasks().delete_one({"_id": task_id, "deletion_pending": True})
+            else:
+                await self._tasks().update_one(
+                    {"_id": task_id, "schedule_cleanup_revision": revision},
+                    {"$unset": {"schedule_cleanup_revision": ""}},
+                )
+        except PyMongoError:
+            logger.exception("[%s] Task change committed; persisted cleanup will retry", task_id)
+
+    async def reconcile_task_cleanup(self) -> None:
+        """Resume cancellation and history cleanup after database recovery."""
+        async for doc in self._tasks().find({"$or": [
+            {"deletion_pending": True}, {"schedule_cleanup_revision": {"$exists": True}},
+        ]}):
+            await self._try_task_cleanup(doc)
 
     # ==================================================================
     # Run history
@@ -488,6 +592,28 @@ class MongoService:
         doc = run.model_dump()
         doc["_id"] = run.run_id
         await self._runs().replace_one({"_id": run.run_id}, doc, upsert=True)
+        summary = run.model_dump(mode="json", include={
+            "run_id", "status", "started_at", "finished_at", "error",
+        })
+        while True:
+            task = await self._tasks().find_one({"_id": run.task_id}, {"last_run": 1})
+            if task is None:
+                return
+            previous = task.get("last_run")
+            started = (previous or {}).get("started_at")
+            # Imported summaries may contain BSON dates; native summaries use
+            # JSON dates. Compare in Python and CAS the complete saved value.
+            if isinstance(started, str):
+                started = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            if started is not None:
+                started = started.replace(tzinfo=started.tzinfo or timezone.utc)
+                if started > run.started_at.replace(tzinfo=run.started_at.tzinfo or timezone.utc):
+                    return
+            result = await self._tasks().update_one(
+                {"_id": run.task_id, "last_run": previous}, {"$set": {"last_run": summary}},
+            )
+            if result.matched_count:
+                return
 
     async def list_runs(self, limit: int = 500) -> list[TaskRun]:
         if limit <= 0:
@@ -1022,6 +1148,11 @@ class MongoService:
         task_id = str(doc.get("_id") or doc.get("id") or "")
         task_doc = dict(doc)
         task_doc.pop("_id", None)
+        cursor = task_doc.pop("schedule_cursor", None)
+        due = cursor.get("due_at") if isinstance(cursor, dict) else None
+        if isinstance(due, datetime) and due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        task_doc["next_run_at"] = due
         trigger_value = task_doc.get("trigger")
         if isinstance(trigger_value, dict) and trigger_value.get("type") == "webhook":
             trigger = dict(trigger_value)
@@ -1066,6 +1197,9 @@ class MongoTaskStoreAdapter:
 
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
         return await self._mongo.list_tasks_by_owner(owner_id)
+
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        return await self._mongo.active_one_off_counts(task_ids)
 
     async def get(self, task_id: str) -> TaskDefinition | None:
         return await self._mongo.get_task(task_id)

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.models import (
@@ -39,9 +40,9 @@ from autonomous_agents.services.mongo import (
     TaskNotFoundError,
     TaskStore,
 )
+from autonomous_agents.services.schedule_triggers import build_trigger, new_cursor
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
 from autonomous_agents.services.scheduler import (
-    get_scheduler,
     register_scheduler_task,
     unregister_scheduler_task,
 )
@@ -105,6 +106,10 @@ def validate_task_for_runtime(task: TaskDefinition) -> None:
     This is intentionally side-effect free so update routes can reject malformed
     trigger edits before replacing the stored task definition.
     """
+    # Paused tasks still need a valid cron expression so one-off execution and
+    # later activation do not leave an invalid saved recurring definition.
+    if isinstance(task.trigger, CronTrigger):
+        build_trigger(task)
     if not task.enabled:
         return
     if isinstance(task.trigger, (CronTrigger, IntervalTrigger)):
@@ -112,6 +117,9 @@ def validate_task_for_runtime(task: TaskDefinition) -> None:
             task.trigger,
             get_settings().minimum_schedule_interval_seconds,
         )
+        cursor = new_cursor(task, datetime.now(timezone.utc))
+        if cursor is None or cursor["due_at"] is None:
+            raise ValueError("Schedule does not produce any run times")
 
 
 def detach_task_from_runtime(task_id: str) -> None:
@@ -253,13 +261,12 @@ async def _safe_publish_preflight_ack(task: TaskDefinition, ack: Acknowledgement
         logger.exception("[%s] publish_preflight_ack failed", task.id)
 
 
-def next_run_iso_for(task_id: str) -> str | None:
-    """Look up the next scheduled fire time for ``task_id``.
+def next_run_iso_for(task: TaskDefinition) -> str | None:
+    """Return the persisted due time, independent of scheduler wakeups.
 
-    Returns ``None`` for webhook-only / disabled / unknown tasks so the
-    UI can render "no upcoming run" without a separate code path.
+    Mongo projects the durable cursor into the non-persisted next_run_at
+    field, so list responses need no additional per-task database query.
     """
-    job = get_scheduler().get_job(task_id)
-    if job is None or job.next_run_time is None:
+    if not task.enabled or isinstance(task.trigger, WebhookTrigger) or task.next_run_at is None:
         return None
-    return job.next_run_time.isoformat()
+    return task.next_run_at.isoformat()

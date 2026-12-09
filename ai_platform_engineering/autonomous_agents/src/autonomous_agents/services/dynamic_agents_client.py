@@ -94,6 +94,10 @@ class DynamicAgentsClientError(RuntimeError):
     and the message becomes the error preview in the UI.
     """
 
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class DynamicAgentsNotConfiguredError(DynamicAgentsClientError):
     """Raised when ``DYNAMIC_AGENTS_URL`` is not set.
@@ -338,7 +342,9 @@ async def invoke_dynamic_agent(
         # failed with a useful message rather than a bare ``fetch
         # failed``.
         raise DynamicAgentsClientError(
-            f"dynamic-agents service at {url} did not respond: {exc}"
+            f"dynamic-agents service at {url} did not respond: {exc}",
+            # Only connection acquisition failures prove the POST was not sent.
+            retryable=isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)),
         ) from exc
 
     if resp.status_code == 404:
@@ -635,11 +641,13 @@ async def invoke_dynamic_agent_streaming(
         "Accept": "text/event-stream",
     }
 
+    response_started = False
     try:
         async with httpx.AsyncClient(timeout=effective_timeout) as client:
             async with client.stream(
                 "POST", url, json=body, headers=headers
             ) as response:
+                response_started = True
                 if response.status_code == 404:
                     # Read the body so the connection is properly closed
                     # before we raise.
@@ -683,7 +691,9 @@ async def invoke_dynamic_agent_streaming(
                     # mid-flight for an operator response).
     except (httpx.TimeoutException, httpx.TransportError) as exc:
         raise DynamicAgentsClientError(
-            f"dynamic-agents service at {url} did not respond: {exc}"
+            f"dynamic-agents service at {url} did not respond: {exc}",
+            # Only connection acquisition failures prove the POST was not sent.
+            retryable=not response_started and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)),
         ) from exc
     except httpx.HTTPStatusError as exc:
         # raise_for_status fallback path (some httpx versions raise

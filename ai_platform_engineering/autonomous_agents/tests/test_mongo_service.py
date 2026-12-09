@@ -110,6 +110,19 @@ def service() -> MongoService:
     return svc
 
 
+async def test_active_one_off_counts_exclude_recurring_and_finished_work(service: MongoService):
+    collection = service._require_primary()[service.settings.mongodb_delayed_runs_collection]
+    await collection.insert_many([
+        {"task_id": "one", "status": "pending"},
+        {"task_id": "one", "status": "claimed"},
+        {"task_id": "one", "status": "succeeded"},
+        {"task_id": "one", "status": "pending", "kind": "scheduled"},
+        {"task_id": "other", "status": "pending"},
+    ])
+    assert await service.active_one_off_counts(["one", "empty"]) == {"one": 2}
+    assert await service.active_one_off_counts([]) == {}
+
+
 def _task(
     task_id: str = "t1",
     *,
@@ -184,16 +197,26 @@ class TestLifecycle:
 
 
 class TestTaskCrud:
+    async def test_version_history_never_persists_webhook_signing_secret(self, service: MongoService):
+        task = _task("secret-history", trigger=WebhookTrigger(secret="signing-secret", provider="github"))
+        await service.create_task(task)
+        updated = await service.update_task(task.id, task.model_copy(update={"name": "Renamed webhook"}))
+        assert "secret" not in updated.versions[0]["definition"]["trigger"]
+        raw = await service._tasks().find_one({"_id": task.id})
+        assert "signing-secret" not in str(raw)
+
     """``create_task`` / ``get_task`` / ``list_tasks`` / ``update_task`` / ``delete_task``."""
 
     async def test_create_and_get_round_trip(self, service: MongoService):
-        """``create_task`` returns the input and ``get_task`` echoes it back."""
+        """CRUD preserves the definition and projects its durable next fire."""
         task = _task("t1")
         created = await service.create_task(task)
-        assert created == task
+        assert created.model_dump() == task.model_dump()
 
         fetched = await service.get_task("t1")
-        assert fetched == task
+        assert fetched.model_dump() == task.model_dump()
+        assert created.next_run_at is not None and fetched.next_run_at is not None
+        assert created.next_run_at == fetched.next_run_at.replace(tzinfo=timezone.utc)
 
     async def test_get_returns_none_for_missing_task(self, service: MongoService):
         """``get_task`` returns None for unknown ids."""
@@ -225,7 +248,9 @@ class TestTaskCrud:
             enabled=False,
         )
         returned = await service.update_task("t1", new_version)
-        assert returned == new_version.model_copy(update={"revision": 1})
+        assert returned.version == 2
+        assert returned.versions[0]["definition"]["name"] == "Task t1"
+        assert returned.prompt == new_version.prompt
 
         fetched = await service.get_task("t1")
         assert fetched is not None
@@ -875,3 +900,19 @@ async def test_concurrent_edits_compare_revision_atomically(service: MongoServic
     with pytest.raises(TaskConflictError):
         await service.update_task("concurrent", second)
     assert (await service.get_task("concurrent")) == saved
+
+
+@pytest.mark.parametrize("date_format", ["bson", "json", "offset"])
+async def test_last_run_summary_keeps_latest_started_run(service, date_format):
+    task = _task("overlap")
+    await service.create_task(task)
+    latest = _make_run("new", task_id=task.id, started_at=_spaced(20), status=TaskStatus.RUNNING)
+    await service.record_run(latest)
+    if date_format != "json":
+        date = latest.started_at if date_format == "bson" else latest.started_at.astimezone(timezone(timedelta(hours=5))).isoformat()
+        await service._tasks().update_one({"_id": task.id}, {"$set": {"last_run.started_at": date}})
+    await service.record_run(_make_run("old", task_id=task.id, started_at=_spaced(10), status=TaskStatus.FAILED))
+    assert (await service.get_task(task.id)).last_run["run_id"] == "new"
+    await service.record_run(latest.model_copy(update={"status": TaskStatus.SUCCESS}))
+    assert (await service.get_task(task.id)).last_run["status"] == "success"
+    assert len(await service.list_runs_by_task(task.id)) == 2

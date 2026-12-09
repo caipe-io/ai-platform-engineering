@@ -236,7 +236,7 @@ export function TaskFormDialog({
   };
 
   const webhookUrl = webhookSetup
-    ? `${typeof window === "undefined" ? "" : window.location.origin}/api/v1/hooks/${encodeURIComponent(webhookSetup.task.id)}`
+    ? `/api/v1/hooks/${encodeURIComponent(webhookSetup.task.id)}`
     : "";
 
   return (
