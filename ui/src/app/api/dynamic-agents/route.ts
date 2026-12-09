@@ -107,7 +107,9 @@ async function validateRemoteAgentIds(value: unknown): Promise<string[]> {
 async function assertSchedulerSelectionAvailable(
   allowedTools: DynamicAgentConfig["allowed_tools"],
 ): Promise<void> {
-  const selectedIds = Object.keys(allowedTools ?? {});
+  const selectedIds = Object.entries(allowedTools ?? {})
+    .filter(([, selection]) => selection !== false)
+    .map(([id]) => id);
   if (!selectedIds.length) return;
   const cutoverEnabled = isSchedulerMigrationEnabled();
   const retired = () => new ApiError(

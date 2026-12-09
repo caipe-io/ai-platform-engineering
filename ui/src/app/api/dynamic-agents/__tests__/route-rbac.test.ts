@@ -2011,6 +2011,30 @@ describe("dynamic agents RBAC routes", () => {
       );
     });
 
+    it.each([
+      { selection: false, status: 200 },
+      { selection: [], status: 409 },
+    ])("applies existing Scheduler selection semantics for $selection", async ({ selection, status }) => {
+      process.env.SCHEDULER_MIGRATION_ENABLED = "true";
+      const { findOneAndUpdate } = setupSave();
+      const { PUT } = await import("../route");
+      const response = await PUT(request("/api/dynamic-agents?id=agent-example", {
+        method: "PUT", body: JSON.stringify({ allowed_tools: { scheduler: selection } }),
+      }));
+      expect(response.status).toBe(status);
+      if (selection === false) {
+        expect(findOneAndUpdate).toHaveBeenCalledWith(
+          expect.anything(), expect.objectContaining({ $set: expect.objectContaining({
+            allowed_tools: { scheduler: false },
+          }) }), expect.anything(),
+        );
+      } else {
+        expect(await response.json()).toMatchObject({ code: "SCHEDULER_MCP_RETIRED" });
+        expect(findOneAndUpdate).not.toHaveBeenCalled();
+        expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+      }
+    });
+
     it("allows removal of all Scheduler selections during cutover", async () => {
       process.env.SCHEDULER_MIGRATION_ENABLED = "true";
       const { findOneAndUpdate } = setupSave();
