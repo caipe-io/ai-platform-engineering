@@ -96,7 +96,7 @@ export function ReleaseNotesOverrideSettings({ readOnly = false }: { readOnly?: 
         <label className="block text-sm">Markdown Git ref<Input value={config.markdown_ref} onChange={(event) => update("markdown_ref", event.target.value)} placeholder="v1.3.2" /></label>
         <label className="block text-sm">Markdown file path<Input value={config.markdown_path} onChange={(event) => update("markdown_path", event.target.value)} placeholder="docs/releases/release-1-3-2.md" /></label>
       </>}
-      <Button type="button" disabled={JSON.stringify(config) === saved} onClick={() => void save()}>{saving ? "Saving…" : "Save curated notes"}</Button>
+      <Button type="button" disabled={JSON.stringify(normalizedConfig) === saved} onClick={() => void save()}>{saving ? "Saving…" : "Save curated notes"}</Button>
     </fieldset>
     {message && <p role="status" className="text-sm">{message}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <ReleaseUpgradeDialog open={preview} isAdmin releaseVersion={config.release_version || "preview"} release={null} releaseMarkdown={{ matchedVersion: config.release_version, ...parseReleaseNotesMarkdown(config.markdown), source: "manual", changelogUrl: config.changelog_url || null }} onSkipUntilNextLogin={() => setPreview(false)} onDismissPermanently={() => setPreview(false)} />
