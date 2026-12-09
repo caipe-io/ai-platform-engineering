@@ -387,6 +387,7 @@ export const PATCH = withErrorHandler(
       const schedules = await getCollection<RawSchedule>("schedules");
       const existing = await schedules.findOne({
         schedule_id: scheduleId,
+        execution_backend: { $ne: "autonomous" },
         owner_user_id: user.email,
       });
 
@@ -423,6 +424,7 @@ export const DELETE = withErrorHandler(
       const schedules = await getCollection<RawSchedule>("schedules");
       const existing = await schedules.findOne({
         schedule_id: scheduleId,
+        execution_backend: { $ne: "autonomous" },
         owner_user_id: user.email,
       });
 
