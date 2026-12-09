@@ -154,6 +154,23 @@ function TaskDetailsContent({
     task.trigger.type === "cron" && task.trigger.semantics === "unix"
       ? humanizeCron(task.trigger.schedule)
       : null;
+  const preservedSchedulerRun =
+    task.migration?.source === "scheduler" ? task.migration.last_run : null;
+  const schedulerLastRun = preservedSchedulerRun
+    ? {
+        status: preservedSchedulerRun.status === "ok" ? "success" : "failed",
+        started_at:
+          typeof preservedSchedulerRun.ts === "string"
+            ? preservedSchedulerRun.ts
+            : undefined,
+        error:
+          typeof preservedSchedulerRun.error === "string"
+            ? preservedSchedulerRun.error
+            : undefined,
+      }
+    : task.migration?.source === "scheduler" && !task.last_run?.run_id
+      ? task.last_run
+      : null;
   const loadRuns = useCallback(
     async (supersede = true) => {
       if (!supersede && runRequestInFlight.current === runRequest.current)
@@ -307,34 +324,36 @@ function TaskDetailsContent({
             </Link>
           )}
 
-          {task.migration?.source === "scheduler" &&
-            task.last_run &&
-            !task.last_run.run_id && (
-              <section
-                className="my-4 space-y-2 rounded-md border border-border p-3 text-sm"
-                aria-label="Last Scheduler run"
+          {schedulerLastRun && (
+            <section
+              className="my-4 space-y-2 rounded-md border border-border p-3 text-sm"
+              aria-label="Last Scheduler run"
+            >
+              <h3 className="font-medium">Last Scheduler run</h3>
+              <p
+                className={
+                  schedulerLastRun.status === "failed"
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+                }
               >
-                <h3 className="font-medium">Last Scheduler run</h3>
-                <p
-                  className={
-                    task.last_run.status === "failed"
-                      ? "text-destructive"
-                      : "text-muted-foreground"
-                  }
-                >
-                  <span className="capitalize">{task.last_run.status}</span>
-                  {" · "}
-                  <time dateTime={task.last_run.started_at}>
-                    {new Date(task.last_run.started_at).toLocaleString()}
-                  </time>
-                </p>
-                {task.last_run.error && (
-                  <p className="whitespace-pre-wrap break-words text-destructive">
-                    {task.last_run.error}
-                  </p>
+                <span className="capitalize">{schedulerLastRun.status}</span>
+                {schedulerLastRun.started_at && (
+                  <>
+                    {" · "}
+                    <time dateTime={schedulerLastRun.started_at}>
+                      {new Date(schedulerLastRun.started_at).toLocaleString()}
+                    </time>
+                  </>
                 )}
-              </section>
-            )}
+              </p>
+              {schedulerLastRun.error && (
+                <p className="whitespace-pre-wrap break-words text-destructive">
+                  {schedulerLastRun.error}
+                </p>
+              )}
+            </section>
+          )}
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="block">Schedule: </dt>

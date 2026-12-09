@@ -683,6 +683,47 @@ it("keeps Scheduler attributes, the saved last failure and events in task detail
   );
 });
 
+it.each([
+  ["ok", "success"],
+  ["error", "failed"],
+])("keeps the saved Scheduler %s result visible after a newer Autonomous run", (legacyStatus, status) => {
+  const timestamp = "2026-11-30T09:00:00Z";
+  render(
+    <TaskDetailsDialog
+      {...props}
+      task={{
+        ...migratedTask,
+        migration: {
+          ...migratedTask.migration!,
+          last_run: {
+            ts: timestamp,
+            status: legacyStatus,
+            error: legacyStatus === "error" ? "Previous Scheduler failure" : null,
+          },
+        },
+        last_run: {
+          run_id: "native-run",
+          status: "failed",
+          started_at: "2026-12-01T10:00:00Z",
+          error: "New Autonomous failure",
+        },
+      }}
+    />,
+  );
+  const preservedRun = screen.getByRole("region", { name: "Last Scheduler run" });
+  expect(preservedRun).toHaveTextContent(status);
+  expect(within(preservedRun).getByText(status)).toHaveClass("capitalize");
+  expect(preservedRun.querySelector("time")).toHaveAttribute("datetime", timestamp);
+  expect(preservedRun).toHaveTextContent(new Date(timestamp).toLocaleString());
+  expect(preservedRun).not.toHaveTextContent("New Autonomous failure");
+  if (legacyStatus === "error") {
+    expect(preservedRun).toHaveTextContent("Previous Scheduler failure");
+    expect(within(preservedRun).getByText(status).parentElement).toHaveClass("text-destructive");
+  } else {
+    expect(within(preservedRun).getByText(status).parentElement).toHaveClass("text-muted-foreground");
+  }
+});
+
 it("shows imported one-off retry and runner details without changing native scheduling controls", async () => {
   const user = userEvent.setup();
   mockListDelayedRuns.mockResolvedValue({
