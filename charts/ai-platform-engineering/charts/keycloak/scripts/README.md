@@ -43,6 +43,8 @@ Docker Compose (`docker-compose.yaml`, `docker-compose.dev.yaml`) runs the same
 `reconcile-admin-api.py` at the end of `keycloak-init`, after `init-idp.sh`,
 for `caipe-platform`. When the UI has both a client ID and a secret, the
 reconciler also assigns the scope to that client.
+Dev Compose also assigns the scope to the configured Webex admin client when
+its secret is supplied. A missing Webex-only client produces a warning.
 Standalone Compose (`deploy/keycloak/docker-compose.yml`) runs the reconciler
 in its own init service after Keycloak starts and accepts a custom
 `KEYCLOAK_ADMIN_CLIENT_ID` without a secret.

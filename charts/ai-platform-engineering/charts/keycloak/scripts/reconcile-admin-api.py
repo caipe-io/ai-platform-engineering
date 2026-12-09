@@ -30,7 +30,7 @@ def get_admin_token(base: str, body: bytes) -> str:
   raise SystemExit(f"[admin-api-scopes] Keycloak did not accept admin token requests within {STARTUP_TIMEOUT_SECONDS} seconds.")
 
 
-def reconcile(base: str, realm: str, client_ids: list[str], admin_token: str) -> None:
+def reconcile(base: str, realm: str, client_ids: list[str], admin_token: str, optional_client: str = "") -> None:
   realm_url = f"{base}/admin/realms/{quote(realm, safe='')}"
 
   def request(path: str, method: str = "GET") -> Any:
@@ -47,9 +47,15 @@ def reconcile(base: str, realm: str, client_ids: list[str], admin_token: str) ->
   scope_id = scopes[0]["id"]
 
   clients = []
-  for name in dict.fromkeys(client_ids):
+  targets = dict.fromkeys(client_ids, True)
+  if optional_client:
+    targets.setdefault(optional_client, False)
+  for name, required in targets.items():
     rows = request("/clients?" + urlencode({"clientId": name}))
     matches = [row for row in rows if row.get("clientId") == name]
+    if not matches and not required:
+      print(f"[admin-api-scopes] WARNING: Optional Webex client {name!r} is missing. Skipping it.")
+      continue
     if len(matches) != 1:
       raise SystemExit(f"[admin-api-scopes] Expected exactly one client matching {name!r}.")
     clients.append((name, quote(matches[0]["id"], safe="")))
@@ -81,7 +87,10 @@ def main() -> None:
     }
   ).encode()
   admin_token = get_admin_token(base, body)
-  reconcile(base, os.environ["KC_REALM"], client_ids, admin_token)
+  webex_client = ""
+  if os.environ.get("KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET", "").strip():
+    webex_client = os.environ.get("KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID", "")
+  reconcile(base, os.environ["KC_REALM"], client_ids, admin_token, webex_client)
 
 
 if __name__ == "__main__":

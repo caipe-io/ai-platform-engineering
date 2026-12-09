@@ -202,7 +202,7 @@ def test_compose_reconciles_configured_admin_client(compose_file: str, monkeypat
   main = runpy.run_path(str(RECONCILER))["main"]
   clients: list[str] = []
   monkeypatch.setitem(main.__globals__, "get_admin_token", lambda *_: "test")
-  monkeypatch.setitem(main.__globals__, "reconcile", lambda base, realm, ids, token: clients.extend(ids))
+  monkeypatch.setitem(main.__globals__, "reconcile", lambda base, realm, ids, token, optional_client: clients.extend(ids))
   main()
   assert clients == ["caipe-platform", "example-admin"]
   if compose_file in COMPOSE_FILES:
@@ -216,3 +216,56 @@ def test_compose_reconciles_configured_admin_client(compose_file: str, monkeypat
   monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "   ")
   main()
   assert clients == ["caipe-platform"]
+
+
+@pytest.mark.parametrize(("exists", "shared"), [(True, False), (False, False), (False, True), (True, True)])
+def test_webex_client_scope(exists: bool, shared: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+  writes = []
+  lookups = []
+
+  def request(req: Request, timeout: int) -> io.BytesIO:
+    url = urlsplit(req.full_url)
+    if req.method == "PUT":
+      writes.append(url.path.split("/")[-3])
+      return io.BytesIO()
+    if url.path.endswith("/client-scopes"):
+      data = [{"id": "scope", "name": "kc-admin-api"}]
+    elif url.path.endswith("/clients"):
+      name = parse_qs(url.query)["clientId"][0]
+      lookups.append(name)
+      data = [{"id": name, "clientId": name}] if name == "primary" or exists else []
+    else:
+      assert url.path.endswith("/default-client-scopes")
+      data = []
+    return io.BytesIO(json.dumps(data).encode())
+
+  monkeypatch.setattr("urllib.request.urlopen", request)
+  reconcile = runpy.run_path(str(RECONCILER))["reconcile"]
+  required = ["primary", "secondary"] if shared else ["primary"]
+  args = ("http://localhost", "example", required, "test", "secondary")
+  if shared and not exists:
+    with pytest.raises(SystemExit, match="Expected exactly one client matching 'secondary'"):
+      reconcile(*args)
+  else:
+    reconcile(*args)
+    assert writes == (["primary", "secondary"] if exists else ["primary"])
+    assert ("WARNING" in capsys.readouterr().out) == (not exists)
+  assert lookups == ["primary", "secondary"]
+
+
+@pytest.mark.parametrize(("secret", "expected"), [("test-secret", "example-bot"), ("  ", "")])
+def test_dev_compose_passes_webex_client(secret: str, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
+  services = yaml.safe_load((REPO / "docker-compose.dev.yaml").read_text())["services"]
+  env = services["keycloak-init"]["environment"]
+  for key in ("KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID", "KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET"):
+    assert f"{key}={env[key]}" in services["webex-bot"]["environment"]
+  for key, value in env.items():
+    monkeypatch.setenv(key, value)
+  monkeypatch.setenv("KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID", "example-bot")
+  monkeypatch.setenv("KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET", secret)
+  main = runpy.run_path(str(RECONCILER))["main"]
+  clients: list[str] = []
+  monkeypatch.setitem(main.__globals__, "get_admin_token", lambda *_: "test")
+  monkeypatch.setitem(main.__globals__, "reconcile", lambda base, realm, ids, token, optional_client: clients.append(optional_client))
+  main()
+  assert clients == [expected]
