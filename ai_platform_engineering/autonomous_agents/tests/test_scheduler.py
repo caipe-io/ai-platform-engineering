@@ -305,6 +305,34 @@ class TestRunStoreWiring:
             "event": "message.created",
             "roomId": "room-123",
         }
+        assert invoke_da.await_args.kwargs["client_context"] is None
+
+    @pytest.mark.parametrize("one_off", [False, True])
+    async def test_migrated_task_preserves_template_context(self, store, task, one_off):
+        task = task.model_copy(update={
+            "attributes": {"project": "example"},
+            "migration": {"source": "scheduler", "schedule_id": "sched_example"},
+        })
+        metadata = {"retry_num": 2, "retry_limit": 4, "project": "one-off"} if one_off else {}
+        context = {"one_off_run_id": "oneoff_example", "reason": "Retry report", "metadata": metadata} if one_off else None
+        invoke = AsyncMock(return_value=("Report for example", []))
+        with patch("autonomous_agents.services.task_runner.invoke_dynamic_agent_streaming", invoke):
+            run = await execute_task(task, context=context)
+
+        assert run.status == TaskStatus.SUCCESS
+        assert invoke.await_args.kwargs["client_context"] == {
+            "source": "scheduler",
+            "schedule_id": "sched_example",
+            "schedule_title": task.name,
+            "run_id": run.run_id,
+            "attributes": {"project": "example"},
+            "run_type": "one_off" if one_off else "recurring",
+            "one_off_run_id": "oneoff_example" if one_off else None,
+            "retry_num": 2 if one_off else None,
+            "retry_limit": 4 if one_off else None,
+            "retry_reason": "Retry report" if one_off else None,
+            "one_off_metadata": metadata,
+        }
 
     async def test_execute_task_returns_same_run_object_as_persisted(
         self, store: _DictRunStore, task: TaskDefinition

@@ -422,6 +422,7 @@ class TestInvokeDynamicAgentStreaming:
         assert body["agent_id"] == "agent-x"
         assert body["protocol"] == "custom"
         assert body["trace_id"] == "t1"
+        assert "client_context" not in body
 
         assert len(events) == 3
         assert events[0]["kind"] == "artifact-update"
@@ -558,6 +559,21 @@ class TestInvokeDynamicAgentStreaming:
         assert "Task:\ninspect event\n\nContext:\n" in body["message"]
         assert '"event": "message.created"' in body["message"]
         assert "Routing directive" not in body["message"]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_passes_structured_client_context_for_system_templates(configured, streaming):
+    context = {"source": "scheduler", "attributes": {"project": "example"}}
+    if streaming:
+        factory, client = _mock_streaming_client(_stream_response(200, _sse("done", {})))
+        invoke = invoke_dynamic_agent_streaming
+    else:
+        factory, client = _mock_async_client(_resp(200, {"success": True, "content": "Report for example"}))
+        invoke = invoke_dynamic_agent
+    with patch("autonomous_agents.services.dynamic_agents_client.httpx.AsyncClient", factory):
+        await invoke(prompt="Run the report", task_id="sched_example", agent_id="agent-example", client_context=context)
+    request = client.stream if streaming else client.post
+    assert request.call_args.kwargs["json"]["client_context"] == context
 
 
 class TestOwnerEmailInRequests:
