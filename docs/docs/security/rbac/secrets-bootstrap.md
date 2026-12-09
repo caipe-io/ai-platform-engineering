@@ -465,7 +465,7 @@ tokens issued under the previous secret remain valid until expiry.
 
 ### Verifying the reconcile path locally
 
-A throwaway end-to-end test ships in the repo. It boots Keycloak 26.3 in
+A throwaway end-to-end test ships in the repo. It boots Keycloak 26.8.2 in
 Docker, imports the chart's `realm-config.json`, runs `init-idp.sh` with
 and without `KEYCLOAK_PLATFORM_CLIENT_SECRET` set, and asserts that:
 
