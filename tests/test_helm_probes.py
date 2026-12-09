@@ -433,7 +433,7 @@ def test_scheduler_migration_guard_accepts_default_values(migration_guard_chart:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize(("backend", "ui"), [("true", "false"), ("false", "true")])
+@pytest.mark.parametrize(("backend", "ui"), [("true", "false"), ("false", "true"), ("false", " true ")])
 def test_scheduler_migration_requires_matching_component_flags(
     migration_guard_chart: Path, backend: str, ui: str,
 ) -> None:
@@ -445,3 +445,13 @@ def test_scheduler_migration_requires_matching_component_flags(
     ], capture_output=True, text=True, check=False)
     assert result.returncode != 0
     assert "SCHEDULER_MIGRATION_ENABLED must match in caipe-ui and autonomous-agents" in result.stderr
+
+
+def test_scheduler_migration_accepts_padded_matching_ui_flag(migration_guard_chart: Path) -> None:
+    result = subprocess.run([
+        "helm", "template", "example", str(migration_guard_chart),
+        "--set", "global.scheduler.enabled=false",
+        "--set-string", "autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED=true",
+        "--set-string", "caipe-ui.config.SCHEDULER_MIGRATION_ENABLED= true ",
+    ], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
