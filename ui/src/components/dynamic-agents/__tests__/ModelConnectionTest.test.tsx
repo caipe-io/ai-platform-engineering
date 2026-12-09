@@ -64,6 +64,7 @@ it.each([false, true])("ignores an obsolete request result and callback (failed=
 const nonJsonCases: Array<[string, number, string]> = [
   ["an empty", 502, ""],
   ["a non-JSON", 504, "<html><body>Gateway Timeout</body></html>"],
+  ["a JSON array", 500, "[]"],
 ];
 
 it.each(nonJsonCases)(
