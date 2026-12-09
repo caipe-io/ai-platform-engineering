@@ -17,7 +17,6 @@ export type TaskStatus =
 export interface AutonomousRuntimeSettings {
   minimum_schedule_interval_seconds: number;
   enabled_webhook_providers: WebhookProvider[];
-  migrated_schedule_count?: number;
 }
 
 export type WebhookProvider = "github" | "jira" | "slack" | "pagerduty";

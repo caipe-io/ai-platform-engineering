@@ -60,10 +60,6 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   const foregroundRequestsInFlight = useRef(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<AutonomousTask[]>([]);
-  const [migrationInfo, setMigrationInfo] = useState<{
-    owner: string | null;
-    count: number;
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
@@ -185,10 +181,6 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         setMinimumScheduleIntervalSeconds(
           settings.minimum_schedule_interval_seconds,
         );
-        setMigrationInfo({
-          owner: currentUserEmail,
-          count: settings.migrated_schedule_count ?? 0,
-        });
         if (settings.enabled_webhook_providers?.length) {
           setEnabledWebhookProviders(settings.enabled_webhook_providers);
         }
@@ -426,14 +418,11 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     );
   }
 
-  const migrationNotice = ((migrationInfo &&
-    migrationInfo.owner === currentUserEmail &&
-    migrationInfo.count > 0) ||
-    tasks.some(
-      (task) =>
-        task.migration?.source === "scheduler" &&
-        (!currentUserEmail || task.owner_id === currentUserEmail),
-    )) && (
+  const migrationNotice = tasks.some(
+    (task) =>
+      task.migration?.source === "scheduler" &&
+      (!currentUserEmail || task.owner_id === currentUserEmail),
+  ) && (
     <p
       role="status"
       className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm"
