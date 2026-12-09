@@ -188,15 +188,6 @@ export function migrateSchedulerInterrupts(
   return next;
 }
 
-function publicationActor(agent: DynamicAgentConfig): string {
-  // Config seeding records platform ownership as "system", not a user sub.
-  // Use that existing actor for publication without changing ownership or grants.
-  return (
-    agent.owner_subject?.trim() ||
-    (agent.owner_id === "system" ? agent.owner_id : "")
-  );
-}
-
 /** Run only for the explicit cutover, after the configured MCP catalog is seeded. */
 export async function migrateSchedulerAgentTools(): Promise<number> {
   if (
@@ -251,14 +242,7 @@ export async function migrateSchedulerAgentTools(): Promise<number> {
         `Agent '${agent._id}' requires a validated execution blueprint before its Scheduler tool selection can be migrated.`,
       );
     }
-    if (
-      process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED === "true" &&
-      !publicationActor(agent)
-    ) {
-      throw new Error(
-        `Agent '${agent._id}' needs a verified publication actor before its execution blueprint can be migrated.`,
-      );
-    }
+
   }
   const expected = BUILTIN_MCP_CREDENTIAL_SOURCES.autonomous[0];
   const nativeReady =
@@ -286,7 +270,9 @@ export async function migrateSchedulerAgentTools(): Promise<number> {
         targetId,
       );
       if (!allowed) return;
-      const subject = publicationActor(current);
+      // This startup publication uses the platform service credential. Its
+      // caller is separate from the saved owner and task execution identity.
+      const subject = "system";
       const interrupts = migrateSchedulerInterrupts(
         current.interrupt_on,
         current.allowed_tools,

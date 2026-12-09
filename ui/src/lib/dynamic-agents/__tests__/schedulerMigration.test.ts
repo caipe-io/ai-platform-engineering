@@ -448,15 +448,17 @@ it("publishes a seeded platform agent using its existing system owner without as
   ).not.toHaveProperty("ownerSubject");
 });
 
-it("does not guess a human publication subject when identity metadata is missing", async () => {
+it("publishes legacy user-owned agents as a platform migration without changing their identity", async () => {
   process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
   const owned = source("owned-manager", { scheduler: ["get_schedule"] });
   delete owned.owner_subject;
   documents = [owned];
-  await expect(migrateSchedulerAgentTools()).rejects.toThrow(
-    "verified publication actor",
+  expect(await migrateSchedulerAgentTools()).toBe(1);
+  expect(prepareAgentExecution).toHaveBeenCalledWith(
+    expect.objectContaining({ owner_id: owned.owner_id, allowed_tools: { autonomous: ["get_task"] } }),
+    "system",
   );
-  expect(prepareAgentExecution).not.toHaveBeenCalled();
-  expect(reconcileAgentRelationships).not.toHaveBeenCalled();
-  expect(updateOne).not.toHaveBeenCalled();
+  expect(documents[0].owner_id).toBe(owned.owner_id);
+  expect(documents[0]).not.toHaveProperty("owner_subject");
+  expect(jest.mocked(reconcileAgentRelationships).mock.calls[0][0]).not.toHaveProperty("ownerSubject");
 });
