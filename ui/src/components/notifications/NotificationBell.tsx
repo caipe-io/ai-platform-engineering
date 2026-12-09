@@ -77,6 +77,8 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
+  const [markingAll, setMarkingAll] = React.useState(false);
+  const [markAllError, setMarkAllError] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (targetPage: number) => {
     if (!enabled) {
@@ -148,15 +150,28 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   };
 
   const markAllRead = async () => {
+    const previous = data;
+    setMarkAllError(null);
+    setMarkingAll(true);
     setData((current) => ({
       ...current,
       unread_count: 0,
       notifications: current.notifications.map((item) => ({ ...item, read: true })),
     }));
-    await fetch("/api/notifications/read-all", {
-      method: "POST",
-      keepalive: true,
-    }).catch(() => undefined);
+    try {
+      const response = await fetch("/api/notifications/read-all", {
+        method: "POST",
+        keepalive: true,
+      });
+      if (!response.ok) throw new Error(`Mark all read returned ${response.status}`);
+    } catch {
+      // Undo the optimistic update, then reconcile with the server inbox.
+      setData(previous);
+      setMarkAllError("Could not mark all notifications as read. Try again.");
+      await load(page);
+    } finally {
+      setMarkingAll(false);
+    }
   };
 
   if (!enabled) return null;
@@ -204,12 +219,17 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
             </p>
           </div>
           {data.unread_count > 0 && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => void markAllRead()}>
+            <Button type="button" variant="ghost" size="sm" disabled={markingAll} onClick={() => void markAllRead()}>
               <CheckCheck className="h-4 w-4" />
               Mark all read
             </Button>
           )}
         </div>
+        {markAllError && (
+          <p role="alert" className="border-b px-4 py-2 text-xs text-destructive">
+            {markAllError}
+          </p>
+        )}
 
         <div className="flex gap-2 border-b px-3 py-2" aria-label="Notification views">
           <Button size="sm" variant={tab === "inbox" ? "secondary" : "ghost"} onClick={() => setTab("inbox")}>Inbox</Button>

@@ -145,3 +145,62 @@ it("guards same-tab navigation to settings from the subscriptions panel", async 
   expect(fireEvent.click(link)).toBe(false);
   expect(mockRequestNavigation).toHaveBeenCalledWith("/settings/notifications");
 });
+
+function mockInbox(readAll: (attempt: number) => Promise<Response>) {
+  let allRead = false;
+  let attempts = 0;
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === "/api/notifications/read-all") {
+      attempts += 1;
+      const result = await readAll(attempts);
+      if (result.ok) allRead = true;
+      return result;
+    }
+    return { ok: true, json: async () => ({
+      notifications: ["primary", "secondary"].map((id) => ({
+        id: `notification-${id}`, title: `Example ${id}`, message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: allRead,
+      })),
+      unread_count: allRead ? 0 : 2,
+      pagination: { page: 1, page_size: 10, total: 2, total_pages: 1 },
+    }) } as Response;
+  });
+  global.fetch = fetchMock;
+  return fetchMock;
+}
+
+it("restores unread state and allows a retry when mark all read fails", async () => {
+  mockInbox(async (attempt) => attempt === 1
+    ? { ok: false, status: 500, json: async () => ({}) } as Response
+    : { ok: true, json: async () => ({ success: true }) } as Response);
+  render(<NotificationBell enabled />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 unread notifications" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not mark all notifications as read. Try again.",
+  );
+  expect(screen.getByText("2 unread")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "2 unread notifications" })).toBeInTheDocument();
+
+  const retry = screen.getByRole("button", { name: "Mark all read" });
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+
+  expect(await screen.findByText("You’re all caught up ✅")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("restores unread state when the mark all read request cannot be sent", async () => {
+  mockInbox(async () => {
+    throw new Error("Network unavailable");
+  });
+  render(<NotificationBell enabled />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 unread notifications" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
+
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(screen.getByText("2 unread")).toBeInTheDocument();
+});
