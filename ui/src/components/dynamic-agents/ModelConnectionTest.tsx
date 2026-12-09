@@ -11,6 +11,34 @@ import {
 import { cn } from "@/lib/utils";
 import type { ModelTestResult } from "@/lib/model-connections";
 
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  if (!text.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function nonJsonErrorMessage(response: Response, text: string): string {
+  const status = response.status ? `HTTP ${response.status}` : "an unknown status";
+  return text.trim()
+    ? `Connection test returned ${status} without a JSON body.`
+    : `Connection test returned ${status} with an empty body.`;
+}
+
+async function readTestPayload(
+  response: Response,
+): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  const payload = parseJsonObject(text);
+  if (payload) return payload;
+  throw new Error(nonJsonErrorMessage(response, text));
+}
+
 export function ModelConnectionTest({
   request,
   disabled,
@@ -64,11 +92,11 @@ export function ModelConnectionTest({
               headers: { "content-type": "application/json" },
               body: signature,
             });
-            const payload = await response.json();
-            if (!response.ok || Boolean(payload.error))
-              throw new Error(
-                payload.error || "Connection test could not run.",
-              );
+            const payload = await readTestPayload(response);
+            const errorMessage =
+              typeof payload.error === "string" ? payload.error : "";
+            if (!response.ok || errorMessage)
+              throw new Error(errorMessage || "Connection test could not run.");
             if (generation.current !== started) return;
             const outcome = (payload.data ?? payload) as ModelTestResult;
             setResult(outcome);
