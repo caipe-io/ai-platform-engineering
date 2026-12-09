@@ -366,7 +366,32 @@ export async function seedAgents(
       updated_at: now,
     };
 
-    await collection.replaceOne({ _id: agentId }, doc, { upsert: true });
+    let executionVersion = existing?.execution_blueprint_version;
+    const schedulingChanged =
+      JSON.stringify(existing?.allowed_tools ?? {}) !== JSON.stringify(doc.allowed_tools) ||
+      JSON.stringify(existing?.interrupt_on ?? {}) !== JSON.stringify(doc.interrupt_on ?? {});
+    if (
+      executionVersion !== undefined && schedulingChanged &&
+      (!existing?.execution_harness_id || existing.execution_harness_id === "dynamic_agents")
+    ) {
+      migrationCatalog ??= await (await getCollection<MCPServerConfig>("mcp_servers"))
+        .find({}).toArray();
+      const { isAutonomousMcpServer } = await import("@/lib/dynamic-agents/schedulerMigration");
+      const nativeIds = new Set(["autonomous", ...migrationCatalog.filter(isAutonomousMcpServer).map((server) => server._id)]);
+      if (Object.keys(existing?.allowed_tools ?? {}).some((id) => nativeIds.has(id))) {
+        const { prepareAgentExecution } = await import("@/lib/harness-agent-publication");
+        const execution = await prepareAgentExecution(
+          { ...doc, execution_harness_id: existing?.execution_harness_id },
+          "system",
+        );
+        if (execution) executionVersion = execution.version;
+      }
+    }
+    await collection.replaceOne({ _id: agentId }, {
+      ...doc,
+      ...(existing?.execution_harness_id && { execution_harness_id: existing.execution_harness_id }),
+      ...(executionVersion !== undefined && { execution_blueprint_version: executionVersion }),
+    }, { upsert: true });
 
     // Write the OpenFGA ownership/share tuples so config-driven agents have
     // the same PDP-visible policy as agents saved through the editor.
@@ -473,7 +498,7 @@ export async function adoptConfigImportedAgents(
   return { adopted, skipped };
 }
 
-async function seedMCPServers(
+export async function seedMCPServers(
   servers: Record<string, unknown>[],
 ): Promise<number> {
   if (servers.length === 0) return 0;
@@ -534,6 +559,10 @@ async function seedMCPServers(
       created_at: createdAt,
       updated_at: now,
     };
+    if (existing?.enabled === false && serverData.enabled === undefined) {
+      const { isSchedulerMcpServer } = await import("@/lib/dynamic-agents/schedulerMigration");
+      if (isSchedulerMcpServer(existing)) doc.enabled = false;
+    }
 
     await collection.replaceOne({ _id: serverId }, doc, { upsert: true });
     await reconcileConfigDrivenMcpServerRelationships({

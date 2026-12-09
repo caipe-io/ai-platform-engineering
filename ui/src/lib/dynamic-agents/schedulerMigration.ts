@@ -45,6 +45,20 @@ function isServer(server: MCPServerConfig, provider: string): boolean {
   });
 }
 
+export function isSchedulerMcpServer(server: MCPServerConfig): boolean {
+  return isServer(server, "scheduler");
+}
+
+export function isAutonomousMcpServer(server: MCPServerConfig): boolean {
+  return isServer(server, "autonomous");
+}
+
+export function isSchedulerMigrationEnabled(): boolean {
+  return /^(1|on|t|true|y|yes)$/i.test(
+    process.env.SCHEDULER_MIGRATION_ENABLED?.trim() ?? "",
+  );
+}
+
 /** Translate selected capabilities only, retaining unrelated MCP selections. */
 export function migrateSchedulerToolSelection(
   allowed: AllowedTools,
@@ -157,13 +171,7 @@ export function migrateSchedulerInterrupts(
         : Array.isArray(selection)
           ? selection
           : [];
-    const names = new Set([
-      ...selected,
-      ...Object.keys(policies ?? {}).flatMap((name) =>
-        name === "*" ? Object.keys(TOOL_NAMES) : [name],
-      ),
-    ]);
-    for (const name of names) {
+    for (const name of new Set(selected)) {
       const target = Object.hasOwn(TOOL_NAMES, name)
         ? TOOL_NAMES[name]
         : NATIVE_TOOLS.has(name)
@@ -219,16 +227,19 @@ export function preserveMigratedSchedulerSeed(
   const saved = existing.allowed_tools ?? {};
   const nativeId = Object.keys(saved).find((id) => nativeIds.has(id));
   if (
-    !selected.length || !nativeId || Object.hasOwn(allowed, nativeId) ||
+    !selected.length || !nativeId ||
     Object.keys(saved).some((id) => legacyIds.has(id))
   ) return null;
   // Reuse the same capability and approval checks as the original cutover.
   // YAML changes still apply, while saved native approval restrictions remain.
   const nativePolicy = existing.interrupt_on?.[nativeId];
+  const mapped = migrateSchedulerToolSelection(allowed, legacyIds, nativeId)!;
   return {
-    allowed: migrateSchedulerToolSelection(allowed, legacyIds, nativeId)!,
+    allowed: allowed[nativeId] === false ? { ...mapped, [nativeId]: false } : mapped,
     interrupts: migrateSchedulerInterrupts(
-      nativePolicy ? { ...interrupts, [nativeId]: nativePolicy } : interrupts,
+      nativePolicy
+        ? { ...interrupts, [nativeId]: { ...nativePolicy, ...interrupts?.[nativeId] } }
+        : interrupts,
       allowed,
       legacyIds,
       nativeId,
@@ -238,12 +249,7 @@ export function preserveMigratedSchedulerSeed(
 
 /** Run only for the explicit cutover, after the configured MCP catalog is seeded. */
 export async function migrateSchedulerAgentTools(): Promise<number> {
-  if (
-    !/^(1|on|t|true|y|yes)$/i.test(
-      process.env.SCHEDULER_MIGRATION_ENABLED?.trim() ?? "",
-    )
-  )
-    return 0;
+  if (!isSchedulerMigrationEnabled()) return 0;
   const agents = await getCollection<DynamicAgentConfig>("dynamic_agents");
   const servers = await getCollection<MCPServerConfig>("mcp_servers");
   const catalog = await servers.find({}).toArray();

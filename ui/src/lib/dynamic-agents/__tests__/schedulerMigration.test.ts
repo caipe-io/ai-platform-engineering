@@ -229,6 +229,24 @@ it("rejects conflicting approval policies for consolidated tools", () => {
     ),
   ).toThrow("conflict after consolidation");
 });
+it("ignores policies for tools outside the selected legacy capabilities", () => {
+  expect(migrateSchedulerInterrupts(
+    { scheduler: { update_schedule: true, pause_schedule: false, removed_tool: true } },
+    { scheduler: ["update_schedule"] }, legacy, "autonomous",
+  )).toEqual({ autonomous: { update_task: true } });
+});
+it("drops approval rules for a disabled legacy binding", () => {
+  expect(migrateSchedulerInterrupts(
+    { scheduler: { "*": { allowed_decisions: ["reject"] } }, autonomous: { update_task: true } },
+    { scheduler: false }, legacy, "autonomous",
+  )).toEqual({ autonomous: { update_task: true } });
+});
+it("still rejects conflicting active policies for an all-tools binding", () => {
+  expect(() => migrateSchedulerInterrupts(
+    { scheduler: { update_schedule: true, pause_schedule: false } },
+    { scheduler: true }, legacy, "autonomous",
+  )).toThrow("conflict after consolidation");
+});
 it("retains an existing stricter native approval wildcard", () => {
   expect(
     migrateSchedulerInterrupts(
