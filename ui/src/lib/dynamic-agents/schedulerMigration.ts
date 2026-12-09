@@ -124,6 +124,15 @@ function policyKey(policy: InterruptOn[string][string] | undefined): string {
   );
 }
 
+function effectivePolicy(policies: InterruptOn[string] | undefined, tool: string) {
+  let policy: InterruptOn[string][string] | undefined;
+  // The runtime applies entries in stored order, including wildcard overrides.
+  for (const [name, value] of Object.entries(policies ?? {})) {
+    if (name === tool || name === "*") policy = value;
+  }
+  return policy;
+}
+
 /** A consolidated tool cannot silently discard a narrower approval policy. */
 export function migrateSchedulerInterrupts(
   interrupts: InterruptOn | undefined,
@@ -166,7 +175,7 @@ export function migrateSchedulerInterrupts(
         );
       groups.set(target, [
         ...(groups.get(target) ?? []),
-        policies?.[name] ?? policies?.["*"],
+        effectivePolicy(policies, name),
       ]);
     }
   }
@@ -177,15 +186,54 @@ export function migrateSchedulerInterrupts(
         `Scheduler approval policies for '${tool}' conflict after consolidation. Align these policies before cutover.`,
       );
     const policy = policies[0];
-    const existing = native[tool] ?? native["*"];
+    const existing = effectivePolicy(native, tool);
     if (policy && existing && policyKey(policy) !== policyKey(existing))
       throw new Error(
         `Scheduler and Autonomous approval policies conflict for '${tool}'. Align these policies before cutover.`,
       );
-    if (policy && !existing) native[tool] = policy;
+    if (policy && !existing) {
+      delete native[tool];
+      native[tool] = policy;
+    }
   }
   if (Object.keys(native).length) next[nativeId] = native;
   return next;
+}
+
+/** Keep completed client conversion when unchanged legacy YAML is reapplied. */
+export function preserveMigratedSchedulerSeed(
+  allowed: AllowedTools,
+  interrupts: InterruptOn | undefined,
+  existing: DynamicAgentConfig,
+  catalog: MCPServerConfig[],
+): { allowed: AllowedTools; interrupts: InterruptOn | undefined } | null {
+  const legacyIds = new Set([
+    "scheduler",
+    ...catalog.filter((server) => isServer(server, "scheduler")).map((server) => server._id),
+  ]);
+  const nativeIds = new Set([
+    "autonomous",
+    ...catalog.filter((server) => isServer(server, "autonomous")).map((server) => server._id),
+  ]);
+  const selected = Object.keys(allowed).filter((id) => legacyIds.has(id));
+  const saved = existing.allowed_tools ?? {};
+  const nativeId = Object.keys(saved).find((id) => nativeIds.has(id));
+  if (
+    !selected.length || !nativeId || Object.hasOwn(allowed, nativeId) ||
+    Object.keys(saved).some((id) => legacyIds.has(id))
+  ) return null;
+  // Reuse the same capability and approval checks as the original cutover.
+  // YAML changes still apply, while saved native approval restrictions remain.
+  const nativePolicy = existing.interrupt_on?.[nativeId];
+  return {
+    allowed: migrateSchedulerToolSelection(allowed, legacyIds, nativeId)!,
+    interrupts: migrateSchedulerInterrupts(
+      nativePolicy ? { ...interrupts, [nativeId]: nativePolicy } : interrupts,
+      allowed,
+      legacyIds,
+      nativeId,
+    ),
+  };
 }
 
 /** Run only for the explicit cutover, after the configured MCP catalog is seeded. */

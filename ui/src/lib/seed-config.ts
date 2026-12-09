@@ -250,6 +250,7 @@ export async function seedAgents(
   // Resolve once per seed pass rather than per agent — the sub is the same
   // for every agent seeded in this call.
   const unlinkedServiceAccountSub = await resolveUnlinkedServiceAccountSub();
+  let migrationCatalog: MCPServerConfig[] | undefined;
   let count = 0;
 
   for (const agentData of agents) {
@@ -287,8 +288,28 @@ export async function seedAgents(
       (agentData.shared_with_teams as string[] | undefined) ?? []
     ).filter((slug) => slug && slug !== ownerTeamSlug);
 
-    const allowedTools =
+    let allowedTools =
       (agentData.allowed_tools as Record<string, string[] | boolean>) ?? {};
+    let interrupts = agentData.interrupt_on as DynamicAgentConfig["interrupt_on"];
+    // An unchanged YAML binding must not undo an already-completed cutover
+    // after its startup flag is disabled. Other YAML fields remain authoritative.
+    if (
+      existing &&
+      Object.keys(allowedTools).some((id) => !Object.hasOwn(existing.allowed_tools ?? {}, id))
+    ) {
+      migrationCatalog ??= await (await getCollection<MCPServerConfig>("mcp_servers"))
+        .find({}).toArray();
+      const { preserveMigratedSchedulerSeed } = await import(
+        "@/lib/dynamic-agents/schedulerMigration"
+      );
+      const preserved = preserveMigratedSchedulerSeed(
+        allowedTools, interrupts, existing, migrationCatalog,
+      );
+      if (preserved) {
+        allowedTools = preserved.allowed;
+        interrupts = preserved.interrupts;
+      }
+    }
     const hasConfiguredDatasourceIds = Array.isArray(agentData.datasource_ids);
     const hasConfiguredCollectionIds = Array.isArray(
       agentData.rag_collection_ids,
@@ -336,9 +357,7 @@ export async function seedAgents(
       features:
         (agentData.features as DynamicAgentConfig["features"]) ?? undefined,
       app_context_prompt: agentData.app_context_prompt as DynamicAgentConfig["app_context_prompt"],
-      interrupt_on:
-        (agentData.interrupt_on as DynamicAgentConfig["interrupt_on"]) ??
-        undefined,
+      interrupt_on: interrupts ?? undefined,
       enabled: (agentData.enabled as boolean) ?? true,
       owner_id: "system",
       is_system: false,

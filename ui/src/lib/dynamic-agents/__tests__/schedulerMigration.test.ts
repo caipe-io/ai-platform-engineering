@@ -239,6 +239,35 @@ it("retains an existing stricter native approval wildcard", () => {
     ),
   ).toEqual({ autonomous: { "*": true } });
 });
+it("rejects a later native wildcard that overrides the matching reject-only entry", () => {
+  const reject = { allowed_decisions: ["reject"] as "reject"[] };
+  expect(() => migrateSchedulerInterrupts(
+    { scheduler: { get_schedule: reject }, autonomous: { get_task: reject, "*": true } },
+    { scheduler: ["get_schedule"] }, legacy, "autonomous",
+  )).toThrow("Scheduler and Autonomous approval policies conflict");
+});
+it("accepts the effective explicit policy after an earlier native wildcard", () => {
+  const reject = { allowed_decisions: ["reject"] as "reject"[] };
+  const policies = { scheduler: { get_schedule: reject }, autonomous: { "*": true, get_task: reject } };
+  expect(migrateSchedulerInterrupts(policies, { scheduler: ["get_schedule"] }, legacy, "autonomous"))
+    .toEqual({ autonomous: policies.autonomous });
+});
+it("compares the effective legacy wildcard restriction rather than an overridden entry", () => {
+  const reject = { allowed_decisions: ["reject"] as "reject"[] };
+  expect(() => migrateSchedulerInterrupts(
+    { scheduler: { get_schedule: true, "*": reject }, autonomous: { get_task: true } },
+    { scheduler: ["get_schedule"] }, legacy, "autonomous",
+  )).toThrow("Scheduler and Autonomous approval policies conflict");
+});
+it("places a required policy after a later disabled wildcard", () => {
+  const reject = { allowed_decisions: ["reject"] as "reject"[] };
+  const result = migrateSchedulerInterrupts(
+    { scheduler: { get_schedule: reject }, autonomous: { get_task: false, "*": false } },
+    { scheduler: ["get_schedule"] }, legacy, "autonomous",
+  );
+  expect(Object.keys(result!.autonomous)).toEqual(["*", "get_task"]);
+  expect(result!.autonomous.get_task).toEqual(reject);
+});
 it("does not require Autonomous MCP when no legacy clients exist", async () => {
   catalog = [];
   documents = [
