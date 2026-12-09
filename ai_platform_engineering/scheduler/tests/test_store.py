@@ -94,7 +94,8 @@ def test_migrated_schedule_is_hidden_and_cannot_be_changed() -> None:
   assert store.count_for_owner("owner", "owner@example.com") == 0
   assert store.list() == []
   assert store.patch("example", {"enabled": True}) is None
-  assert store.delete("example") == 0
+  delete_result = store.delete("example")
+  assert delete_result == 0
   store.record_change_event("example", {"event_type": "changed"})
   store.set_cronjob_name("example", "replacement")
   store.record_run("example", status="ok")
