@@ -18,9 +18,15 @@ import { autonomousApi } from "./api";
 import { RunHistory } from "./RunHistory";
 import { WebhookSetupStep } from "./WebhookSetupStep";
 import { describeTrigger } from "./taskPresentation";
-import type { AutonomousTask, DelayedRun, TaskSaveResult } from "./types";
+import type {
+  AutonomousTask,
+  DelayedRun,
+  ScheduledChat,
+  TaskSaveResult,
+} from "./types";
 
-export type TaskDetailsView = "details" | "history" | "one-offs" | "versions";
+export type TaskDetailsView =
+  "details" | "history" | "chats" | "one-offs" | "versions";
 type TaskDetailsTab = TaskDetailsView;
 interface TaskDetailsDialogProps {
   task?: AutonomousTask;
@@ -128,8 +134,13 @@ function TaskDetailsContent({
   const [tab, setTab] = useState<TaskDetailsTab>(initialTab);
   const runRequest = useRef(0);
   const runRequestInFlight = useRef<number | null>(null);
+  const chatRequest = useRef(0);
   const [webhookSetup, setWebhookSetup] = useState<TaskSaveResult | null>(null);
   const [runs, setRuns] = useState<DelayedRun[] | null>(null);
+  const [scheduledChats, setScheduledChats] = useState<ScheduledChat[] | null>(
+    null,
+  );
+  const [chatError, setChatError] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [runAt, setRunAt] = useState("");
   const [reason, setReason] = useState("");
@@ -166,15 +177,39 @@ function TaskDetailsContent({
     },
     [task.id],
   );
+  const loadChats = useCallback(async () => {
+    const request = ++chatRequest.current;
+    try {
+      const response = await autonomousApi.listScheduledChats(task.id);
+      if (request !== chatRequest.current) return;
+      setScheduledChats(response);
+      setChatError(null);
+    } catch (err) {
+      if (request !== chatRequest.current) return;
+      setChatError(
+        err instanceof Error
+          ? err.message
+          : "Could not load previous scheduled chats.",
+      );
+    }
+  }, [task.id]);
   useEffect(
     () => () => {
       runRequest.current += 1;
+      chatRequest.current += 1;
     },
     [],
   );
   useEffect(() => {
     if (tab === "one-offs") void loadRuns();
   }, [tab, loadRuns]);
+  useEffect(() => {
+    if (tab !== "chats") return;
+    void loadChats();
+    return () => {
+      chatRequest.current += 1;
+    };
+  }, [tab, loadChats]);
   useEffect(() => {
     if (
       tab !== "one-offs" ||
@@ -242,6 +277,11 @@ function TaskDetailsContent({
         <TabsTrigger value="history" className="shrink-0">
           Run history
         </TabsTrigger>
+        {task.migration?.source === "scheduler" && (
+          <TabsTrigger value="chats" className="shrink-0">
+            Previous chats{scheduledChats ? ` (${scheduledChats.length})` : ""}
+          </TabsTrigger>
+        )}
         <TabsTrigger value="one-offs" className="shrink-0">
           One-off runs{runs ? ` (${runs.length})` : ""}
         </TabsTrigger>
@@ -267,6 +307,34 @@ function TaskDetailsContent({
             </Link>
           )}
 
+          {task.migration?.source === "scheduler" &&
+            task.last_run &&
+            !task.last_run.run_id && (
+              <section
+                className="my-4 space-y-2 rounded-md border border-border p-3 text-sm"
+                aria-label="Last Scheduler run"
+              >
+                <h3 className="font-medium">Last Scheduler run</h3>
+                <p
+                  className={
+                    task.last_run.status === "failed"
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  }
+                >
+                  <span className="capitalize">{task.last_run.status}</span>
+                  {" · "}
+                  <time dateTime={task.last_run.started_at}>
+                    {new Date(task.last_run.started_at).toLocaleString()}
+                  </time>
+                </p>
+                {task.last_run.error && (
+                  <p className="whitespace-pre-wrap break-words text-destructive">
+                    {task.last_run.error}
+                  </p>
+                )}
+              </section>
+            )}
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="block">Schedule: </dt>
@@ -307,6 +375,16 @@ function TaskDetailsContent({
                 </dd>
               </div>
             )}
+            {Object.entries(task.attributes ?? {}).map(([key, value]) => (
+              <div key={key}>
+                <dt className="block">{key}: </dt>
+                <dd className="block break-words">
+                  {typeof value === "object"
+                    ? JSON.stringify(value)
+                    : String(value)}
+                </dd>
+              </div>
+            ))}
           </dl>
           <section className="mt-6 space-y-2">
             <h3 className="text-sm font-medium">Task prompt</h3>
@@ -322,6 +400,55 @@ function TaskDetailsContent({
             refreshKey={refreshKey}
             allowFollowUp
           />
+        </TabsContent>
+        <TabsContent value="chats" className="mt-0">
+          {chatError && (
+            <div>
+              <p role="alert" className="text-sm text-destructive">
+                {chatError}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void loadChats()}
+              >
+                Retry loading previous chats
+              </Button>
+            </div>
+          )}
+          {scheduledChats === null && !chatError && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading previous chats…
+            </p>
+          )}
+          {scheduledChats?.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No previous scheduled chats.
+            </p>
+          )}
+          {scheduledChats && scheduledChats.length > 0 && (
+            <ul
+              className="divide-y divide-border"
+              aria-label="Previous scheduled chats"
+            >
+              {scheduledChats.map((chat) => (
+                <li key={chat.id} className="flex flex-col gap-1 py-3">
+                  <Link
+                    href={`/chat/${encodeURIComponent(chat.id)}`}
+                    className="break-words text-sm font-medium text-primary hover:underline"
+                  >
+                    {chat.title}
+                  </Link>
+                  <time
+                    dateTime={chat.created_at}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {new Date(chat.created_at).toLocaleString()}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          )}
         </TabsContent>
         <TabsContent value="one-offs" className="mt-0 text-sm">
           {runError && (
@@ -416,10 +543,18 @@ function TaskDetailsContent({
                 <span className="font-medium">{run.status}</span> ·{" "}
                 {new Date(run.run_at).toLocaleString()}
                 {run.reason && <p>{run.reason}</p>}
+                {run.retry_num != null && (
+                  <p>
+                    Retry {run.retry_num}
+                    {run.retry_limit != null ? ` of ${run.retry_limit}` : ""}
+                  </p>
+                )}
+                {run.http_status != null && <p>HTTP {run.http_status}</p>}
                 {run.error && <p className="text-destructive">{run.error}</p>}
                 <details className="mt-1">
                   <summary className="cursor-pointer">Run details</summary>
                   <p>Run ID: {run.one_off_run_id}</p>
+                  {run.job_name && <p>Previous runner job: {run.job_name}</p>}
                   {run.completed_at && (
                     <p>
                       Completed: {new Date(run.completed_at).toLocaleString()}
@@ -532,6 +667,17 @@ function TaskDetailsContent({
               </li>
             ))}
           </ul>
+          {task.migration?.events?.map((event, index) => (
+            <details key={index} className="mt-2 text-muted-foreground">
+              <summary className="cursor-pointer">
+                {String(event.occurred_at ?? "")}:{" "}
+                {String(event.event_type ?? "Schedule updated")}
+              </summary>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
+                {JSON.stringify(event, null, 2)}
+              </pre>
+            </details>
+          ))}
           {versions.length === 0 && (
             <p className="text-muted-foreground">No previous versions.</p>
           )}

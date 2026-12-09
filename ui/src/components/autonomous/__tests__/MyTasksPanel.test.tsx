@@ -642,3 +642,108 @@ it("retains pending request IDs across section dismissal and clears them for ano
   );
   await waitFor(() => expect(requests.size).toBe(0));
 });
+
+it("shows migration information only to affected task owners", async () => {
+  const { rerender } = render(
+    <MyTasksPanel agents={agents} currentUserEmail="first@example.com" />,
+  );
+  await waitFor(() => expect(mockGetSettings).toHaveBeenCalled());
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+  mockGetSettings.mockResolvedValue({
+    minimum_schedule_interval_seconds: 1800,
+    enabled_webhook_providers: ["github"],
+    migrated_schedule_count: 2,
+  });
+  rerender(
+    <MyTasksPanel agents={agents} currentUserEmail="second@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toHaveTextContent(
+    "paused states, one-off runs and history have been preserved",
+  );
+});
+
+it("keeps migration information after imported tasks have been deleted", async () => {
+  mockGetSettings.mockResolvedValue({
+    minimum_schedule_interval_seconds: 1800,
+    enabled_webhook_providers: ["github"],
+    migrated_schedule_count: 1,
+  });
+  mockListTasks.mockResolvedValue([]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+});
+
+it("does not show a former user's migration information after the identity changes", async () => {
+  let finishOld!: (value: unknown) => void;
+  mockGetSettings
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    )
+    .mockResolvedValue({
+      minimum_schedule_interval_seconds: 1800,
+      enabled_webhook_providers: ["github"],
+      migrated_schedule_count: 0,
+    });
+  const { rerender } = render(
+    <MyTasksPanel agents={agents} currentUserEmail="first@example.com" />,
+  );
+  rerender(
+    <MyTasksPanel agents={agents} currentUserEmail="second@example.com" />,
+  );
+  await act(async () => {
+    finishOld({
+      minimum_schedule_interval_seconds: 1800,
+      enabled_webhook_providers: ["github"],
+      migrated_schedule_count: 3,
+    });
+  });
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+});
+
+it("shows the notice from an owned imported task when settings cannot be read", async () => {
+  mockGetSettings.mockRejectedValue(new Error("Settings unavailable"));
+  mockListTasks.mockResolvedValue([
+    {
+      ...task("imported", "deploy-agent", "test-user@example.com"),
+      migration: {
+        source: "scheduler",
+        schedule_id: "imported",
+        migrated_at: "2026-12-01T00:00:00Z",
+      },
+    },
+  ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+});
+
+it("keeps the migration notice visible with no remaining tasks or available agents", async () => {
+  mockGetSettings.mockResolvedValue({
+    minimum_schedule_interval_seconds: 1800,
+    enabled_webhook_providers: ["github"],
+    migrated_schedule_count: 1,
+  });
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/No agents have autonomous turned on yet/),
+  ).toBeInTheDocument();
+});

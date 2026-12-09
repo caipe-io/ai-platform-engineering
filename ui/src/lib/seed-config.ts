@@ -1980,4 +1980,8 @@ export async function applySeedConfig(): Promise<void> {
   } catch (err) {
     console.error("[seed-config] team-scope sync threw:", err);
   }
+  const { migrateSchedulerAgentTools } = await import("@/lib/dynamic-agents/schedulerMigration");
+  const migratedSchedulerClients = await migrateSchedulerAgentTools();
+  if (migratedSchedulerClients > 0) console.log(`[seed-config] Migrated ${migratedSchedulerClients} Scheduler MCP client(s) to Autonomous`);
+
 }
