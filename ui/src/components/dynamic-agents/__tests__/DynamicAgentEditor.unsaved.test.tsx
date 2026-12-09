@@ -184,6 +184,336 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
     jest.restoreAllMocks();
   });
 
+  it("keeps the editor clean when request_user_input is enabled", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithRequestUserInput = {
+      ...fixtureAgent,
+      builtin_tools: {
+        request_user_input: { enabled: true },
+      },
+      interrupt_on: {},
+    } as DynamicAgentConfig;
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithRequestUserInput}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Agents" })
+    );
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
+  });
+
+  it("marks the editor dirty when an approval rule is removed", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithApproval: DynamicAgentConfig = {
+      ...fixtureAgent,
+      allowed_tools: { github: ["create_issue"] },
+      interrupt_on: {
+        github: { create_issue: true },
+      },
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithApproval}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Advanced"));
+
+    fireEvent.click(screen.getByText("Human Approval"));
+
+    fireEvent.click(screen.getByTitle("Remove rule"));
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Back to Agents",
+      })
+    );
+
+    expect(screen.getByText("Keep editing")).toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("clears dirty state when an approval rule is restored", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithApproval: DynamicAgentConfig = {
+      ...fixtureAgent,
+      interrupt_on: {
+        builtin: { "*": true },
+      },
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithApproval}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByText("Human Approval"));
+
+    // Step 1: Remove existing approval rule.
+    fireEvent.click(screen.getByTitle("Remove rule"));
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    // Step 2: Restore the same builtin All tools rule.
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+    });
+
+    // Step 3: Back should work without warning.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Agents" })
+    );
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
+  });
+
+  it("marks the editor dirty when knowledge restriction is disabled", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithKnowledge: DynamicAgentConfig = {
+      ...fixtureAgent,
+      allowed_tools: { "knowledge-base": true },
+      datasource_ids: ["source-1"],
+      rag_collection_ids: [],
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithKnowledge}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Knowledge"));
+
+    const restrictSwitch = screen.getByRole("switch", {
+      name: /Restrict to collections or datasources/i,
+    });
+
+    expect(restrictSwitch).not.toBeDisabled();
+    expect(restrictSwitch).toBeChecked();
+
+    fireEvent.click(restrictSwitch);
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Agents" })
+    );
+
+    expect(screen.getByText("Keep editing")).toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("clears dirty state when knowledge restriction is restored", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithKnowledge: DynamicAgentConfig = {
+      ...fixtureAgent,
+      allowed_tools: { "knowledge-base": true },
+      datasource_ids: ["source-1"],
+      rag_collection_ids: [],
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithKnowledge}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Knowledge"));
+
+    const restrictSwitch = screen.getByRole("switch", {
+      name: /Restrict to collections or datasources/i,
+    });
+
+    expect(restrictSwitch).toBeChecked();
+    expect(restrictSwitch).not.toBeDisabled();
+
+    // Step 1: Turn restriction OFF.
+    fireEvent.click(restrictSwitch);
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    // Step 2: Turn restriction back ON.
+    fireEvent.click(restrictSwitch);
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+    });
+
+    // Step 3: Back should work without an unsaved-changes warning.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Agents" })
+    );
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
+  });
+
+  it("marks the editor dirty when an active custom theme color changes", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithCustomTheme: DynamicAgentConfig = {
+      ...fixtureAgent,
+      ui: {
+        gradient_theme: "custom",
+        custom_theme_config: {
+          gradient_from: "#6366f1",
+          gradient_to: "#1e1b4b",
+          accent_color: "#ffffff",
+        },
+      },
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithCustomTheme}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Custom"));
+
+    const gradientInput = screen.getByPlaceholderText("#6366f1");
+
+    fireEvent.change(gradientInput, {
+      target: { value: "#e11d48" },
+    });
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
+
+    expect(screen.getByText("Keep editing")).toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("clears dirty state when a custom theme color is restored", async () => {
+    const onCancel = jest.fn();
+    const onSave = jest.fn();
+
+    const agentWithCustomTheme: DynamicAgentConfig = {
+      ...fixtureAgent,
+      ui: {
+        gradient_theme: "custom",
+        custom_theme_config: {
+          gradient_from: "#6366f1",
+          gradient_to: "#1e1b4b",
+          accent_color: "#ffffff",
+        },
+      },
+    };
+
+    render(
+      <DynamicAgentEditor
+        agent={agentWithCustomTheme}
+        onCancel={onCancel}
+        onSave={onSave}
+      />
+    );
+
+    await flushAsync();
+
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(screen.getByText("Custom"));
+
+    const gradientInput = screen.getByPlaceholderText("#6366f1");
+
+    // First change: the editor should become dirty.
+    fireEvent.change(gradientInput, {
+      target: { value: "#e11d48" },
+    });
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    // Undo: restore the originally saved color.
+    fireEvent.change(gradientInput, {
+      target: { value: "#6366f1" },
+    });
+
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Agents" })
+    );
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
+  });
+
   it("clean form: clicking back invokes onCancel directly, no dialog", async () => {
     const onCancel = jest.fn();
     const onSave = jest.fn();
@@ -194,7 +524,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
     expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
 
     // Back button is the first ghost icon button (the ArrowLeft in the header).
-    const backButton = screen.getByRole("button", { name: "Back to Agents", exact: true });
+    const backButton = screen.getByRole("button", { name: "Back to Agents" });
     fireEvent.click(backButton);
 
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -218,7 +548,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
       expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true)
     );
 
-    const backButton = screen.getByRole("button", { name: "Back to Agents", exact: true });
+    const backButton = screen.getByRole("button", { name: "Back to Agents" });
     fireEvent.click(backButton);
 
     expect(screen.getByText("Keep editing")).toBeInTheDocument();
@@ -239,7 +569,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
       expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true)
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Agents", exact: true })); // back arrow → opens dialog
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" })); // back arrow → opens dialog
     fireEvent.click(screen.getByText("Keep editing"));
 
     expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
@@ -261,7 +591,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
       expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true)
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Agents", exact: true })); // back arrow → opens dialog
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" })); // back arrow → opens dialog
     fireEvent.click(screen.getByText("Discard changes"));
 
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -294,7 +624,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
     expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
 
     // Back arrow goes straight to onCancel because dirty stays false.
-    fireEvent.click(screen.getByRole("button", { name: "Back to Agents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
   });
@@ -369,7 +699,7 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
     expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
 
     // Back-click should still open the dialog.
-    fireEvent.click(screen.getByRole("button", { name: "Back to Agents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents"}));
     expect(screen.getByText("Keep editing")).toBeInTheDocument();
     expect(onCancel).not.toHaveBeenCalled();
   });
