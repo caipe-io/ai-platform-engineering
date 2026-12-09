@@ -308,7 +308,9 @@ class TestRunStoreWiring:
         assert invoke_da.await_args.kwargs["client_context"] is None
 
     @pytest.mark.parametrize("one_off", [False, True])
-    async def test_migrated_task_preserves_template_context(self, store, task, one_off):
+    async def test_migrated_task_preserves_template_context(
+        self, store: _DictRunStore, task: TaskDefinition, one_off: bool
+    ) -> None:
         task = task.model_copy(update={
             "attributes": {"project": "example"},
             "migration": {"source": "scheduler", "schedule_id": "sched_example"},

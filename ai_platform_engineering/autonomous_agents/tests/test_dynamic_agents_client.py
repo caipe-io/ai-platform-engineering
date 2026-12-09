@@ -562,7 +562,7 @@ class TestInvokeDynamicAgentStreaming:
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_passes_structured_client_context_for_system_templates(configured, streaming):
+async def test_passes_structured_client_context_for_system_templates(configured: None, streaming: bool) -> None:
     context = {"source": "scheduler", "attributes": {"project": "example"}}
     if streaming:
         factory, client = _mock_streaming_client(_stream_response(200, _sse("done", {})))

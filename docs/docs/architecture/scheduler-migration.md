@@ -58,6 +58,8 @@ After deployment, owners manage the imported tasks in **Autonomous**. The migrat
 switch can be disabled in both components afterward. Source receipts remain, and
 owners see the notice while they still have migrated tasks.
 Disabling the switch does not transfer execution back to Scheduler.
+If YAML omits `enabled` for an already-disabled Scheduler MCP entry, startup
+keeps it disabled. An explicit YAML value remains authoritative.
 
 ## Existing agents and history
 
@@ -66,6 +68,12 @@ MCP equivalents during migration. Existing ownership and other provider
 connections remain unchanged. Start a **new chat** to use the updated agent
 configuration; older conversations retain their saved configuration and history.
 There is no permanent legacy scheduling API or gateway alias in this change.
+
+Enabling the migration switch opts in to these native tool capabilities.
+For example, `update_schedule` becomes `update_task`, which supports changing
+trigger types as well as cron settings. Enable migration only when these native
+capabilities match the agents' intended permissions. Task ownership, agent access
+and minimum recurring intervals remain enforced.
 
 The native Autonomous MCP continues to use the shared `mcp-server` chart. Enable
 it with `tags.mcp-autonomous=true` and keep the normal caller-token and owner
