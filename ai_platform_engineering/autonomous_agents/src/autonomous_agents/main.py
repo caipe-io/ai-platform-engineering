@@ -31,6 +31,7 @@ from autonomous_agents.services.scheduler import (
     get_scheduler,
     register_scheduler_tasks,
 )
+from autonomous_agents.services.scheduler_migration import migrate_schedules
 from autonomous_agents.services.secret_encryption import WebhookSecretEncryptionError
 from autonomous_agents.services.task_lifecycle import set_task_store
 from autonomous_agents.services.task_runner import (
@@ -109,6 +110,13 @@ async def lifespan(app: FastAPI):
         )
 
     task_store = MongoTaskStoreAdapter(mongo)
+    if settings.scheduler_migration_enabled:
+        try:
+            migrated = await migrate_schedules(mongo)
+        except Exception:
+            reset_mongo_service()
+            raise
+        logger.info("Migrated %d Scheduler task(s) before starting Autonomous dispatch", migrated)
     run_store = MongoRunStoreAdapter(mongo)
     logger.info(
         "TaskStore + RunStore: MongoDB (db=%s, tasks=%s, runs=%s)",

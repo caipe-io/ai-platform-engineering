@@ -299,6 +299,9 @@ class TaskDefinition(BaseModel):
     )
     enabled: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    edit_agent_id: str | None = None
+    migration: dict[str, Any] | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     schedule_generation: int = Field(default=0, ge=0)
