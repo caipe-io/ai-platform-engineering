@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, suggestedAgentHandle, type ChatDirectoryAgent } from "@/lib/chat-coordination";
+import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, RESERVED_HANDLES, suggestedAgentHandle, type ChatDirectoryAgent } from "@/lib/chat-coordination";
 import type { ChatCoordination } from "@/hooks/use-chat-coordination";
 
 function skillLabel(path: string): string {
@@ -71,7 +71,7 @@ export function AddChatAgentDialog({ coordination, disabled }: { coordination: C
     if (!value) resetDirectory();
   };
 
-  const duplicateHandle = handle === "primary" || coordination.agents.some(agent => agent.handle === handle);
+  const duplicateHandle = RESERVED_HANDLES.has(handle) || coordination.agents.some(agent => agent.handle === handle);
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!selected || duplicateHandle || !AGENT_HANDLE_PATTERN.test(handle)) return;

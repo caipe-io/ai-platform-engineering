@@ -2,7 +2,7 @@ import { a2aRegistryId, chatA2AAgent, prepareChatA2AExecution } from "@/lib/chat
 import { primaryCoordinationMessage } from "@/lib/coordination/context.server";
 import { getCoordinationFeatures } from "@/lib/coordination/features.server";
 import { coordinationPolicy } from "@/lib/coordination/policy.server";
-import { prepareSlimTeamTurn } from "@/lib/coordination/slim-team.server";
+import { prepareSlimTeamTurn, SLIM_TEAM_DISPATCH } from "@/lib/coordination/slim-team.server";
 import { ApiError } from "@/lib/api-error";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -336,7 +336,9 @@ export async function startHarnessGatewayRun(
   let message: string | NextResponse;
   let slimTeamMessage: string | null = null;
   try {
-    if (!purpose?.summary && coordinationFeatures?.team) {
+    // The SLIM team runs only for a message that starts with @team.
+    if (!purpose?.summary && (body.client_context as Record<string, unknown> | undefined)?.coordination_dispatch === SLIM_TEAM_DISPATCH) {
+      if (!coordinationFeatures?.team) throw new ApiError("Turn on Team coordination in this chat to use @team.", 409);
       slimTeamMessage = await prepareSlimTeamTurn(body, auth, admission, coordination);
     }
     message = purpose?.summary ? String(body.message ?? "") :

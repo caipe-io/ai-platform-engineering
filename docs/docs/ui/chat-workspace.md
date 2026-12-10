@@ -283,11 +283,16 @@ credentials.
 
 ### AgentBridge SLIM preview
 
-An opt-in preview runs supported skills when the chat owner sends a team
-request to the primary agent. The server checks Use permission and Directory
-approval for each eligible teammate. The first run creates a Substrate actor
-from its approved template. Later runs reuse the same actor for that caller,
-chat, and teammate, and the broker suspends idle actors after their work.
+An opt-in preview runs supported skills when the chat owner starts a message
+with `@team`, for example `@team Review this draft`. Other messages go to the
+primary agent as usual, and it can plan and hand off work on its own. `@team`
+appears in the mention menu only when Team coordination is on and the chat has
+joined at least one configured SLIM teammate. If the team can't run, the chat
+says why instead of answering without it. The server checks Use permission and
+Directory approval for each eligible teammate. The first run creates a
+Substrate actor from its approved template. Later runs reuse the same actor for
+that caller, chat, and teammate, and the broker suspends idle actors after
+their work.
 
 The six-skill demo joins a summarizer, reviewer, risk checker, action planner,
 evidence verifier, and editor using **Find by skill**. The summarizer shares

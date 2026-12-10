@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { prepareSlimTeamTurn } from "../slim-team.server";
+import { hasSlimTeammates, prepareSlimTeamTurn } from "../slim-team.server";
 import { listSlimTeamActivity } from "../slim-activity.server";
 
 const mockAccess = jest.fn();
@@ -35,7 +35,8 @@ const auth = { subject: "example-owner", email: "owner@example.test" };
 const fence = { _id: "test-fence", generation: "test-generation" };
 const policy = { _id: "example-chat", mode: "team" as const, owner: auth.subject,
   sessionId: "example-session", generation: "test-policy", expiresAt: new Date(Date.now() + 60_000) };
-const body = { agent_id: "primary", conversation_id: "example-chat", message: "Review the draft" };
+const body = { agent_id: "primary", conversation_id: "example-chat", message: "Review the draft",
+  client_context: { coordination_dispatch: "slim_team" } };
 const chat = { _id: body.conversation_id, participants: [{ type: "agent", id: "primary" }], coordination_agents: [
   { agent_id: summary, handle: "summary", name: "Summary" },
   { agent_id: review, handle: "review", name: "Review" },
@@ -54,13 +55,33 @@ beforeEach(() => {
 
 afterEach(() => { process.env = originalEnv; });
 
-it("leaves direct mentions and chats without matching profiles on the usual path", async () => {
-  await expect(prepareSlimTeamTurn({ ...body, client_context: { coordination_dispatch: "direct" } },
-    auth, fence, policy)).resolves.toBeNull();
+it("leaves every message without @team on the usual primary path", async () => {
+  for (const clientContext of [undefined, { coordination_dispatch: "automatic" }, { coordination_dispatch: "direct" }]) {
+    await expect(prepareSlimTeamTurn({ ...body, client_context: clientContext }, auth, fence, policy)).resolves.toBeNull();
+  }
   expect(mockAccess).not.toHaveBeenCalled();
+});
+
+it("explains why @team cannot run instead of answering without the team", async () => {
   mockAccess.mockResolvedValue({ denial: null, conversation: { ...chat, coordination_agents: [] } });
-  await expect(prepareSlimTeamTurn(body, auth, fence, policy)).resolves.toBeNull();
+  await expect(prepareSlimTeamTurn(body, auth, fence, policy))
+    .rejects.toMatchObject({ statusCode: 409, message: "Add SLIM teammates to this chat before using @team." });
   expect(mockDirectory).not.toHaveBeenCalled();
+  await expect(prepareSlimTeamTurn(body, auth, fence, { ...policy, mode: "mentions" as const }))
+    .rejects.toMatchObject({ statusCode: 409, message: "Turn on Team coordination in this chat to use @team." });
+  await expect(prepareSlimTeamTurn(body, auth, fence, { ...policy, owner: "someone-else" }))
+    .rejects.toMatchObject({ statusCode: 403 });
+  delete process.env.CAIPE_SLIM_TEAM_SOCKET;
+  await expect(prepareSlimTeamTurn(body, auth, fence, policy)).rejects.toMatchObject({ statusCode: 503 });
+});
+
+it("reports @team as available only for configured teammates", () => {
+  expect(hasSlimTeammates(chat.coordination_agents)).toBe(true);
+  expect(hasSlimTeammates([{ agent_id: "a2a-remote-other" }])).toBe(false);
+  process.env.CAIPE_SLIM_TEAM_PROFILES = "not json";
+  expect(hasSlimTeammates(chat.coordination_agents)).toBe(false);
+  delete process.env.CAIPE_SLIM_TEAM_SOCKET;
+  expect(hasSlimTeammates(chat.coordination_agents)).toBe(false);
 });
 
 it("rejects a joined reviewer whose Directory record lacks approval", async () => {

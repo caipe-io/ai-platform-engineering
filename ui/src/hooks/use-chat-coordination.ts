@@ -10,6 +10,8 @@ export interface ChatHandoff { _id: string; handle: string; status: string; last
 export interface ChatCoordination {
   enabled?: boolean;
   teamAvailable?: boolean;
+  /** A message that starts with @team can run this chat's SLIM team. */
+  slimTeamAvailable?: boolean;
   activityAvailable?: boolean;
   mode?: "mentions" | "team";
   handoffs?: ChatHandoff[];
@@ -47,6 +49,7 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
   const [enabled, setEnabled] = useState(true);
   const [directoryAvailable, setDirectoryAvailable] = useState(false);
   const [activityAvailable, setActivityAvailable] = useState(false);
+  const [slimTeamAvailable, setSlimTeamAvailable] = useState(false);
   const [teamAvailable, setTeamAvailable] = useState(true);
   const [mode, setModeState] = useState<"mentions" | "team">("mentions");
   const [handoffs, setHandoffs] = useState<ChatHandoff[]>([]);
@@ -68,12 +71,13 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
         fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/agents`, { signal, cache: "no-store" }),
         fetch("/api/dynamic-agents/available", { signal, cache: "no-store" }),
       ]);
-      const membership = await readData<{ enabled?: boolean; team_available?: boolean; activity_available?: boolean; directory_available?: boolean; remote_agents?: DynamicAgentConfig[]; agents: ChatCoordinationAgent[]; can_manage: boolean; available: boolean; mode?: "mentions" | "team"; handoffs?: ChatHandoff[]; slim_activity?: SlimTeamActivitySummary[] }>(membershipResponse);
+      const membership = await readData<{ enabled?: boolean; team_available?: boolean; activity_available?: boolean; slim_team_available?: boolean; directory_available?: boolean; remote_agents?: DynamicAgentConfig[]; agents: ChatCoordinationAgent[]; can_manage: boolean; available: boolean; mode?: "mentions" | "team"; handoffs?: ChatHandoff[]; slim_activity?: SlimTeamActivitySummary[] }>(membershipResponse);
       const catalog = await readData<DynamicAgentConfig[]>(catalogResponse);
       if (signal?.aborted) return;
       setEnabled(membership.enabled !== false);
       setTeamAvailable(membership.team_available !== false);
       setActivityAvailable(membership.activity_available === true);
+      setSlimTeamAvailable(membership.slim_team_available === true);
       setDirectoryAvailable(membership.directory_available === true);
       if (membership.enabled === false) setSelection({ conversationId, agentId: primaryAgentId });
       setAgents(membership.agents);
@@ -179,7 +183,7 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
     return () => { controller.abort(); clearInterval(timer); };
   }, [mode, conversationId, hasActiveHandoff]);
 
-  return { activityAvailable, enabled, teamAvailable, mode, handoffs, setMode, agents, availableAgents, canManage, available, loading, error,
+  return { activityAvailable, enabled, teamAvailable, slimTeamAvailable, mode, handoffs, setMode, agents, availableAgents, canManage, available, loading, error,
     primaryAgentId, selectedAgentId, selectAgent, refresh, addAgent, prepareTeam, stopTeam, loadSlimActivity,
     slimActivity: teamActivity?.conversationId === conversationId ? teamActivity.turns : undefined,
     listDirectoryAgents: directoryAvailable ? listDirectoryAgents : undefined };

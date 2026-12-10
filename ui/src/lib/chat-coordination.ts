@@ -23,6 +23,10 @@ export interface ChatDirectoryAgent {
 
 export const MAX_COORDINATION_AGENTS = 8;
 export const AGENT_HANDLE_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
+/** Reserved mention: a message that starts with `@team` runs the chat's SLIM team. */
+export const TEAM_MENTION = "team";
+/** Mentions that address the chat itself, never a joined agent. */
+export const RESERVED_HANDLES: ReadonlySet<string> = new Set(["primary", TEAM_MENTION]);
 
 export function conversationHasAgent(
   conversation: { participants: Participant[]; coordination_agents?: ChatCoordinationAgent[] },
@@ -36,7 +40,7 @@ export function conversationHasAgent(
 
 export function suggestedAgentHandle(name: string): string {
   const handle = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
-  return AGENT_HANDLE_PATTERN.test(handle) && handle !== "primary" ? handle : "helper";
+  return AGENT_HANDLE_PATTERN.test(handle) && !RESERVED_HANDLES.has(handle) ? handle : "helper";
 }
 
 export interface AgentMentionToken { handle: string; start: number; end: number; }

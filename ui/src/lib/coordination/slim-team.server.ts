@@ -130,25 +130,50 @@ function readConfiguration() {
   }
 }
 
-/** The preview worker only runs provisionable Directory teammates in an owner-authorized turn. */
+/** Client dispatch for a message that starts with the reserved `@team` mention. */
+export const SLIM_TEAM_DISPATCH = "slim_team";
+const TEAM_COORDINATION_REQUIRED = "Turn on Team coordination in this chat to use @team.";
+const TEAMMATES_REQUIRED = "Add SLIM teammates to this chat before using @team.";
+
+/** True when this server can run a SLIM team made of some of these chat agents. */
+export function hasSlimTeammates(agents: readonly { agent_id: string }[]): boolean {
+  if (!process.env.CAIPE_SLIM_TEAM_SOCKET) return false;
+  try {
+    const { profiles } = readConfiguration();
+    return agents.some(agent => Object.hasOwn(profiles, agent.agent_id));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Runs the SLIM team only when the user asked for it with `@team`. Every other
+ * message goes to the primary agent, which can plan and hand off on its own.
+ * The preview worker only runs provisionable Directory teammates in an owner-authorized turn.
+ */
 export async function prepareSlimTeamTurn(
   body: Record<string, unknown>, auth: AuthResult, fence: Fence | null, policy: CoordinationPolicy | null,
 ): Promise<string | null> {
-  if (!process.env.CAIPE_SLIM_TEAM_SOCKET || !fence || !auth.subject || auth.isServiceAccount ||
-      policy?.mode !== "team" || policy.owner !== auth.subject || !policy.sessionId || policy.expiresAt <= new Date() ||
-      (body.command && body.command !== "start") ||
-      (body.client_context as Record<string, unknown> | undefined)?.coordination_dispatch === "direct") return null;
+  if ((body.client_context as Record<string, unknown> | undefined)?.coordination_dispatch !== SLIM_TEAM_DISPATCH ||
+      (body.command && body.command !== "start")) return null;
+  if (!process.env.CAIPE_SLIM_TEAM_SOCKET) throw new ApiError("The SLIM team isn't available on this server.", 503);
+  if (!auth.subject || auth.isServiceAccount || (policy && policy.owner !== auth.subject)) {
+    throw new ApiError("Only the chat owner can start this SLIM team", 403);
+  }
+  if (!fence || policy?.mode !== "team" || !policy.sessionId || policy.expiresAt <= new Date()) {
+    throw new ApiError(TEAM_COORDINATION_REQUIRED, 409);
+  }
   const { socket, profiles } = readConfiguration();
   const chatId = String(body.conversation_id);
   const access = await authorizeConversationWriteAccess(auth, chatId, String(body.agent_id));
   if (access.denial) throw new ApiError("Chat access denied", 403);
-  if (getAgentId(access.conversation) !== body.agent_id) return null;
+  if (getAgentId(access.conversation) !== body.agent_id) throw new ApiError("Send @team messages to the chat's primary agent.", 400);
   const profileById = new Map(Object.entries(profiles));
   const roster = (access.conversation.coordination_agents ?? []).flatMap(peer => {
     const role = profileById.get(peer.agent_id);
     return role ? [{ ...peer, role }] : [];
   }).sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
-  if (!roster.length) return null;
+  if (!roster.length) throw new ApiError(TEAMMATES_REQUIRED, 409);
 
   if (!isImplicitConversationOwner({ sub: auth.subject }, auth.email ?? "", access.conversation)) {
     throw new ApiError("Only the chat owner can start this SLIM team", 403);

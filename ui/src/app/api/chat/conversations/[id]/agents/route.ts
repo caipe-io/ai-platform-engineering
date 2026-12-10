@@ -4,13 +4,14 @@ import { getCoordinationFeatures } from "@/lib/coordination/features.server";
 import { coordinationPolicy, setCoordinationPolicy } from "@/lib/coordination/policy.server";
 import { listHandoffs, stopHandoffs } from "@/lib/coordination/handoffs.server";
 import { getSlimTeamActivity, listSlimTeamActivity, SLIM_ACTIVITY_TURN_ID } from "@/lib/coordination/slim-activity.server";
+import { hasSlimTeammates } from "@/lib/coordination/slim-team.server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { authorizeConversationReadAccess } from "@/app/api/v1/chat/_conversation-authz";
 import { authenticateChatStreamRequest } from "@/app/api/v1/chat/_stream-auth";
 import { ApiError, validateConversationId, withErrorHandler } from "@/lib/api-middleware";
 import { findAgenticAppAssistantStream } from "@/lib/agentic-apps/assistant-stream";
-import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, type ChatCoordinationAgent } from "@/lib/chat-coordination";
+import { AGENT_HANDLE_PATTERN, RESERVED_HANDLES, MAX_COORDINATION_AGENTS, type ChatCoordinationAgent } from "@/lib/chat-coordination";
 import { isHarnessEngineConfigured } from "@/lib/harness-engine-proxy";
 import { getHarnessConversationStatus, resolveHarnessGatewayTarget } from "@/lib/harness-gateway";
 import { getCollection } from "@/lib/mongodb";
@@ -77,6 +78,7 @@ export const GET = withErrorHandler(async (request: NextRequest, context: Contex
     mode: features.team ? (await coordinationPolicy(access.conversation._id))?.mode ?? "mentions" : "mentions",
     remote_agents: features.enabled ? await availableChatA2AAgents(access.auth) : [],
     handoffs: await listHandoffs(access.conversation._id),
+    slim_team_available: available && features.team && hasSlimTeammates(access.conversation.coordination_agents ?? []),
     ...(ownerSubject && { slim_activity: await listSlimTeamActivity(access.conversation._id, { ...access.auth, subject: ownerSubject }, getAgentId(access.conversation)) }),
   } }, { headers: { "Cache-Control": "no-store" } });
 });
@@ -91,7 +93,7 @@ export const POST = withErrorHandler(async (request: NextRequest, context: Conte
   try { body = await request.json(); } catch { throw new ApiError("Invalid request body", 400); }
   const { agent_id: agentId, handle } = (body ?? {}) as Record<string, unknown>;
   if (typeof agentId !== "string" || !/^[A-Za-z0-9._-]{1,192}$/.test(agentId) ||
-      typeof handle !== "string" || !AGENT_HANDLE_PATTERN.test(handle) || handle === "primary") {
+      typeof handle !== "string" || !AGENT_HANDLE_PATTERN.test(handle) || RESERVED_HANDLES.has(handle)) {
     throw new ApiError("Choose an agent and a unique handle of 2–32 lowercase letters, numbers or hyphens, starting with a letter. The handle primary is reserved.", 400);
   }
   const { auth, conversation } = access;

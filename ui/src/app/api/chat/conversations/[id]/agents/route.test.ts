@@ -123,7 +123,7 @@ it("honors the current caller's Use denial", async () => {
   expect(mockFindAgent).not.toHaveBeenCalled();
   expect(mockUpdate).not.toHaveBeenCalled();
 });
-it.each(["primary", "UPPER", "bad handle", "$operator", "x"])("rejects an invalid/reserved handle %s", async handle => {
+it.each(["primary", "team", "UPPER", "bad handle", "$operator", "x"])("rejects an invalid/reserved handle %s", async handle => {
   expect((await POST(request({ agent_id: "agent-helper", handle }), context)).status).toBe(400);
   expect(mockUpdate).not.toHaveBeenCalled();
 });
