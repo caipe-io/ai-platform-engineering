@@ -61,9 +61,7 @@ E2E_COMPOSE_ENV := \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
   RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
 
-test-rbac-up:
-	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait
+# test-rbac-up waits for Keycloak, seeds personas, then starts the full stack.
 ```
 
 Inside `docker-compose.dev.yaml`, each affected port is `${VAR:-default}` so the dev path is byte-identical when those env vars are unset:
@@ -168,10 +166,12 @@ export MONGODB_HOST_PORT=28017
 export SUPERVISOR_HOST_PORT=28000
 export RBAC_FALLBACK_FILE="$PWD/deploy/keycloak/realm-config-extras.json"
 export RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
+docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait keycloak
+node tests/rbac/fixtures/seed-personas.mts
 docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait
 
-# Wait ~30s for Keycloak to be ready
-curl -fs http://localhost:7080/health/ready
+# Check the realm discovery endpoint
+curl -fs http://localhost:7080/realms/caipe/.well-known/openid-configuration
 # UI: http://localhost:3000          (IdP-pinned; same as dev)
 # Supervisor: http://localhost:28000 (e2e band; dev uses 8000)
 # Keycloak admin: http://localhost:7080/admin (master / admin)
