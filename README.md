@@ -6,6 +6,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/caipe-io/ai-platform-engineering?logo=github&label=Stars)](https://github.com/caipe-io/ai-platform-engineering/stargazers)
 [![Join the CAIPE Slack channel](https://img.shields.io/badge/Slack-CAIPE-4A154B?logo=slack)](https://cloud-native.slack.com/archives/C08N0AKR52S)
 [![OpenSSF Baseline Level 1](https://www.bestpractices.dev/projects/16518/baseline)](https://www.bestpractices.dev/en/projects/16518/baseline-1)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering?ref=badge_shield)
 
 ## What is CAIPE?
 
@@ -63,3 +64,6 @@ Licensed under the [Apache-2.0 License](LICENSE).
 ---
 
 *Made with ❤️ by the [CAIPE contributors](https://caipe.io/community)*
+
+
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering?ref=badge_large)
