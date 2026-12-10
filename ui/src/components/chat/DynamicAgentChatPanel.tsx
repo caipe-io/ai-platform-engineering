@@ -3417,7 +3417,7 @@ export function ChatPanel({
                     }
                   }}
                   placeholder={
-                    coordination?.agents.length && coordination.enabled !== false ? "Ask your team, or @mention an agent directly…" : isStopping ? "Draft your next message while this response stops…" : isRemoteResponse ? "Response is continuing in another view…" : isThisConversationStreaming
+                    coordination?.agents.length && coordination.enabled !== false ? (coordination.slimTeamAvailable ? "Message the primary agent, @mention an agent, or start with @team…" : "Message the primary agent, or @mention an agent directly…") : isStopping ? "Draft your next message while this response stops…" : isRemoteResponse ? "Response is continuing in another view…" : isThisConversationStreaming
                       ? `Type to queue another message${queuedMessages.length > 0 ? ` (${queuedMessages.length} queued)` : ""}, or Cmd+Enter to send now...`
                       : placeholder ?? `Ask anything, or type / to see commands, skills, and agents...`
                   }
