@@ -1,27 +1,61 @@
 ---
 name: "[Maintenance] Stale"
-description: "Mark issues as stale"
+description: "Mark issues/PR as stale"
 
 on:
   schedule:
     # Run weekly on Saturdays
     - cron: "30 1 * * 6"
-  # Run the workflow manually
+  # Run the workflow manually; defaults to a dry run that only logs
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Log what would be marked or closed without changing anything"
+        type: boolean
+        default: true
 
 # Declare default permissions as read-only
 permissions: read-all
 
 jobs:
   mark-stale:
-    # Call reusable workflow file
-    uses: caipe-io/ai-platform-engineering/.github/workflows/_stale.yml@550c98f4987728531444a32526cc3ca0fdfe29b7 # main
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
       pull-requests: write
-    with:
-      days-until-stale: 90
-      days-until-close: 7
-      stale-label: "stale"
-      exempt-label: "keep"
+    steps:
+      - name: 📆 mark stale activity
+        uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          days-before-stale: 90
+          days-before-close: 7
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: keep,epic,initiative
+          exempt-pr-labels: keep
+          operations-per-run: 200
+          debug-only: ${{ inputs.dry-run == true }}
+          stale-issue-message: >
+            Thank you for your contribution! This issue has been automatically
+            marked as `stale` because it has no recent activity in the last
+            90 days. It will be closed in
+            7 days, if no further activity
+            occurs. If this issue is still relevant, please leave a comment to
+            let us know, and the `stale` label will be automatically removed.
+          stale-pr-message: >
+            Thank you for your contribution! This PR has been automatically
+            marked as `stale` because it has no recent activity in the last
+            90 days. It will be closed in
+            7 days, if no further activity occurs.
+            If this pull request is still relevant, please leave a comment to
+            let us know, and the `stale` label will be automatically removed.
+          close-issue-message: >
+            This issue has been marked `stale` for 7
+            days, and is now closed due to inactivity. If the issue is still
+            relevant, please re-open this issue or file a new one. Thank you!
+          close-pr-message: >
+            This PR has been marked `stale` for 7
+            days, and is now closed due to inactivity. If this contribution is
+            still relevant, please re-open this PR or file a new one. Thank you!
