@@ -230,6 +230,11 @@ runtime exchanges the matched deployment user's identity for an OBO bearer and
 checks that user can access the selected agent through OpenFGA. A missing,
 disabled, or mismatched user mapping fails closed.
 
+In a direct message, `effort <low|medium|high|max>` sets the reasoning effort for
+your next message and that chat. For example, `effort high`. The level is
+case-insensitive. The `effort` command only works in direct messages; type
+`help` to list the available commands.
+
 ## Routing and Authorization
 
 Bot-specific ownership is stored in MongoDB:

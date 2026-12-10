@@ -30,6 +30,28 @@ Engine run admission and event replay. See [Bot Harness Gateway transport](./bot
 - Optional service-account authentication for BFF calls
 - Just-in-time Keycloak user creation for Slack users when enabled
 
+## DM Commands
+
+The bot registers these slash commands. With the default prefix `caipe`, they
+are:
+
+| Command | Purpose |
+|---|---|
+| `/caipe-list` | Show the agents you can use. |
+| `/caipe-use <agent>` | Route this DM to a specific agent until you change it or the bot restarts. |
+| `/caipe-use default` | Clear your saved Slack default; in a DM, also clear the active override. |
+| `/caipe-effort <low\|medium\|high\|max>` | Set reasoning effort for your next DM message and that chat. |
+| `/caipe-help` | Show the command reference. |
+
+All commands only work in a direct message with the bot. The exception is
+`/caipe-use default`, which can be run anywhere. Command replies are
+ephemeral.
+
+The prefix is the lowercased value of `SLACK_INTEGRATION_APP_NAME`, falling
+back to `APP_NAME`, then `caipe`. For example, `APP_NAME=Forge` registers
+`/forge-list`, `/forge-use`, `/forge-effort`, and `/forge-help`. The commands
+defined in your Slack app configuration must use the same prefix.
+
 ## Required Slack Scopes
 
 | Scope | Purpose |
