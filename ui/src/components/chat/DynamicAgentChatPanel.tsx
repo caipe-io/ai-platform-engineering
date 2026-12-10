@@ -48,6 +48,8 @@ import { teamActivityEntries } from "@/lib/team-activity";
 import { persistFeatureFlag } from "@/store/feature-flag-store";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentReplyCard } from "./AgentReplyCard";
+import { TeamCard } from "./team/TeamCard";
+import { TeamRoom } from "./team/TeamRoom";
 import { useFeatureFlagStore } from "@/store/feature-flag-store";
 import { ChatMessage as ChatMessageType,Conversation,type MessageAttachment,TurnStatus } from "@/types/a2a";
 import type { DynamicAgentConfig,ReasoningEffort } from "@/types/dynamic-agent";
@@ -178,6 +180,13 @@ export function ChatPanel({
   const activityPreference = useFeatureFlagStore(s => s.flags.agentTeamActivity ?? true);
   const groupedActivity = useFeatureFlagStore(s => s.flags.groupTeamActivity ?? true);
   const teamActivity = Boolean(coordination?.agents.length && coordination.activityAvailable && activityPreference);
+  const [teamRoomTurn, setTeamRoomTurn] = useState<string>();
+  const teamRoomOpener = useRef<HTMLButtonElement | null>(null);
+  const closeTeamRoom = useCallback(() => {
+    setTeamRoomTurn(undefined);
+    // Return focus to the Open room button that opened it.
+    requestAnimationFrame(() => teamRoomOpener.current?.focus());
+  }, []);
   const selectActivityView = (value: string) => {
     const grouped = value === "grouped";
     useFeatureFlagStore.getState().setEnabled("groupTeamActivity", grouped);
@@ -2735,6 +2744,16 @@ export function ChatPanel({
               {(() => {
                 const uniqueMessages = deduplicateByKey(conversation?.messages ?? [], (msg) => msg.id);
                 const allMessages = coordination?.agents.length ? deduplicateParticipantReplies(uniqueMessages) : uniqueMessages;
+                // One team card per turn: after the user message while the team works,
+                // after the primary agent's final answer once it exists.
+                const teamCardAnchors = new Map<string, NonNullable<ChatCoordination["slimActivity"]>[number]>();
+                for (const activity of coordination?.slimActivity ?? []) {
+                  const primaryId = coordination?.primaryAgentId ?? agentId;
+                  const answer = activity.live ? undefined : allMessages.findLast(message => message.role === "assistant" &&
+                    message.turnId === activity.turnId && (message.agentId ?? primaryId) === primaryId && message.isFinal && message.content);
+                  const anchor = answer ?? allMessages.find(message => message.role === "user" && message.turnId === activity.turnId);
+                  if (anchor) teamCardAnchors.set(anchor.id, activity);
+                }
 
                 return (
                   <>
@@ -2892,6 +2911,10 @@ export function ChatPanel({
                               : undefined
                           }
                         />
+                        {teamCardAnchors.has(msg.id) && (
+                          <TeamCard activity={teamCardAnchors.get(msg.id)!} roomOpen={teamRoomTurn === teamCardAnchors.get(msg.id)!.turnId}
+                            onOpenRoom={(turnId, opener) => { teamRoomOpener.current = opener; setTeamRoomTurn(turnId); }} />
+                        )}
                         </React.Fragment>
                       );
                       if (teamActivity || !participantCard) return messageView;
@@ -2926,6 +2949,12 @@ export function ChatPanel({
                 );
               })()}
             </AnimatePresence>
+            {(() => {
+              const activity = teamRoomTurn ? coordination?.slimActivity?.find(entry => entry.turnId === teamRoomTurn) : undefined;
+              return activity && coordination?.loadSlimActivity
+                ? <TeamRoom key={activity.turnId} activity={activity} load={coordination.loadSlimActivity} onClose={closeTeamRoom} />
+                : null;
+            })()}
 
             <div ref={inputFormsRef}>
             {/* User Input Form */}

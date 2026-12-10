@@ -17,9 +17,9 @@ Library). Write each story's tests first and confirm they fail before implementi
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the folders `components/chat/team/` and `components/chat/team/__tests__/`, and an empty `components/chat/team/team.css`
+- [x] T001 Create the folders `components/chat/team/` and `components/chat/team/__tests__/`, and an empty `components/chat/team/team.css`
   imported by `components/chat/team/TeamGraph.tsx` (create the file with a placeholder export)
-- [ ] T002 [P] Add shared test fixtures for a 6-teammate run in `lib/coordination/__tests__/fixtures/team-run.ts`: a live activity
+- [x] T002 [P] Add shared test fixtures for a 6-teammate run in `lib/coordination/__test-utils__/team-run.ts`: a live activity
   mid-run (2 finished, 2 working, 2 queued, 5 messages, 1 still sending), the same run finished as a receipt with `events`, a legacy
   receipt without `events`, and a receipt with 5 of 6 contributions (one didn't finish). Use roles from `SLIM_TEAM_ROLES` and handles
   `summarizer`…`editor`
@@ -30,13 +30,13 @@ Library). Write each story's tests first and confirm they fail before implementi
 
 **Purpose**: the single derivation every view reads (research R1, data-model.md).
 
-- [ ] T003 Write failing unit tests in `lib/coordination/__tests__/team-view.test.ts` covering: live and receipt inputs produce the same
+- [x] T003 Write failing unit tests in `lib/coordination/__tests__/team-view.test.ts` covering: live and receipt inputs produce the same
   `messages` for the same run; each message appears once with all recipients on it; a recipient never moves from `received` to
   `sending`; member status transitions and `didNotFinish` for live-ended and receipt cases; `counts`; `finalResult` is the editor's
   output; `hasTimeline` is false for legacy receipts; `gist` is the first non-empty line capped at 120 characters; unknown roles get the
   next free `slot`; `latestGists(view, 3)` returns newest last; `links(view)` keeps the strongest state; `progressText` for both
   "4 of 6 teammates finished" and "5 of 6 done, 1 didn't finish"
-- [ ] T004 Implement `buildTeamView`, `latestGists`, `links`, and `progressText` with the `TeamView`, `TeamMember`, `TeamMessage`, and
+- [x] T004 Implement `buildTeamView`, `latestGists`, `links`, and `progressText` with the `TeamView`, `TeamMember`, `TeamMessage`, and
   `TeamTask` types in `lib/coordination/team-view.ts` so T003 passes. Pure functions only; no React imports. Reference the preview
   derivations (`fromEvents`, `fromReceipt`, `liveFlow`, `receiptFlow`) in the restore worktree's `Slim*.tsx` for event semantics, but
   don't copy their duplication
@@ -54,7 +54,7 @@ no "A2A", "SLIM", or "Substrate" text, and the finished answer appears before th
 
 ### Tests for User Story 1
 
-- [ ] T005 [P] [US1] Write failing tests in `components/chat/team/__tests__/TeamCard.test.tsx` for: live state shows "Team is working"
+- [x] T005 [P] [US1] Write failing tests in `components/chat/team/__tests__/TeamCard.test.tsx` for: live state shows "Team is working"
   and "2 of 6 teammates done" (Acceptance 1); finished state shows exactly one summary line "6 teammates · 9 messages" and an Open room
   button (Acceptance 2); no text matches `/A2A|SLIM|Substrate|started a task|finished a task/` in either state (Acceptance 3, FR-005);
   Open room has `aria-expanded` and `aria-controls` (contract)
@@ -65,9 +65,9 @@ no "A2A", "SLIM", or "Substrate" text, and the finished answer appears before th
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] Implement `components/chat/team/TeamCard.tsx` per contracts/ui-contract.md (live and finished states, Open room
+- [x] T007 [US1] Implement `components/chat/team/TeamCard.tsx` per contracts/ui-contract.md (live and finished states, Open room
   button, `section` named "Team activity"), reading only from `buildTeamView`. Leave a slot for the graph and ticker (filled in US2)
-- [ ] T008 [US1] Mount `TeamCard` in `components/chat/DynamicAgentChatPanel.tsx`: build a turn → `SlimTeamActivitySummary` map from
+- [x] T008 [US1] Mount `TeamCard` in `components/chat/DynamicAgentChatPanel.tsx`: build a turn → `SlimTeamActivitySummary` map from
   `coordination.slimActivity`, render the card after the user message while live and after the turn's final primary answer once present,
   once per turn
 - [ ] T009 [US1] Make T005 and T006 pass; confirm SC-001 counts with the fixtures (at most 5 lines live, 1 finished) in the integration
@@ -86,26 +86,26 @@ content, and the pause control toggles motion.
 
 ### Tests for User Story 2
 
-- [ ] T010 [P] [US2] Write failing tests in `components/chat/team/__tests__/TeamGraph.test.tsx` for: `svg` with `role="img"` and a
+- [x] T010 [P] [US2] Write failing tests in `components/chat/team/__tests__/TeamGraph.test.tsx` for: `svg` with `role="img"` and a
   `<title>` naming teammates, status counts, and message counts (FR-010); each node has a non-color status cue (check, ring, cross);
   sending links are dashed and received links solid (Acceptance 2); a teammate keeps its slot across re-renders with new events
   (Acceptance 4); the Pause button renders only while working and toggles `data-paused` and its label between "Pause" and "Play" without
   `aria-pressed` (FR-011); the SVG has no `preserveAspectRatio="none"` (FR-009)
-- [ ] T011 [P] [US2] Extend `components/chat/team/__tests__/TeamCard.test.tsx` with: the ticker `ul` "Latest teammate messages" shows at
+- [x] T011 [P] [US2] Extend `components/chat/team/__tests__/TeamCard.test.tsx` with: the ticker `ul` "Latest teammate messages" shows at
   most 3 rows, newest last, each "@sender → @recipient · gist" (Acceptance 3); start and finish events never appear in the ticker; a
   node's working state appears after a `started` event is added (Acceptance 1)
 
 ### Implementation for User Story 2
 
-- [ ] T012 [US2] Implement `components/chat/team/TeamGraph.tsx` per research R2 and the contract: fixed `viewBox`, ellipse slots with the
+- [x] T012 [US2] Implement `components/chat/team/TeamGraph.tsx` per research R2 and the contract: fixed `viewBox`, ellipse slots with the
   editor at the center, quadratic links, labels (`compact` initials, `full` handles), colors from `agentMentionColor` via `currentColor`,
   status cues, Pause/Play button while working
-- [ ] T013 [P] [US2] Write the keyframes in `components/chat/team/team.css`: travelling dash on `[data-state="sending"]` links and a
+- [x] T013 [P] [US2] Write the keyframes in `components/chat/team/team.css`: travelling dash on `[data-state="sending"]` links and a
   fading ring on working nodes, both only inside `@media (prefers-reduced-motion: no-preference)`; `[data-paused] *` sets
   `animation-play-state: paused` (research R3, SC-007)
-- [ ] T014 [US2] Add the compact graph and ticker to `components/chat/team/TeamCard.tsx` for the live state using `latestGists` and
+- [x] T014 [US2] Add the compact graph and ticker to `components/chat/team/TeamCard.tsx` for the live state using `latestGists` and
   `links`; reserve fixed heights so updates don't shift content (NFR-003)
-- [ ] T015 [US2] Make T010 and T011 pass
+- [x] T015 [US2] Make T010 and T011 pass
 
 **Checkpoint**: US1 and US2 both work; the card shows live coordination calmly.
 
@@ -120,7 +120,7 @@ return focus to Open room; the chat input stays focusable.
 
 ### Tests for User Story 3
 
-- [ ] T016 [P] [US3] Write failing tests in `components/chat/team/__tests__/TeamRoom.test.tsx` for: a `dialog` named "Team room" opened
+- [x] T016 [P] [US3] Write failing tests in `components/chat/team/__tests__/TeamRoom.test.tsx` for: a `dialog` named "Team room" opened
   non-modally with a "Close team room" button (Acceptance 1, FR-012); Escape and Close call `onClose` (Acceptance 2); the members rail
   `ul` "Teammates" lists handle, status text, and action for each teammate (Acceptance 3, FR-015); the thread `ol` "Team thread" lists
   each message once with recipient states and ends with the final result, with no start or finish lines (Acceptance 4, FR-016); load
@@ -132,13 +132,13 @@ return focus to Open room; the chat input stays focusable.
 
 ### Implementation for User Story 3
 
-- [ ] T018 [US3] Implement `components/chat/team/TeamRoom.tsx` per research R4 and the contract: `dialog` opened with `show()` from a ref,
+- [x] T018 [US3] Implement `components/chat/team/TeamRoom.tsx` per research R4 and the contract: `dialog` opened with `show()` from a ref,
   `closedby="closerequest"`, Escape `keydown` fallback, level-2 heading, full `TeamGraph`, members rail, thread (long text collapsed
   behind "Show more"), receipt loading with abort, error with Retry, legacy note. Render teammate text as plain text only
 - [ ] T019 [US3] Host the room in `components/chat/DynamicAgentChatPanel.tsx`: wrap the chat body in a flex row; when a room is open
   render it as a sibling column (`min(26rem, 40%)` at ≥768 px) or an absolutely positioned full-width sheet below 768 px (Acceptance 5,
   FR-017); track the open turn id and the opener button and refocus it on close (FR-013)
-- [ ] T020 [US3] Make T016 and T017 pass
+- [x] T020 [US3] Make T016 and T017 pass
 
 **Checkpoint**: US1–US3 work; depth is available without crowding the chat.
 
@@ -170,19 +170,19 @@ broker), and each actor's created or reused state.
 
 ## Phase 7: Polish and cross-cutting
 
-- [ ] T024 [P] Add the debounced announcer to `components/chat/team/TeamCard.tsx` (one visually hidden `role="status"`, 5-second trailing
+- [x] T024 [P] Add the debounced announcer to `components/chat/team/TeamCard.tsx` (one visually hidden `role="status"`, 5-second trailing
   debounce of `progressText`, one completion message) and tests for it in `components/chat/team/__tests__/TeamCard.test.tsx` using fake
   timers (FR-024, FR-025)
 - [ ] T025 [P] Add edge-case tests in `components/chat/team/__tests__/TeamCard.test.tsx` and `TeamRoom.test.tsx`: run with no messages
   ("No teammate messages yet", 0 messages); more than 8 teammates render without overlapping labels (assert distinct slots); unknown
   roles get distinct colors within the run
-- [ ] T026 [P] Update `docs/docs/ui/chat-workspace.md` "AgentBridge SLIM preview" section: describe the team card, Open room, members,
+- [x] T026 [P] Update `docs/docs/ui/chat-workspace.md` "AgentBridge SLIM preview" section: describe the team card, Open room, members,
   thread, and Transport details; remove any remaining Agent Handoff wording
-- [ ] T027 Run the gates from quickstart.md: `npx jest lib/coordination components/chat/team components/chat/__tests__/DynamicAgentChatPanel`,
+- [x] T027 Run the gates from quickstart.md: `npx jest lib/coordination components/chat/team components/chat/__tests__/DynamicAgentChatPanel`,
   `npx eslint` on all changed files, `npx tsc --noEmit -p .`, and markdown lint on changed docs with `.github/linters/.markdownlint.yml`
 - [ ] T028 Run the manual quickstart checks (live, pause, reduced motion, room, finished, inspector, history, narrow, screen reader) in
   the local UI and record results in the PR description
-- [ ] T029 Scan the diff for internal product names, hostnames, or endpoints before committing (public repository rule), then commit
+- [x] T029 Scan the diff for internal product names, hostnames, or endpoints before committing (public repository rule), then commit
   with `git commit -s`
 
 ---
@@ -217,3 +217,12 @@ Then: T007 (TeamCard) → T008 (mount in panel) → T009 (green)
 2. **Increment**: US2 (live graph and ticker), then US3 (room), then US4 (inspector).
 3. Each increment ends green on its tests and keeps the earlier stories passing.
 4. Deliver as one PR stacked on `prebuild/feat/agent-team-slim-coordination` after Polish.
+
+## Implementation notes (2026-12-10)
+
+- Fixtures live in `lib/coordination/__test-utils__/` because Jest treats every file under `__tests__/` as a suite.
+- T019 is partial: the room is a fixed, non-modal panel on the right (full width below 768 px) instead of a sibling column
+  in the chat layout. Revisit if it covers answer text on mid-width screens.
+- Not done yet: T006 and T017 (chat panel integration tests), T021–T023 (select a thread entry or graph link to jump to its
+  transport row), T025 (edge-case tests), T028 (manual checks).
+- Agent Teams are off until an administrator enables them (Admin → Agent Coordination); see `docs/docs/ui/chat-workspace.md`.
