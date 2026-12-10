@@ -49,8 +49,8 @@ Pushing the branch triggers `auto-tag.yml` which creates `x.y.z-rc.1`.
 | Check | How |
 |---|---|
 | All CI green | GitHub Actions on the RC tag |
-| Helm chart installs cleanly | `helm-chart-test.yml` run against the RC image |
-| Smoke test on Kind | `make kind-up && make smoke-test VERSION=x.y.z-rc.1` |
+| Helm chart lint and manifest rendering | Check `helm-chart-test.yml` for the candidate commit |
+| Helm install and smoke test on KinD | Follow the [KinD setup guide](../getting-started/kind/setup.md) with `CAIPE_CHART_VERSION=x.y.z-rc.1`. Check that the workloads are healthy, sign in, and send a chat message. |
 | Feature regression and backward compatibility | Execute the applicable [regression matrix](../development/caipe-regression-suite.md) on the candidate; retain per-runtime, workflow, skill, bot, authorization and cleanup evidence |
 
 Use `$caipe-regression-suite` for "run E2E regression" or "check release readiness".

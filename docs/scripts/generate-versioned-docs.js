@@ -59,8 +59,9 @@ function runOut(cmd, opts = {}) {
 // Those never resolve to a docs route, so Docusaurus reports them as broken.
 // Since the content is immutable (it comes from a tag), we rewrite any link that
 // resolves outside `docs/docs/` into an absolute GitHub URL pinned to that
-// version's tag. Intra-docs links are left untouched. Root-absolute links into
-// the docs site need a version prefix when the snapshot is not the latest one.
+// version's tag. GitHub links to retired specs also use that tag. Intra-docs
+// links are left untouched. Root-absolute links into the docs site need a
+// version prefix when the snapshot is not the latest one.
 // ---------------------------------------------------------------------------
 
 function rewriteVersionedDocsTarget(target, tag, isVersionedRoute) {
@@ -73,6 +74,10 @@ function rewriteVersionedDocsTarget(target, tag, isVersionedRoute) {
 
 function rewriteEscapingTarget(target, fileDirRepoRel, tag) {
   if (!target) return null;
+  const mainSpecPrefix = `${GITHUB_BASE}/blob/main${DOC_CONTENT_ROOT}/specs/`;
+  if (target.startsWith(mainSpecPrefix)) {
+    return `${GITHUB_BASE}/blob/${tag}${DOC_CONTENT_ROOT}/specs/${target.slice(mainSpecPrefix.length)}`;
+  }
   // Skip absolute URLs, anchors, root-absolute, protocol-relative and mail/tel.
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(target)) return null;
 

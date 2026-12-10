@@ -564,8 +564,10 @@ CAIPE_CALLER_TOOL_CHECK_ENABLED   # unset/false/0/no/off (default) → legacy ag
 2. **Backfill** a direct `<subject> can_call tool:<server>/<tool>` grant for every
    reach you intend to preserve (a one-off OpenFGA write), or intentionally drop
    it per policy.
-3. **Flip** `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge and verify zero
-   unintended denials (SC-011) before considering the rollout complete.
+3. **Configure** the [shared agent context HMAC secret](../agent-context-hmac.md#configuration)
+   and set `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge. With Helm, set
+   `openfga-authz-bridge.callerToolCheck.enabled` to `true`. Verify zero unintended
+   denials (SC-011) before considering the rollout complete.
 
 > **Coordinate with the platform owner** before enabling in any shared
 > environment. New service accounts are unaffected by the backfill — they are

@@ -109,7 +109,7 @@ candidate validation, manual promotion, and hotfix merge-back steps.
 | --- | --- |
 | [`ci-mcp-servers.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/ci-mcp-servers.yml) | MCP server checks and image builds |
 | [`caipe-ui-tests.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/caipe-ui-tests.yml) | UI unit tests and mocked RBAC browser flows |
-| [`helm-chart-test.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/helm-chart-test.yml) | Helm installation on a KinD cluster |
+| [`helm-chart-test.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/helm-chart-test.yml) | Helm lint and manifest rendering checks across chart configurations |
 | [`docs-build-check.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/docs-build-check.yml) | Documentation build on PRs that change docs |
 
 See [CI infrastructure](./advanced/ci-infrastructure.md) for the component build, scan, and artifact pipeline details.

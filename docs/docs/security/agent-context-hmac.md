@@ -41,12 +41,17 @@ type. Dynamic Agents signs fresh context for each MCP HTTP session.
 2. For a delegated agent's `tools/call`, the caller needs `can_use` on the
    agent. The agent needs `can_call` on the exact tool or the server's
    wildcard tool.
-3. When caller-keyed tool authorization is enabled, the bridge also checks
-   the caller's own tool grant. Knowledge Base search can use the caller's
-   organization-level search permission.
+3. Caller-keyed tool authorization also checks the caller's own grant. This
+   requires both `CAIPE_AGENT_CONTEXT_HMAC_SECRET` and
+   `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge. Knowledge Base search can
+   use the caller's organization-level search permission.
 
-Local contexts represent callers acting on their own behalf. They rely on
-caller-keyed authorization for fine-grained tool access.
+Local contexts represent callers acting on their own behalf. The upstream Helm
+chart defaults `callerToolCheck.enabled` to `false`. With that setting, local
+calls can proceed without a per-caller tool grant if the caller passes the
+gateway and any applicable server-level checks. Follow the
+[caller-keyed authorization rollout](./rbac/workflows.md#rollout-safety-fr-012c--sc-011)
+to enforce caller grants.
 
 If the bridge has the secret configured, it rejects tool calls with missing,
 invalid, or expired signed context. Without a secret on the bridge, the
@@ -96,8 +101,10 @@ openfga-authz-bridge:
 ```
 
 If the UI already uses an existing Secret for other settings, add the HMAC key
-to that Secret. The KinD installer manages this wiring when AgentGateway is
-enabled.
+to that Secret. The KinD installer adds the HMAC key to `caipe-ui-secret` when
+AgentGateway is enabled. On a fresh install with `--agentgateway --no-rbac-runtime`,
+use `--ui-env-file=FILE` with UI secret settings such as `NEXTAUTH_SECRET` so the
+installer can create that Secret before it patches it.
 
 ## Code references
 
