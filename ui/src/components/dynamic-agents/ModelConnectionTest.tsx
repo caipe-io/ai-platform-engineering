@@ -11,6 +11,26 @@ import {
 import { cn } from "@/lib/utils";
 import type { ModelTestResult } from "@/lib/model-connections";
 
+async function readTestPayload(
+  response: Response,
+): Promise<Record<string, unknown>> {
+  const status = response.status ? `HTTP ${response.status}` : "an unknown status";
+  const text = await response.text();
+  if (!text.trim())
+    throw new Error(`Connection test returned ${status} with an empty body.`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`Connection test returned ${status} without a JSON body.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error(
+      `Connection test returned ${status} with a JSON body that is not an object.`,
+    );
+  return parsed as Record<string, unknown>;
+}
+
 export function ModelConnectionTest({
   request,
   disabled,
@@ -64,10 +84,12 @@ export function ModelConnectionTest({
               headers: { "content-type": "application/json" },
               body: signature,
             });
-            const payload = await response.json();
+            const payload = await readTestPayload(response);
             if (!response.ok || Boolean(payload.error))
               throw new Error(
-                payload.error || "Connection test could not run.",
+                typeof payload.error === "string" && payload.error
+                  ? payload.error
+                  : "Connection test could not run.",
               );
             if (generation.current !== started) return;
             const outcome = (payload.data ?? payload) as ModelTestResult;
