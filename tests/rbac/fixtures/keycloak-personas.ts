@@ -5,7 +5,7 @@
  * creates its own persona accounts through the Keycloak Admin API before any
  * spec mints a token (see `tests/rbac/e2e/global-setup.ts`).
  *
- * Idempotent: an existing user is updated and its password reset, so reruns
+ * Idempotent: an existing fixture-owned user is updated and its password reset, so reruns
  * against a long-lived stack converge on the same state.
  *
  * `frank_service_account` is a client-credentials principal and has no user.
@@ -14,6 +14,9 @@
 import { PERSONAS, type PersonaName } from "./keycloak";
 
 const DEFAULT_PASSWORD = "test-password-123"; // test-only, matches keycloak.ts
+
+const OWNER_ATTRIBUTE = "caipe_fixture_owner";
+const OWNER_VALUE = "rbac-e2e";
 
 export interface PersonaUser {
   readonly username: PersonaName;
@@ -94,14 +97,22 @@ async function adminCall(
   return resp;
 }
 
-async function findUserId(token: string, username: string): Promise<string | undefined> {
+async function findOwnedUserId(token: string, username: string): Promise<string | undefined> {
   const resp = await adminCall(
     token,
     "GET",
-    `/users?username=${encodeURIComponent(username)}&exact=true`,
+    `/users?username=${encodeURIComponent(username)}&exact=true&briefRepresentation=false`,
   );
-  const users = (await resp.json()) as Array<{ id: string; username: string }>;
-  return users.find((u) => u.username === username)?.id;
+  const users = (await resp.json()) as Array<{
+    id: string;
+    username: string;
+    attributes?: Record<string, string[]>;
+  }>;
+  const user = users.find((candidate) => candidate.username === username);
+  if (user && !user.attributes?.[OWNER_ATTRIBUTE]?.includes(OWNER_VALUE)) {
+    throw new Error(`Keycloak user ${username} already exists without the RBAC fixture ownership marker`);
+  }
+  return user?.id;
 }
 
 /** Create or reconcile every persona user and set its password. */
@@ -116,11 +127,12 @@ export async function ensurePersonaUsers(): Promise<void> {
       enabled: true,
       emailVerified: true,
       requiredActions: [],
+      attributes: { [OWNER_ATTRIBUTE]: [OWNER_VALUE] },
     };
-    let id = await findUserId(token, persona.username);
+    let id = await findOwnedUserId(token, persona.username);
     if (!id) {
       await adminCall(token, "POST", "/users", representation);
-      id = await findUserId(token, persona.username);
+      id = await findOwnedUserId(token, persona.username);
     } else {
       await adminCall(token, "PUT", `/users/${id}`, representation);
     }
