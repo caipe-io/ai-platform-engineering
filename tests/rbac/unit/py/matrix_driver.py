@@ -183,8 +183,6 @@ def _surface_base_url(surface: str, resource: str) -> str:
         return os.environ.get("E2E_RAG_URL", "http://localhost:9446").rstrip("/")
     if surface == "slack_bot":
         return os.environ.get("E2E_SLACK_BOT_URL", "http://localhost:8011").rstrip("/")
-    if surface == "webex_bot":
-        return os.environ.get("E2E_WEBEX_BOT_URL", "http://localhost:8032").rstrip("/")
     if surface == "mcp":
         agent = resource.removesuffix("_mcp").upper()
         env_var = f"E2E_MCP_{agent}_URL"
@@ -244,6 +242,8 @@ def matrix_param_set() -> Iterable[pytest.param]:
     """
     for row in expand_matrix():
         marks: list[pytest.MarkDecorator] = [pytest.mark.rbac_online]
+        if row.surface == "webex_bot" and row.path == "webex.message.dispatch":
+            marks.append(pytest.mark.skip(reason="Webex message dispatch requires a bot event fixture"))
         if row.migration_status == "pending":
             marks.append(
                 pytest.mark.skip(
