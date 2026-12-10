@@ -316,7 +316,10 @@ Each team turn shows one compact **team card** in the chat:
 - When the team finishes: the primary agent's answer, then one line such as
   "6 teammates · 7 messages".
 
-**Open room** opens the team room beside the chat without blocking it:
+**Open room** shows the team room in the Workspace sidebar's **Agent Teams**
+tab, in place of the agent list, and expands the sidebar if it's collapsed.
+The chat stays usable. The back arrow or Escape returns to the agent list, and
+picking another tab closes the room. The room shows:
 
 - A larger graph, each teammate's status and current action, and one team
   thread with each message once and the final result.

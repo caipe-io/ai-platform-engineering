@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import { ArrowLeft, Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { agentMentionColor } from "@/lib/agent-mention-colors";
 import type { SlimTeamActivityDetails, SlimTeamActivitySummary } from "@/lib/chat-coordination";
@@ -102,22 +102,23 @@ function TransportDetails({ view }: { view: TeamView }) {
   );
 }
 
+/**
+ * One team run, shown in the chat's Workspace sidebar. It is a region, not a
+ * dialog: the conversation and composer stay usable while it is open.
+ */
 export function TeamRoom({ activity, load, onClose }: {
   activity: SlimTeamActivitySummary;
   load: (turnId: string, signal: AbortSignal) => Promise<SlimTeamActivityDetails>;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [receipt, setReceipt] = useState<SlimTeamActivityDetails>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const live = Boolean(activity.live);
 
-  useEffect(() => {
-    const element = dialog.current;
-    // Non-modal: the conversation and composer stay usable while the room is open.
-    if (element && !element.open) element.show();
-  }, []);
+  // Move focus to the room it opened, so keyboard and screen reader users land in it.
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [activity.turnId]);
 
   useEffect(() => {
     if (live) return;
@@ -136,21 +137,18 @@ export function TeamRoom({ activity, load, onClose }: {
   const handles = view?.teammates.map(member => member.handle) ?? [];
 
   return (
-    <dialog ref={dialog} id={TEAM_ROOM_ID} aria-labelledby="team-room-title" onKeyDown={onKeyDown}
-      onCancel={event => { event.preventDefault(); onClose(); }}
-      {...({ closedby: "closerequest" } as Record<string, string>)}
-      className="fixed inset-x-0 top-0 z-[60] m-0 ml-auto flex h-dvh w-full max-w-full flex-col overflow-hidden border-l border-border bg-background p-0 text-foreground shadow-xl md:top-14 md:z-40 md:h-[calc(100dvh-3.5rem)] md:w-[min(26rem,40vw)]">
-      <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+    <section id={TEAM_ROOM_ID} aria-labelledby="team-room-title" onKeyDown={onKeyDown} className="space-y-4">
+      <header className="flex items-start gap-1.5">
+        <button type="button" onClick={onClose} aria-label="Close team room" title="Back to agents"
+          className="-ml-1 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <ArrowLeft aria-hidden="true" className="size-4" />
+        </button>
         <div className="min-w-0">
-          <h2 id="team-room-title" className="text-sm font-semibold">Team room</h2>
+          <h2 ref={heading} id="team-room-title" tabIndex={-1} className="text-sm font-semibold focus:outline-none">Team room</h2>
           {view && <p className="text-xs text-muted-foreground">{progressText(view)}</p>}
         </div>
-        <button type="button" onClick={onClose} aria-label="Close team room"
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          <X aria-hidden="true" className="size-4" />
-        </button>
       </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
+      <div className="space-y-4">
         {view ? (
           <>
             <TeamGraph view={view} size="full" />
@@ -172,6 +170,6 @@ export function TeamRoom({ activity, load, onClose }: {
           </div>
         ) : <p className="text-sm text-muted-foreground">Loading team activity…</p>}
       </div>
-    </dialog>
+    </section>
   );
 }

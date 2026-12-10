@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TeamRoom } from "@/components/chat/team/TeamRoom";
 import { cn } from "@/lib/utils";
 import { fetchEphemeralFileContent } from "@/lib/ephemeral-files";
 import type { ContextUsageEventData } from "@/lib/streaming/types";
@@ -58,6 +59,10 @@ interface DynamicAgentContextProps {
   onCollapse?: (collapsed: boolean) => void;
   readOnly?: boolean;
   coordination?: ChatCoordination;
+  /** The team run whose room replaces the agent list in the Agent Teams tab. */
+  teamRoomTurn?: string;
+  /** Closes the room. Pass false to leave focus where the user moved it. */
+  onCloseTeamRoom?: (restoreFocus?: boolean) => void;
 }
 
 /**
@@ -73,6 +78,8 @@ export function DynamicAgentContext({
   onCollapse,
   readOnly = false,
   coordination,
+  teamRoomTurn,
+  onCloseTeamRoom,
 }: DynamicAgentContextProps) {
   const { data: session } = useSession();
   const { clearStreamEvents, contextUsageByConversation, conversations, streamingConversations, externalActivity } = useChatStore(
@@ -102,6 +109,14 @@ export function DynamicAgentContext({
   const primaryAgent = coordination?.availableAgents.find(candidate => candidate._id === primaryId) ?? (primaryId === agentId ? agent : undefined);
   const coordinationEnabled = coordination?.enabled !== false;
   const [activeTab, setActiveTab] = useState("coordination");
+  const roomActivity = teamRoomTurn && coordination?.loadSlimActivity
+    ? coordination.slimActivity?.find(entry => entry.turnId === teamRoomTurn) : undefined;
+  const visibleTab = !coordinationEnabled ? "info" : roomActivity ? "coordination" : activeTab;
+  const selectTab = (tab: string) => {
+    // Leaving Agent Teams closes the room; focus stays on the tab the user picked.
+    if (roomActivity && tab !== "coordination") onCloseTeamRoom?.(false);
+    setActiveTab(tab);
+  };
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [filesError, setFilesError] = useState<string | null>(null);
   const sectionId = useId();
@@ -332,7 +347,7 @@ export function DynamicAgentContext({
 
       {/* Content */}
       {!collapsed && (
-        <Tabs value={coordinationEnabled ? activeTab : "info"} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
+        <Tabs value={visibleTab} onValueChange={selectTab} className="flex min-h-0 flex-1 flex-col">
           <TabsList aria-label="Workspace views" className={cn("mx-2 mt-2 grid h-auto shrink-0", coordinationEnabled ? "grid-cols-2" : "grid-cols-1")}>
             <TabsTrigger value="coordination" aria-label="Agent Teams" className={cn("flex-col gap-0.5 whitespace-normal px-2 text-xs", !coordinationEnabled && "hidden")}><span>Agent Teams</span><Badge variant="secondary" className="px-1 py-0 text-[10px]">Experimental</Badge></TabsTrigger>
             <TabsTrigger value="info" className="whitespace-normal px-2 text-xs">Agent info</TabsTrigger>
@@ -386,6 +401,9 @@ export function DynamicAgentContext({
             )}
 
             <TabsContent value="coordination" className="mt-0 space-y-4">
+            {roomActivity && coordination?.loadSlimActivity ? (
+              <TeamRoom key={roomActivity.turnId} activity={roomActivity} load={coordination.loadSlimActivity} onClose={() => onCloseTeamRoom?.()} />
+            ) : <>
             {coordination && <div className="space-y-2">
               {coordination.error ? <div role="alert" className="text-xs text-destructive">{coordination.error}<Button size="sm" variant="ghost" onClick={() => void coordination.refresh()}>Retry</Button></div>
                 : !coordination.loading && !coordination.canManage ? <p className="text-xs text-muted-foreground">Ask the chat owner to add agents. Each person still needs agent Use access.</p>
@@ -436,6 +454,7 @@ export function DynamicAgentContext({
               <Button variant="ghost" size="sm" disabled={isLoadingFiles} onClick={() => setFilesRefreshKey((key) => key + 1)}><RefreshCw className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Refresh files</Button>
               {isLoadingFiles ? <p role="status" className="text-xs text-muted-foreground">Loading files…</p> : filesError ? <p role="alert" className="text-xs text-destructive">{filesError}</p> : files.length ? <FileTree key={`${agentId}:${conversationId}`} compact files={files} getFileContent={handleGetFileContent} onFileClick={handleFileDownload} /> : <p className="text-xs text-muted-foreground">No files published yet.</p>}
             </WorkspaceSection>
+            </>}
             </TabsContent>
             <TabsContent value="info" className="mt-0">
             <AgentInfoContent

@@ -3,17 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { TeamRoom } from "../TeamRoom";
 import { finishedActivity, legacyReceipt, liveActivity, partialReceipt, receipt } from "@/lib/coordination/__test-utils__/team-run";
 
-beforeAll(() => {
-  // jsdom implements <dialog> without show().
-  HTMLDialogElement.prototype.show ??= function show(this: HTMLDialogElement) { this.setAttribute("open", ""); };
-});
-
 describe("TeamRoom", () => {
-  it("opens non-modally with members, a deduplicated thread, and transport details", async () => {
+  it("opens as a region with members, a deduplicated thread, and transport details", async () => {
     const load = jest.fn().mockResolvedValue(receipt);
     render(<TeamRoom activity={finishedActivity} load={load} onClose={jest.fn()} />);
-    const room = screen.getByRole("dialog", { name: "Team room" });
-    expect(room).toHaveAttribute("open");
+    expect(screen.getByRole("region", { name: "Team room" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Team room" })).toHaveFocus();
     const members = await screen.findByRole("list", { name: "Teammates" });
     expect(within(members).getAllByRole("listitem")).toHaveLength(6);
     const thread = screen.getByRole("list", { name: "Team thread" });
@@ -30,7 +26,7 @@ describe("TeamRoom", () => {
     const onClose = jest.fn();
     render(<TeamRoom activity={liveActivity} load={jest.fn()} onClose={onClose} />);
     await userEvent.click(screen.getByRole("button", { name: "Close team room" }));
-    screen.getByRole("dialog").focus();
+    screen.getByRole("heading", { name: "Team room" }).focus();
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(2);
   });

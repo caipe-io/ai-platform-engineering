@@ -5,7 +5,7 @@ import { useAppAssistantPresentation, useAssistantComposerOptions } from "@/comp
 import { DynamicAgentContext } from "@/components/dynamic-agents/DynamicAgentContext";
 import { ResizableHandle,ResizablePanel,ResizablePanelGroup } from "@/components/ui/resizable";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
-import { useCallback,useState,useSyncExternalStore } from "react";
+import { useCallback,useRef,useState,useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useChatCoordination } from "@/hooks/use-chat-coordination";
 
@@ -58,6 +58,10 @@ export function ChatView({
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, serverViewport);
   const [isAnimating, setIsAnimating] = useState(false);
   const contextPanelRef = usePanelRef();
+  // The team room opens in the Workspace sidebar, next to the chat that started it.
+  const [teamRoom, setTeamRoom] = useState<{ conversationId: string; turnId: string }>();
+  const teamRoomTurn = teamRoom?.conversationId === conversationId ? teamRoom.turnId : undefined;
+  const teamRoomOpener = useRef<HTMLElement | null>(null);
   const coordination = useChatCoordination(conversationId, selectedAgentId);
   const recipientId = coordination.selectedAgentId;
   const recipient = recipientId === selectedAgentId ? agent : coordination.availableAgents.find(candidate => candidate._id === recipientId);
@@ -77,6 +81,19 @@ export function ChatView({
     // Remove transition after animation completes so dragging isn't laggy
     setTimeout(() => setIsAnimating(false), 300);
   }, [contextPanelRef]);
+
+  const openTeamRoom = useCallback((turnId: string, opener: HTMLElement) => {
+    teamRoomOpener.current = opener;
+    setTeamRoom({ conversationId, turnId });
+    if (contextPanelCollapsed) handleCollapse(false);
+    // Stacked below the chat on narrow screens, the room needs more than the default height.
+    if (narrow) contextPanelRef.current?.resize("55%");
+  }, [conversationId, contextPanelCollapsed, handleCollapse, narrow, contextPanelRef]);
+  const closeTeamRoom = useCallback((restoreFocus = true) => {
+    setTeamRoom(undefined);
+    // Wait for the sidebar to render without the room, then return to "Open room".
+    if (restoreFocus) requestAnimationFrame(() => teamRoomOpener.current?.focus());
+  }, []);
 
   const isDisabled = recipientId === selectedAgentId
     ? agentNotFound || agentUnavailable || agent?.enabled === false
@@ -99,6 +116,8 @@ export function ChatView({
             agentId={recipientId}
             agent={recipient}
             coordination={coordination}
+            teamRoomTurn={teamRoomTurn}
+            onOpenTeamRoom={openTeamRoom}
             isLoadingMessages={isLoadingMessages}
             requestOptions={app ? requestOptions : undefined}
             composerHeader={composerHeader}
@@ -121,7 +140,12 @@ export function ChatView({
         groupResizeBehavior="preserve-pixel-size"
         // The imperative handle can still describe the previous layout here.
         // Match the configured 48px rail using the newly reported size.
-        onResize={(size) => setContextPanelCollapsed(Math.abs(size.inPixels - 48) < 0.5)}
+        onResize={(size) => {
+          const collapsed = Math.abs(size.inPixels - 48) < 0.5;
+          setContextPanelCollapsed(collapsed);
+          // A collapsed sidebar can't show the room, so don't report it as open.
+          if (collapsed) setTeamRoom(undefined);
+        }}
       >
         <DynamicAgentContext
           key={`${selectedAgentId}:${conversationId}`}
@@ -133,6 +157,8 @@ export function ChatView({
           onCollapse={handleCollapse}
           readOnly={readOnly || isDisabled}
           coordination={coordination}
+          teamRoomTurn={teamRoomTurn}
+          onCloseTeamRoom={closeTeamRoom}
         />
       </ResizablePanel>
     </ResizablePanelGroup>

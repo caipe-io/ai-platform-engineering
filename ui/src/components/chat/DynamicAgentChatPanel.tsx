@@ -49,7 +49,6 @@ import { persistFeatureFlag } from "@/store/feature-flag-store";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentReplyCard } from "./AgentReplyCard";
 import { TeamCard, TeamStatus } from "./team/TeamCard";
-import { TeamRoom } from "./team/TeamRoom";
 import { useFeatureFlagStore } from "@/store/feature-flag-store";
 import { ChatMessage as ChatMessageType,Conversation,type MessageAttachment,TurnStatus } from "@/types/a2a";
 import type { DynamicAgentConfig,ReasoningEffort } from "@/types/dynamic-agent";
@@ -127,6 +126,10 @@ function buildQueuedBatchPrompt(messages: QueuedMessage[]): string {
 
 interface ChatPanelProps {
   coordination?: ChatCoordination;
+  /** The team run whose room is open in the Workspace sidebar. */
+  teamRoomTurn?: string;
+  /** Opens a team run's room in the Workspace sidebar. Without it, team cards have no Open room button. */
+  onOpenTeamRoom?: (turnId: string, opener: HTMLButtonElement) => void;
   conversationId?: string; // MongoDB conversation UUID
   readOnly?: boolean;
   readOnlyReason?: ReadOnlyReason;
@@ -155,6 +158,8 @@ interface ChatPanelProps {
 export function ChatPanel({
   conversationId,
   coordination,
+  teamRoomTurn,
+  onOpenTeamRoom,
   readOnly,
   readOnlyReason,
   apiConversation,
@@ -180,13 +185,6 @@ export function ChatPanel({
   const activityPreference = useFeatureFlagStore(s => s.flags.agentTeamActivity ?? true);
   const groupedActivity = useFeatureFlagStore(s => s.flags.groupTeamActivity ?? true);
   const teamActivity = Boolean(coordination?.agents.length && coordination.activityAvailable && activityPreference);
-  const [teamRoomTurn, setTeamRoomTurn] = useState<string>();
-  const teamRoomOpener = useRef<HTMLButtonElement | null>(null);
-  const closeTeamRoom = useCallback(() => {
-    setTeamRoomTurn(undefined);
-    // Return focus to the Open room button that opened it.
-    requestAnimationFrame(() => teamRoomOpener.current?.focus());
-  }, []);
   const selectActivityView = (value: string) => {
     const grouped = value === "grouped";
     useFeatureFlagStore.getState().setEnabled("groupTeamActivity", grouped);
@@ -2913,7 +2911,7 @@ export function ChatPanel({
                         />
                         {teamCardAnchors.has(msg.id) && (
                           <TeamCard activity={teamCardAnchors.get(msg.id)!} roomOpen={teamRoomTurn === teamCardAnchors.get(msg.id)!.turnId}
-                            onOpenRoom={(turnId, opener) => { teamRoomOpener.current = opener; setTeamRoomTurn(turnId); }} />
+                            onOpenRoom={onOpenTeamRoom} />
                         )}
                         </React.Fragment>
                       );
@@ -2950,12 +2948,6 @@ export function ChatPanel({
               })()}
             </AnimatePresence>
             <TeamStatus activity={coordination?.slimActivity} />
-            {(() => {
-              const activity = teamRoomTurn ? coordination?.slimActivity?.find(entry => entry.turnId === teamRoomTurn) : undefined;
-              return activity && coordination?.loadSlimActivity
-                ? <TeamRoom key={activity.turnId} activity={activity} load={coordination.loadSlimActivity} onClose={closeTeamRoom} />
-                : null;
-            })()}
 
             <div ref={inputFormsRef}>
             {/* User Input Form */}

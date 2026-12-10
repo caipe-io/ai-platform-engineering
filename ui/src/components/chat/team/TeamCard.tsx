@@ -74,11 +74,12 @@ function Ticker({ view }: { view: TeamView }) {
 export function TeamCard({ activity, roomOpen, onOpenRoom }: {
   activity: SlimTeamActivitySummary;
   roomOpen: boolean;
-  onOpenRoom: (turnId: string, opener: HTMLButtonElement) => void;
+  /** Opens the room in the Workspace sidebar. Omit it where there is no sidebar. */
+  onOpenRoom?: (turnId: string, opener: HTMLButtonElement) => void;
 }) {
   const view = buildTeamView(activity);
   const live = view.state === "working";
-  const openRoom = (
+  const openRoom = onOpenRoom && (
     <button type="button" aria-expanded={roomOpen} aria-controls={TEAM_ROOM_ID}
       onClick={event => onOpenRoom(activity.turnId, event.currentTarget)}
       className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
