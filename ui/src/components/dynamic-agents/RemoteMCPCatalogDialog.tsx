@@ -450,83 +450,87 @@ export function RemoteMCPCatalogDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loadingConfig ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 mt-1">
-            {loadFailed && (
-              <div
-                role="alert"
-                className="col-span-2 flex items-start justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/5 p-4"
-              >
-                <div className="flex items-start gap-3">
-                  <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-destructive" />
-                  <div>
-                    <div className="text-sm font-semibold">Couldn&apos;t load the MCP catalog</div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      The catalog settings could not be fetched, so the providers are not shown. Retry, or add a server with the Custom form below.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setLoadAttempt((n) => n + 1)}
-                  className="inline-flex flex-shrink-0 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent"
+        <div className="grid grid-cols-2 gap-3 mt-1">
+          {/* Only the catalog results wait on the request; the Custom tile stays usable. */}
+          {loadingConfig ? (
+            <div role="status" className="col-span-2 flex items-center justify-center py-12">
+              <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin text-muted-foreground" />
+              <span className="sr-only">Loading MCP catalog</span>
+            </div>
+          ) : (
+            <>
+              {loadFailed && (
+                <div
+                  role="alert"
+                  className="col-span-2 flex items-start justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/5 p-4"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Retry
-                </button>
-              </div>
-            )}
-
-            {visibleBuiltins.map((provider) => (
-              <ProviderTile
-                key={provider.key}
-                name={provider.name}
-                hostname={safeHostname(provider.endpoint)}
-                description={provider.description}
-                note={provider.note}
-                logo={<ProviderLogo provider={provider} />}
-                accentClass={provider.accentClass}
-                onClick={() => selectBuiltin(provider)}
-              />
-            ))}
-
-            {customEntries.map((entry) => (
-              <ProviderTile
-                key={entry.id}
-                name={entry.name}
-                hostname={safeHostname(entry.endpoint)}
-                description={entry.description}
-                logo={<CustomEntryLogo logoUrl={entry.logo_url} />}
-                accentClass="hover:border-primary/50 hover:bg-primary/5"
-                onClick={() => selectCustom(entry)}
-              />
-            ))}
-
-            {/* Blank form tile */}
-            <button
-              type="button"
-              onClick={() => { onOpenChange(false); onSelectCustom(); }}
-              className="group flex flex-col gap-3 rounded-lg border border-dashed bg-card p-4 text-left transition-colors duration-150 cursor-pointer hover:border-primary/50 hover:bg-primary/5"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-background">
-                  <Plus className="h-5 w-5 text-muted-foreground" />
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-destructive" />
+                    <div>
+                      <div className="text-sm font-semibold">Couldn&apos;t load the MCP catalog</div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        The catalog settings could not be fetched, so the providers are not shown. Retry, or add a server with the Custom form below.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLoadAttempt((n) => n + 1)}
+                    className="inline-flex flex-shrink-0 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Retry
+                  </button>
                 </div>
-                <div>
-                  <div className="font-semibold text-sm">Custom</div>
-                  <div className="text-[10px] text-muted-foreground">Blank form</div>
-                </div>
+              )}
+
+              {visibleBuiltins.map((provider) => (
+                <ProviderTile
+                  key={provider.key}
+                  name={provider.name}
+                  hostname={safeHostname(provider.endpoint)}
+                  description={provider.description}
+                  note={provider.note}
+                  logo={<ProviderLogo provider={provider} />}
+                  accentClass={provider.accentClass}
+                  onClick={() => selectBuiltin(provider)}
+                />
+              ))}
+
+              {customEntries.map((entry) => (
+                <ProviderTile
+                  key={entry.id}
+                  name={entry.name}
+                  hostname={safeHostname(entry.endpoint)}
+                  description={entry.description}
+                  logo={<CustomEntryLogo logoUrl={entry.logo_url} />}
+                  accentClass="hover:border-primary/50 hover:bg-primary/5"
+                  onClick={() => selectCustom(entry)}
+                />
+              ))}
+            </>
+          )}
+
+          {/* Blank form tile */}
+          <button
+            type="button"
+            onClick={() => { onOpenChange(false); onSelectCustom(); }}
+            className="group flex flex-col gap-3 rounded-lg border border-dashed bg-card p-4 text-left transition-colors duration-150 cursor-pointer hover:border-primary/50 hover:bg-primary/5"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-background">
+                <Plus className="h-5 w-5 text-muted-foreground" />
               </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Configure any MCP server manually — local process, internal service, or any remote endpoint.
-              </p>
-            </button>
-          </div>
-        )}
+              <div>
+                <div className="font-semibold text-sm">Custom</div>
+                <div className="text-[10px] text-muted-foreground">Blank form</div>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Configure any MCP server manually — local process, internal service, or any remote endpoint.
+            </p>
+          </button>
+        </div>
       </DialogContent>
     </Dialog>
   );

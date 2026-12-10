@@ -79,6 +79,22 @@ describe("RemoteMCPCatalogDialog catalog settings", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the custom action available while a retry is pending", async () => {
+    fetchMock
+      .mockImplementationOnce(() => Promise.reject(new Error("network down")))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const { onSelectCustom } = renderDialog();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Retry/ }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading MCP catalog");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: /Custom/ }));
+    expect(onSelectCustom).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the default providers when a successful response has no catalog settings", async () => {
     fetchMock.mockImplementation(() => jsonResponse({ success: true, data: {} }));
     renderDialog();
