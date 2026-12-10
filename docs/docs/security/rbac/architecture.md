@@ -1449,7 +1449,7 @@ rather than CEL policy authoring.
 On MCP `tools/call`, when `CAIPE_AGENT_CONTEXT_HMAC_SECRET` is configured, the
 bridge also requires a signed `X-CAIPE-Agent-Context` header so it can enforce
 per-agent tool allowlists (`agent:<id> can_call tool:<server>/<tool>`). See
-[Agent context HMAC](./agent-context-hmac.md).
+[Agent context HMAC](../agent-context-hmac.md).
 
 For observability and compliance, the bridge also writes best-effort
 `openfga_rebac` events to audit-service for terminal authorization results:
@@ -1898,7 +1898,7 @@ user:<sub> can_use agent:<agent_id>
 agent:<agent_id> can_call tool:<server_id>/<tool_name>
 ```
 
-See [Agent context HMAC](./agent-context-hmac.md) for what the secret does, which
+See [Agent context HMAC](../agent-context-hmac.md) for what the secret does, which
 components must share it, and Helm/Compose wiring (including G1/G2 from PR #1967).
 
 The Web UI backend reconciles the second tuple family from each agent's

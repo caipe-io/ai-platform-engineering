@@ -99,7 +99,7 @@ export default function FeaturesPage() {
 
         <footer className={`${layout.links} ${styles.footer}`}>
           <Link to={docPath('/docs/getting-started/quick-start')}>Get started</Link>
-          <Link to={docPath('/docs/installation/')}>Installation guide</Link>
+          <Link to={docPath('/docs/getting-started/#choose-a-setup-guide')}>Installation guides</Link>
           <Link href="https://github.com/caipe-io/ai-platform-engineering">GitHub</Link>
           <Link href="https://github.com/caipe-io/ai-platform-engineering/issues/new?template=feature_request.yml">
             Request a feature

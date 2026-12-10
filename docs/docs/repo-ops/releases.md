@@ -8,6 +8,9 @@ description: Step-by-step guide for cutting a new ai-platform-engineering releas
 
 # Cutting a Release
 
+For tag meanings, build triggers, and workflow responsibilities, see
+[CI/CD and Release Artifacts](../development/ci-cd-and-releases.md).
+
 ## Overview
 
 Releases follow this sequence:
@@ -81,7 +84,7 @@ manual dispatch is needed, run:
 
 ```bash
 gh workflow run release-manual.yml \
-  --repo caipe-io/ai-platform-engineering \
+  --repo caipe-io/ai-platform-engineering --ref main \
   -f version=x.y.z
 ```
 
@@ -121,10 +124,9 @@ To run manually:
 /release-docs
 ```
 
-The `/release-docs` skill maintains one post per minor series,
-`docs/releases/YYYY-MM-DD-release-x-y-0.md`, with release notes and the upgrade guide
-inline. Each post covers the cumulative diff since the previous minor's `.0`. An `x.y.0`
-tag starts a new post; a patch tag updates the existing one instead of adding a post.
+The `/release-docs` skill produces release notes and an inline upgrade guide.
+Stable publication uses a dedicated post for the exact version when one exists.
+Otherwise, it uses the current minor series' `.0` post.
 
 ---
 

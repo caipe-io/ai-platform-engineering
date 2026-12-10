@@ -75,6 +75,11 @@ const sidebars: SidebarsConfig = {
           ],
         },
         {
+          type: 'doc',
+          id: 'getting-started/eks/setup',
+          label: 'Amazon EKS',
+        },
+        {
           type: 'category',
           label: 'Helm',
           items: [
@@ -205,7 +210,7 @@ const sidebars: SidebarsConfig = {
         {
           type: 'doc',
           id: 'development/ci-cd-and-releases',
-          label: 'CI/CD & Releases',
+          label: 'CI/CD & Release Artifacts',
         },
         {
           type: 'doc',
@@ -227,7 +232,7 @@ const sidebars: SidebarsConfig = {
           id: 'development/prebuild-flow',
           label: 'Prebuild Flow',
         },
-        { type: 'doc', id: 'repo-ops/ci', label: 'CI Workflows' },
+        { type: 'ref', id: 'development/ci-cd-and-releases', label: 'CI/CD & Release Artifacts' },
         { type: 'doc', id: 'repo-ops/releases', label: 'How to Cut a Release' },
         { type: 'link', href: 'https://github.com/orgs/caipe-io/projects/1', label: 'GitHub Project Board' },
         { type: 'doc', id: 'repo-ops/code-review', label: 'Code Review' },
@@ -369,7 +374,6 @@ const sidebars: SidebarsConfig = {
                 { type: 'doc', id: 'security/rbac/caipe-rbac-migration', label: 'CAIPE RBAC Migration' },
                 { type: 'doc', id: 'security/rbac/audit-log-performance', label: 'Audit Log Performance' },
                 { type: 'doc', id: 'security/rbac/secrets-bootstrap', label: 'Secrets Bootstrap' },
-                { type: 'doc', id: 'security/rbac/agent-context-hmac', label: 'Agent Context HMAC' },
                 { type: 'doc', id: 'security/rbac/file-map', label: 'File Map' },
               ],
             },
