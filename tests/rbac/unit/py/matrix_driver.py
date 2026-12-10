@@ -8,7 +8,7 @@ Responsibilities
 2. Parameterise over every `(route × persona)` for the **non-`ui_bff`**
    surfaces — i.e. the surfaces that pytest is responsible for. The Jest
    driver covers `ui_bff`; this driver covers
-   `mcp`, `dynamic_agents`, `rag`, `slack_bot`.
+   `mcp`, `dynamic_agents`, `rag`, `slack_bot`, `webex_bot`.
 3. Provide per-surface dispatch helpers (`call_mcp`,
    `call_da`, `call_rag`, `call_slack_event`). Each helper is a thin
    wrapper over `httpx`/`pytest` that:
@@ -73,7 +73,7 @@ MATRIX_YAML = REPO_ROOT / "tests" / "rbac" / "rbac-matrix.yaml"
 # drivers disjoint avoids double-execution (and double-counting in
 # the audit-log assertions).
 PYTHON_SURFACES: frozenset[str] = frozenset(
-    {"mcp", "dynamic_agents", "rag", "slack_bot"}
+    {"mcp", "dynamic_agents", "rag", "slack_bot", "webex_bot"}
 )
 
 
@@ -183,6 +183,8 @@ def _surface_base_url(surface: str, resource: str) -> str:
         return os.environ.get("E2E_RAG_URL", "http://localhost:9446").rstrip("/")
     if surface == "slack_bot":
         return os.environ.get("E2E_SLACK_BOT_URL", "http://localhost:8011").rstrip("/")
+    if surface == "webex_bot":
+        return os.environ.get("E2E_WEBEX_BOT_URL", "http://localhost:8032").rstrip("/")
     if surface == "mcp":
         agent = resource.removesuffix("_mcp").upper()
         env_var = f"E2E_MCP_{agent}_URL"
