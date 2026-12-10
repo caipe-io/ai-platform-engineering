@@ -120,7 +120,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-013 | `/api/chat` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, RUN-01, RUN-02, RUN-03, RUN-04 |
 | APIF-014 | `/api/config` | SET-01, SET-02 |
 | APIF-015 | `/api/credentials` | CRED-01, CRED-02, CRED-03, CRED-04 |
-| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01 |
+| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01, WF-02 |
 | APIF-017 | `/api/feedback` | OBS-03 |
 | APIF-018 | `/api/files` | SEC-04, CHAT-06 |
 | APIF-019 | `/api/harness-engine` | RUN-01, RUN-02, RUN-03, RUN-04, RUN-05, RUN-06, ROUTE-01 |
@@ -274,6 +274,7 @@ Do not renumber existing children when inserting a new assertion.
 | WF-02.02 | Saved fixture workflow: execute with marker input | Both real step outputs and handoff agree with run history; catalog rendering is insufficient |
 | WF-02.03 | Independent ordinary identity: attempt unauthorized edit/run using fixture ID | Declared owner/team policy enforced by direct APIs; no unauthorized run or changed definition |
 | WF-02.04 | After workflow run: clean only manifest IDs | No owned definition/run/job residue or stale grants; automatic failures remain visible |
+| WF-02.05 | Open a step with saved tool overrides, switch agents and fail the new agent configuration request. Retry, then repeat with a late response from the previous agent | The picker hides the previous agent’s tools, preserves saved overrides and offers Retry. Recovery shows only the selected agent’s tools. Covered by `ui/src/components/workflows/__tests__/StepToolOverridePicker.test.tsx` |
 | KB-05.01 | Migrate a disposable legacy RAG store with queued commands and completed and failed jobs. Interrupt and retry the import, verify the snapshot, then restart Mongo-backed consumers | Before verification, startup with writes enabled and reverse export both fail. After verification, datasource metadata, job counts/errors, and queued work agree with the snapshot. Expired claims cannot resume their jobs. Record MongoDB and DocumentDB evidence separately |
 | KB-05.02 | With legacy Redis retained and RAG writes paused, open the Migrations tab as an organization admin and start the RAG cutover after confirming quiescence and backup. Reload while it runs, repeat the click from a second session, and try as a non-admin | One migration runs, displays progress and persists verification. Non-admin and unpaused requests are denied. The result guides resuming writes and later disabling legacy Redis while retaining its PVC |
 | RUN-05.01 | Each enabled runtime with a safe owned marker skill: attach and execute it | Output and runtime trace demonstrate skill instructions actually applied |
