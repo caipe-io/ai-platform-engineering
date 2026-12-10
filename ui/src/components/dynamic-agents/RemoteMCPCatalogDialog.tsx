@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { MCPCredentialSource } from "@/types/dynamic-agent";
-import { ArrowRight, Loader2, Plug, Plus } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2, Plug, Plus, RefreshCw } from "lucide-react";
 import React, { useEffect, useState } from "react";
 
 export interface RemoteMCPTemplate {
@@ -373,29 +373,45 @@ export function RemoteMCPCatalogDialog({
 }: RemoteMCPCatalogDialogProps) {
   const [catalogConfig, setCatalogConfig] = useState<CatalogConfig | null>(null);
   const [loadingConfig, setLoadingConfig] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: mark loading before the platform-config fetch kicked off below
     setLoadingConfig(true);
+    setLoadFailed(false);
     fetch("/api/admin/platform-config")
-      .then((r) => r.json())
-      .catch(() => ({ success: false }))
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
       .then((data) => {
-        if (data.success && data.data?.remote_mcp_catalog) {
-          setCatalogConfig(data.data.remote_mcp_catalog as CatalogConfig);
+        if (cancelled) return;
+        if (data?.success === true) {
+          setCatalogConfig(
+            (data.data?.remote_mcp_catalog as CatalogConfig | undefined) ?? {
+              enabled_providers: null,
+              custom_entries: [],
+            },
+          );
         } else {
-          setCatalogConfig({ enabled_providers: null, custom_entries: [] });
+          setCatalogConfig(null);
+          setLoadFailed(true);
         }
         setLoadingConfig(false);
       });
-  }, [open]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loadAttempt]);
 
   const enabledKeys = catalogConfig?.enabled_providers
     ? new Set(catalogConfig.enabled_providers)
     : null;
 
-  const visibleBuiltins = REMOTE_MCP_PROVIDERS.filter((p) => !enabledKeys || enabledKeys.has(p.key));
+  const visibleBuiltins = loadFailed
+    ? []
+    : REMOTE_MCP_PROVIDERS.filter((p) => !enabledKeys || enabledKeys.has(p.key));
   const customEntries = catalogConfig?.custom_entries ?? [];
 
   const selectBuiltin = (provider: ProviderEntry) => {
@@ -440,6 +456,31 @@ export function RemoteMCPCatalogDialog({
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 mt-1">
+            {loadFailed && (
+              <div
+                role="alert"
+                className="col-span-2 flex items-start justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/5 p-4"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-destructive" />
+                  <div>
+                    <div className="text-sm font-semibold">Couldn&apos;t load the MCP catalog</div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      The catalog settings could not be fetched, so the providers are not shown. Retry, or add a server with the Custom form below.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLoadAttempt((n) => n + 1)}
+                  className="inline-flex flex-shrink-0 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
+              </div>
+            )}
+
             {visibleBuiltins.map((provider) => (
               <ProviderTile
                 key={provider.key}
