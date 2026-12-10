@@ -3,6 +3,7 @@ import Link from '@docusaurus/Link';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
+import LastEdited from '../components/LastEdited';
 import catalog from '../features/catalog.json';
 import recentReleases from '../roadmap/recent-releases.json';
 import layout from '../css/product-page.module.css';
@@ -54,6 +55,7 @@ export default function FeaturesPage() {
       <main className={`${layout.page} ${styles.page}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE features</Heading>
+          <LastEdited date="2026-12-10" />
         </header>
 
         {sections.map(({id, label, features}) => (

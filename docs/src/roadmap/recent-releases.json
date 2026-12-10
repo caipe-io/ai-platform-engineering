@@ -1,9 +1,25 @@
 [
   {
+    "date": "2026-12-04",
+    "title": "Use supported context references in workflow prompts",
+    "href": "/releases/release-1-4-2",
+    "summary": "Reference the current run’s context and earlier step outputs in workflow prompts.",
+    "version": "1.4.2",
+    "features": ["workflows"]
+  },
+  {
+    "date": "2026-12-04",
+    "title": "Strengthen agent and tool access controls",
+    "href": "/releases/release-1-4-1",
+    "summary": "Delegated agents, conversation files, and AWS tools have stricter access checks.",
+    "version": "1.4.1",
+    "features": ["access-and-security", "feedback"]
+  },
+  {
     "date": "2026-11-18",
     "title": "Reconnect to running agents",
     "href": "/releases/release-1-4-0",
-    "summary": "Supported agents can keep working through a browser reconnect. Release 1.4.0 also added a guided setup flow, a single catalog for creating or connecting agents, and saved model connections you can test.",
+    "summary": "Supported agents keep working when your browser disconnects, and you can reconnect to follow the same run.",
     "version": "1.4.0",
     "features": [
       "harness-runtimes",
@@ -15,7 +31,7 @@
     "date": "2026-11-02",
     "title": "Target release announcements",
     "href": "/releases/release-1-3-6",
-    "summary": "Release 1.3.6 made it easier for administrators to see which CAIPE version an announcement will appear on and move a saved announcement to the right release.",
+    "summary": "See which version will show an announcement and retarget it without rewriting your draft.",
     "version": "1.3.6",
     "features": [
       "release-announcements"
@@ -25,7 +41,7 @@
     "date": "2026-11-02",
     "title": "Send feedback from chat and apps",
     "href": "/releases/release-1-3-5",
-    "summary": "Release 1.3.5 introduced one feedback form for the platform and its apps. You can see where your report is going and choose which chat context to share.",
+    "summary": "Send feedback for the platform and its apps from one form. See where your report is going and choose which chat context to share.",
     "version": "1.3.5",
     "features": [
       "feedback"
@@ -35,7 +51,7 @@
     "date": "2026-10-30",
     "title": "Publish release announcements for a specific version",
     "href": "/releases/release-1-3-4",
-    "summary": "Release 1.3.4 let administrators write their own release notes or select a Markdown file for a particular CAIPE version.",
+    "summary": "Administrators can write release notes or upload a Markdown file for a specific version.",
     "version": "1.3.4",
     "features": [
       "release-announcements"
@@ -45,7 +61,7 @@
     "date": "2026-10-28",
     "title": "Open apps and their assistants in one workspace",
     "href": "/releases/release-1-3-0",
-    "summary": "Release 1.3.0 brought hosted and native apps into one catalog and added folders for organizing your chat history.",
+    "summary": "Find hosted and native apps in one catalog and organize chat history into folders.",
     "version": "1.3.0",
     "features": [
       "agentic-apps",
@@ -56,7 +72,7 @@
     "date": "2026-09-22",
     "title": "Edit messages and rewind chats",
     "href": "/releases/release-1-2-0",
-    "summary": "Release 1.2.0 let you edit a message and restart from that point, and brought browser, API, and scheduled conversations into one history.",
+    "summary": "Edit a message and restart the conversation from that point. Find browser, API, and scheduled conversations in one history.",
     "version": "1.2.0",
     "features": [
       "chat"

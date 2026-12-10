@@ -235,8 +235,8 @@ jobs:
             echo "⏳ Waiting for CI workflows to start"
           fi
 
-      - name: Checkout trusted RC publisher
-        if: steps.check-cis.outputs.all_passed == 'true' && steps.payload.outputs.is_rc == 'true'
+      - name: Checkout trusted release tools
+        if: steps.check-cis.outputs.all_passed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -285,6 +285,19 @@ jobs:
             echo "❌ Expected exactly one release-notes link in the draft body; leaving release as a draft"
             exit 1
           fi
+          notes_metadata=$(mktemp)
+          canonical_url=$(python3 scripts/resolve_release_blog.py "$TAG" --github-output "$notes_metadata")
+          if [[ "$NOTES_URL" != "$canonical_url" ]]; then
+            echo "❌ The draft release link differs from the canonical release post"
+            exit 1
+          fi
+          notes_version=$(sed -n 's/^version=//p' "$notes_metadata")
+          if [[ "$notes_version" == "$TAG" ]]; then
+            node scripts/verify-release-docs.mjs "$notes_version" "$TAG"
+          else
+            node scripts/verify-release-docs.mjs "$notes_version" "$notes_version" --series-post
+          fi
+
           echo "📰 Waiting for release notes: $NOTES_URL"
           curl --fail --silent --show-error --location \
             --retry 10 --retry-delay 30 --retry-all-errors \
