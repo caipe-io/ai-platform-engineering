@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
-import React,{ useCallback,useEffect,useRef,useState } from "react";
+import React,{ useCallback,useEffect,useId,useRef,useState } from "react";
 
 interface CollapsibleSectionProps {
   /** Title/label shown in the header */
@@ -52,6 +52,7 @@ export function CollapsibleSection({
   contentClassName,
   bordered = true,
 }: CollapsibleSectionProps) {
+  const contentId = useId();
   const isControlled = controlledExpanded !== undefined;
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const expanded = isControlled ? controlledExpanded : internalExpanded;
@@ -88,10 +89,13 @@ export function CollapsibleSection({
       )}
     >
       <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={contentId}
         onClick={handleToggle}
         className={cn(
           "w-full flex items-center gap-2 px-3 py-2 text-xs text-left",
-          "hover:bg-muted/30 transition-colors duration-150",
+          "hover:bg-muted/30 motion-safe:transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
           headerClassName
         )}
       >
@@ -101,7 +105,7 @@ export function CollapsibleSection({
             expanded && "rotate-180"
           )}
         >
-          <ChevronDown className="h-3 w-3 text-muted-foreground" />
+          <ChevronDown aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
         </span>
         {icon && <span className="shrink-0">{icon}</span>}
         <span className="text-muted-foreground flex-1">{title}</span>
@@ -109,8 +113,10 @@ export function CollapsibleSection({
       </button>
       {/* Grid-based animation for smooth auto-height transitions */}
       <div
+        id={contentId}
+        inert={!expanded}
         className={cn(
-          "grid transition-[grid-template-rows] duration-150 ease-out",
+          "grid motion-safe:transition-[grid-template-rows] duration-150 ease-out",
           expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
         )}
       >

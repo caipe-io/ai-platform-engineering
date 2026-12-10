@@ -1,7 +1,9 @@
 import { a2aRegistryId, availableChatA2AAgents, chatA2AAgent, prepareChatA2AExecution, requireChatA2AUse } from "@/lib/chat-a2a.server";
+import { chatDirectoryAvailable, findChatDirectoryAgents, listChatDirectoryAgents } from "@/lib/chat-agent-directory.server";
 import { getCoordinationFeatures } from "@/lib/coordination/features.server";
 import { coordinationPolicy, setCoordinationPolicy } from "@/lib/coordination/policy.server";
 import { listHandoffs, stopHandoffs } from "@/lib/coordination/handoffs.server";
+import { getSlimTeamActivity, listSlimTeamActivity, SLIM_ACTIVITY_TURN_ID } from "@/lib/coordination/slim-activity.server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { authorizeConversationReadAccess } from "@/app/api/v1/chat/_conversation-authz";
@@ -38,16 +40,44 @@ export const GET = withErrorHandler(async (request: NextRequest, context: Contex
   const access = await authorize(request, context);
   if (access instanceof NextResponse) return access;
   const features = await getCoordinationFeatures();
+  const available = features.enabled && isHarnessEngineConfigured();
+  const slimTurnId = request.nextUrl.searchParams.get("slim_activity");
+  const ownerSubject = available && features.activity && process.env.CAIPE_SLIM_TEAM_SOCKET &&
+    access.canManage && !access.auth.isServiceAccount ? access.auth.subject : undefined;
+  if (slimTurnId !== null) {
+    if (!ownerSubject) throw new ApiError("Only this chat's owner can view Agent Handoff details.", 403);
+    if (!SLIM_ACTIVITY_TURN_ID.test(slimTurnId)) throw new ApiError("Invalid chat turn ID", 400);
+    const activity = await getSlimTeamActivity(access.conversation._id, ownerSubject, slimTurnId);
+    if (!activity) throw new ApiError("Agent Handoff details were not found", 404);
+    const denials = await Promise.all(activity.contributions.map(({ agentId }) => requireAgentUsePermission({ ...access.auth, agentId })));
+    const denial = denials.find(Boolean);
+    if (denial) return denial;
+    const contributions = activity.contributions.map(({ handle, role, result, actorCreated, receivedFrom }) =>
+      ({ handle, result, actorCreated, receivedFrom, ...(role && { role }) }));
+    return NextResponse.json({ success: true, data: contributions, events: activity.events },
+      { headers: { "Cache-Control": "no-store" } });
+  }
+  const skill = request.nextUrl.searchParams.get("skill");
+  const directory = request.nextUrl.searchParams.get("directory") === "skills";
+  if (skill !== null || directory) {
+    if (!available || !access.canManage) throw new ApiError("Only the chat owner can find teammates for this chat.", 403);
+    const data = skill === null
+      ? { agents: await listChatDirectoryAgents(access.auth, request.signal) }
+      : { matches: await findChatDirectoryAgents(access.auth, access.conversation, skill, request.signal) };
+    return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "no-store" } });
+  }
   return NextResponse.json({ success: true, data: {
     agents: access.conversation.coordination_agents ?? [],
     enabled: features.enabled,
     team_available: features.team,
     activity_available: features.activity,
     can_manage: features.enabled && access.canManage,
-    available: features.enabled && isHarnessEngineConfigured(),
+    available,
+    directory_available: available && access.canManage && chatDirectoryAvailable(),
     mode: features.team ? (await coordinationPolicy(access.conversation._id))?.mode ?? "mentions" : "mentions",
     remote_agents: features.enabled ? await availableChatA2AAgents(access.auth) : [],
     handoffs: await listHandoffs(access.conversation._id),
+    ...(ownerSubject && { slim_activity: await listSlimTeamActivity(access.conversation._id, { ...access.auth, subject: ownerSubject }, getAgentId(access.conversation)) }),
   } }, { headers: { "Cache-Control": "no-store" } });
 });
 

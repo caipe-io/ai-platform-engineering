@@ -36,6 +36,7 @@ XCircle,
 } from "lucide-react";
 import { createContext,useContext,useEffect,useRef,useState } from "react";
 import { WorkflowRunCard } from "./WorkflowRunCard";
+import { TimelineActivityItem } from "./TimelineActivityItem";
 
 // ═══════════════════════════════════════════════════════════════
 // Helper: Detect file-related tools in segments
@@ -724,52 +725,23 @@ function ToolGroupSegmentView({ segment, isNested = false }: { segment: ToolGrou
   const groupExpanded = expanded || tools.some(t => t.status === "running" && !!t.result);
 
   return (
-    <div className="rounded-lg border border-border/50 bg-card/50 overflow-hidden">
-      {/* Collapsible header */}
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className={cn(
-          "w-full flex items-center gap-2 text-left",
-          "hover:bg-muted/30 transition-colors duration-150",
-          isNested ? "px-2 py-1.5 text-[10px]" : "px-3 py-2 text-xs"
-        )}
-      >
-        <span 
-          className={cn(
-            "shrink-0 transition-transform duration-150 ease-out",
-            groupExpanded && "rotate-180"
-          )}
-        >
-          <ChevronDown className={cn("text-muted-foreground", isNested ? "h-2.5 w-2.5" : "h-3 w-3")} />
-        </span>
-        {hasRunning ? (
-          <Loader2 className={cn("animate-spin text-amber-500 shrink-0", isNested ? "h-3 w-3" : "h-3.5 w-3.5")} />
-        ) : (
-          <Wrench className={cn("text-muted-foreground shrink-0", isNested ? "h-3 w-3" : "h-3.5 w-3.5")} />
-        )}
-        <span className="text-muted-foreground">
-          {tools.length} tool{tools.length !== 1 ? "s" : ""}
-        </span>
-        <span className={cn("text-muted-foreground/60 ml-auto", isNested ? "text-[9px]" : "text-[10px]")}>
-          {completedCount}/{tools.length}
-        </span>
-      </button>
-      {/* Grid-based animation for smooth auto-height transitions */}
-      <div
-        className={cn(
-          "grid transition-[grid-template-rows] duration-150 ease-out",
-          groupExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-        )}
-      >
-        <div className="overflow-hidden">
-          <div className={cn("space-y-1", isNested ? "px-1.5 pb-1.5" : "px-2 pb-2")}>
-            {tools.map((tool) => (
-              <ToolItemView key={tool.id} tool={tool} isNested={isNested} />
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
+    <CollapsibleSection
+      title={`${tools.length} tool${tools.length !== 1 ? "s" : ""}`}
+      expanded={groupExpanded}
+      onExpandedChange={setExpanded}
+      headerClassName={isNested ? "px-2 py-1.5 text-[10px]" : undefined}
+      contentClassName={cn("space-y-1", isNested ? "px-1.5 pb-1.5" : "px-2 pb-2")}
+      icon={hasRunning ? (
+        <Loader2 aria-hidden="true" className={cn("motion-safe:animate-spin text-amber-500", isNested ? "size-3" : "size-3.5")} />
+      ) : (
+        <Wrench aria-hidden="true" className={cn("text-muted-foreground", isNested ? "size-3" : "size-3.5")} />
+      )}
+      badge={<span className={cn("text-muted-foreground/60", isNested ? "text-[9px]" : "text-[10px]")}>
+        {completedCount}/{tools.length}
+      </span>}
+    >
+      {tools.map(tool => <ToolItemView key={tool.id} tool={tool} isNested={isNested} />)}
+    </CollapsibleSection>
   );
 }
 
@@ -778,119 +750,46 @@ function ToolItemView({ tool, isNested = false }: { tool: ToolInfo; isNested?: b
   const thought = extractToolThought(tool.args);
   const isRunning = tool.status === "running";
   const isFailed = tool.status === "failed";
-  const isCancelled = tool.status === "cancelled";
   const errorDisplay = isFailed && tool.error ? formatToolError(tool.error) : null;
   const hasParams = tool.args && Object.keys(tool.args).length > 0;
   const hasDetails = hasParams || (!isFailed && tool.result);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const detailsVisible = detailsOpen || (isRunning && !!tool.result);
+  const detailSize = isNested ? "text-[8px]" : "text-[10px]";
 
   return (
-    <div
-      className={cn(
-        "rounded-md",
-        isNested ? "px-2 py-1 text-[10px]" : "px-2 py-1.5 text-xs",
-        isRunning && "bg-amber-500/10 border border-amber-500/25",
-        !isRunning && !isFailed && !isCancelled && "bg-emerald-500/8 border border-emerald-500/20",
-        isFailed && "bg-red-500/10 border border-red-500/25",
-        isCancelled && "bg-muted/30 border border-border/50"
-      )}
+    <TimelineActivityItem
+      name={tool.name}
+      status={tool.status}
+      description={thought ? `— ${thought}` : undefined}
+      autoExpand={isRunning && !!tool.result}
+      isNested={isNested}
+      notice={errorDisplay && <p className={cn("mt-0.5 font-mono leading-snug text-red-400/80", detailSize)}>{errorDisplay}</p>}
     >
-      {/* Header row with tool name, thought, and status — clickable to toggle details */}
-      <div
-        className={cn("flex items-center gap-2 rounded-sm transition-colors", hasDetails && "hover:bg-foreground/5 cursor-pointer")}
-        onClick={hasDetails ? () => setDetailsOpen(!detailsOpen) : undefined}
-      >
-        {isRunning ? (
-          <Loader2 className={cn("animate-spin text-amber-500 shrink-0", isNested ? "h-2.5 w-2.5" : "h-3 w-3")} />
-        ) : isCancelled ? (
-          <Square className={cn("text-muted-foreground shrink-0", isNested ? "h-2.5 w-2.5" : "h-3 w-3")} />
-        ) : isFailed ? (
-          <XCircle className={cn("text-red-500 shrink-0", isNested ? "h-2.5 w-2.5" : "h-3 w-3")} />
-        ) : (
-          <CheckCircle className={cn("text-emerald-500 shrink-0", isNested ? "h-2.5 w-2.5" : "h-3 w-3")} />
-        )}
-        <span className="font-medium text-foreground/80">{tool.name}</span>
-        {thought && (
-          <span className={cn(
-            "text-muted-foreground/60 truncate flex-1 italic",
-            isNested ? "text-[9px]" : "text-[10px]"
-          )}>
-            — {thought}
-          </span>
-        )}
-        {hasDetails && (
-          <ChevronDown className={cn(
-            "text-muted-foreground/50 transition-transform duration-150 shrink-0",
-            detailsVisible && "rotate-180",
-            isNested ? "h-2.5 w-2.5" : "h-3 w-3"
-          )} />
-        )}
-        <span
-          className={cn(
-            "ml-auto shrink-0",
-            isNested ? "text-[8px]" : "text-[10px]",
-            isRunning && "text-amber-500",
-            !isRunning && !isFailed && !isCancelled && "text-emerald-500/70",
-            isFailed && "text-red-500",
-            isCancelled && "text-muted-foreground"
-          )}
-        >
-          {isRunning ? "running" : isCancelled ? "stopped" : isFailed ? "failed" : "done"}
-        </span>
-      </div>
-      {/* Error message for failed tools */}
-      {errorDisplay && (
-        <p className={cn(
-          "text-red-400/80 mt-0.5 font-mono leading-snug",
-          isNested ? "text-[8px]" : "text-[10px]"
-        )}>
-          {errorDisplay}
-        </p>
-      )}
-      {/* Expandable details: params + output */}
       {hasDetails && (
-        <div className={cn(
-          "grid transition-all duration-150 ease-out",
-          detailsVisible ? "grid-rows-[1fr] mt-1.5" : "grid-rows-[0fr]"
-        )}>
-          <div className="overflow-hidden">
-            <div>
-              <span className={cn(
-                "text-muted-foreground/50 font-medium",
-                isNested ? "text-[8px]" : "text-[10px]"
-              )}>params:</span>
-              {hasParams ? (
-                <ToolParamsView args={tool.args!} isNested={isNested} />
-              ) : (
-                <span className={cn(
-                  "text-muted-foreground/40 italic ml-1",
-                  isNested ? "text-[8px]" : "text-[10px]"
-                )}>none provided for this tool call</span>
-              )}
-            </div>
-            {!isFailed && tool.result && (
-              <hr className={cn("border-foreground/10 my-1.5")} />
-            )}
-            {!isFailed && tool.result && (
-              <div>
-                <span className={cn(
-                  "text-muted-foreground/50 font-medium",
-                  isNested ? "text-[8px]" : "text-[10px]"
-                )}>{isRunning ? "Streaming output:" : "output:"}</span>
-                <p className={cn(
-                  "text-muted-foreground/70 font-mono leading-snug whitespace-pre-wrap break-all mt-0.5",
-                  isRunning ? "max-h-48 overflow-y-auto" : "line-clamp-6",
-                  isNested ? "text-[8px]" : "text-[10px]"
-                )}>
-                  {tool.result}
-                </p>
-              </div>
+        <>
+          <div>
+            <span className={cn("text-muted-foreground/50 font-medium", detailSize)}>params:</span>
+            {hasParams ? (
+              <ToolParamsView args={tool.args!} isNested={isNested} />
+            ) : (
+              <span className={cn("text-muted-foreground/40 italic ml-1", detailSize)}>none provided for this tool call</span>
             )}
           </div>
-        </div>
+          {!isFailed && tool.result && (
+            <>
+              <hr className="border-foreground/10 my-1.5" />
+              <span className={cn("text-muted-foreground/50 font-medium", detailSize)}>{isRunning ? "Streaming output:" : "output:"}</span>
+              <p className={cn(
+                "text-muted-foreground/70 font-mono leading-snug whitespace-pre-wrap break-all mt-0.5",
+                isRunning ? "max-h-48 overflow-y-auto" : "line-clamp-6",
+                detailSize
+              )}>
+                {tool.result}
+              </p>
+            </>
+          )}
+        </>
       )}
-    </div>
+    </TimelineActivityItem>
   );
 }
 

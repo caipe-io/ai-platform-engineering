@@ -1,5 +1,5 @@
 /** Read at most limit bytes; cancel oversized streams before buffering or parsing. */
-export async function readBodyWithLimit(request: Request, limit: number): Promise<ArrayBuffer | null> {
+export async function readBodyWithLimit(request: Pick<Request, "body">, limit: number): Promise<ArrayBuffer | null> {
   if (!request.body) return new ArrayBuffer(0);
   const reader = request.body.getReader();
   let body = new Uint8Array(0);

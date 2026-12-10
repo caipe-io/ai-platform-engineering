@@ -19,8 +19,8 @@ beforeEach(() => { global.fetch = jest.fn().mockResolvedValue({ ok: true, json: 
 
 it("shows actual configured agents and saved tasks, with no pretend coordination toggle", () => {
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} readOnly />);
-  expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName("Agent coordination");
-  expect(screen.getByRole("tab", { name: "Agent coordination" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName("Agent Teams");
+  expect(screen.getByRole("tab", { name: "Agent Teams" })).toHaveAttribute("aria-selected", "true");
   const agents = within(screen.getByRole("region", { name: "Agents" }));
   expect(agents.getByText("Example agent")).toBeInTheDocument();
   expect(agents.getByText("Helper")).toBeInTheDocument();
@@ -36,7 +36,7 @@ it("loads files on demand, distinguishes errors from empty results, and retries"
   const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
   expect(fetch).not.toHaveBeenCalled();
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   fireEvent.click(screen.getByRole("button", { name: "Workspace files" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
   fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
@@ -59,7 +59,7 @@ it("does not mark an unfinished delegation complete just because no browser is s
   const previous = mockConversation.streamEvents;
   mockConversation.streamEvents = [createStreamEvent("tool_start", { tool_name: "task", tool_call_id: "child-run", namespace: [], args: { subagent_type: "Example helper", description: "Review the change" } })];
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   expect(screen.getByText("Completion unconfirmed")).toBeInTheDocument();
   mockConversation.streamEvents = previous;
 });
@@ -69,7 +69,7 @@ it("does not infer child completion from a done parent turn", () => {
   mockConversation.streamEvents = [createStreamEvent("tool_start", { tool_name: "task", tool_call_id: "unfinished-child", namespace: [], args: { subagent_type: "Example helper", description: "Review the change" } })];
   mockConversation.messages = [{ id: "parent", role: "assistant", content: "Done", timestamp: new Date(), turnStatus: "done", streamEvents: mockConversation.streamEvents }];
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   expect(screen.getByText("Completion unconfirmed")).toBeInTheDocument();
   mockConversation.streamEvents = previous;
   mockConversation.messages = [];

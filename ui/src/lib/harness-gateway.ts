@@ -2,6 +2,8 @@ import { a2aRegistryId, chatA2AAgent, prepareChatA2AExecution } from "@/lib/chat
 import { primaryCoordinationMessage } from "@/lib/coordination/context.server";
 import { getCoordinationFeatures } from "@/lib/coordination/features.server";
 import { coordinationPolicy } from "@/lib/coordination/policy.server";
+import { prepareSlimTeamTurn } from "@/lib/coordination/slim-team.server";
+import { ApiError } from "@/lib/api-error";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 
@@ -329,16 +331,23 @@ export async function startHarnessGatewayRun(
   } : {};
   const admission = await reserveCoordinationTurn(body, auth);
   if (admission instanceof NextResponse) return admission;
+  const coordination = await coordinationPolicy(String(body.conversation_id));
+  const coordinationFeatures = coordination?.mode === "team" ? await getCoordinationFeatures() : null;
   let message: string | NextResponse;
-  try { message = purpose?.summary ? String(body.message ?? "") : await primaryCoordinationMessage(body, auth, admission); }
-  catch {
+  let slimTeamMessage: string | null = null;
+  try {
+    if (!purpose?.summary && coordinationFeatures?.team) {
+      slimTeamMessage = await prepareSlimTeamTurn(body, auth, admission, coordination);
+    }
+    message = purpose?.summary ? String(body.message ?? "") :
+      slimTeamMessage ?? await primaryCoordinationMessage(body, auth, admission);
+  } catch (error) {
     console.error("[coordination] Primary context could not be prepared", { conversationId: body.conversation_id, agentId: body.agent_id });
     await rejectCoordinationTurn(admission);
+    if (error instanceof ApiError) return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
     return NextResponse.json({ success: false, error: "Chat coordination context is unavailable" }, { status: 503 });
   }
   if (message instanceof NextResponse) { await rejectCoordinationTurn(admission); return message; }
-  const coordination = await coordinationPolicy(String(body.conversation_id));
-  const coordinationFeatures = coordination?.mode === "team" ? await getCoordinationFeatures() : null;
   // Persist resume intent before Engine admission so a BFF crash cannot strand
   // the assignment on its older paused run.
   if (resume.resumes_run_id && body.client_request_id) {
@@ -349,7 +358,7 @@ export async function startHarnessGatewayRun(
   const response = await engineRequest(config, auth, "/api/v1/runs", {
     method: "POST", headers: callerHeaders,
     body: JSON.stringify({
-      ...(!purpose?.summary && (body.client_context as Record<string, unknown> | undefined)?.coordination_dispatch !== "direct" && coordinationFeatures?.team && coordination?.mode === "team" && coordination.owner === auth.subject && coordination.expiresAt > new Date() && { coordination_enabled: true }),
+      ...(!purpose?.summary && !slimTeamMessage && (body.client_context as Record<string, unknown> | undefined)?.coordination_dispatch !== "direct" && coordinationFeatures?.team && coordination?.mode === "team" && coordination.owner === auth.subject && coordination.expiresAt > new Date() && { coordination_enabled: true }),
       agent_id: body.agent_id,
       conversation_id: body.conversation_id,
       message,

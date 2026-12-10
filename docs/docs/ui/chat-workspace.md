@@ -5,12 +5,12 @@ sidebar_position: 6
 # Chat workspace
 
 Dynamic-agent chats have a resizable workspace panel to the right of the
-conversation. It opens by default with **Chat team** selected as the
+conversation. It opens by default with **Agent Teams** selected as the
 first tab, followed by **Agent info**. Collapse it to an icon rail or select an
 icon to reopen a specific section.
 On narrow screens, the workspace stacks below the conversation.
 
-The **Chat team** tab contains:
+The **Agent Teams** tab contains:
 
 - **Agents:** Primary and the agents joined to this chat, with handles and runtime icons.
 - **Tasks:** the latest task list published by the primary agent,
@@ -62,7 +62,7 @@ caipe-ui:
 
 ## Add an agent from chat
 
-1. Open **Chat team → Add agent** as the chat owner.
+1. Open **Agent Teams → Add agent** as the chat owner.
 2. Choose an existing enabled agent you can Use and a unique handle, for example `reviewer`.
 3. Select **Join chat**. The primary agent and conversation URL stay unchanged.
 4. Ask normally: Primary decides whether to delegate and returns one combined answer.
@@ -263,3 +263,39 @@ sequenceDiagram
   remain owned by the remote service; attachments and local execution overrides
   are unsupported.
 
+### Find by skill
+
+1. Open the chat workspace and choose **Add agent**.
+2. Under **Agent source**, choose **Find by skill**. Open the **Skill** dropdown
+   to browse or type a keyword such as `summar`. The dropdown also matches OASF paths.
+3. Choose a match, set its chat handle, and select **Join chat**.
+
+The picker shows approved Directory entries that you have permission to use
+and that can still join the chat. Directory skills are matched against the
+names in the OASF record. To add more teammates, repeat the search and join steps.
+
+To enable the option, set `AGNTCY_DIRECTORY_URL` to the Directory HTTP gateway
+origin and `AGNTCY_DIRECTORY_APPROVALS` to a JSON object mapping enabled remote
+registry IDs to approved Directory record CIDs. Set these variables on the
+CAIPE UI server. Use the same A2A endpoint in the registry entry and the
+record's locators. Joining still uses the registry's existing permissions and
+credentials.
+
+### AgentBridge SLIM preview
+
+An opt-in preview runs supported skills when the chat owner sends a team
+request to the primary agent. The server checks Use permission and Directory
+approval for each eligible teammate. The first run creates a Substrate actor
+from its approved template. Later runs reuse the same actor for that caller,
+chat, and teammate, and the broker suspends idle actors after their work.
+
+The six-skill demo joins a summarizer, reviewer, risk checker, action planner,
+evidence verifier, and editor using **Find by skill**. The summarizer shares
+the draft over AgentBridge SLIMRPC. The editor receives the other teammates'
+contributions over SLIM, and the primary posts one combined reply.
+
+Set `CAIPE_SLIM_TEAM_PROFILES` to a JSON object mapping namespaced remote agent
+IDs to approved roles and mount the worker socket at `CAIPE_SLIM_TEAM_SOCKET`.
+The SLIM worker invokes a private broker that provisions and calls the
+corresponding Substrate templates. The broker holds the Substrate credentials.
+Each team turn resolves the current roster and opens a private SLIM group.

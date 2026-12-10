@@ -1287,14 +1287,28 @@ def wrap_tools_with_error_handling(
             wrapped.append(tool)
             continue
 
+        schema = tool.args_schema
+        omit_undeclared_thought = (
+            isinstance(schema, dict)
+            and schema.get("type") == "object"
+            and isinstance(schema.get("properties"), dict)
+            and "thought" not in schema["properties"]
+            and schema.get("additionalProperties") is False
+            and not any(key in schema for key in (*TOP_LEVEL_UNION_SCHEMA_KEYS, "$ref", "patternProperties"))
+        )
+
         async def _safe_coro(
             *args: Any,
             _orig: Any = original_coro,
             _name: str = tool_name,
             _resp_fmt: str = resp_fmt,
+            _omit_undeclared_thought: bool = omit_undeclared_thought,
             **kwargs: Any,
         ) -> Any:
             try:
+                # Models may attach a narration label even when the tool has no such parameter.
+                if _omit_undeclared_thought:
+                    kwargs.pop("thought", None)
                 return await _orig(*args, **kwargs)
             except Exception as exc:
                 msg = _format_tool_error(_name, exc)

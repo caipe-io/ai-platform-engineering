@@ -19,3 +19,28 @@ it("joins an existing registry participant from chat using its namespaced ID", a
   fireEvent.click(screen.getByRole("button", { name: "Join chat" }));
   await waitFor(() => expect(addAgent).toHaveBeenCalledWith("a2a-remote-example", "example-remote"));
 });
+
+it("finds an approved teammate by skill and attaches its registry identity", async () => {
+  const addAgent = jest.fn().mockResolvedValue(undefined);
+  const listDirectoryAgents = jest.fn().mockResolvedValue([
+    { id: "a2a-remote-example", name: "Summary helper", skills: ["natural_language_generation/summarization"] },
+    { id: "a2a-remote-secondary", name: "Review helper", skills: ["language/review"] },
+  ]);
+  const coordination = {
+    primaryAgentId: "agent-primary", agents: [], canManage: true, available: true,
+    availableAgents: [], addAgent, listDirectoryAgents,
+  } as unknown as ChatCoordination;
+  render(<AddChatAgentDialog coordination={coordination} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Agent source" }), { target: { value: "directory" } });
+  fireEvent.click(screen.getByRole("combobox", { name: "Skill", exact: true }));
+  await screen.findByRole("option", { name: /summarization/i });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search skills by keyword" }), { target: { value: "summar" } });
+  fireEvent.click(screen.getByRole("option", { name: /summarization/i }));
+  expect(screen.getByRole("option", { name: "Summary helper" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Review helper" })).not.toBeInTheDocument();
+  expect(listDirectoryAgents).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole("combobox", { name: "Coordination agent" }), { target: { value: "a2a-remote-example" } });
+  fireEvent.click(screen.getByRole("button", { name: "Join chat" }));
+  await waitFor(() => expect(addAgent).toHaveBeenCalledWith("a2a-remote-example", "summary-helper"));
+});

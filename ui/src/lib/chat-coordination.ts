@@ -9,6 +9,18 @@ export interface ChatCoordinationAgent {
   added_by: string;
 }
 
+export interface ChatDirectoryMatch {
+  id: string;
+  name: string;
+  skill: string;
+}
+
+export interface ChatDirectoryAgent {
+  id: string;
+  name: string;
+  skills: string[];
+}
+
 export const MAX_COORDINATION_AGENTS = 8;
 export const AGENT_HANDLE_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 
@@ -79,4 +91,37 @@ export function deduplicateParticipantReplies<T extends { id: string; role: stri
     else if ((!result[index].isFinal && message.isFinal) || (message.turnStatus === "done" && result[index].turnStatus !== "done") || (result[index].isFinal === message.isFinal && message.content.length > result[index].content.length)) result[index] = message;
   }
   return result;
+}
+
+export const SLIM_TEAM_ROLES = ["summarizer", "reviewer", "risk", "actions", "evidence", "editor"] as const;
+export type SlimTeamRole = typeof SLIM_TEAM_ROLES[number];
+
+export type SlimTeamProgressEvent =
+  | { type: "started" | "finished"; role: SlimTeamRole }
+  | { type: "sending" | "handoff"; role: SlimTeamRole; recipient: SlimTeamRole };
+
+export interface SlimTeamLiveActivity {
+  teammates: { role: SlimTeamRole; handle: string }[];
+  events: SlimTeamProgressEvent[];
+  outputs?: Partial<Record<SlimTeamRole, string>>;
+}
+
+export interface SlimTeamActivitySummary {
+  turnId: string;
+  participantCount: number;
+  deliveries: number;
+  live?: SlimTeamLiveActivity;
+}
+
+export interface SlimTeamContribution {
+  handle: string;
+  role?: SlimTeamRole;
+  result: string;
+  actorCreated: boolean;
+  receivedFrom: string[];
+}
+
+export interface SlimTeamActivityDetails {
+  contributions: SlimTeamContribution[];
+  events?: SlimTeamProgressEvent[];
 }
