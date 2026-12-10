@@ -15,7 +15,7 @@
  */
 
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 // ============================================================================
 // Mocks — must be before imports
@@ -217,6 +217,81 @@ describe("FeedbackButton", () => {
         type: "like",
         reason: "Very Helpful",
       })
+    );
+  });
+
+  it("exposes the reason chips as a single-choice group with the selected one pressed", () => {
+    render(
+      <FeedbackButton
+        messageId="msg-1"
+        feedback={{ type: "dislike", reason: "Incomplete", showFeedbackOptions: true }}
+      />
+    );
+
+    const group = screen.getByRole("group", { name: "Feedback reason" });
+    const options = within(group).getAllByRole("button");
+    expect(options).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Incomplete" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    for (const option of options) {
+      if (option.textContent !== "Incomplete") {
+        expect(option).toHaveAttribute("aria-pressed", "false");
+      }
+    }
+  });
+
+  it("reports no pressed reason before one is picked", () => {
+    render(
+      <FeedbackButton
+        messageId="msg-1"
+        feedback={{ type: "like", showFeedbackOptions: true }}
+      />
+    );
+
+    const options = within(
+      screen.getByRole("group", { name: "Feedback reason" })
+    ).getAllByRole("button");
+    expect(options).toHaveLength(4);
+    for (const option of options) {
+      expect(option).toHaveAttribute("aria-pressed", "false");
+    }
+  });
+
+  it("moves the pressed state to the reason the user picks", () => {
+    const onFeedbackChange = jest.fn();
+    const { rerender } = render(
+      <FeedbackButton
+        messageId="msg-1"
+        feedback={{ type: "like", reason: "Very Helpful", showFeedbackOptions: true }}
+        onFeedbackChange={onFeedbackChange}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Very Helpful" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Accurate" }));
+    expect(onFeedbackChange).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "like", reason: "Accurate" })
+    );
+
+    rerender(
+      <FeedbackButton
+        messageId="msg-1"
+        feedback={{ type: "like", reason: "Accurate", showFeedbackOptions: true }}
+        onFeedbackChange={onFeedbackChange}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Accurate" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "Very Helpful" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
     );
   });
 
