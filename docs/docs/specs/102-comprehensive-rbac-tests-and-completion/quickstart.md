@@ -21,7 +21,7 @@ Runs Jest BFF tests + pytest middleware tests + Playwright E2E suite against a r
 | Tool | Version | Why |
 |---|---|---|
 | Docker / Docker Desktop | latest | Stands up Keycloak + Mongo + supervisor + DA + RAG + UI + 1 MCP. |
-| Node.js | 20+ | Jest + Playwright + UI dev. |
+| Node.js | 24.22.1 | Jest + Playwright + UI dev. |
 | Python | 3.11+ (3.13 in Docker) | pytest. |
 | `uv` | latest | Python virtualenv management. |
 | `kcadm` | comes with Keycloak image | Used by `init-idp.sh` to seed the realm; you do not invoke it directly. |
@@ -281,7 +281,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
+        with: { node-version: '24.22.1' }
       - uses: astral-sh/setup-uv@v4
       - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag" docker compose -f docker-compose.dev.yaml pull
       - run: RBAC_E2E=1 make test-rbac
