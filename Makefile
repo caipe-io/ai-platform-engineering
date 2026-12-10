@@ -525,6 +525,9 @@ E2E_MONGODB_HOST_PORT    ?= 28017
 # These are no-ops for `make test-up` (dev) — they only activate the e2e behavior
 # when the test-rbac-* targets export them.
 E2E_COMPOSE_ENV := \
+  E2E_KC_URL=$(E2E_KC_URL) \
+  E2E_KC_REALM=$(E2E_KC_REALM) \
+  E2E_KC_DISCOVERY_BASE=$(if $(filter http://localhost:7080,$(E2E_KC_URL)),http://keycloak:7080,$(E2E_KC_URL)) \
   E2E_RUN=true \
   MONGODB_HOST_PORT=$(E2E_MONGODB_HOST_PORT) \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
