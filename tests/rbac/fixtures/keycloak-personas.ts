@@ -11,7 +11,8 @@
  * `frank_service_account` is a client-credentials principal and has no user.
  */
 
-import { PERSONAS, type PersonaName } from "./keycloak";
+// Explicit extension so `node seed-personas.mts` can load this file directly.
+import { PERSONAS, type PersonaName } from "./keycloak.ts";
 
 const DEFAULT_PASSWORD = "test-password-123"; // test-only, matches keycloak.ts
 
@@ -116,9 +117,31 @@ async function findOwnedUserId(token: string, username: string): Promise<string 
   return user?.id;
 }
 
+/**
+ * Declare the ownership attribute in the realm user profile. Keycloak drops
+ * undeclared attributes unless the realm allows unmanaged ones, which would
+ * make every persona look unowned.
+ */
+async function ensureOwnerAttributeDeclared(token: string): Promise<void> {
+  const resp = await adminCall(token, "GET", "/users/profile");
+  const profile = (await resp.json()) as { attributes?: Array<Record<string, unknown>> };
+  const attributes = profile.attributes ?? [];
+  if (attributes.some((attribute) => attribute.name === OWNER_ATTRIBUTE)) return;
+  attributes.push({
+    name: OWNER_ATTRIBUTE,
+    displayName: "RBAC fixture owner",
+    validations: {},
+    annotations: {},
+    permissions: { view: ["admin"], edit: ["admin"] },
+    multivalued: false,
+  });
+  await adminCall(token, "PUT", "/users/profile", { ...profile, attributes });
+}
+
 /** Create or reconcile every persona user and set its password. */
 export async function ensurePersonaUsers(): Promise<void> {
   const token = await adminToken();
+  await ensureOwnerAttributeDeclared(token);
   for (const persona of PERSONA_USERS) {
     const representation = {
       username: persona.username,
@@ -137,7 +160,15 @@ export async function ensurePersonaUsers(): Promise<void> {
       id = await findOwnedUserId(token, persona.username);
       needsUpdate = created.status === 409;
     }
-    if (!id) throw new Error(`Keycloak user ${persona.username} was not found after create`);
+    if (!id) {
+      // A 409 with no user under this username means the email is taken, for
+      // example by the shell user caipe-ui creates for BOOTSTRAP_ADMIN_EMAILS.
+      // Seed personas before caipe-ui starts (see `make test-rbac-up`).
+      throw new Error(
+        `Keycloak user ${persona.username} was not found after create; ` +
+          `another user may already own ${persona.email}`,
+      );
+    }
     if (needsUpdate) await adminCall(token, "PUT", `/users/${id}`, representation);
     await adminCall(token, "PUT", `/users/${id}/reset-password`, {
       type: "password",

@@ -554,9 +554,16 @@ test-rbac-lint: ## Lint the RBAC matrix + realm-config-extras (T009/T011/T012). 
 	@echo "[test-rbac-lint] running FGA create-path ownership linter (spec 2026-06-04 Layer 3)…"
 	@PYTHONPATH=. uv run python scripts/validate-fga-create-paths.py
 
-test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + agents + mongo) and seed personas via init-idp.sh.
+test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + mongo) and seed the persona users.
 	@echo "[test-rbac-up] starting stack with profiles: $(E2E_PROFILES)"
 	@echo "[test-rbac-up] e2e ports: ui=3000 (IdP-pinned) mongo=$(E2E_MONGODB_HOST_PORT) keycloak=7080"
+	@# Personas must exist before caipe-ui starts: the UI creates a Keycloak user
+	@# for each BOOTSTRAP_ADMIN_EMAILS entry that has none, which would take the
+	@# admin persona's email.
+	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS) keycloak
+	@echo "[test-rbac-up] seeding persona users in $(E2E_KC_URL) realm $(E2E_KC_REALM)…"
+	@KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) node tests/rbac/fixtures/seed-personas.mts
 	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
 	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS)
 	@echo "[test-rbac-up] waiting for Keycloak readiness on $(E2E_KC_URL)…"

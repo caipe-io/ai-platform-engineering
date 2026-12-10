@@ -182,7 +182,7 @@ Tear down: `make test-rbac-down` (or `docker compose -f docker-compose.dev.yaml 
 
 ### Mint a persona token by hand
 
-Persona users are created by the Playwright global setup (`tests/rbac/e2e/global-setup.ts`). Run `make test-rbac-e2e` once before minting by hand.
+`make test-rbac-up` creates the persona users (`node tests/rbac/fixtures/seed-personas.mts`) after Keycloak is healthy and before `caipe-ui` starts, because the UI creates a Keycloak user for each `BOOTSTRAP_ADMIN_EMAILS` entry that has none. The Playwright global setup re-runs the same idempotent step.
 
 ```bash
 # After the compose stack is up and personas exist
