@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { TeamRoom } from "../TeamRoom";
+import { TeamRoom, TeamRoomSheet } from "../TeamRoom";
 import { finishedActivity, legacyReceipt, liveActivity, partialReceipt, receipt } from "@/lib/coordination/__test-utils__/team-run";
 
 describe("TeamRoom", () => {
@@ -50,5 +50,23 @@ describe("TeamRoom", () => {
     unmount();
     render(<TeamRoom activity={finishedActivity} load={jest.fn().mockResolvedValue(partialReceipt)} onClose={jest.fn()} />);
     expect(await screen.findByText("1 teammate didn't finish")).toBeInTheDocument();
+  });
+});
+
+describe("TeamRoomSheet", () => {
+  beforeAll(() => {
+    // jsdom implements <dialog> without showModal().
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  });
+
+  it("covers the screen as a modal dialog and closes on Escape", async () => {
+    const onClose = jest.fn();
+    render(<TeamRoomSheet activity={liveActivity} load={jest.fn()} onClose={onClose} />);
+    const sheet = screen.getByRole("dialog", { name: "Team room" });
+    expect(sheet).toHaveAttribute("open");
+    expect(within(sheet).getByRole("region", { name: "Team room" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Team room" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

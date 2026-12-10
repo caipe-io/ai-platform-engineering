@@ -173,3 +173,22 @@ export function TeamRoom({ activity, load, onClose }: {
     </section>
   );
 }
+
+/**
+ * On narrow screens the sidebar is a short strip below the chat, so the room
+ * covers the screen instead. It is modal there: nothing else is visible.
+ */
+export function TeamRoomSheet(props: Parameters<typeof TeamRoom>[0]) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} aria-labelledby="team-room-title"
+      onCancel={event => { event.preventDefault(); props.onClose(); }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-background p-4 text-foreground backdrop:bg-background">
+      <TeamRoom {...props} />
+    </dialog>
+  );
+}

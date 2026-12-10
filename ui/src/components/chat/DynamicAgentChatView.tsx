@@ -8,6 +8,7 @@ import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { useCallback,useRef,useState,useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useChatCoordination } from "@/hooks/use-chat-coordination";
+import { TeamRoomSheet } from "@/components/chat/team/TeamRoom";
 
 interface ChatViewProps {
   /** MongoDB conversation UUID */
@@ -85,21 +86,24 @@ export function ChatView({
   const openTeamRoom = useCallback((turnId: string, opener: HTMLElement) => {
     teamRoomOpener.current = opener;
     setTeamRoom({ conversationId, turnId });
-    if (contextPanelCollapsed) handleCollapse(false);
-    // Stacked below the chat on narrow screens, the room needs more than the default height.
-    if (narrow) contextPanelRef.current?.resize("55%");
-  }, [conversationId, contextPanelCollapsed, handleCollapse, narrow, contextPanelRef]);
+    // Narrow screens show the room full screen; wider ones in the Workspace sidebar.
+    if (!narrow && contextPanelCollapsed) handleCollapse(false);
+  }, [conversationId, contextPanelCollapsed, handleCollapse, narrow]);
   const closeTeamRoom = useCallback((restoreFocus = true) => {
     setTeamRoom(undefined);
     // Wait for the sidebar to render without the room, then return to "Open room".
     if (restoreFocus) requestAnimationFrame(() => teamRoomOpener.current?.focus());
   }, []);
 
+  const sheetActivity = narrow && teamRoomTurn && coordination.loadSlimActivity
+    ? coordination.slimActivity?.find(entry => entry.turnId === teamRoomTurn) : undefined;
+
   const isDisabled = recipientId === selectedAgentId
     ? agentNotFound || agentUnavailable || agent?.enabled === false
     : !recipient?.enabled;
 
   return (
+    <>
     <ResizablePanelGroup
       direction={narrow ? "vertical" : "horizontal"}
       className="flex-1 min-w-0 h-full"
@@ -144,7 +148,7 @@ export function ChatView({
           const collapsed = Math.abs(size.inPixels - 48) < 0.5;
           setContextPanelCollapsed(collapsed);
           // A collapsed sidebar can't show the room, so don't report it as open.
-          if (collapsed) setTeamRoom(undefined);
+          if (collapsed && !narrow) setTeamRoom(undefined);
         }}
       >
         <DynamicAgentContext
@@ -157,10 +161,14 @@ export function ChatView({
           onCollapse={handleCollapse}
           readOnly={readOnly || isDisabled}
           coordination={coordination}
-          teamRoomTurn={teamRoomTurn}
+          teamRoomTurn={narrow ? undefined : teamRoomTurn}
           onCloseTeamRoom={closeTeamRoom}
         />
       </ResizablePanel>
     </ResizablePanelGroup>
+    {sheetActivity && coordination.loadSlimActivity && (
+      <TeamRoomSheet key={sheetActivity.turnId} activity={sheetActivity} load={coordination.loadSlimActivity} onClose={() => closeTeamRoom()} />
+    )}
+    </>
   );
 }

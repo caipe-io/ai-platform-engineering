@@ -223,8 +223,8 @@ Then: T007 (TeamCard) → T008 (mount in panel) → T009 (green)
 - Fixtures live in `lib/coordination/__test-utils__/` because Jest treats every file under `__tests__/` as a suite.
 - T019 changed: the room opens in the Workspace sidebar's Agent Teams tab, in place of the agent list, instead of a
   separate column or overlay. `ChatView` owns which run's room is open, so the card and the sidebar stay in step.
-  Opening it expands a collapsed sidebar (and grows it to 55% when it is stacked below the chat on narrow screens);
-  collapsing the sidebar or picking another tab closes it. Focus moves to the room's heading and returns to Open room.
+  Opening it expands a collapsed sidebar; collapsing the sidebar or picking another tab closes it. Below 768 px, where
+  the sidebar is a short strip under the chat, the room is a full-screen modal sheet (`TeamRoomSheet`) instead. Focus moves to the room's heading and returns to Open room.
 - T024 changed: the announcer is one chat-level `TeamStatus` (the card moves under the answer when a run finishes). It
   throttles progress to one message every five seconds and announces completion once.
 - Not done yet: T006 and T017 (chat panel integration tests), T021–T023 (select a thread entry or graph link to jump to its

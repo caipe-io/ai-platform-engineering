@@ -319,7 +319,8 @@ Each team turn shows one compact **team card** in the chat:
 **Open room** shows the team room in the Workspace sidebar's **Agent Teams**
 tab, in place of the agent list, and expands the sidebar if it's collapsed.
 The chat stays usable. The back arrow or Escape returns to the agent list, and
-picking another tab closes the room. The room shows:
+picking another tab closes the room. On narrow screens, where the sidebar sits
+below the chat, the room covers the screen instead. The room shows:
 
 - A larger graph, each teammate's status and current action, and one team
   thread with each message once and the final result.
