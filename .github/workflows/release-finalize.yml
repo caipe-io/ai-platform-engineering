@@ -306,9 +306,25 @@ jobs:
           # Publish the release
           gh release edit "$TAG" --repo="${{ github.repository }}" --draft=false
           echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "notes_url=$canonical_url" >> "$GITHUB_OUTPUT"
 
           echo "✅ Release $TAG published!"
           echo "🔗 $(echo "$RELEASE_INFO" | jq -r '.url')"
+
+      - name: Check the published release highlight
+        if: steps.publish-release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          TAG: ${{ steps.payload.outputs.tag }}
+          NOTES_URL: ${{ steps.publish-release.outputs.notes_url }}
+        run: |
+          if published_at=$(gh release view "$TAG" --repo="$GH_REPOSITORY" --json publishedAt --jq '.publishedAt // empty') &&
+             node scripts/verify-release-docs.mjs --highlight "$TAG" "$published_at" "$NOTES_URL"; then
+            exit 0
+          fi
+          echo "::warning::Check the Recently released entry for $TAG now that it is public."
+          echo "Follow up on the Recently released entry for $TAG in docs/src/roadmap/recent-releases.json." >> "$GITHUB_STEP_SUMMARY"
 
       - name: ❌ Mark release as failed
         if: steps.check-cis.outputs.any_failed == 'true' && steps.payload.outputs.is_rc == 'false'

@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 const stable = /^\d+\.\d+\.\d+$/;
 const versionOrder = (a, b) => a.localeCompare(b, 'en', {numeric: true});
 
-export function verifyReleaseDocs({version, post, filename, entries, expectedAuthors, authorKeys, legacy = false}) {
+export function verifyReleasePost({post, filename, expectedAuthors, authorKeys, legacy = false}) {
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(post)?.[1] ?? '';
   const date = /^date:\s*(\S+)\s*$/m.exec(frontmatter)?.[1] ?? '';
   const publishedDate = date.slice(0, 10);
@@ -23,10 +23,20 @@ export function verifyReleaseDocs({version, post, filename, entries, expectedAut
       JSON.stringify(authors.sort()) !== JSON.stringify([...expectedAuthors].sort())) {
     throw new Error(`${filename} must credit exactly [${expectedAuthors.join(', ')}]. Run scripts/release-contributors.mjs for the release range.`);
   }
+}
 
-  const slug = /^slug:[ \t]*["']?([\w.-]+)["']?[ \t]*$/m.exec(frontmatter)?.[1];
+export function verifyReleaseHighlight({version, publishedAt, url, entries}) {
+  const published = new Date(publishedAt);
+  if (!stable.test(version) || typeof publishedAt !== 'string' || Number.isNaN(published.getTime())) {
+    throw new Error('Recently released validation requires a published stable release');
+  }
+  const publishedDate = published.toISOString().slice(0, 10);
+  const {origin, pathname, search, hash} = new URL(url);
+  if (origin !== 'https://caipe.io' || !/^\/releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(pathname) || search || hash) {
+    throw new Error('Recently released validation requires the canonical release post URL');
+  }
   const matching = entries.filter(entry => entry.version === version);
-  if (!slug || matching.length !== 1 || matching[0].href !== `/releases/${slug}` ||
+  if (matching.length !== 1 || matching[0].href !== pathname ||
       matching[0].date !== publishedDate || !matching[0].title?.trim() || !matching[0].summary?.trim()) {
     throw new Error(`Recently released needs one ${version} entry with the release post's date, link, title and summary`);
   }
@@ -38,9 +48,17 @@ export function verifyReleaseDocs({version, post, filename, entries, expectedAut
   }
 }
 
-function main([version, head, mode]) {
+function main(args) {
+  if (args[0] === '--highlight') {
+    const [, version, publishedAt, url] = args;
+    const entries = JSON.parse(readFileSync(new URL('../docs/src/roadmap/recent-releases.json', import.meta.url), 'utf8'));
+    verifyReleaseHighlight({version, publishedAt, url, entries});
+    console.log(`Recently released verified for ${version}`);
+    return;
+  }
+  const [version, head, mode] = args;
   if (!stable.test(version ?? '') || !head || (mode !== undefined && mode !== '--series-post')) {
-    throw new Error('Usage: node scripts/verify-release-docs.mjs <post-version> <git-ref> [--series-post]');
+    throw new Error('Usage: node scripts/verify-release-docs.mjs <post-version> <git-ref> [--series-post] or --highlight <release-version> <published-at> <canonical-url>');
   }
   const previous = execFileSync('git', ['tag', '--sort=-version:refname'], {encoding: 'utf8'})
     .split('\n').find(tag => stable.test(tag) && versionOrder(tag, version) < 0);
@@ -55,8 +73,7 @@ function main([version, head, mode]) {
   const expectedAuthors = /^authors: \[(.*)\]\s*$/.exec(credits)?.[1].split(', ').filter(Boolean) ?? [];
   const catalog = readFileSync(new URL('authors.yml', releases), 'utf8');
   const authorKeys = new Set([...catalog.matchAll(/^([^\s:#][^:\n]*):[ \t]*$/gm)].map(match => match[1]));
-  const entries = JSON.parse(readFileSync(new URL('../docs/src/roadmap/recent-releases.json', import.meta.url), 'utf8'));
-  verifyReleaseDocs({version, filename, entries, expectedAuthors, authorKeys,
+  verifyReleasePost({filename, expectedAuthors, authorKeys,
     post: readFileSync(new URL(filename, releases), 'utf8'), legacy: mode === '--series-post'});
   console.log(`Release documentation verified for ${version} (${previous}..${head})`);
 }
