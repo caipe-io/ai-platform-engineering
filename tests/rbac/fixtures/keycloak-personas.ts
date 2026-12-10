@@ -91,7 +91,8 @@ async function adminCall(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!resp.ok && resp.status !== 409) {
+  const createConflict = method === "POST" && path === "/users" && resp.status === 409;
+  if (!resp.ok && !createConflict) {
     throw new Error(`Keycloak ${method} ${path} failed: HTTP ${resp.status} — ${await resp.text()}`);
   }
   return resp;
@@ -130,13 +131,14 @@ export async function ensurePersonaUsers(): Promise<void> {
       attributes: { [OWNER_ATTRIBUTE]: [OWNER_VALUE] },
     };
     let id = await findOwnedUserId(token, persona.username);
+    let needsUpdate = Boolean(id);
     if (!id) {
-      await adminCall(token, "POST", "/users", representation);
+      const created = await adminCall(token, "POST", "/users", representation);
       id = await findOwnedUserId(token, persona.username);
-    } else {
-      await adminCall(token, "PUT", `/users/${id}`, representation);
+      needsUpdate = created.status === 409;
     }
     if (!id) throw new Error(`Keycloak user ${persona.username} was not found after create`);
+    if (needsUpdate) await adminCall(token, "PUT", `/users/${id}`, representation);
     await adminCall(token, "PUT", `/users/${id}/reset-password`, {
       type: "password",
       value: personaPassword(persona.username),
