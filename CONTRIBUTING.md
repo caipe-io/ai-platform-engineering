@@ -6,14 +6,18 @@ Thank you for considering contributing to this project! We welcome contributions
 > **Sign off every commit with `git commit -s`.** The `DCO` check blocks a PR
 > that has any commit without a `Signed-off-by` line.
 >
-> If your PR already failed the check, add the sign-off and force-push:
+> If your PR has one commit, you are its only author, and it failed the check,
+> add your sign-off and force-push:
 >
 > ```bash
 > git commit --amend -s --no-edit
 > git push --force-with-lease
 > ```
 >
-> That fixes the last commit. For a branch with several commits, see
+> This does not fix a commit with a co-author, such as one created by GitHub's
+> "Commit suggestion" button, because every co-author must sign off too.
+> Reapply the suggestion locally, or ask the co-author to add their sign-off.
+> For a branch with several commits, see
 > [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco).
 
 ## Prerequisites
