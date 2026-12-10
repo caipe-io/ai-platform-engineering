@@ -198,6 +198,9 @@ def _serialize_task(task: TaskDefinition, next_run_iso: str | None) -> dict:
         "name": task.name,
         "description": task.description,
         "metadata": task.metadata,
+        "attributes": task.attributes,
+        "edit_agent_id": task.edit_agent_id,
+        "migration": task.migration,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
         "version": task.version,
@@ -298,6 +301,7 @@ async def create_task(payload: TaskCreate, request: Request) -> dict:
         "id": generate_task_id(payload.name), "revision": 0, "version": 1, "versions": [],
         "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc), "last_run": None,
         "next_run_at": None,
+        "migration": None,
     })
 
     # The service, never the create payload, owns initial webhook credentials.
@@ -479,6 +483,7 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
                 "created_at": existing.created_at,
                 "versions": existing.versions,
                 "next_run_at": existing.next_run_at,
+                "migration": existing.migration,
             }
         )
 

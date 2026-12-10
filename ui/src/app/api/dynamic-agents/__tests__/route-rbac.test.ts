@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 const mockGetAuthFromBearerOrSession = jest.fn();
 const mockRequireRbacPermission = jest.fn();
 const mockGetCollection = jest.fn();
+const mockMcpCatalog = jest.fn();
 const mockGetUserTeamIds = jest.fn();
 const mockFilterResourcesByPermission = jest.fn();
 const mockResolveAgentListPermissions = jest.fn();
@@ -89,7 +90,9 @@ jest.mock("@/lib/api-middleware", () => {
 });
 
 jest.mock("@/lib/mongodb", () => ({
-  getCollection: (...args: unknown[]) => mockGetCollection(...args),
+  getCollection: (...args: unknown[]) => args[0] === "mcp_servers"
+    ? { find: (...query: unknown[]) => ({ toArray: () => mockMcpCatalog(...query) }) }
+    : mockGetCollection(...args),
   isMongoDBConfigured: true,
 }));
 
@@ -173,6 +176,7 @@ const user = { email: "alice@example.com" };
 describe("dynamic agents RBAC routes", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMcpCatalog.mockResolvedValue([]);
     mockGetAuthFromBearerOrSession.mockResolvedValue({ user, session });
     mockRequireRbacPermission.mockResolvedValue(undefined);
     mockGetUserTeamIds.mockResolvedValue(["team-a"]);
@@ -1895,6 +1899,152 @@ describe("dynamic agents RBAC routes", () => {
     });
     expect(insertOne).not.toHaveBeenCalled();
     expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+  });
+
+  describe("Scheduler MCP cutover saves", () => {
+    const originalFlag = process.env.SCHEDULER_MIGRATION_ENABLED;
+    beforeEach(() => {
+      delete process.env.SCHEDULER_MIGRATION_ENABLED;
+    });
+    afterEach(() => {
+      if (originalFlag === undefined) delete process.env.SCHEDULER_MIGRATION_ENABLED;
+      else process.env.SCHEDULER_MIGRATION_ENABLED = originalFlag;
+    });
+
+    function setupSave() {
+      const existing = {
+        _id: "agent-example", name: "Example", system_prompt: "Help",
+        visibility: "team", owner_team_slug: "primary", owner_subject: session.sub,
+        allowed_tools: { autonomous: ["get_task"] },
+      };
+      const insertOne = jest.fn();
+      const findOneAndUpdate = jest.fn().mockResolvedValue(existing);
+      mockGetCollection.mockImplementation(async (name: string) => {
+        if (name === "dynamic_agents") return {
+          findOne: async () => existing, insertOne, findOneAndUpdate,
+        };
+        if (name === "teams") return { findOne: async () => ({
+          _id: "example-team", slug: "primary",
+          members: [{ user_id: user.email, role: "admin" }],
+        }) };
+        throw new Error(`unexpected collection ${name}`);
+      });
+      return { insertOne, findOneAndUpdate };
+    }
+
+    it.each(["POST", "PUT"])("rejects a late %s Scheduler save before the catalog disable", async (method) => {
+      const { insertOne, findOneAndUpdate } = setupSave();
+      let release!: () => void;
+      let entered!: () => void;
+      const waiting = new Promise<void>((resolve) => { entered = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      mockWithAgentMutationLock.mockImplementationOnce(async (_id, operation) => {
+        entered();
+        await gate;
+        return operation();
+      });
+      // POST uniqueness uses a missing agent, while PUT reads the saved native row.
+      if (method === "POST") {
+        const dynamicAgents = await mockGetCollection("dynamic_agents");
+        dynamicAgents.findOne = async () => null;
+        const previous = mockGetCollection.getMockImplementation()!;
+        mockGetCollection.mockImplementation(async (name: string) =>
+          name === "dynamic_agents" ? dynamicAgents : previous(name),
+        );
+      }
+      mockMcpCatalog.mockResolvedValue([{ _id: "scheduler", enabled: true }]);
+      const routes = await import("../route");
+      const responsePromise = routes[method as "POST" | "PUT"](request(
+        `/api/dynamic-agents${method === "PUT" ? "?id=agent-example" : ""}`,
+        { method, body: JSON.stringify({
+          name: "Example", system_prompt: "Help", owner_team_slug: "primary",
+          model: { id: "example", provider: "example" },
+          allowed_tools: { scheduler: ["get_schedule"] },
+        }) },
+      ));
+      await waiting;
+      process.env.SCHEDULER_MIGRATION_ENABLED = " YES ";
+      release();
+      const response = await responsePromise;
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "SCHEDULER_MCP_RETIRED" });
+      expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+      expect(mockProxyHarnessEngine).not.toHaveBeenCalled();
+      expect(insertOne).not.toHaveBeenCalled();
+      expect(findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["true", true, "https://gateway.example.test/mcp/scheduler/"],
+      ["false", false, "https://gateway.example.test/mcp/scheduler"],
+    ])("rejects Scheduler catalog aliases with cutover %s and catalog enabled %p", async (flag, enabled, endpoint) => {
+      process.env.SCHEDULER_MIGRATION_ENABLED = flag;
+      const { findOneAndUpdate } = setupSave();
+      mockMcpCatalog.mockResolvedValue([{ _id: "old-jobs", enabled, endpoint }]);
+      const { PUT } = await import("../route");
+      const response = await PUT(request("/api/dynamic-agents?id=agent-example", {
+        method: "PUT", body: JSON.stringify({ allowed_tools: { "old-jobs": ["get_schedule"] } }),
+      }));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "SCHEDULER_MCP_RETIRED" });
+      expect(findOneAndUpdate).not.toHaveBeenCalled();
+      expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["false", "scheduler", true],
+      ["true", "autonomous", true],
+      ["true", "github", false],
+    ])("preserves existing %s cutover save behavior for %s", async (flag, provider, enabled) => {
+      process.env.SCHEDULER_MIGRATION_ENABLED = flag;
+      const { findOneAndUpdate } = setupSave();
+      mockMcpCatalog.mockResolvedValue([{ _id: provider, enabled }]);
+      const { PUT } = await import("../route");
+      const response = await PUT(request("/api/dynamic-agents?id=agent-example", {
+        method: "PUT", body: JSON.stringify({ allowed_tools: { [provider]: ["selected_tool"] } }),
+      }));
+      expect(response.status).toBe(200);
+      expect(findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(), expect.objectContaining({ $set: expect.objectContaining({
+          allowed_tools: { [provider]: ["selected_tool"] },
+        }) }), expect.anything(),
+      );
+    });
+
+    it.each([
+      { selection: false, status: 200 },
+      { selection: [], status: 409 },
+    ])("applies existing Scheduler selection semantics for $selection", async ({ selection, status }) => {
+      process.env.SCHEDULER_MIGRATION_ENABLED = "true";
+      const { findOneAndUpdate } = setupSave();
+      const { PUT } = await import("../route");
+      const response = await PUT(request("/api/dynamic-agents?id=agent-example", {
+        method: "PUT", body: JSON.stringify({ allowed_tools: { scheduler: selection } }),
+      }));
+      expect(response.status).toBe(status);
+      if (selection === false) {
+        expect(findOneAndUpdate).toHaveBeenCalledWith(
+          expect.anything(), expect.objectContaining({ $set: expect.objectContaining({
+            allowed_tools: { scheduler: false },
+          }) }), expect.anything(),
+        );
+      } else {
+        expect(await response.json()).toMatchObject({ code: "SCHEDULER_MCP_RETIRED" });
+        expect(findOneAndUpdate).not.toHaveBeenCalled();
+        expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+      }
+    });
+
+    it("allows removal of all Scheduler selections during cutover", async () => {
+      process.env.SCHEDULER_MIGRATION_ENABLED = "true";
+      const { findOneAndUpdate } = setupSave();
+      const { PUT } = await import("../route");
+      const response = await PUT(request("/api/dynamic-agents?id=agent-example", {
+        method: "PUT", body: JSON.stringify({ allowed_tools: {} }),
+      }));
+      expect(response.status).toBe(200);
+      expect(findOneAndUpdate).toHaveBeenCalled();
+    });
   });
 
   it("requires agent write access before updating an agent document", async () => {

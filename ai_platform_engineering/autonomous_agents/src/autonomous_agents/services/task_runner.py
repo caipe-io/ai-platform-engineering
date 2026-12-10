@@ -416,6 +416,24 @@ async def execute_task(
         # accumulated content). Persisting these on TaskRun.events lets the
         # autonomous-task chat thread replay the Tools / Final-answer
         # breakdown instead of a bare text bubble.
+        client_context = None
+        if task.migration and task.migration.get("source") == "scheduler":
+            one_off = context or {}
+            metadata = one_off.get("metadata")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            client_context = {
+                "source": "scheduler",
+                "schedule_id": task.migration["schedule_id"],
+                "schedule_title": task.name,
+                "run_id": run_id,
+                "attributes": task.attributes,
+                "run_type": "one_off" if one_off.get("one_off_run_id") else "recurring",
+                "one_off_run_id": one_off.get("one_off_run_id"),
+                "retry_num": metadata.get("retry_num"),
+                "retry_limit": metadata.get("retry_limit"),
+                "retry_reason": one_off.get("reason"),
+                "one_off_metadata": metadata,
+            }
         response, events = await invoke_dynamic_agent_streaming(
             prompt=effective_task.prompt,
             task_id=effective_task.id,
@@ -424,6 +442,7 @@ async def execute_task(
             owner_sub=_owner_sub,
             conversation_id=execution_context_id,
             context=context,
+            client_context=client_context,
         )
         response_text = response
         run.status = TaskStatus.SUCCESS

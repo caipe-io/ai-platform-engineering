@@ -214,6 +214,9 @@ Do not renumber existing children when inserting a new assertion.
 
 | Assertion ID | Prerequisites and steps | Expected result / required evidence |
 |---|---|---|
+| AUTO-01.03 | Use an owned, enabled Scheduler-imported Unix task whose next run is outside the test window. Submit a cron expression faster than the configured minimum through the UI and native MCP. Then change only its timezone to another valid IANA zone | Invalid frequency is rejected without changing the saved definition, revision, versions or cursor. The timezone-only edit keeps the cron expression and Unix semantics, including Sunday numbering and restricted day-field behavior. Retain the configured minimum, rejected request/response, UI error and before/after persisted task. Live adapters: authenticated UI/native MCP and task-store reads; unit frequency coverage: `test_schedule_validation.py`; conversion coverage: `test_scheduler_migration.py` |
+| AUTO-01.04 | Import two owned fixture schedules. Edit one task's prompt and attributes through native Autonomous controls and delete the other. Rerun the same migration only after both operations | The edited definition, revision and version history remain unchanged by the rerun; the deleted task is not recreated and its source deletion receipt remains. Retain the native edit/delete responses, source receipts and task records before and after the rerun. Unit adapter: `test_scheduler_migration.py::test_idempotent_migration_preserves_data_and_does_not_resurrect`; live adapters: authenticated task controls and persisted-record comparison |
+| AUTO-01.05 | Before migration, record a paused source schedule (`enabled=false`) with a pending one-off due after migration within the approved test window. Migrate it, verify the imported parent is still paused, and allow that copied one-off to become due | The one-off executes once as its owner while the recurring parent stays paused before and after execution. Retain source/imported task state, copied request identity/status, execution result and owner evidence together. Partial unit adapters: `test_scheduler_migration.py::test_cutover_does_not_replay_due_or_uncertain_requests` verifies future-request copying; `test_delayed_runs.py::test_due_one_off_runs_once_on_paused_parent` verifies paused-parent execution. The combined migration-to-execution assertion needs matching live evidence |
 | AUTO-03.01 | With Autonomous enabled, create a paused task, queue an owned one-off, restart before due, edit then restore settings; attempt the same operations as a foreign owner | One-off execution leaves recurring settings unchanged. Restore applies the saved schedule and enabled state as a new version while preserving ownership. Use AUTO-03.08's signed-webhook fixture for credential preservation. Retain browser, native MCP and persistence evidence separately; adapters: `test_scheduling.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
 | AUTO-03.02 | Fail a terminal queue write and interrupted-claim write, restore database access, then poll without restarting | Persist the known outcome or visible interruption without executing again; unit fault adapter: `test_delayed_runs.py::test_outage_terminal_writes_recover_without_reexecution` |
 | AUTO-03.03 | Block one execution, admit another due request on a later tick; overlap polls at the configured execution limit | Free slots are filled without exceeding the shared cap; controlled-event tests in `test_delayed_runs.py` and live persisted run times |
@@ -360,7 +363,11 @@ enabled state.
    returns only the 500 newest runs, and the dialog has no pagination.
    The dialog fits the viewport, history scrolls inside it, the underlying page
    does not grow, and focus returns to the particular history control clicked.
-5. Remove only manifest-scoped disposable fixtures and verify no residue.
+5. With an owned Scheduler-imported task, verify the migration notice appears.
+   Remove the last disposable imported task and refresh: the notice disappears.
+   Foreign imported tasks do not show it. A settings-request failure does not
+   change notice visibility; it follows the authenticated owner's task list.
+6. Remove only manifest-scoped disposable fixtures and verify no residue.
    Retained review agents, chats and explicitly preserved sample tasks stay in
    place. Capture cleanup or deliberate retention in the run record.
 

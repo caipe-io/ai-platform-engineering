@@ -163,7 +163,13 @@ export function AgentTaskTable({
                           : undefined
                       }
                       onClick={(event) =>
-                        open(task, "history", event.currentTarget)
+                        open(
+                          task,
+                          task.migration && run && !run.run_id
+                            ? "details"
+                            : "history",
+                          event.currentTarget,
+                        )
                       }
                     >
                       <span

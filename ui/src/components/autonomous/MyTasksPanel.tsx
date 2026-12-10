@@ -173,9 +173,11 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
   }, [runHistoryRefreshKey, currentUserEmail, fetchTasks]);
 
   useEffect(() => {
+    let active = true;
     void autonomousApi
       .getSettings()
       .then((settings) => {
+        if (!active) return;
         setMinimumScheduleIntervalSeconds(
           settings.minimum_schedule_interval_seconds,
         );
@@ -187,7 +189,10 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
         // Keep the chart default in the form. The backend remains authoritative
         // and returns its configured limit if the save is attempted.
       });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [currentUserEmail]);
 
   const hasPendingAck = useMemo(
     () => tasks.some((task) => task.last_ack?.ack_status === "pending"),
@@ -413,20 +418,38 @@ export function MyTasksPanel({ agents, currentUserEmail }: MyTasksPanelProps) {
     );
   }
 
+  const migrationNotice = tasks.some(
+    (task) =>
+      task.migration?.source === "scheduler" &&
+      (!currentUserEmail || task.owner_id === currentUserEmail),
+  ) && (
+    <p
+      role="status"
+      className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm"
+    >
+      Your scheduled jobs have moved to Autonomous. Their schedules, paused
+      states, one-off runs and history have been preserved. Manage them here.
+    </p>
+  );
+
   if (agents.length === 0 && tasks.length === 0) {
     return (
-      <div className="rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
-        {/* Reached by any member of an autonomous-eligible team before their
+      <div className="space-y-3">
+        {migrationNotice}
+        <div className="rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
+          {/* Reached by any member of an autonomous-eligible team before their
             team admin has enabled any individual agent (Layer 2). The nav entry
             is deliberately visible in this state so the ask is discoverable. */}
-        No agents have autonomous turned on yet. Ask your team admin to turn on
-        autonomous for the agents your team uses.
+          No agents have autonomous turned on yet. Ask your team admin to turn
+          on autonomous for the agents your team uses.
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
+      {migrationNotice}
       {refreshError && (
         <p role="alert" className="text-sm text-destructive">
           Could not refresh tasks. Your current view is preserved.{" "}

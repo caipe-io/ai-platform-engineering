@@ -642,3 +642,148 @@ it("retains pending request IDs across section dismissal and clears them for ano
   );
   await waitFor(() => expect(requests.size).toBe(0));
 });
+
+it("shows migration information only for the current owner's imported tasks", async () => {
+  mockListTasks.mockResolvedValue([
+    {
+      ...task("imported", "deploy-agent", "first@example.com"),
+      migration: {
+        source: "scheduler",
+        schedule_id: "imported",
+        migrated_at: "2026-12-01T00:00:00Z",
+      },
+    },
+  ]);
+  const { rerender } = render(
+    <MyTasksPanel agents={agents} currentUserEmail="first@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toHaveTextContent(
+    "paused states, one-off runs and history have been preserved",
+  );
+  rerender(
+    <MyTasksPanel agents={agents} currentUserEmail="second@example.com" />,
+  );
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+  await waitFor(() => expect(mockListTasks).toHaveBeenCalledTimes(2));
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+});
+
+it("hides migration information after all owned imported tasks have been deleted", async () => {
+  mockListTasks
+    .mockResolvedValueOnce([
+      {
+        ...task("imported", "deploy-agent", "test-user@example.com"),
+        migration: {
+          source: "scheduler",
+          schedule_id: "imported",
+          migrated_at: "2026-12-01T00:00:00Z",
+        },
+      },
+    ])
+    .mockResolvedValue([
+      task("native", "deploy-agent", "test-user@example.com"),
+    ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+    ).not.toBeInTheDocument(),
+  );
+});
+
+it("ignores a former user's imported tasks when their request finishes after an identity change", async () => {
+  let finishOld!: (value: unknown[]) => void;
+  mockListTasks
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const { rerender } = render(
+    <MyTasksPanel agents={agents} currentUserEmail="first@example.com" />,
+  );
+  rerender(
+    <MyTasksPanel agents={agents} currentUserEmail="second@example.com" />,
+  );
+  await act(async () => {
+    finishOld([
+      {
+        ...task("imported", "deploy-agent", "first@example.com"),
+        migration: {
+          source: "scheduler",
+          schedule_id: "imported",
+          migrated_at: "2026-12-01T00:00:00Z",
+        },
+      },
+    ]);
+  });
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+});
+
+it("shows the notice from an owned imported task when settings cannot be read", async () => {
+  mockGetSettings.mockRejectedValue(new Error("Settings unavailable"));
+  mockListTasks.mockResolvedValue([
+    {
+      ...task("imported", "deploy-agent", "test-user@example.com"),
+      migration: {
+        source: "scheduler",
+        schedule_id: "imported",
+        migrated_at: "2026-12-01T00:00:00Z",
+      },
+    },
+  ]);
+  render(
+    <MyTasksPanel agents={agents} currentUserEmail="test-user@example.com" />,
+  );
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+});
+
+it("shows the migration notice for owned imported history without an available agent", async () => {
+  mockListTasks.mockResolvedValue([
+    {
+      ...task("imported", "removed-agent", "test-user@example.com"),
+      migration: {
+        source: "scheduler",
+        schedule_id: "imported",
+        migrated_at: "2026-12-01T00:00:00Z",
+      },
+    },
+  ]);
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  expect(
+    await screen.findByText(/Your scheduled jobs have moved to Autonomous/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: /removed-agent/ }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Unavailable")).toBeInTheDocument();
+});
+
+it("hides the migration notice when there are no remaining tasks or available agents", async () => {
+  render(<MyTasksPanel agents={[]} currentUserEmail="test-user@example.com" />);
+  expect(
+    await screen.findByText(/No agents have autonomous turned on yet/),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(mockListTasks).toHaveBeenCalled());
+  expect(
+    screen.queryByText(/Your scheduled jobs have moved to Autonomous/),
+  ).not.toBeInTheDocument();
+});

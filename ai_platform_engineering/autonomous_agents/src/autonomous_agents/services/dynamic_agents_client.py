@@ -256,6 +256,7 @@ async def invoke_dynamic_agent(
     owner_sub: str | None = None,
     conversation_id: str | None = None,
     context: dict[str, Any] | None = None,
+    client_context: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Invoke a dynamic agent synchronously and return (content, events).
 
@@ -273,6 +274,8 @@ async def invoke_dynamic_agent(
             in the same ``Context:\n{...}`` format used by the supervisor
             path. Dynamic agents do not need a supervisor routing directive,
             so the formatter is called with ``agent=None``.
+        client_context: Structured context for the target agent's system
+            prompt templates, kept separate from message context.
     Returns:
         A 2-tuple ``(content, events)``. ``events`` is intentionally
         always ``[]`` for the sync ``/chat/invoke`` path -- a follow-up
@@ -317,6 +320,8 @@ async def invoke_dynamic_agent(
         "trace_id": task_id,
         "autonomous": True,
     }
+    if client_context is not None:
+        body["client_context"] = client_context
 
     logger.info(
         "dynamic_agents_client.invoke: task=%s agent=%s url=%s timeout=%.1fs",
@@ -572,6 +577,7 @@ async def invoke_dynamic_agent_streaming(
     owner_sub: str | None = None,
     conversation_id: str | None = None,
     context: dict[str, Any] | None = None,
+    client_context: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Invoke a dynamic agent via SSE streaming and return ``(content, events)``.
 
@@ -619,6 +625,8 @@ async def invoke_dynamic_agent_streaming(
         "protocol": "custom",
         "autonomous": True,
     }
+    if client_context is not None:
+        body["client_context"] = client_context
 
     logger.info(
         "dynamic_agents_client.invoke_streaming: task=%s agent=%s url=%s timeout=%.1fs",

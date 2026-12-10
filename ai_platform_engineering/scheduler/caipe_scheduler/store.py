@@ -11,6 +11,10 @@ from pymongo.collection import Collection
 from caipe_scheduler.config import Settings
 
 
+class ParentScheduleUnavailableError(ValueError):
+  """The parent was deleted or migrated before a one-off could be created."""
+
+
 class ScheduleStore:
   def __init__(self, settings: Settings):
     self._client: MongoClient[dict[str, Any]] = MongoClient(settings.mongodb_uri)
@@ -47,10 +51,10 @@ class ScheduleStore:
     }
 
   def count_for_owner(self, owner_sub: str, owner_user_id: str) -> int:
-    return self._col.count_documents(self.owner_filter(owner_sub, owner_user_id))
+    return self._col.count_documents({"execution_backend": {"$ne": "autonomous"}, **self.owner_filter(owner_sub, owner_user_id)})
 
   def get(self, schedule_id: str) -> dict[str, Any] | None:
-    return self._col.find_one({"schedule_id": schedule_id})
+    return self._col.find_one({"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}})
 
   def get_for_owner(
     self,
@@ -62,6 +66,7 @@ class ScheduleStore:
     return self._col.find_one(
       {
         "schedule_id": schedule_id,
+        "execution_backend": {"$ne": "autonomous"},
         **self.owner_filter(owner_sub, owner_user_id),
       }
     )
@@ -73,7 +78,7 @@ class ScheduleStore:
     owner_user_id: str | None = None,
     agent_id: str | None = None,
   ) -> list[dict[str, Any]]:
-    query: dict[str, Any] = {}
+    query: dict[str, Any] = {"execution_backend": {"$ne": "autonomous"}}
     if owner_sub and owner_user_id:
       query.update(self.owner_filter(owner_sub, owner_user_id))
     elif owner_user_id:
@@ -142,7 +147,7 @@ class ScheduleStore:
       }
 
     return self._col.find_one_and_update(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       update,
       return_document=ReturnDocument.AFTER,
     )
@@ -150,7 +155,7 @@ class ScheduleStore:
   def record_change_event(self, schedule_id: str, event: dict[str, Any]) -> None:
     """Append non-restorable history without growing the schedule indefinitely."""
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$push": {
           "events": {
@@ -163,7 +168,7 @@ class ScheduleStore:
 
   def set_cronjob_name(self, schedule_id: str, cronjob_name: str) -> None:
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {"$set": {"cronjob_name": cronjob_name, "updated_at": datetime.now(timezone.utc)}},
     )
 
@@ -176,7 +181,7 @@ class ScheduleStore:
     http_status: int | None = None,
   ) -> None:
     self._col.update_one(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$set": {
           "last_run": {
@@ -192,6 +197,8 @@ class ScheduleStore:
 
   # - one-off runs -
   def create_one_off_run(self, doc: dict[str, Any]) -> dict[str, Any]:
+    if not self.get(doc["schedule_id"]):
+      raise ParentScheduleUnavailableError("Parent schedule is unavailable.")
     now = datetime.now(timezone.utc)
     doc.setdefault("created_at", now)
     doc.setdefault("updated_at", now)
@@ -205,21 +212,23 @@ class ScheduleStore:
     *,
     statuses: list[str] | None = None,
   ) -> list[dict[str, Any]]:
-    query: dict[str, Any] = {"schedule_id": schedule_id}
+    if not self.get(schedule_id):
+      return []
+    query: dict[str, Any] = {"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}}
     if statuses:
       query["status"] = {"$in": statuses}
     return list(self._one_off_runs.find(query).sort("run_at", -1))
 
   def get_one_off_run(self, one_off_run_id: str) -> dict[str, Any] | None:
-    return self._one_off_runs.find_one({"one_off_run_id": one_off_run_id})
+    doc = self._one_off_runs.find_one({"one_off_run_id": one_off_run_id, "execution_backend": {"$ne": "autonomous"}})
+    return doc if doc and self.get(doc["schedule_id"]) else None
 
   def next_pending_one_off_run_at(self) -> datetime | None:
-    doc = self._one_off_runs.find_one(
-      {"status": "pending"},
-      sort=[("run_at", 1)],
-      projection={"run_at": 1},
-    )
-    return doc.get("run_at") if doc else None
+    docs = self._one_off_runs.find(
+      {"status": "pending", "execution_backend": {"$ne": "autonomous"}},
+      projection={"run_at": 1, "schedule_id": 1},
+    ).sort("run_at", 1)
+    return next((doc.get("run_at") for doc in docs if self.get(doc["schedule_id"])), None)
 
   def claim_due_one_off_runs(
     self,
@@ -232,6 +241,7 @@ class ScheduleStore:
     self._one_off_runs.update_many(
       {
         "status": "claimed",
+        "execution_backend": {"$ne": "autonomous"},
         "claimed_at": {"$lt": stale_cutoff},
         "job_name": {"$exists": False},
       },
@@ -241,19 +251,26 @@ class ScheduleStore:
       },
     )
 
-    candidates = list(
+    candidates = (
       self._one_off_runs.find(
-        {"status": "pending", "run_at": {"$lte": now}},
+        {"status": "pending", "run_at": {"$lte": now}, "execution_backend": {"$ne": "autonomous"}},
         projection={"_id": 0},
       )
       .sort("run_at", 1)
-      .limit(limit)
     )
     claimed: list[dict[str, Any]] = []
     for candidate in candidates:
+      if not self.get(candidate["schedule_id"]):
+        if not self._col.find_one({"schedule_id": candidate["schedule_id"]}, {"_id": 1}):
+          self.mark_one_off_failed(
+            candidate["one_off_run_id"],
+            error=f"Parent schedule {candidate['schedule_id']} not found.",
+          )
+        continue
       doc = self._one_off_runs.find_one_and_update(
         {
           "one_off_run_id": candidate["one_off_run_id"],
+          "execution_backend": {"$ne": "autonomous"},
           "status": "pending",
           "run_at": {"$lte": now},
         },
@@ -268,12 +285,14 @@ class ScheduleStore:
       )
       if doc:
         claimed.append(doc)
+        if len(claimed) >= limit:
+          break
     return claimed
 
   def mark_one_off_fired(self, one_off_run_id: str, *, job_name: str) -> None:
     now = datetime.now(timezone.utc)
     self._one_off_runs.update_one(
-      {"one_off_run_id": one_off_run_id},
+      {"one_off_run_id": one_off_run_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$set": {
           "status": "fired",
@@ -288,7 +307,7 @@ class ScheduleStore:
   def mark_one_off_failed(self, one_off_run_id: str, *, error: str) -> None:
     now = datetime.now(timezone.utc)
     self._one_off_runs.update_one(
-      {"one_off_run_id": one_off_run_id},
+      {"one_off_run_id": one_off_run_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$set": {
           "status": "failed",
@@ -309,7 +328,7 @@ class ScheduleStore:
   ) -> None:
     now = datetime.now(timezone.utc)
     self._one_off_runs.update_one(
-      {"one_off_run_id": one_off_run_id},
+      {"one_off_run_id": one_off_run_id, "execution_backend": {"$ne": "autonomous"}},
       {
         "$set": {
           "status": "succeeded" if status == "ok" else "failed",
@@ -326,6 +345,7 @@ class ScheduleStore:
     result = self._one_off_runs.update_many(
       {
         "schedule_id": schedule_id,
+        "execution_backend": {"$ne": "autonomous"},
         "status": {"$in": ["pending", "claimed"]},
       },
       {
@@ -340,4 +360,4 @@ class ScheduleStore:
     return result.modified_count
 
   def delete(self, schedule_id: str) -> int:
-    return self._col.delete_one({"schedule_id": schedule_id}).deleted_count
+    return self._col.delete_one({"schedule_id": schedule_id, "execution_backend": {"$ne": "autonomous"}}).deleted_count

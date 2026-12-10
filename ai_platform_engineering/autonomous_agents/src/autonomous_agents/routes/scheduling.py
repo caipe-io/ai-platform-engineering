@@ -10,9 +10,41 @@ from autonomous_agents.services.delayed_runs import (
     create_delayed_run,
     list_delayed_runs,
 )
+from autonomous_agents.services.mongo import get_mongo_service
 from autonomous_agents.services.task_lifecycle import get_task_store
 
 router = APIRouter(tags=["tasks"])
+
+
+@router.get("/tasks/{task_id}/scheduled-chats")
+async def get_scheduled_chats(task_id: str, request: Request, limit: int = Query(default=500, ge=1, le=500)) -> list[dict]:
+    """List the caller's retained chats for a migrated Scheduler task.
+
+    Task access follows the owner/admin policy. Chat visibility always remains
+    restricted to the authenticated caller, including for administrators.
+
+    Args:
+        task_id: Accessible task identifier.
+        request: Authenticated caller request.
+        limit: Maximum number of chats to return, from 1 to 500.
+
+    Returns:
+        Undeleted caller-owned chat IDs, titles and creation times, newest first.
+        Returns an empty list for tasks not migrated from Scheduler or callers
+        without an authenticated email.
+
+    Raises:
+        HTTPException: The task is missing or the caller cannot access it.
+    """
+    task = await owned_task(task_id, request)
+    email, _, _ = _get_caller(request)
+    if not email or not task.migration or task.migration.get("source") != "scheduler":
+        return []
+    cursor = get_mongo_service()._conversations().find(
+        {"metadata.schedule_id": task.migration["schedule_id"], "owner_id": email, "deleted_at": None},
+        {"_id": 1, "title": 1, "created_at": 1},
+    ).sort("created_at", -1).limit(limit)
+    return [{"id": str(doc["_id"]), "title": doc.get("title") or "Scheduled run", "created_at": doc.get("created_at")} async for doc in cursor]
 
 
 async def owned_task(task_id: str, request: Request) -> TaskDefinition:

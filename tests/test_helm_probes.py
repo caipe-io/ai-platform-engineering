@@ -395,3 +395,63 @@ class TestSkillScannerProbes:
         assert "tcpSocket" not in _startup(skill_scanner_container)
         assert "tcpSocket" not in _liveness(skill_scanner_container)
         assert "tcpSocket" not in _readiness(skill_scanner_container)
+
+
+@pytest.fixture
+def migration_guard_chart(tmp_path: Path) -> Path:
+    (tmp_path / "Chart.yaml").write_text("apiVersion: v2\nname: migration-guard\nversion: 0.1.0\n")
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    guard = CHARTS / "ai-platform-engineering/templates/validate-scheduler-migration.yaml"
+    (templates / guard.name).write_text(guard.read_text())
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("migration", "scheduler", "allowed"),
+    [(value, "true", False) for value in ["1", "on", "t", "true", "y", "yes", "TRUE"]]
+    + [("true", "false", True)]
+    + [(value, "true", True) for value in ["0", "off", "f", "false", "n", "no"]],
+)
+def test_scheduler_migration_requires_legacy_executor_disabled(
+    migration_guard_chart: Path, migration: str, scheduler: str, allowed: bool,
+) -> None:
+    result = subprocess.run([
+        "helm", "template", "example", str(migration_guard_chart),
+        "--set", f"global.scheduler.enabled={scheduler}",
+        "--set-string", f"autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED={migration}",
+        "--set-string", f"caipe-ui.config.SCHEDULER_MIGRATION_ENABLED={migration}",
+    ], capture_output=True, text=True, check=False)
+    assert (result.returncode == 0) is allowed, result.stderr
+    if not allowed:
+        assert "Scheduler migration requires global.scheduler.enabled=false" in result.stderr
+
+
+def test_scheduler_migration_guard_accepts_default_values(migration_guard_chart: Path) -> None:
+    result = subprocess.run(["helm", "template", "example", str(migration_guard_chart)],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(("backend", "ui"), [("true", "false"), ("false", "true"), ("false", " true ")])
+def test_scheduler_migration_requires_matching_component_flags(
+    migration_guard_chart: Path, backend: str, ui: str,
+) -> None:
+    result = subprocess.run([
+        "helm", "template", "example", str(migration_guard_chart),
+        "--set", "global.scheduler.enabled=false",
+        "--set-string", f"autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED={backend}",
+        "--set-string", f"caipe-ui.config.SCHEDULER_MIGRATION_ENABLED={ui}",
+    ], capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "SCHEDULER_MIGRATION_ENABLED must match in caipe-ui and autonomous-agents" in result.stderr
+
+
+def test_scheduler_migration_accepts_padded_matching_ui_flag(migration_guard_chart: Path) -> None:
+    result = subprocess.run([
+        "helm", "template", "example", str(migration_guard_chart),
+        "--set", "global.scheduler.enabled=false",
+        "--set-string", "autonomous-agents.config.SCHEDULER_MIGRATION_ENABLED=true",
+        "--set-string", "caipe-ui.config.SCHEDULER_MIGRATION_ENABLED= true ",
+    ], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr

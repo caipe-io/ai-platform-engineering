@@ -36,6 +36,10 @@ import {
   reconcileAgentRelationships,
 } from "@/lib/rbac/openfga-agent-tools";
 import { cascadeDeleteAutonomousTasksForAgent } from "@/lib/dynamic-agents/autonomousTaskCascade";
+import {
+  isSchedulerMcpServer,
+  isSchedulerMigrationEnabled,
+} from "@/lib/dynamic-agents/schedulerMigration";
 import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
 import { caipeOrgKey } from "@/lib/rbac/organization";
 import {
@@ -61,6 +65,7 @@ import type {
   AgentCatalogEntry,
   LegacyVisibilityType,
   ModelConfig,
+  MCPServerConfig,
   SubAgentRef,
   VisibilityType,
 } from "@/types/dynamic-agent";
@@ -97,6 +102,31 @@ async function validateRemoteAgentIds(value: unknown): Promise<string[]> {
     throw new ApiError(`Unknown or disabled remote A2A agent(s): ${missing.join(", ")}`, 400, "INVALID_REMOTE_AGENT_IDS");
   }
   return ids;
+}
+
+async function assertSchedulerSelectionAvailable(
+  allowedTools: DynamicAgentConfig["allowed_tools"],
+): Promise<void> {
+  const selectedIds = Object.entries(allowedTools ?? {})
+    .filter(([, selection]) => selection !== false)
+    .map(([id]) => id);
+  if (!selectedIds.length) return;
+  const cutoverEnabled = isSchedulerMigrationEnabled();
+  const retired = () => new ApiError(
+    "Scheduler MCP tools have moved to Autonomous. Reload the agent and select its Autonomous MCP tools before saving.",
+    409,
+    "SCHEDULER_MCP_RETIRED",
+  );
+  // Reject throughout cutover, including before the legacy catalog is disabled.
+  if (cutoverEnabled && selectedIds.includes("scheduler")) throw retired();
+  const servers = await getCollection<MCPServerConfig>("mcp_servers");
+  const selectedServers = await servers.find(
+    { _id: { $in: selectedIds } },
+    { projection: { _id: 1, enabled: 1, endpoint: 1, agentgateway_endpoint: 1 } },
+  ).toArray();
+  if (selectedServers.some((server) =>
+    isSchedulerMcpServer(server) && (cutoverEnabled || server.enabled === false)
+  )) throw retired();
 }
 
 function normalizeRemoteAgentTimeouts(value: unknown, allowedIds: unknown): Record<string, number> {
@@ -966,6 +996,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       updated_at: now.toISOString(),
     };
 
+    await assertSchedulerSelectionAvailable(doc.allowed_tools);
     const execution = await prepareAgentExecution(doc as unknown as Record<string, unknown>, ownerSubject, body.harness_save);
     if (execution) doc.execution_blueprint_version = execution.version;
 
@@ -1291,6 +1322,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     if (!current || new Date(current.updated_at ?? 0).getTime() !== new Date(agent.updated_at ?? 0).getTime()) {
       throw new ApiError("The agent changed during save; reload before retrying", 409);
     }
+    await assertSchedulerSelectionAvailable(finalAllowedTools);
     // SDK availability is enforced from the agent row at admission; changing
     // only that flag does not change its published provider configuration.
     const availabilityOnly = nextHarnessId !== "dynamic_agents" && body.harness_save === undefined &&

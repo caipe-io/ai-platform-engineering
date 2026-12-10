@@ -199,7 +199,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     const oneOffRuns = await getCollection<RawOneOffRun>("schedule_one_off_runs");
 
     const docs = await schedules
-      .find({ owner_user_id: user.email })
+      .find({ owner_user_id: user.email, execution_backend: { $ne: "autonomous" } })
       .sort({ created_at: -1 })
       .limit(200)
       .toArray();
