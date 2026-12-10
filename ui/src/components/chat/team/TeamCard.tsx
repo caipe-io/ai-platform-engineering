@@ -11,23 +11,44 @@ import { TeamGraph } from "./TeamGraph";
 export const TEAM_ROOM_ID = "team-room";
 const ANNOUNCE_DELAY_MS = 5000;
 
-/** One polite announcement at most every five seconds, plus one when the run finishes. */
-function useDebouncedAnnouncement(view: TeamView) {
+/**
+ * One polite status for every team turn in the chat: progress at most every five seconds,
+ * and one message when a run finishes. It lives outside the cards because a card moves
+ * under the answer when the run finishes.
+ */
+export function TeamStatus({ activity }: { activity?: SlimTeamActivitySummary[] }) {
   const [message, setMessage] = useState("");
-  const text = progressText(view);
-  const wasLive = useRef(view.state === "working");
+  const liveTurns = useRef(new Set<string>());
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latest = useRef("");
+  const liveEntry = activity?.find(entry => entry.live);
+  const liveTurn = liveEntry?.turnId;
+  const liveText = liveEntry ? progressText(buildTeamView(liveEntry)) : undefined;
+  const finishedLines = activity?.filter(entry => !entry.live)
+    .map(entry => `${entry.turnId}\t${progressText(buildTeamView(entry))}`).join("\n") ?? "";
+
   useEffect(() => {
-    if (view.state === "finished") {
-      if (!wasLive.current) return;
-      wasLive.current = false;
-      const timer = setTimeout(() => setMessage(`Team finished. ${text}.`), 0);
+    if (liveTurn) liveTurns.current.add(liveTurn);
+    const finished = finishedLines.split("\n").map(line => line.split("\t"))
+      .find(([turnId]) => turnId && liveTurns.current.has(turnId));
+    if (finished) {
+      liveTurns.current.delete(finished[0]);
+      clearTimeout(pending.current);
+      pending.current = undefined;
+      const timer = setTimeout(() => setMessage(`Team finished. ${finished[1]}.`), 0);
       return () => clearTimeout(timer);
     }
-    wasLive.current = true;
-    const timer = setTimeout(() => setMessage(text), ANNOUNCE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [text, view.state]);
-  return message;
+    if (!liveText) return;
+    latest.current = liveText;
+    // Throttle, not debounce: frequent updates still produce one announcement every five seconds.
+    pending.current ??= setTimeout(() => {
+      pending.current = undefined;
+      setMessage(latest.current);
+    }, ANNOUNCE_DELAY_MS);
+  }, [finishedLines, liveText, liveTurn]);
+  useEffect(() => () => clearTimeout(pending.current), []);
+
+  return <span role="status" className="sr-only">{message}</span>;
 }
 
 function Ticker({ view }: { view: TeamView }) {
@@ -56,7 +77,6 @@ export function TeamCard({ activity, roomOpen, onOpenRoom }: {
   onOpenRoom: (turnId: string, opener: HTMLButtonElement) => void;
 }) {
   const view = buildTeamView(activity);
-  const announcement = useDebouncedAnnouncement(view);
   const live = view.state === "working";
   const openRoom = (
     <button type="button" aria-expanded={roomOpen} aria-controls={TEAM_ROOM_ID}
@@ -67,19 +87,19 @@ export function TeamCard({ activity, roomOpen, onOpenRoom }: {
   );
 
   return (
-    <section aria-label="Team activity" className="mx-3 my-2 min-w-0 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
-      <span role="status" className="sr-only">{announcement}</span>
+    <section aria-label="Team activity" className="@container mx-3 my-2 min-w-0 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
       {live ? (
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="flex min-w-0 items-center gap-1.5 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
               <Users aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="font-medium">Team is working</span>
-              <span className="text-muted-foreground">· {progressText(view)}</span>
+              <span className="text-muted-foreground">{progressText(view)}</span>
             </p>
             {openRoom}
           </div>
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:items-center">
+          {/* Side by side only when the card itself is wide enough; stacked in narrow chat columns. */}
+          <div className="grid gap-2 @lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] @lg:items-center">
             <TeamGraph view={view} size="compact" />
             <Ticker view={view} />
           </div>

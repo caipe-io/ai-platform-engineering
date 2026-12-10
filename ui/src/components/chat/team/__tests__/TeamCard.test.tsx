@@ -1,6 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { TeamCard } from "../TeamCard";
+import { TeamCard, TeamStatus } from "../TeamCard";
 import { finishedActivity, liveActivity } from "@/lib/coordination/__test-utils__/team-run";
 
 const TRANSPORT_NOISE = /A2A|SLIM|Substrate|started a task|finished a task/;
@@ -41,16 +41,36 @@ describe("TeamCard", () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("announces progress at most once per five seconds", () => {
+});
+
+describe("TeamStatus", () => {
+  it("announces progress at most once per five seconds, then once when the team finishes", () => {
     jest.useFakeTimers();
     try {
-      render(<TeamCard activity={liveActivity} roomOpen={false} onOpenRoom={jest.fn()} />);
+      const { rerender } = render(<TeamStatus activity={[liveActivity]} />);
       const status = screen.getByRole("status");
       expect(status).toHaveTextContent("");
-      act(() => { jest.advanceTimersByTime(5000); });
+      act(() => { jest.advanceTimersByTime(4999); });
+      expect(status).toHaveTextContent("");
+      act(() => { jest.advanceTimersByTime(1); });
       expect(status).toHaveTextContent("2 of 6 teammates finished");
+      // Frequent refreshes still announce within five seconds.
+      const later = { ...liveActivity, live: { ...liveActivity.live!, events: [...liveActivity.live!.events, { type: "handoff" as const, role: "risk" as const, recipient: "editor" as const }, { type: "finished" as const, role: "risk" as const }] } };
+      rerender(<TeamStatus activity={[later]} />);
+      act(() => { jest.advanceTimersByTime(2000); });
+      rerender(<TeamStatus activity={[{ ...later }]} />);
+      act(() => { jest.advanceTimersByTime(3000); });
+      expect(status).toHaveTextContent("3 of 6 teammates finished");
+      rerender(<TeamStatus activity={[finishedActivity]} />);
+      act(() => { jest.advanceTimersByTime(0); });
+      expect(status).toHaveTextContent("Team finished. 6 of 6 teammates finished.");
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("stays quiet for runs that were already finished", () => {
+    render(<TeamStatus activity={[finishedActivity]} />);
+    expect(screen.getByRole("status")).toHaveTextContent("");
   });
 });

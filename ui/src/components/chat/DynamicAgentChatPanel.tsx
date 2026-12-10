@@ -48,7 +48,7 @@ import { teamActivityEntries } from "@/lib/team-activity";
 import { persistFeatureFlag } from "@/store/feature-flag-store";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentReplyCard } from "./AgentReplyCard";
-import { TeamCard } from "./team/TeamCard";
+import { TeamCard, TeamStatus } from "./team/TeamCard";
 import { TeamRoom } from "./team/TeamRoom";
 import { useFeatureFlagStore } from "@/store/feature-flag-store";
 import { ChatMessage as ChatMessageType,Conversation,type MessageAttachment,TurnStatus } from "@/types/a2a";
@@ -2949,6 +2949,7 @@ export function ChatPanel({
                 );
               })()}
             </AnimatePresence>
+            <TeamStatus activity={coordination?.slimActivity} />
             {(() => {
               const activity = teamRoomTurn ? coordination?.slimActivity?.find(entry => entry.turnId === teamRoomTurn) : undefined;
               return activity && coordination?.loadSlimActivity
