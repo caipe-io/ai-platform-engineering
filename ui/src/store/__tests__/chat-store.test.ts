@@ -50,6 +50,7 @@ import { apiClient } from '@/lib/api-client';
 import { createStreamEvent } from '@/lib/streaming/types';
 import type { Conversation, ChatMessage } from '@/types/a2a';
 import type { StreamAdapter } from '@/lib/streaming/adapter';
+import { AGUIStreamAdapter } from '@/lib/streaming/clients/browser-agui-consumer';
 
 // Get typed mock references
 const mockApiClient = apiClient as jest.Mocked<typeof apiClient>;
@@ -2016,6 +2017,56 @@ describe('chat-store', () => {
       // server acknowledges it instead of letting it run with no client.
       expect(fence).toHaveBeenCalledWith({ conversationId: conv.id, agentId: 'example-agent' });
       expect(cancel).toHaveBeenCalledWith(conv.id, 'example-agent');
+      // Aborting now would reject the request that carries the run id, so the
+      // client connection has to stay open until the adapter cancels the run.
+      expect(abort).not.toHaveBeenCalled();
+    });
+
+    it('cancels a run the server admits after Stop when the fetch honours abort', async () => {
+      const conv = makeConversation({ id: 'late-admission', participants: [{ type: 'agent', id: 'late-agent' }] });
+      conv.messages = [makeMessage({ id: 'late-response', role: 'assistant', content: '', isFinal: false })];
+      const adapter = new AGUIStreamAdapter();
+      const cancelBodies: Array<Record<string, unknown>> = [];
+      let admit: () => void = () => {};
+      const admitted = new Promise<void>((resolve) => { admit = resolve; });
+      const runHeaders = { get: (key: string) => (key.toLowerCase() === 'x-harness-run-id' ? 'run-late' : null) };
+      const fetchMock = jest.fn((url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/cancel')) {
+          cancelBodies.push(JSON.parse(String(init?.body ?? '{}')));
+          return Promise.resolve({ ok: true, json: async () => ({ cancelled: true }) });
+        }
+        // The stream request answers only when the test releases it, and honours
+        // the abort signal the way a real fetch does.
+        return new Promise((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+          void admitted.then(() => resolve({ ok: true, headers: runHeaders }));
+        });
+      });
+      const originalFetch = global.fetch;
+      global.fetch = fetchMock as unknown as typeof fetch;
+      try {
+        const stream = adapter.streamMessage({ conversationId: conv.id, agentId: 'late-agent', message: 'Example' }, {});
+        useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, isStreaming: true,
+          streamingConversations: new Map([[conv.id, { conversationId: conv.id, messageId: 'late-response',
+            client: { abort: () => adapter.abort() }, streamAdapter: adapter }]]) });
+
+        useChatStore.getState().cancelConversationRequest(conv.id);
+        await Promise.resolve();
+        // Stop arrived before admission: there is nothing to cancel yet, and the
+        // request has to stay open or the run id would never arrive.
+        expect(cancelBodies).toHaveLength(1);
+
+        admit();
+        await stream;
+        // The server admitted the run, so the fence cancels it instead of letting
+        // it execute with no client attached.
+        expect(cancelBodies).toHaveLength(2);
+        expect(cancelBodies[1]).toEqual({ conversation_id: conv.id, agent_id: 'late-agent' });
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
 
     it('does not save to MongoDB after cancelling (server-side persistence handles it)', async () => {

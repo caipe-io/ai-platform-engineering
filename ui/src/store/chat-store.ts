@@ -648,6 +648,7 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
           }
           
           // For Dynamic Agents, send backend cancel request before aborting client
+          let fencedCancel = false;
           if (streamingState.streamAdapter) {
             const agentId = conv ? getAgentId(conv) : undefined;
             if (agentId) {
@@ -657,6 +658,7 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
               // Leave the adapter a fence so it cancels the producer as soon as the server
               // admits it, instead of letting it run on with no client attached.
               streamingState.streamAdapter.requestCancelOnAdmission?.({ conversationId, agentId });
+              fencedCancel = Boolean(streamingState.streamAdapter.requestCancelOnAdmission);
               // Fire-and-forget backend cancel - the abort below will close the client connection
               streamingState.streamAdapter.cancelStream(conversationId, agentId)
                 .then((cancelled) => {
@@ -670,8 +672,11 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
             }
           }
 
-          // Abort the active stream (Dynamic Agent wrapper)
-          streamingState.client.abort();
+          // Abort the active stream (Dynamic Agent wrapper). With a fence armed the
+          // request stays open until the server admits the run, because aborting it
+          // would reject the fetch that carries the run id and the producer would
+          // keep running with no client. The adapter aborts itself once it cancels.
+          if (!fencedCancel) streamingState.client.abort();
           // Remove from streaming map
           const newMap = new Map(state.streamingConversations);
           newMap.delete(conversationId);

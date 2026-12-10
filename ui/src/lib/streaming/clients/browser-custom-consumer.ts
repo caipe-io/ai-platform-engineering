@@ -49,7 +49,11 @@ export class CustomStreamAdapter implements StreamAdapter {
   }
 
   async cancelStream(conversationId: string, agentId: string): Promise<boolean> {
-    if (!this.persistentRun) this.abort();
+    // A Stop pressed before the server admitted the run must not close the
+    // request that is still waiting for the run id: the fence in _stream
+    // cancels the producer as soon as the server admits it, and closing the
+    // fetch here would reject it before the run id ever arrives.
+    if (!this.persistentRun && !this.cancelOnAdmission) this.abort();
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -120,8 +124,8 @@ export class CustomStreamAdapter implements StreamAdapter {
 
   private async _stream(url: string, body: string | undefined, callbacks: StreamCallbacks): Promise<void> {
     this.persistentRun = false;
-    this.cancelOnAdmission = false;
-    this.cancelScope = null;
+    // A fence armed before this stream started belongs to this turn: Stop was
+    // pressed while the request was still being set up, so keep it.
     if (this.abortController) {
       this.abortController.abort();
     }
@@ -149,14 +153,14 @@ export class CustomStreamAdapter implements StreamAdapter {
       }
 
       this.persistentRun = Boolean(response.headers.get("X-Harness-Run-ID"));
-      if (this.persistentRun && this.cancelOnAdmission) {
+      if (this.cancelOnAdmission) {
         // Stop was pressed while this request was still being admitted, so the
-        // earlier cancel found no run to cancel. The run exists now: cancel it
-        // and stop following it instead of letting it execute to completion.
+        // earlier cancel found no run to cancel. If the server has admitted a
+        // run now, cancel it; either way the turn is dead, so stop following it.
         const scope = this.cancelScope;
         this.cancelOnAdmission = false;
         this.cancelScope = null;
-        if (scope) await this.cancelStream(scope.conversationId, scope.agentId);
+        if (this.persistentRun && scope) await this.cancelStream(scope.conversationId, scope.agentId);
         this.abort();
         return;
       }
