@@ -56,7 +56,11 @@ describe("TeamRoom", () => {
 describe("TeamRoomSheet", () => {
   beforeAll(() => {
     // jsdom implements <dialog> without showModal().
-    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    // Like browsers, move focus to the first button so the test checks the room overrides it.
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+      this.querySelector("button")?.focus();
+    };
   });
 
   it("covers the screen as a modal dialog and closes on Escape", async () => {

@@ -182,7 +182,10 @@ export function TeamRoomSheet(props: Parameters<typeof TeamRoom>[0]) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
+    if (!element || element.open) return;
+    element.showModal();
+    // showModal() focuses the first button; start on the room's heading, as in the sidebar.
+    element.querySelector<HTMLElement>("#team-room-title")?.focus({ preventScroll: true });
   }, []);
   return (
     <dialog ref={dialog} aria-labelledby="team-room-title"
