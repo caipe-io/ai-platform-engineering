@@ -10,7 +10,7 @@
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, or the CLI.
+**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, Webex, or the CLI.
 
 [caipe.io](https://caipe.io/) | 🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
 
