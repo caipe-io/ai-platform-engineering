@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {themes as prismThemes} from 'prism-react-renderer';
+import {GlobExcludeDefault} from '@docusaurus/utils';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
+import consolidatedDocs from './scripts/consolidated-docs.cjs';
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
@@ -21,6 +23,12 @@ const versionsConfig: VersionsConfig | null = fs.existsSync(versionsConfigPath)
 const currentDocsPrefix = versionsConfig?.versions.current.path
   ? `/docs/${versionsConfig.versions.current.path}`
   : '/docs';
+
+const docsPrefixes = ['/docs', ...Object.values(versionsConfig?.versions ?? {})
+  .map(({path}) => path).filter(Boolean).map((version) => `/docs/${version}`)];
+const docRoute = (id: string) => id.endsWith('/index') ? id.slice(0, -'index'.length) : id;
+const consolidatedRedirects = docsPrefixes.flatMap((prefix) => Object.entries(consolidatedDocs)
+  .map(([from, to]) => ({from: `${prefix}/${docRoute(from)}`, to: `${prefix}/${docRoute(to)}`})));
 
 // Release notes are published once per minor series, under the series' `x.y.0` slug, and
 // cover everything since the previous minor. Every retired per-patch post and standalone
@@ -125,6 +133,15 @@ const config: Config = {
           {from: '/blog/2026/03/04/cncf-sandbox-application', to: `${currentDocsPrefix}/community/cncf-sandbox-application`},
           {from: '/blog/ai-agent-vs-mcp-server', to: `${currentDocsPrefix}/architecture/ai-agent-vs-mcp-server`},
           {from: '/blog/migrate-to-monorepo', to: `${currentDocsPrefix}/development/migrate-to-monorepo`},
+          ...['', ...Object.values(versionsConfig?.versions ?? {}).map(({path}) => path).filter(Boolean)]
+            .map((version) => {
+              const prefix = version ? `/docs/${version}` : '/docs';
+              return [
+                {from: `${prefix}/agent-ops/`, to: `${prefix}/development/ci-cd-and-releases`},
+                {from: `${prefix}/specs/`, to: `${prefix}/development/spec-driven-development`},
+              ];
+            }).flat(),
+          ...consolidatedRedirects,
           ...releaseRedirects,
         ],
       },
@@ -153,6 +170,8 @@ const config: Config = {
       {
         docs: {
           routeBasePath: '/docs',
+          exclude: [...GlobExcludeDefault, 'specs/**', 'agent-ops/**', 'changes/**',
+            ...Object.keys(consolidatedDocs).map((id) => `${id}.md`)],
           sidebarPath: './sidebars.ts',
           editUrl:
             'https://github.com/caipe-io/ai-platform-engineering/tree/main/docs',
@@ -224,8 +243,8 @@ const config: Config = {
               to: '/docs/architecture',
             },
             {
-              label: 'Installation',
-              to: '/docs/installation',
+              label: 'Install with Helm',
+              to: '/docs/getting-started/helm/setup',
             },
             {
               label: 'Contributing',

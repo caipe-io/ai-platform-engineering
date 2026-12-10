@@ -183,7 +183,7 @@ https://grid.rbac.outshift.io/api/credentials/oauth/gitlab/callback
 `CAIPE_AGENT_CONTEXT_HMAC_SECRET` lets Dynamic Agents and the caipe-ui BFF sign
 short-lived `agent_id` context on AgentGateway MCP calls; the openfga-authz-bridge
 verifies the signature before enforcing per-agent `allowed_tools`. See
-[Agent context HMAC](./agent-context-hmac.md) for the full flow.
+[Agent context HMAC](../agent-context-hmac.md) for the full flow.
 
 Add the secret to the Kubernetes Secret consumed by all three components. For
 the default `setup-caipe.sh` install, `caipe-ui-secret` holds the value and Helm

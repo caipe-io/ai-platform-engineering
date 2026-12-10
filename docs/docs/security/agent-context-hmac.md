@@ -1,109 +1,113 @@
 # Agent Context HMAC
 
-When an agent makes an MCP tool call, CAIPE uses a short-lived HMAC-signed
-context header to bind the call to a specific agent identity. The
-OpenFGA Authz Bridge uses this to enforce per-agent tool policy on top of the
-base user authorization check.
+CAIPE signs agent context on MCP tool calls routed through AgentGateway. The
+OpenFGA Authz Bridge verifies that context before applying the tool policy for
+the delegated agent. Caller authentication still uses the caller's JWT.
 
 ## How it works
 
 ```mermaid
 sequenceDiagram
-    participant U as End User
-    participant UI as CAIPE UI<br/>(browser)
-    participant BFF as UI Backend<br/>(Next.js BFF)
-    participant DA as Dynamic Agent<br/>(mcp_client.py)
-    participant AGW as AgentGateway<br/>(Envoy proxy)
-    participant Keycloak as Keycloak<br/>(JWKS endpoint)
-    participant Bridge as OpenFGA Authz Bridge<br/>(ext_authz gRPC)
+    participant Signer as Dynamic Agents or UI backend
+    participant Gateway as AgentGateway
+    participant Bridge as OpenFGA Authz Bridge
     participant FGA as OpenFGA
-    participant MCP as MCP Server
+    participant MCP as MCP server
 
-    U->>UI: Send message (session cookie)
-    UI->>BFF: POST /api/chat (session cookie → JWT)
-    Note over BFF: Validates NextAuth session<br/>extracts user JWT (Keycloak access token)
-
-    BFF->>DA: Start/resume agent stream<br/>Authorization: Bearer <user-JWT>
-
-    Note over DA: Per MCP HTTP session (fresh per session — PR #2069):<br/>build_agent_context_headers(agent_id)<br/>payload = {agent_id, iat, exp: iat+300}<br/>encoded = base64url(payload)<br/>sig = HMAC-SHA256(secret, encoded)
-
-    DA->>AGW: MCP tool call<br/>Authorization: Bearer <user-JWT>  ← human identity<br/>X-CAIPE-Agent-Context: encoded  ← agent identity<br/>X-CAIPE-Agent-Context-Signature: hex(sig)
-
-    rect rgb(240, 248, 255)
-        Note over AGW,Keycloak: AgentGateway — jwtAuth (runs before ext_authz)
-        AGW->>Keycloak: Fetch JWKS (cached, refreshed on key rotation)
-        Keycloak-->>AGW: Public keys
-        Note over AGW: Verify JWT signature (RS256)<br/>Check exp, iss, aud<br/>→ 401 Unauthorized if any check fails
-        Note over AGW: Decode JWT claims into<br/>caipe.auth gRPC metadata<br/>(bearer NOT forwarded to bridge in this path)
-    end
-
-    AGW->>Bridge: ext_authz CheckRequest (gRPC)<br/>caipe.auth metadata: {sub, preferred_username}<br/>request path + method + remaining headers<br/>(X-CAIPE-Agent-Context, X-CAIPE-Agent-Context-Signature)
-
-    Note over Bridge: Reads sub from caipe.auth metadata (AGW path)<br/>or decodes bearer directly (non-AGW / test path)
-    Bridge->>FGA: ① Check(user:sub, can_call, mcp:server)
-
-    alt base user check fails
-        FGA-->>Bridge: denied
-        Bridge-->>AGW: PERMISSION_DENIED
-        AGW--xMCP: request blocked
-    else base check passes + HMAC secret configured
-        FGA-->>Bridge: allowed
-        Note over Bridge: Verifies agent identity:<br/>1. recompute HMAC — compare_digest (timing-safe)<br/>2. check exp not expired<br/>3. extract agent_id
-        alt missing, forged, or expired HMAC
-            Bridge-->>AGW: DENY_NO_AGENT_CONTEXT
-            AGW--xMCP: request blocked
-        else valid agent context
-            Bridge->>FGA: ② Check(user:sub, can_use, agent:agent_id)
-            Bridge->>FGA: ③ Check(agent:agent_id, can_call, tool:server/name)<br/>fallback: tool:server/*
-            FGA-->>Bridge: allow / deny per-agent tool policy
-            alt agent not authorized for tool
-                Bridge-->>AGW: DENY_AGENT_TOOL_POLICY
-                AGW--xMCP: request blocked
-            else agent authorized
-                Bridge-->>AGW: OK
-                AGW->>MCP: forward MCP tool call<br/>Authorization: Bearer <user-JWT> (forwarded unchanged)
-                MCP-->>AGW: tool response
-                AGW-->>DA: tool response
-                DA-->>BFF: stream token(s)
-                BFF-->>UI: SSE stream
-                UI-->>U: render answer
-            end
-        end
-    end
+    Signer->>Gateway: Caller JWT and signed agent context
+    Gateway->>Gateway: Validate caller JWT
+    Gateway->>Bridge: Caller identity and MCP request
+    Bridge->>FGA: Check caller and tool access
+    FGA-->>Bridge: Authorization decisions
+    Bridge-->>Gateway: Allow or deny
+    Gateway->>MCP: Forward an authorized request
 ```
 
-## Key points
+## What the secret does
 
-| Property | Detail |
+| Header | Contents |
 |---|---|
-| Header | `X-CAIPE-Agent-Context` (base64url payload) + `X-CAIPE-Agent-Context-Signature` (hex HMAC-SHA256) |
-| TTL | 5 minutes (`exp = iat + 300`) — prevents replay; created fresh per MCP HTTP session (usually one session per tool call after PR #2069; prior to that, baked into the connection config at runtime startup and goes stale after 5 min) |
-| Comparison | `hmac.compare_digest` — timing-safe |
-| Secret | `CAIPE_AGENT_CONTEXT_HMAC_SECRET` shared between Dynamic Agents and the Authz Bridge |
-| Fallback | Secret not set → headers omitted → bridge skips per-agent check (coarse user-level authz only) |
+| `X-CAIPE-Agent-Context` | Base64url JSON containing the agent ID, issue time, and expiration. The UI backend also sets the context type. |
+| `X-CAIPE-Agent-Context-Signature` | Hex-encoded HMAC-SHA256 over the encoded context. |
+
+Delegated agent context expires after five minutes by default. The bridge
+checks the signature, expiration, and the allowed lifetime for that context
+type. Dynamic Agents signs fresh context for each MCP HTTP session.
 
 ## OpenFGA checks
 
-The bridge runs three checks in sequence:
+1. The bridge checks the caller's gateway access. Restricted MCP servers also
+   require the caller's server-level invoke grant.
+2. For a delegated agent's `tools/call`, the caller needs `can_use` on the
+   agent. The agent needs `can_call` on the exact tool or the server's
+   wildcard tool.
+3. Caller-keyed tool authorization also checks the caller's own grant. This
+   requires both `CAIPE_AGENT_CONTEXT_HMAC_SECRET` and
+   `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge. Knowledge Base search can
+   use the caller's organization-level search permission.
 
-1. **User → MCP server** — `user:sub can_call mcp:server`
-2. **User → Agent** — `user:sub can_use agent:agent_id`
-3. **Agent → Tool** — `agent:agent_id can_call tool:server/name` (falls back to `tool:server/*` wildcard)
+Local contexts represent callers acting on their own behalf. The upstream Helm
+chart defaults `callerToolCheck.enabled` to `false`. With that setting, local
+calls can proceed without a per-caller tool grant if the caller passes the
+gateway and any applicable server-level checks. Follow the
+[caller-keyed authorization rollout](./rbac/workflows.md#rollout-safety-fr-012c--sc-011)
+to enforce caller grants.
 
-All three must pass for the request to reach the MCP server.
+If the bridge has the secret configured, it rejects tool calls with missing,
+invalid, or expired signed context. Without a secret on the bridge, the
+signed-context checks do not run.
 
 ## Configuration
 
+### Who must share the secret
+
+| Component | Role |
+|---|---|
+| Dynamic Agents | Signs MCP tool calls made by an agent |
+| CAIPE UI backend | Signs contexts for supported local and diagnostic tool calls |
+| OpenFGA Authz Bridge | Verifies the signature and applies authorization checks |
+
+Configure the same value as `CAIPE_AGENT_CONTEXT_HMAC_SECRET` in all three
+components. Generate a value with `openssl rand -hex 32` and store it in your
+deployment's credential store or local environment file.
+
+### Docker Compose (local dev)
+
+Set `CAIPE_AGENT_CONTEXT_HMAC_SECRET` in the root `.env` for a development stack
+that routes MCP traffic through AgentGateway. Use the same value wherever the
+UI backend, Dynamic Agents, and the bridge get their environment variables.
+Dynamic Agents logs a startup warning if gateway routing is configured without
+the secret.
+
+### Kubernetes / Helm
+
+Add `CAIPE_AGENT_CONTEXT_HMAC_SECRET` to the Secret used by all three workloads.
+The UI loads it from `caipe-ui.existingSecret`. The other workloads select the
+key through their `agentContext.existingSecret` values.
+
 ```yaml
-# Dynamic Agents
-CAIPE_AGENT_CONTEXT_HMAC_SECRET: <random-256-bit-hex>
-
-# OpenFGA Authz Bridge (same value)
-AGENT_CONTEXT_HMAC_SECRET: <same-value>
+caipe-ui:
+  existingSecret: example-runtime-secret
+dynamic-agents:
+  agentContext:
+    existingSecret:
+      name: example-runtime-secret
+      key: CAIPE_AGENT_CONTEXT_HMAC_SECRET
+openfga-authz-bridge:
+  agentContext:
+    existingSecret:
+      name: example-runtime-secret
+      key: CAIPE_AGENT_CONTEXT_HMAC_SECRET
 ```
 
-Generate a secret with:
+If the UI already uses an existing Secret for other settings, add the HMAC key
+to that Secret. The KinD installer adds the HMAC key to `caipe-ui-secret` when
+AgentGateway is enabled. On a fresh install with `--agentgateway --no-rbac-runtime`,
+use `--ui-env-file=FILE` with UI secret settings such as `NEXTAUTH_SECRET` so the
+installer can create that Secret before it patches it.
 
-```bash
-openssl rand -hex 32
-```
+## Code references
+
+- [Dynamic Agents signer](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/dynamic_agents/src/dynamic_agents/services/mcp_client.py)
+- [UI backend signer](https://github.com/caipe-io/ai-platform-engineering/blob/main/ui/src/lib/mcp-http-server-client.ts)
+- [OpenFGA Authz Bridge](https://github.com/caipe-io/ai-platform-engineering/blob/main/deploy/openfga/bridge/main.py)
