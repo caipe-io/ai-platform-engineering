@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {themes as prismThemes} from 'prism-react-renderer';
+import {GlobExcludeDefault} from '@docusaurus/utils';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
@@ -122,6 +123,14 @@ const config: Config = {
           {from: '/blog/2026/03/04/cncf-sandbox-application', to: `${currentDocsPrefix}/community/cncf-sandbox-application`},
           {from: '/blog/ai-agent-vs-mcp-server', to: `${currentDocsPrefix}/architecture/ai-agent-vs-mcp-server`},
           {from: '/blog/migrate-to-monorepo', to: `${currentDocsPrefix}/development/migrate-to-monorepo`},
+          ...['', ...Object.values(versionsConfig?.versions ?? {}).map(({path}) => path).filter(Boolean)]
+            .map((version) => {
+              const prefix = version ? `/docs/${version}` : '/docs';
+              return [
+                {from: `${prefix}/agent-ops/`, to: `${prefix}/development/ci-cd-and-releases`},
+                {from: `${prefix}/specs/`, to: `${prefix}/development/spec-driven-development`},
+              ];
+            }).flat(),
           ...releaseRedirects,
         ],
       },
@@ -150,6 +159,7 @@ const config: Config = {
       {
         docs: {
           routeBasePath: '/docs',
+          exclude: [...GlobExcludeDefault, 'specs/**', 'agent-ops/**', 'changes/**'],
           sidebarPath: './sidebars.ts',
           editUrl:
             'https://github.com/caipe-io/ai-platform-engineering/tree/main/docs',

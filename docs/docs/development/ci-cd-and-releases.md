@@ -26,6 +26,10 @@ Chart version and image tag always match — with one exception. Helm requires a
 | Docker images | all release and prebuild flows | `ghcr.io/caipe-io/<image>` |
 | Helm charts | all release and prebuild flows | `ghcr.io/caipe-io/charts` |
 
+The UI uses `caipe-ui`, Dynamic Agents uses `caipe-dynamic-agents`, and bundled
+MCP servers use the `mcp-<name>` image family. Each Helm component's values
+identify its registry, repository, and tag.
+
 ## PR Flow
 
 `pr-version-bump.yml` runs on every PR targeting `main` or `release/**`:

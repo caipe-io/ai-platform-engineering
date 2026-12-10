@@ -78,6 +78,9 @@ Each component has its own environment variables - see `env.example` in `ui/` an
 
 ## Docs & Spec Rules
 
+- Start with maintained product and operations docs for current behavior. Use
+  docs from the relevant release tag for historical behavior and
+  `docs/docs/specs/` for implementation plans and decisions.
 - Reading is as hard as writing.
 - Optimize for the next reader.
 - Prefer bullets over paragraphs.
