@@ -7,6 +7,8 @@ on:
       - '.github/workflows/release-manual.yml'
       - '.github/workflows/release-finalize.yml'
       - 'scripts/resolve_release_blog.py'
+      - 'scripts/verify-release-docs*.mjs'
+      - 'scripts/release-contributors.mjs'
       - 'tests/test_release_blog_links.py'
       - 'tests/test_release_finalization.py'
   push:
@@ -16,6 +18,8 @@ on:
       - '.github/workflows/release-manual.yml'
       - '.github/workflows/release-finalize.yml'
       - 'scripts/resolve_release_blog.py'
+      - 'scripts/verify-release-docs*.mjs'
+      - 'scripts/release-contributors.mjs'
       - 'tests/test_release_blog_links.py'
       - 'tests/test_release_finalization.py'
 
@@ -33,6 +37,12 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: '3.14'
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: '24.22.1'
+      - name: Test release documentation metadata
+        run: node --test scripts/verify-release-docs.test.mjs
       - name: Test release blog selection and publication
         run: >-
           uv run --no-project --with pytest==9.1.1 --with PyYAML==6.0.3

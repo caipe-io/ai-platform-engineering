@@ -142,6 +142,8 @@ def test_actual_release_body_uses_the_preflight_outputs(version: str, slug: str)
         ("Unknown draft status", 0, None, False, False, ""),
         ("Release lookup failed", 0, False, False, False, "view"),
         ("📖 Release notes: [1.3.4 release notes](https://caipe.io/releases/release-1-3-4)", 0, True, False, True, "edit"),
+        ("📖 Release notes: [1.3.4 release notes](https://caipe.io/releases/release-1-3-4)", 0, True, False, False, "metadata"),
+        ("📖 Release notes: [1.3.4 release notes](https://caipe.io/releases/release-1-3-4)", 0, True, False, False, "mismatch"),
     ],
 )
 def test_finalize_only_publishes_after_the_link_is_available(
@@ -159,26 +161,72 @@ def test_finalize_only_publishes_after_the_link_is_available(
     curl = tmp_path / "curl"
     curl.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$CURL_LOG"\nexit "$CURL_STATUS"\n')
     curl.chmod(0o755)
+    resolver = tmp_path / "python3"
+    resolver.write_text('#!/bin/bash\nprintf "version=%s\\n" "$NOTES_VERSION" > "$4"\nprintf "%s\\n" "$CANONICAL_URL"\n')
+    resolver.chmod(0o755)
+    validator = tmp_path / "node"
+    validator.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$VALIDATION_LOG"\n[[ "$GH_FAILURE" != metadata ]]\n')
+    validator.chmod(0o755)
     output = tmp_path / "outputs"
     published = tmp_path / "published"
     probe = tmp_path / "probe"
+    validation = tmp_path / "validation"
+    notes_link = re.search(r"\[(1\.3\.[04]) release notes\]\((https://caipe\.io/releases/[^)]+)\)", body)
+    notes_version, canonical_url = notes_link.groups() if notes_link else ("", "")
     env = {
         **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TAG": "1.3.4", "GITHUB_OUTPUT": str(output),
         "RELEASE_FIXTURE": str(fixture), "PUBLISH_LOG": str(published), "CURL_LOG": str(probe), "CURL_STATUS": str(curl_status),
         "GH_FAILURE": gh_failure,
+        "NOTES_VERSION": notes_version, "VALIDATION_LOG": str(validation),
+        "CANONICAL_URL": "https://caipe.io/releases/example" if gh_failure == "mismatch" else canonical_url,
     }
     result = subprocess.run(["bash", "-euc", shell], env=env, capture_output=True, text=True)
     assert published.exists() == should_publish, result.stderr
     if should_publish:
         assert published.read_text().split() == ["release", "edit", "1.3.4", "--repo=example/example", "--draft=false"]
     assert probe.exists() == should_probe
-    expected_output = "published=true\n" if should_publish else "already_published=true\n" if is_draft is False and not gh_failure else ""
+    expected_output = (
+        f"published=true\nnotes_url={canonical_url}\n" if should_publish
+        else "already_published=true\n" if is_draft is False and not gh_failure
+        else ""
+    )
     assert (output.read_text() if output.exists() else "") == expected_output
     assert (result.returncode == 0) == (should_publish or (is_draft is False and not gh_failure)), result.stderr
     if should_probe:
         expected_url = re.search(r"\]\((https://caipe\.io/releases/[^)]+)\)", body)
         assert expected_url is not None
         assert probe.read_text().splitlines()[-1] == expected_url.group(1)
+    if should_probe or gh_failure == "metadata":
+        expected_args = ["scripts/verify-release-docs.mjs", notes_version, notes_version]
+        if notes_version != env["TAG"]:
+            expected_args.append("--series-post")
+        assert validation.read_text().splitlines() == expected_args
+    else:
+        assert not validation.exists()
     assert "Clean up old RC tags" not in workflow
+
+
+@pytest.mark.parametrize("validation_status", [0, 1])
+def test_post_publication_highlight_reports_follow_up_without_blocking_release(tmp_path: Path, validation_status: int) -> None:
+    workflow = (ROOT / ".github/workflows/release-finalize.yml").read_text()
+    step = workflow.split("      - name: Check the published release highlight\n", 1)[1].split("      - name:", 1)[0]
+    assert "if: steps.publish-release.outputs.published == 'true'" in step
+    shell = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/bash\nprintf "%s\\n" "2026-01-02T00:10:00Z"\n')
+    gh.chmod(0o755)
+    validator = tmp_path / "node"
+    validator.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$VALIDATION_LOG"\nexit "$VALIDATION_STATUS"\n')
+    validator.chmod(0o755)
+    log = tmp_path / "validation"
+    summary = tmp_path / "summary"
+    url = "https://caipe.io/releases/example"
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "TAG": "1.3.4", "GH_REPOSITORY": "example/example",
+           "NOTES_URL": url, "GITHUB_STEP_SUMMARY": str(summary), "VALIDATION_LOG": str(log),
+           "VALIDATION_STATUS": str(validation_status)}
+    result = subprocess.run(["bash", "-euc", shell], env=env, capture_output=True, text=True, check=True)
+    assert log.read_text().splitlines() == ["scripts/verify-release-docs.mjs", "--highlight", "1.3.4", "2026-01-02T00:10:00Z", url]
+    assert summary.exists() == bool(validation_status)
+    assert ("::warning::" in result.stdout) == bool(validation_status)
     assert "if: needs.check-and-publish.outputs.published == 'true'" in workflow
     assert "PUBLISHED: ${{ steps.publish-release.outputs.published }}" in workflow

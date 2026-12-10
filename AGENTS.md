@@ -51,6 +51,10 @@ Each component has its own environment variables - see `env.example` in `ui/` an
 - **Architecture & concepts** - Keep updated in `docs/`
 - **Configuration & code details** - Document in component READMEs
 - **Agent instructions** - Keep this file (`AGENTS.md`) up-to-date
+- When editing the content of `/roadmap`, `/releases`, or `/features`,
+  update that page’s `LastEdited` date to the UTC date of the edit. This includes
+  changes to content the page imports, such as the feature catalog and recently
+  released entries. Release posts keep their original publication timestamps.
 
 ## E2E Regression and Release Readiness
 

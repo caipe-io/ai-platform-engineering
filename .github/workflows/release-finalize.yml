@@ -235,8 +235,8 @@ jobs:
             echo "⏳ Waiting for CI workflows to start"
           fi
 
-      - name: Checkout trusted RC publisher
-        if: steps.check-cis.outputs.all_passed == 'true' && steps.payload.outputs.is_rc == 'true'
+      - name: Checkout trusted release tools
+        if: steps.check-cis.outputs.all_passed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -285,6 +285,19 @@ jobs:
             echo "❌ Expected exactly one release-notes link in the draft body; leaving release as a draft"
             exit 1
           fi
+          notes_metadata=$(mktemp)
+          canonical_url=$(python3 scripts/resolve_release_blog.py "$TAG" --github-output "$notes_metadata")
+          if [[ "$NOTES_URL" != "$canonical_url" ]]; then
+            echo "❌ The draft release link differs from the canonical release post"
+            exit 1
+          fi
+          notes_version=$(sed -n 's/^version=//p' "$notes_metadata")
+          if [[ "$notes_version" == "$TAG" ]]; then
+            node scripts/verify-release-docs.mjs "$notes_version" "$TAG"
+          else
+            node scripts/verify-release-docs.mjs "$notes_version" "$notes_version" --series-post
+          fi
+
           echo "📰 Waiting for release notes: $NOTES_URL"
           curl --fail --silent --show-error --location \
             --retry 10 --retry-delay 30 --retry-all-errors \
@@ -293,9 +306,25 @@ jobs:
           # Publish the release
           gh release edit "$TAG" --repo="${{ github.repository }}" --draft=false
           echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "notes_url=$canonical_url" >> "$GITHUB_OUTPUT"
 
           echo "✅ Release $TAG published!"
           echo "🔗 $(echo "$RELEASE_INFO" | jq -r '.url')"
+
+      - name: Check the published release highlight
+        if: steps.publish-release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          TAG: ${{ steps.payload.outputs.tag }}
+          NOTES_URL: ${{ steps.publish-release.outputs.notes_url }}
+        run: |
+          if published_at=$(gh release view "$TAG" --repo="$GH_REPOSITORY" --json publishedAt --jq '.publishedAt // empty') &&
+             node scripts/verify-release-docs.mjs --highlight "$TAG" "$published_at" "$NOTES_URL"; then
+            exit 0
+          fi
+          echo "::warning::Check the Recently released entry for $TAG now that it is public."
+          echo "Follow up on the Recently released entry for $TAG in docs/src/roadmap/recent-releases.json." >> "$GITHUB_STEP_SUMMARY"
 
       - name: ❌ Mark release as failed
         if: steps.check-cis.outputs.any_failed == 'true' && steps.payload.outputs.is_rc == 'false'

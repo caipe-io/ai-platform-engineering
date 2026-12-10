@@ -57,6 +57,8 @@ const releaseRedirects = [
     from: [`/blog/releases/${slug}`],
   })),
   {from: ['/blog', '/blog/releases'], to: '/releases'},
+  {from: ['/releases/tags', '/releases/tags/release'], to: '/releases'},
+  {from: '/releases/tags/release/page/2', to: '/releases/page/2'},
   {from: '/blog/whats-new-in-0-5', to: '/releases/whats-new-in-0-5'},
 ];
 
@@ -96,7 +98,8 @@ const config: Config = {
 
   plugins: [
     [
-      require.resolve('docusaurus-lunr-search'), {
+      require.resolve('./plugins/scoped-docusaurus-lunr-search.cjs'), {
+        versionPaths: Object.values(versionsConfig?.versions ?? {}).map(({path}) => path).filter(Boolean),
         languages: ['en'],
         title: { boost: 200 },
         content: { boost: 2 },
