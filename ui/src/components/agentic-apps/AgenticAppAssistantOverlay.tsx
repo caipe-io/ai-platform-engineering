@@ -88,6 +88,7 @@ export function AgenticAppAssistantOverlay({
   const [assistantConversation, setAssistantConversation] = useState<{
     key: string;
     id: string;
+    requestKey: string;
   } | null>(null);
   const { requestOptions, composerHeader } = useAssistantComposerOptions(options, configuration,
     `${appId}:${assistantAgentId}:${assistantConversation?.id ?? ""}`);
@@ -110,9 +111,10 @@ export function AgenticAppAssistantOverlay({
   const deepLink = readAssistantDeepLink(searchParams.toString(), options);
   const conversationKey = `${appId}:${assistantAgentId}`;
   const requestedId = deepLink.id;
-  const requestKey = JSON.stringify([conversationKey, deepLink.error ?? requestedId]);
+  const requestKey = JSON.stringify([conversationKey, deepLink.error ?? (deepLink.createNew ? "new" : requestedId)]);
   const hasSelectedConversation = !deepLink.error && assistantConversation?.key === conversationKey &&
-    (!requestedId || assistantConversation.id === requestedId);
+    (assistantConversation.requestKey === requestKey ||
+      (!deepLink.createNew && (!requestedId || assistantConversation.id === requestedId)));
   const conversationTitle = `${appName} Assistant`.slice(0, 120);
   const conversationMetadata = useMemo(
     () => ({
@@ -180,6 +182,7 @@ export function AgenticAppAssistantOverlay({
     const session = selectionSessionRef.current;
     if (deepLink.error) throw new Error(deepLink.error);
     // Invalid/unauthorized deep links report an error; never fall back to another chat.
+    if (deepLink.createNew) return createAppConversation();
     if (requestedId) return restoreConversation(requestedId);
     const existing = await findLatestAppConversation(
       useChatStore.getState().conversations,
@@ -196,7 +199,7 @@ export function AgenticAppAssistantOverlay({
     assistantAgentId,
     createAppConversation,
     restoreConversation,
-    requestedId, deepLink.error, options?.includeLegacyAgentHistory,
+    requestedId, deepLink.error, deepLink.createNew, options?.includeLegacyAgentHistory,
   ]);
 
   useEffect(() => {
@@ -205,6 +208,14 @@ export function AgenticAppAssistantOverlay({
     const session = selectionSessionRef.current;
 
     if (hasSelectedConversation && assistantConversation) {
+      conversationRequestRef.current = null;
+      // Next navigation can commit after the conversation promise. Keep the
+      // completed request selected until the URL catches up, then re-arm it.
+      if (assistantConversation.requestKey !== requestKey) {
+        queueMicrotask(() => {
+          if (!cancelled) setAssistantConversation({ ...assistantConversation, requestKey });
+        });
+      }
       activate(assistantConversation.id, session);
       return () => {
         cancelled = true;
@@ -223,7 +234,7 @@ export function AgenticAppAssistantOverlay({
     request.promise
       .then((id) => {
         if (cancelled || conversationRequestRef.current !== request || !activate(id, session)) return;
-        setAssistantConversation({ key: conversationKey, id });
+        setAssistantConversation({ key: conversationKey, id, requestKey });
         if (deepLink.requested) updateAssistantDeepLink(id, options?.legacyConversationQueryParams);
       })
       .catch((error: unknown) => {
@@ -268,7 +279,7 @@ export function AgenticAppAssistantOverlay({
       setView("chat");
       conversationRequestRef.current = { key: requestKey, promise: Promise.resolve(id) };
       if (activate(id, session)) {
-        setAssistantConversation({ key: conversationKey, id });
+        setAssistantConversation({ key: conversationKey, id, requestKey });
         updateAssistantDeepLink(id, options?.legacyConversationQueryParams);
       }
     } catch (error: unknown) {
@@ -297,7 +308,7 @@ export function AgenticAppAssistantOverlay({
     if (!activate(restoredId, session)) return;
     conversationRequestRef.current = { key: requestKey, promise: Promise.resolve(restoredId) };
     setConversationError(null);
-    setAssistantConversation({ key: conversationKey, id: restoredId });
+    setAssistantConversation({ key: conversationKey, id: restoredId, requestKey });
     updateAssistantDeepLink(restoredId, options?.legacyConversationQueryParams);
     setView("chat");
   }
