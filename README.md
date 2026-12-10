@@ -18,7 +18,10 @@
 
 * **Every Monday**
   * 🕕 19:00–20:00 CET | 🕔 18:00–19:00 GMT (London) | 🕘 10:00–11:00 PST
-* 🔗 [LFX Zoom meeting invite](https://app.lfx.dev/meetings/98086663485) | 📅 [Public CAIPE Community calendar](https://app.lfx.dev/projects/caipe/calendar) | 📥 [.ics Download](https://github.com/caipe-io/ai-platform-engineering/raw/main/docs/docs/community/caipe-community-meeting.ics)
+
+- [CAIPE Community Zoom meeting invite](https://app.lfx.dev/meetings/98086663485)
+- [Public CAIPE calendar](https://app.lfx.dev/projects/caipe/calendar)
+  Register to get future invites.
 
 ## Code of Conduct
 
