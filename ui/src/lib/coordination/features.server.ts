@@ -18,9 +18,14 @@ export function coordinationDeploymentLimits(): CoordinationFeatures {
   return { enabled, team: enabled && process.env.AGENT_TEAM_HANDOFFS_ENABLED !== "false", activity: enabled && process.env.AGENT_TEAM_ACTIVITY_ENABLED !== "false" };
 }
 
+/**
+ * Agent Teams stay off until an administrator turns them on at runtime, so a new
+ * deployment behaves as a plain chatbot. Team handoffs and activity follow the
+ * main switch unless they are turned off separately.
+ */
 export function resolveCoordinationFeatures(settings?: Partial<CoordinationFeatures>): CoordinationFeatures {
   const limits = coordinationDeploymentLimits();
-  const enabled = limits.enabled && settings?.enabled !== false;
+  const enabled = limits.enabled && settings?.enabled === true;
   return { enabled, team: enabled && limits.team && settings?.team !== false, activity: enabled && limits.activity && settings?.activity !== false };
 }
 

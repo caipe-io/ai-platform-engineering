@@ -45,7 +45,7 @@ export function CoordinationFeatureSettings({ readOnly = false }: { readOnly?: b
     {!features && !error && <p className="text-sm text-muted-foreground">Loading coordination settings…</p>}
     {features && <div className="space-y-4">
       {([
-        { key: "enabled", label: "Agent Coordination", description: "Allow agents to join chats and respond to mentions and assignments." },
+        { key: "enabled", label: "Agent Coordination", description: "Off by default, so chat behaves as a single-agent chatbot. Turn on to let agents join chats and respond to mentions and assignments." },
         { key: "activity", label: "Agent Team activity", description: "Use the new Conversation and Grouped views. Turn off to restore Classic reply cards without changing agent runs." },
         { key: "team", label: "Team handoffs", description: "Allow joined agents to hand tasks to each other when the chat owner enables Team coordination." },
       ] as const).map(({ key, label, description }) => <div key={key} className="flex items-center justify-between gap-3">
