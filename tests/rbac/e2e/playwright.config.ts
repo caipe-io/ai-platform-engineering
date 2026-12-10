@@ -33,7 +33,7 @@
  *
  *   E2E_UI_URL          default http://localhost:3000   (IdP-pinned; not remapped)
  *   E2E_KC_URL          default http://localhost:7080   (dev publishes this; not remapped)
- *   E2E_KC_REALM        default cnoe
+ *   E2E_KC_REALM        default caipe
  *   E2E_AUDIT_API       default http://localhost:28000/_test/audit (audit stub)
  *
  * Artifacts
@@ -59,6 +59,8 @@ const RETRIES = process.env.CI ? 1 : 0;
 export default defineConfig({
   testDir: ".",
   testMatch: /.*\.spec\.ts$/,
+  // Creates the persona users in Keycloak; init-idp.sh no longer seeds them.
+  globalSetup: "./global-setup.ts",
   outputDir: "test-results",
   timeout: TEST_TIMEOUT_MS,
   retries: RETRIES,

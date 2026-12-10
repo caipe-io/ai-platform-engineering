@@ -9,7 +9,7 @@ This is the developer-facing usage doc for the new `make test-rbac` target and t
 ## TL;DR
 
 ```bash
-make test-rbac
+RBAC_E2E=1 make test-rbac
 ```
 
 Runs Jest BFF tests + pytest middleware tests + Playwright E2E suite against a real Keycloak. Should take ≤ 10 minutes locally on M-series Mac.
@@ -21,12 +21,12 @@ Runs Jest BFF tests + pytest middleware tests + Playwright E2E suite against a r
 | Tool | Version | Why |
 |---|---|---|
 | Docker / Docker Desktop | latest | Stands up Keycloak + Mongo + supervisor + DA + RAG + UI + 1 MCP. |
-| Node.js | 20+ | Jest + Playwright + UI dev. |
+| Node.js | 24.22.1 | Jest + Playwright + UI dev. |
 | Python | 3.11+ (3.13 in Docker) | pytest. |
 | `uv` | latest | Python virtualenv management. |
-| `kcadm` | comes with Keycloak image | Used by `init-idp.sh` to seed personas; you do not invoke it directly. |
+| `kcadm` | comes with Keycloak image | Used by `init-idp.sh` to seed the realm; you do not invoke it directly. |
 
-All server-side dependencies are brought up by reusing the existing `docker-compose.dev.yaml` with a curated `COMPOSE_PROFILES` selection (see [spec Clarification 2026-04-22](./spec.md#session-2026-04-22) — there is **no** separate `docker-compose.e2e.yaml` and no overlay file). The e2e lane activates a handful of `${VAR:-default}` substitutions inside `docker-compose.dev.yaml` (host port for Mongo/supervisor, the `RBAC_FALLBACK_*` env+volume, and `E2E_RUN=true`) by exporting env vars from the Makefile (`E2E_COMPOSE_ENV`). Locally you only need Docker + Node + Python.
+The E2E lane uses the services from `docker-compose.dev.yaml`. Its override in `tests/rbac/e2e/compose.yaml` makes UI startup wait for the token-exchange seed to finish. The e2e lane activates a handful of `${VAR:-default}` substitutions inside `docker-compose.dev.yaml` (host port for Mongo/supervisor, the `RBAC_FALLBACK_*` env+volume, and `E2E_RUN=true`) by exporting env vars from the Makefile (`E2E_COMPOSE_ENV`). Locally you only need Docker + Node + Python.
 
 ---
 
@@ -47,7 +47,7 @@ The band is **`28xxx` for the in-stack e2e remaps**. If you need to add another 
 
 ### How it's wired
 
-The Makefile owns the env-var contract. `make test-rbac-up` exports `E2E_COMPOSE_ENV` and runs the dev compose file unchanged:
+The Makefile owns the env-var contract. `make test-rbac-up` exports `E2E_COMPOSE_ENV` and applies the E2E override:
 
 ```makefile
 # Makefile (excerpt — see the full target near "Comprehensive RBAC tests")
@@ -61,9 +61,7 @@ E2E_COMPOSE_ENV := \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
   RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
 
-test-rbac-up:
-	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose -f docker-compose.dev.yaml up -d --wait
+# test-rbac-up waits for Keycloak, seeds personas, then starts the full stack.
 ```
 
 Inside `docker-compose.dev.yaml`, each affected port is `${VAR:-default}` so the dev path is byte-identical when those env vars are unset:
@@ -137,10 +135,10 @@ docker pull quay.io/keycloak/keycloak:25.0
 
 ### Run everything
 ```bash
-make test-rbac
+RBAC_E2E=1 make test-rbac
 ```
 
-This is what CI runs. Locally it brings up the dev compose file with `COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"` (with e2e env vars from `E2E_COMPOSE_ENV` in the Makefile), seeds personas, runs all three test layers, then tears the stack down.
+This is what CI runs. Locally it brings up the dev compose file with `COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"` (with e2e env vars from `E2E_COMPOSE_ENV` in the Makefile), seeds the realm, runs all three test layers, then tears the stack down. On failure, `make test-rbac-logs` saves container status and logs to `test-results/docker-logs/` before teardown. MCP-server and bot profiles are left out because their containers exit without external credentials.
 
 ### Run only one layer
 ```bash
@@ -162,16 +160,18 @@ Equivalent for Jest: `make test-rbac-jest -- --testNamePattern "User Story 4"`.
 make test-rbac-up
 
 # Or by hand:
-export COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"
+export COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"
 export E2E_RUN=true
 export MONGODB_HOST_PORT=28017
 export SUPERVISOR_HOST_PORT=28000
 export RBAC_FALLBACK_FILE="$PWD/deploy/keycloak/realm-config-extras.json"
 export RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
-docker compose -f docker-compose.dev.yaml up -d --wait
+docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait keycloak
+node tests/rbac/fixtures/seed-personas.mts
+docker compose -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml up -d --wait
 
-# Wait ~30s for Keycloak to be ready
-curl -fs http://localhost:7080/health/ready
+# Check the realm discovery endpoint
+curl -fs http://localhost:7080/realms/caipe/.well-known/openid-configuration
 # UI: http://localhost:3000          (IdP-pinned; same as dev)
 # Supervisor: http://localhost:28000 (e2e band; dev uses 8000)
 # Keycloak admin: http://localhost:7080/admin (master / admin)
@@ -181,8 +181,11 @@ curl -fs http://localhost:7080/health/ready
 Tear down: `make test-rbac-down` (or `docker compose -f docker-compose.dev.yaml down -v` with the same env exported).
 
 ### Mint a persona token by hand
+
+`make test-rbac-up` creates the persona users (`node tests/rbac/fixtures/seed-personas.mts`) after Keycloak is healthy and before `caipe-ui` starts, because the UI creates a Keycloak user for each `BOOTSTRAP_ADMIN_EMAILS` entry that has none. The Playwright global setup re-runs the same idempotent step.
+
 ```bash
-# After the compose stack is up
+# After the compose stack is up and personas exist
 python -c "from tests.rbac.fixtures.keycloak import get_persona_token; \
            print(get_persona_token('alice_admin').access_token)"
 # Then:
@@ -278,10 +281,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
+        with: { node-version: '24.22.1' }
       - uses: astral-sh/setup-uv@v4
-      - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-supervisor,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot" docker compose -f docker-compose.dev.yaml pull
-      - run: make test-rbac
+      - run: COMPOSE_PROFILES="rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag" docker compose -f docker-compose.dev.yaml pull
+      - run: RBAC_E2E=1 make test-rbac
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -299,7 +302,7 @@ Time budget per SC-008: total `make test-rbac` ≤ 12 min in CI.
 
 If your story needs a 7th persona (e.g. `gina_kb_admin`), add them in three places in lockstep:
 
-1. `deploy/keycloak/init-idp.sh` — `kcadm` create commands.
+1. `tests/rbac/fixtures/keycloak-personas.ts` — derives the Keycloak user (username, `<first>@example.com`) from the persona name.
 2. `tests/rbac-matrix.yaml` — every existing route entry MUST add `gina_kb_admin: { status: ... }` (validator will fail otherwise).
 3. `tests/rbac/fixtures/keycloak.{py,ts}` — extend the `PersonaName` enum.
 
