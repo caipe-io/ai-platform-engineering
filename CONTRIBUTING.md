@@ -2,6 +2,20 @@
 
 Thank you for considering contributing to this project! We welcome contributions from the community and are excited to collaborate with you.
 
+> [!IMPORTANT]
+> **Sign off every commit with `git commit -s`.** The `DCO` check blocks a PR
+> that has any commit without a `Signed-off-by` line.
+>
+> If your PR already failed the check, add the sign-off and force-push:
+>
+> ```bash
+> git commit --amend -s --no-edit
+> git push --force-with-lease
+> ```
+>
+> That fixes the last commit. For a branch with several commits, see
+> [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco).
+
 ## Prerequisites
 
 | Tool | Purpose | Install |
