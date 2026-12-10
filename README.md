@@ -10,7 +10,7 @@
 
 ## What is CAIPE?
 
-**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, Webex, or the CLI.
+**CAIPE** (pronounced *cape*) is a platform for building, deploying, and managing AI agents and workflows. Give agents the tools and knowledge they need, control what they can access, and see how they run. Teams can use them from the web, Slack, or the CLI.
 
 [caipe.io](https://caipe.io/) | 🚀 [Getting Started](https://caipe.io/docs/getting-started/quick-start) | 🎥 [Meeting Recordings](https://caipe.io/docs/community/meeting-recordings) | 🏛️ [Governance](https://github.com/caipe-io/governance) | 🗺️ [Roadmap](https://caipe.io/roadmap)
 
@@ -18,7 +18,7 @@
 
 * **Every Monday**
   * 🕕 19:00–20:00 CET | 🕔 18:00–19:00 GMT (London) | 🕘 10:00–11:00 PST
-* 🔗 [LFX Zoom meeting invite](https://app.lfx.dev/meetings/98086663485) | 📅 [Public CAIPE Community calendar](https://app.lfx.dev/projects/caipe/calendar) | 📥 [.ics Download](https://github.com/caipe-io/ai-platform-engineering/raw/main/docs/docs/community/caipe-community-meeting.ics)
+* [Register for CAIPE community meetings](https://app.lfx.dev/projects/caipe/calendar)
 
 ## Code of Conduct
 
