@@ -195,6 +195,14 @@ export function useSkillForm({
   }, []);
 
   // ---- Dirty tracking ---------------------------------------------------
+  const formResetVersionRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      formResetVersionRef.current += 1;
+    };
+  }, []);
+
   const initialSnapshotRef = useRef({
     name: existingConfig?.name || DEFAULT_FORM.name,
     description: existingConfig?.description || DEFAULT_FORM.description,
@@ -209,15 +217,17 @@ export function useSkillForm({
     selectedTeamIds: existingConfig?.shared_with_teams || [],
     allowedTools: initialAllowedTools(existingConfig),
     inputVariables: existingConfig?.metadata?.input_variables || [],
+    ancillaryFiles: existingConfig?.ancillary_files || {},
   });
-  const [saved, setSaved] = useState(false);
 
-  const isDirty = useMemo(() => {
-    if (saved) return false;
+  const [saved, setSaved] = useState(false);
+  const isDirty = (() => {
     const s = initialSnapshotRef.current;
     return (
-      formData.name !== s.name ||
-      formData.description !== s.description ||
+
+
+      formData.name.trim() !== s.name.trim() ||
+      formData.description.trim() !== s.description.trim() ||
       formData.category !== s.category ||
       formData.difficulty !== s.difficulty ||
       formData.thumbnail !== s.thumbnail ||
@@ -226,18 +236,10 @@ export function useSkillForm({
       JSON.stringify(tags) !== JSON.stringify(s.tags) ||
       JSON.stringify(selectedTeamIds) !== JSON.stringify(s.selectedTeamIds) ||
       JSON.stringify(allowedTools) !== JSON.stringify(s.allowedTools) ||
-      JSON.stringify(inputVariables) !== JSON.stringify(s.inputVariables)
+      JSON.stringify(inputVariables) !== JSON.stringify(s.inputVariables) ||
+      JSON.stringify(ancillaryFiles) !== JSON.stringify(s.ancillaryFiles)
     );
-  }, [
-    formData,
-    skillContent,
-    visibility,
-    tags,
-    selectedTeamIds,
-    allowedTools,
-    inputVariables,
-    saved,
-  ]);
+  })();
 
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
@@ -275,6 +277,7 @@ export function useSkillForm({
   }, [formData.name, formData.category, skillContent, visibility, selectedTeamIds]);
 
   // ---- Submit -----------------------------------------------------------
+  const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<"idle" | "success" | "error">(
     "idle",
@@ -283,7 +286,12 @@ export function useSkillForm({
   const handleSubmit = useCallback(async (
     extras?: Partial<CreateAgentSkillInput>,
   ): Promise<void> => {
+
+    if (submittingRef.current) return;
     if (!validateForm()) return;
+
+    submittingRef.current = true;
+    const submitResetVersion = formResetVersionRef.current;
 
     setIsSubmitting(true);
     setSubmitStatus("idle");
@@ -319,6 +327,21 @@ export function useSkillForm({
         ...(extras ?? {}),
       };
 
+      const submittedSnapshot = {
+        name: configData.name,
+        description: formData.description.trim(),
+        category: formData.category,
+        difficulty: formData.difficulty,
+        thumbnail: formData.thumbnail,
+        tags: [...tags],
+        skillContent,
+        visibility,
+        selectedTeamIds: [...selectedTeamIds],
+        allowedTools: [...allowedTools],
+        inputVariables: inputVariables.map((variable) => ({ ...variable })),
+        ancillaryFiles: { ...ancillaryFiles },
+      };
+
       let savedId: string;
       let created = false;
       if (isEditMode && existingConfig) {
@@ -329,22 +352,40 @@ export function useSkillForm({
         created = true;
       }
 
+      if (formResetVersionRef.current !== submitResetVersion) {
+        return;
+      }
+
+      initialSnapshotRef.current = submittedSnapshot;
       setSubmitStatus("success");
       setSaved(true);
       toast(isEditMode ? "Skill updated!" : "Skill created!", "success");
 
       if (onSuccess) {
         // Defer slightly so the toast is visible before unmount/nav.
-        setTimeout(() => onSuccess({ id: savedId, created }), 1200);
+        setTimeout(() => {
+          if (formResetVersionRef.current === submitResetVersion) {
+            onSuccess({ id: savedId, created });
+          }
+        }, 1200);
       }
+
     } catch (error: unknown) {
+      if (formResetVersionRef.current !== submitResetVersion) {
+        return;
+      }
+
       const message =
         error instanceof Error ? error.message : "Failed to save skill";
       console.error("Error saving skill:", error);
       setSubmitStatus("error");
       toast(`Error: ${message}`, "error", 5000);
+
     } finally {
-      setIsSubmitting(false);
+      if (formResetVersionRef.current === submitResetVersion) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   }, [
     validateForm,
@@ -369,6 +410,8 @@ export function useSkillForm({
   // every state slice + rebuild snapshot" effect. We co-locate it with the
   // hook so the new Workspace gets the same behaviour for free.
   const resetForConfig = useCallback((next?: AgentSkill) => {
+    formResetVersionRef.current += 1;
+
     const md = resolvePersistedSkillMarkdownForEditor(next);
     const allowed = initialAllowedTools(next);
     const tagsNext = next?.metadata?.tags || [];
@@ -394,6 +437,7 @@ export function useSkillForm({
     setAncillaryFiles(ancNext);
     setErrors({});
     setSubmitStatus("idle");
+    submittingRef.current = false;
     setIsSubmitting(false);
     setShowDiscardConfirm(false);
     setSaved(false);
@@ -410,6 +454,7 @@ export function useSkillForm({
       selectedTeamIds: teamsNext,
       allowedTools: allowed,
       inputVariables: varsNext,
+      ancillaryFiles: ancNext,
     };
   }, []);
 
