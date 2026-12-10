@@ -98,3 +98,61 @@ test("makes clear that saved notes for another release are inactive", async () =
   fireEvent.click(screen.getByRole("button", { name: "Save curated notes" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Curated notes saved for 1.3.6. They will not appear for the current host release (1.3.5).");
 });
+
+test("compares normalized release notes values when enabling Save", async () => {
+  global.fetch = jest.fn(async (_url, init) => ({
+    ok: true,
+    json: async () =>
+      init
+        ? { success: true }
+        : { success: true, data: { release_notes: {} } },
+  })) as jest.Mock;
+
+  render(<ReleaseNotesOverrideSettings />);
+
+  const source = await screen.findByLabelText("Content source");
+  await waitFor(() => expect(source).toBeEnabled());
+
+  fireEvent.change(source, { target: { value: "manual" } });
+  fireEvent.change(screen.getByLabelText("Deployed release version"), {
+    target: { value: "v1.3.5" },
+  });
+  fireEvent.change(screen.getByLabelText("Release notes Markdown"), {
+    target: { value: "## Highlights\nNew feature" },
+  });
+
+  const saveButton = screen.getByRole("button", {
+    name: "Save curated notes",
+  });
+
+  expect(saveButton).toBeEnabled();
+
+  fireEvent.click(saveButton);
+
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Curated notes saved."
+    );
+  });
+
+  expect(saveButton).toBeDisabled();
+
+  const saveCall = (global.fetch as jest.Mock).mock.calls.find(
+    ([, init]) => init?.method === "PATCH",
+  );
+
+  expect(JSON.parse(saveCall![1].body).release_notes.override.release_version)
+    .toBe("1.3.5");
+
+  fireEvent.change(screen.getByLabelText("Deployed release version"), {
+    target: { value: "1.3.6" },
+  });
+
+  expect(saveButton).toBeEnabled();
+
+  fireEvent.change(screen.getByLabelText("Deployed release version"), {
+    target: { value: "v1.3.5" },
+  });
+
+  expect(saveButton).toBeDisabled();
+});
