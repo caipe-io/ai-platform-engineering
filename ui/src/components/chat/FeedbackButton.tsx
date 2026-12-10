@@ -220,11 +220,18 @@ export function FeedbackButton({
           {isLiked ? "What did you like?" : "What went wrong?"}
         </div>
 
-        {/* Reason Chips */}
-        <div className="flex flex-wrap gap-1.5 mb-3">
+        {/* Reason Chips: one reason is chosen at a time, so each chip reports
+            its selection state to assistive technology, not only by colour. */}
+        <div
+          role="group"
+          aria-label="Feedback reason"
+          className="flex flex-wrap gap-1.5 mb-3"
+        >
           {reasons.map((reason) => (
             <button
               key={reason}
+              type="button"
+              aria-pressed={feedback?.reason === reason}
               onClick={() => handleReasonClick(reason)}
               className={cn(
                 "px-3 py-1 rounded-full text-xs font-medium transition-all",
