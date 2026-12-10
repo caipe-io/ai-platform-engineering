@@ -19,6 +19,7 @@ from ai_platform_engineering.integrations.slack_bot.utils.obo_exchange import (
     OboExchangeConfig,
     OboToken,
     impersonate_service_account,
+    impersonate_user,
 )
 
 # ---------------------------------------------------------------------------
@@ -227,3 +228,42 @@ class TestImpersonateServiceAccountParity:
         # The only body-level difference: SA uses requested_subject (no subject_token).
         assert "requested_subject" in captured_sa["data"]
         assert "subject_token" not in captured_sa["data"]
+
+
+class TestOboGroupsScope:
+    """The optional groups scope is requested on user exchanges only."""
+
+    def _capture(self, call) -> dict[str, str]:
+        captured: dict[str, Any] = {}
+
+        class FakeClient:
+            async def __aenter__(self) -> "FakeClient":
+                return self
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+            async def post(self, url: str, *, data: dict[str, str], **_: object) -> FakeResponse:
+                captured["data"] = data
+                return _fake_ok_response()
+
+        with patch.object(obo_exchange.httpx, "AsyncClient", lambda *a, **kw: FakeClient()):
+            asyncio.run(call)
+        return captured["data"]
+
+    def test_no_scope_by_default(self) -> None:
+        assert "scope" not in self._capture(impersonate_user("user-sub", _config()))
+
+    def test_user_exchange_requests_configured_scope(self) -> None:
+        cfg = OboExchangeConfig(**{**_config().__dict__, "obo_groups_scope": "obo-groups"})
+        assert self._capture(impersonate_user("user-sub", cfg))["scope"] == "obo-groups"
+
+    def test_service_account_exchange_never_requests_it(self) -> None:
+        cfg = OboExchangeConfig(**{**_config().__dict__, "obo_groups_scope": "obo-groups"})
+        assert "scope" not in self._capture(impersonate_service_account(_SA_SUB, cfg))
+
+    def test_env_enables_scope_and_blank_disables(self, monkeypatch) -> None:
+        monkeypatch.setenv("KEYCLOAK_OBO_GROUPS_SCOPE", " obo-groups ")
+        assert OboExchangeConfig().obo_groups_scope == "obo-groups"
+        monkeypatch.setenv("KEYCLOAK_OBO_GROUPS_SCOPE", "  ")
+        assert OboExchangeConfig().obo_groups_scope is None
