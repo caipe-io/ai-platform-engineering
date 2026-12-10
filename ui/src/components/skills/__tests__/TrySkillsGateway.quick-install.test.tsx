@@ -1044,6 +1044,27 @@ describe("TrySkillsGateway → live-skills template load failures", () => {
     expect(screen.getByText("chart-default")).toBeInTheDocument();
   });
 
+  it("shows the template source as unavailable when a refetch fails after a successful load", async () => {
+    const user = await renderGateway();
+
+    expect(await screen.findByText("chart-default")).toBeInTheDocument();
+
+    liveSkillsResponder = () =>
+      jsonResponse({
+        ok: false,
+        status: 500,
+        body: { message: "template store offline" },
+      });
+    const descInput = screen.getByPlaceholderText(
+      /Browse and install skills from the CAIPE skill catalog/i,
+    );
+    await user.type(descInput, "Changed description");
+
+    await screen.findByTestId("live-skills-error");
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("chart-default")).toBeNull();
+  });
+
   it("ignores a stale response that resolves after the scope changed", async () => {
     const pending: Record<string, (body: unknown) => void> = {};
     liveSkillsResponder = (url) => {

@@ -1578,8 +1578,9 @@ export function TrySkillsGateway() {
             <p className="text-[11px] text-muted-foreground mt-4 mb-2 leading-relaxed">
               Template source:{" "}
               <code>
-                {liveSkillsTemplateSource ??
-                  (liveSkillsStatus === "error" ? "unavailable" : "loading…")}
+                {liveSkillsStatus === "error"
+                  ? "unavailable"
+                  : (liveSkillsTemplateSource ?? "loading…")}
               </code>
               {". Override via Helm value "}
               <code>skillsLiveSkills</code>
