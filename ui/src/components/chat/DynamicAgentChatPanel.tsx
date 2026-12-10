@@ -48,6 +48,7 @@ import { teamActivityEntries } from "@/lib/team-activity";
 import { persistFeatureFlag } from "@/store/feature-flag-store";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentReplyCard } from "./AgentReplyCard";
+import { TeamCard, TeamStatus } from "./team/TeamCard";
 import { useFeatureFlagStore } from "@/store/feature-flag-store";
 import { ChatMessage as ChatMessageType,Conversation,type MessageAttachment,TurnStatus } from "@/types/a2a";
 import type { DynamicAgentConfig,ReasoningEffort } from "@/types/dynamic-agent";
@@ -125,6 +126,10 @@ function buildQueuedBatchPrompt(messages: QueuedMessage[]): string {
 
 interface ChatPanelProps {
   coordination?: ChatCoordination;
+  /** The team run whose room is open in the Workspace sidebar. */
+  teamRoomTurn?: string;
+  /** Opens a team run's room in the Workspace sidebar. Without it, team cards have no Open room button. */
+  onOpenTeamRoom?: (turnId: string, opener: HTMLButtonElement) => void;
   conversationId?: string; // MongoDB conversation UUID
   readOnly?: boolean;
   readOnlyReason?: ReadOnlyReason;
@@ -153,6 +158,8 @@ interface ChatPanelProps {
 export function ChatPanel({
   conversationId,
   coordination,
+  teamRoomTurn,
+  onOpenTeamRoom,
   readOnly,
   readOnlyReason,
   apiConversation,
@@ -2735,6 +2742,16 @@ export function ChatPanel({
               {(() => {
                 const uniqueMessages = deduplicateByKey(conversation?.messages ?? [], (msg) => msg.id);
                 const allMessages = coordination?.agents.length ? deduplicateParticipantReplies(uniqueMessages) : uniqueMessages;
+                // One team card per turn: after the user message while the team works,
+                // after the primary agent's final answer once it exists.
+                const teamCardAnchors = new Map<string, NonNullable<ChatCoordination["slimActivity"]>[number]>();
+                for (const activity of coordination?.slimActivity ?? []) {
+                  const primaryId = coordination?.primaryAgentId ?? agentId;
+                  const answer = activity.live ? undefined : allMessages.findLast(message => message.role === "assistant" &&
+                    message.turnId === activity.turnId && (message.agentId ?? primaryId) === primaryId && message.isFinal && message.content);
+                  const anchor = answer ?? allMessages.find(message => message.role === "user" && message.turnId === activity.turnId);
+                  if (anchor) teamCardAnchors.set(anchor.id, activity);
+                }
 
                 return (
                   <>
@@ -2892,6 +2909,10 @@ export function ChatPanel({
                               : undefined
                           }
                         />
+                        {teamCardAnchors.has(msg.id) && (
+                          <TeamCard activity={teamCardAnchors.get(msg.id)!} roomOpen={teamRoomTurn === teamCardAnchors.get(msg.id)!.turnId}
+                            onOpenRoom={onOpenTeamRoom} />
+                        )}
                         </React.Fragment>
                       );
                       if (teamActivity || !participantCard) return messageView;
@@ -2926,6 +2947,7 @@ export function ChatPanel({
                 );
               })()}
             </AnimatePresence>
+            <TeamStatus activity={coordination?.slimActivity} />
 
             <div ref={inputFormsRef}>
             {/* User Input Form */}
@@ -3387,7 +3409,7 @@ export function ChatPanel({
                     }
                   }}
                   placeholder={
-                    coordination?.agents.length ? "Ask your team, or @mention an agent directly…" : isStopping ? "Draft your next message while this response stops…" : isRemoteResponse ? "Response is continuing in another view…" : isThisConversationStreaming
+                    coordination?.agents.length && coordination.enabled !== false ? (coordination.slimTeamAvailable ? "Message the primary agent, @mention an agent, or start with @team…" : "Message the primary agent, or @mention an agent directly…") : isStopping ? "Draft your next message while this response stops…" : isRemoteResponse ? "Response is continuing in another view…" : isThisConversationStreaming
                       ? `Type to queue another message${queuedMessages.length > 0 ? ` (${queuedMessages.length} queued)` : ""}, or Cmd+Enter to send now...`
                       : placeholder ?? `Ask anything, or type / to see commands, skills, and agents...`
                   }

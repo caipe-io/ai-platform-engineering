@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DynamicAgentContext } from "../DynamicAgentContext";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
+import type { ChatCoordination } from "@/hooks/use-chat-coordination";
 import type { Conversation } from "@/types/a2a";
 import { createStreamEvent } from "@/lib/streaming/types";
 
@@ -73,4 +74,21 @@ it("does not infer child completion from a done parent turn", () => {
   expect(screen.getByText("Completion unconfirmed")).toBeInTheDocument();
   mockConversation.streamEvents = previous;
   mockConversation.messages = [];
+});
+
+it("opens the team room in the Agent Teams tab and closes it when another tab is picked", async () => {
+  const { liveActivity } = jest.requireActual("@/lib/coordination/__test-utils__/team-run");
+  const coordination = { enabled: true, agents: [], availableAgents: [], primaryAgentId: "example-agent", canManage: false, available: true,
+    loading: false, error: null, refresh: jest.fn(), slimActivity: [liveActivity], loadSlimActivity: jest.fn() } as unknown as ChatCoordination;
+  const onCloseTeamRoom = jest.fn();
+  render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} coordination={coordination}
+    teamRoomTurn={liveActivity.turnId} onCloseTeamRoom={onCloseTeamRoom} />);
+  expect(screen.getByRole("tab", { name: "Agent Teams" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("region", { name: "Team room" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Team room" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Close team room" }));
+  expect(onCloseTeamRoom).toHaveBeenLastCalledWith();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent info" }), { button: 0, ctrlKey: false });
+  expect(onCloseTeamRoom).toHaveBeenLastCalledWith(false);
 });

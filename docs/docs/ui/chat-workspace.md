@@ -24,8 +24,10 @@ and session refresh. Read-only viewers cannot refresh the session.
 
 ## Optional experimental features
 
-**Agent Coordination** and **Team handoffs** are experimental and enabled by
-default. They grant no agent or tool permissions and still require Harness Engine.
+**Agent Coordination** and **Team handoffs** are experimental and **off by
+default**: chat behaves as a single-agent chatbot until an administrator turns
+Agent Coordination on. They grant no agent or tool permissions and still require
+Harness Engine.
 
 | Control | Effect |
 | --- | --- |
@@ -48,7 +50,8 @@ caipe-ui:
 - Deployment changes take effect after a container restart/Helm rollout. Admin
   switches are persisted in `platform_config.agent_coordination` without a restart.
 - Deployment `false` cannot be overridden by Admin. Otherwise the runtime switch
-  applies; missing values default to enabled.
+  applies. A missing Agent Coordination value means off; once it is on, Team
+  handoffs and Agent Team activity follow it unless turned off separately.
 - Open chats refresh capability controls within 10 seconds or on window focus.
   With coordination off, the panel shows Agent info and the composer uses the
   primary agent. Existing membership, history and separate sessions remain saved.
@@ -304,3 +307,22 @@ IDs to approved roles and mount the worker socket at `CAIPE_SLIM_TEAM_SOCKET`.
 The SLIM worker invokes a private broker that provisions and calls the
 corresponding Substrate templates. The broker holds the Substrate credentials.
 Each team turn resolves the current roster and opens a private SLIM group.
+
+Each team turn shows one compact **team card** in the chat:
+
+- While the team works: progress ("2 of 6 teammates finished"), a small live
+  graph of who is messaging whom, and the three latest teammate messages.
+  Pause stops the graph's motion; reduced-motion settings turn it off.
+- When the team finishes: the primary agent's answer, then one line such as
+  "6 teammates · 7 messages".
+
+**Open room** shows the team room in the Workspace sidebar's **Agent Teams**
+tab, in place of the agent list, and expands the sidebar if it's collapsed.
+The chat stays usable. The back arrow or Escape returns to the agent list, and
+picking another tab closes the room. On narrow screens, where the sidebar sits
+below the chat, the room covers the screen instead. The room shows:
+
+- A larger graph, each teammate's status and current action, and one team
+  thread with each message once and the final result.
+- **Transport details** (closed by default) lists each delivery, each broker
+  task, and whether each teammate's actor was created or reused.
