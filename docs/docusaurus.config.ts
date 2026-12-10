@@ -21,6 +21,11 @@ const versionsConfig: VersionsConfig | null = fs.existsSync(versionsConfigPath)
 const currentDocsPrefix = versionsConfig?.versions.current.path
   ? `/docs/${versionsConfig.versions.current.path}`
   : '/docs';
+const analyticsMeasurementId = process.env.CAIPE_DOCS_GA_MEASUREMENT_ID || '';
+
+if (analyticsMeasurementId && !/^G-[A-Z0-9]+$/.test(analyticsMeasurementId)) {
+  throw new Error('CAIPE_DOCS_GA_MEASUREMENT_ID must be a GA4 measurement ID');
+}
 
 // Release notes are published once per minor series, under the series' `x.y.0` slug, and
 // cover everything since the previous minor. Every retired per-patch post and standalone
@@ -75,6 +80,7 @@ const config: Config = {
   baseUrl: '/',
   customFields: {
     currentDocsPrefix,
+    analyticsMeasurementId,
   },
 
   // GitHub pages deployment config.
@@ -282,6 +288,13 @@ const config: Config = {
               label: 'Meeting Recordings',
               href: 'https://www.youtube.com/@caipe-io',
             },
+          ],
+        },
+        {
+          title: 'Privacy',
+          items: [
+            {label: 'Privacy Policy', href: 'https://lfprojects.org/policies/privacy-policy/'},
+            {label: 'Cookie Policy', href: 'https://lfprojects.org/cookie-policy/'},
           ],
         },
       ],
