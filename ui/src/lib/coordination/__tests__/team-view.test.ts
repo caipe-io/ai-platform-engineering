@@ -9,10 +9,11 @@ describe("buildTeamView", () => {
       ["summarizer", "finished"], ["reviewer", "finished"], ["risk", "working"],
       ["actions", "working"], ["evidence", "queued"], ["editor", "queued"],
     ]);
-    expect(view.messages.map(({ id }) => id)).toEqual([
-      "summarizer:to:peers", "risk:to:peers", "summarizer:to:editor", "reviewer:to:editor", "risk:to:editor",
+    expect(view.messages.map(({ id }) => id)).toEqual(["summarizer", "risk", "reviewer"]);
+    expect(view.messages[0].recipients).toEqual([
+      { handle: "reviewer", state: "received" }, { handle: "editor", state: "received" },
     ]);
-    expect(view.counts).toEqual({ total: 6, finished: 2, didNotFinish: 0, messages: 5, deliveries: 4 });
+    expect(view.counts).toEqual({ total: 6, finished: 2, didNotFinish: 0, messages: 3, deliveries: 4 });
     expect(view.finalResult).toBeUndefined();
     expect(view.teammates.find(({ handle }) => handle === "risk")?.action).toBe("Checking risks");
   });
@@ -21,9 +22,9 @@ describe("buildTeamView", () => {
     const view = buildTeamView({ ...liveActivity, live: { ...liveActivity.live!, events: [
       ...liveActivity.live!.events, { type: "sending", role: "summarizer", recipient: "reviewer" },
     ] } });
-    const peers = view.messages.filter(({ id }) => id === "summarizer:to:peers");
-    expect(peers).toHaveLength(1);
-    expect(peers[0].recipients).toEqual([{ handle: "reviewer", state: "received" }]);
+    const summarizer = view.messages.filter(({ id }) => id === "summarizer");
+    expect(summarizer).toHaveLength(1);
+    expect(summarizer[0].recipients).toContainEqual({ handle: "reviewer", state: "received" });
   });
 
   it("produces the same messages from a finished receipt as from the live run", () => {
@@ -67,7 +68,7 @@ describe("buildTeamView", () => {
 describe("selectors", () => {
   it("returns the newest three messages with content, newest last", () => {
     const view = buildTeamView(liveActivity);
-    expect(latestGists(view).map(({ id }) => id)).toEqual(["summarizer:to:editor", "reviewer:to:editor", "risk:to:editor"]);
+    expect(latestGists(view, 2).map(({ id }) => id)).toEqual(["risk", "reviewer"]);
   });
 
   it("keeps the strongest link state", () => {

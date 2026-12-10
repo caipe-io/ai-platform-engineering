@@ -18,7 +18,7 @@ describe("TeamRoom", () => {
     expect(within(members).getAllByRole("listitem")).toHaveLength(6);
     const thread = screen.getByRole("list", { name: "Team thread" });
     expect(thread.textContent).not.toMatch(/started a task|finished a task/);
-    expect(within(thread).getAllByText("@summarizer")).toHaveLength(2);
+    expect(within(thread).getAllByText("@summarizer")).toHaveLength(1);
     expect(within(thread).getByText(/final result/)).toBeInTheDocument();
     const details = screen.getByText("Transport details").closest("details")!;
     expect(details).not.toHaveAttribute("open");

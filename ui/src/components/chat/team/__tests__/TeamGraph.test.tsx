@@ -7,7 +7,7 @@ import { finishedActivity, liveActivity, receipt } from "@/lib/coordination/__te
 describe("TeamGraph", () => {
   it("names the graph and gives every node a non-color status cue", () => {
     const { container } = render(<TeamGraph view={buildTeamView(liveActivity)} size="compact" />);
-    expect(screen.getByRole("img", { name: "6 teammates: 2 finished, 2 working. 5 messages, 4 received." })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "6 teammates: 2 finished, 2 working. 3 messages, 4 received." })).toBeInTheDocument();
     expect(container.querySelectorAll('[data-cue="finished"]')).toHaveLength(2);
     expect(container.querySelectorAll(".team-ring")).toHaveLength(2);
     expect(container.querySelector("svg")).not.toHaveAttribute("preserveAspectRatio", "none");

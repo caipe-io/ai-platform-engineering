@@ -85,8 +85,9 @@ function fromEvents(roster: Roster[], events: SlimTeamProgressEvent[], outputs: 
     }
     const recipient = handles.get(event.recipient);
     if (!recipient) return;
-    // The team worker publishes one message per sender in each of its two exchanges.
-    const id = `${event.role}:to:${event.recipient === FAN_IN_ROLE ? "editor" : "peers"}`;
+    // The worker sends each teammate's one output to its peers and then to the editor;
+    // show it once with every recipient.
+    const id = event.role;
     let message = messages.get(id);
     if (!message) {
       const text = outputs[event.role];

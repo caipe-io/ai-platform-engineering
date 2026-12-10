@@ -14,8 +14,9 @@ describe("TeamCard", () => {
     expect(within(section).getByRole("img", { name: /6 teammates: 2 finished, 2 working/ })).toBeInTheDocument();
     const rows = within(screen.getByRole("list", { name: "Latest teammate messages" })).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
-    expect(rows[2]).toHaveTextContent("@risk");
-    expect(rows[2]).toHaveTextContent("One risk: the canary has no alert.");
+    expect(rows[1]).toHaveTextContent("@risk");
+    expect(rows[1]).toHaveTextContent("One risk: the canary has no alert.");
+    expect(rows[2]).toHaveTextContent("@reviewer");
     expect(section.textContent).not.toMatch(TRANSPORT_NOISE);
   });
 

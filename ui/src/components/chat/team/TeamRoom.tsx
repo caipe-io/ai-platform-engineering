@@ -139,7 +139,7 @@ export function TeamRoom({ activity, load, onClose }: {
     <dialog ref={dialog} id={TEAM_ROOM_ID} aria-labelledby="team-room-title" onKeyDown={onKeyDown}
       onCancel={event => { event.preventDefault(); onClose(); }}
       {...({ closedby: "closerequest" } as Record<string, string>)}
-      className="fixed inset-y-0 right-0 left-auto z-40 m-0 flex h-dvh w-full max-w-full flex-col overflow-hidden border-l border-border bg-background p-0 text-foreground shadow-xl md:w-[min(26rem,40vw)]">
+      className="fixed inset-x-0 top-0 z-[60] m-0 ml-auto flex h-dvh w-full max-w-full flex-col overflow-hidden border-l border-border bg-background p-0 text-foreground shadow-xl md:top-14 md:z-40 md:h-[calc(100dvh-3.5rem)] md:w-[min(26rem,40vw)]">
       <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h2 id="team-room-title" className="text-sm font-semibold">Team room</h2>

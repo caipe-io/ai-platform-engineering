@@ -44,7 +44,7 @@ live), any roster member still `queued` or `working` becomes `didNotFinish`. Sta
 
 | Field | Type | Rule |
 | ----- | ---- | ---- |
-| `id` | `string` | `${senderRole}:to:${"editor" \| "peers"}` (matches the worker's two exchanges) |
+| `id` | `string` | sender role: one entry per teammate output, with every recipient |
 | `sender` | `string` | handle |
 | `text` | `string \| undefined` | sender's output |
 | `gist` | `string \| undefined` | first non-empty line of `text`, max 120 characters |
