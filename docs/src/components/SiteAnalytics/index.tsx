@@ -101,7 +101,7 @@ export default function SiteAnalytics() {
             setEditing(true);
           }
         }}>
-        Cookie settings
+        Cookie Settings
       </button>
       <section
         className={styles.panel}
@@ -110,9 +110,9 @@ export default function SiteAnalytics() {
         hidden={!showPanel}>
         <h2 id={headingId} ref={heading} tabIndex={-1}>Analytics cookies</h2>
         <p>
-          With your permission, we use Google Analytics cookies to count visits and
-          understand which pages people use. Change your choice anytime in Cookie settings.
-          See the <a href="https://lfprojects.org/cookie-policy/">Cookie Policy</a>.
+          With your permission, we use Google Analytics cookies to measure visits and
+          improve this website. You can change your choice or withdraw consent at any time
+          in Cookie Settings. See the <a href="https://lfprojects.org/cookie-policy/">Cookie Policy</a>.
         </p>
         <div className={styles.actions}>
           <button className="button button--secondary" type="button" onClick={() => choose('deny')}>
