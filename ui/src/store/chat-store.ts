@@ -652,6 +652,11 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
             const agentId = conv ? getAgentId(conv) : undefined;
             if (agentId) {
               debugLog(`[ChatStore] Cancelling Dynamic Agent stream: conv=${conversationId.substring(0, 8)}, agent=${agentId}`);
+              // The adapter reports canRecoverOnRefresh only after the server answers with a
+              // durable run id, so the run may not exist yet and this cancel can land before it.
+              // Leave the adapter a fence so it cancels the producer as soon as the server
+              // admits it, instead of letting it run on with no client attached.
+              streamingState.streamAdapter.requestCancelOnAdmission?.({ conversationId, agentId });
               // Fire-and-forget backend cancel - the abort below will close the client connection
               streamingState.streamAdapter.cancelStream(conversationId, agentId)
                 .then((cancelled) => {

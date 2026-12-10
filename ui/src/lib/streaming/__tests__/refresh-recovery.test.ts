@@ -36,6 +36,51 @@ describe.each([
     } finally { fetchMock.mockRestore(); }
   });
 
+  it('cancels the run that was admitted after Stop was pressed', async () => {
+    const adapter = new Adapter();
+    const onContent = jest.fn();
+    const response = Promise.withResolvers<Response>();
+    const cancelCalls: string[] = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/cancel')) {
+        cancelCalls.push(String(init?.body ?? ''));
+        return Response.json({ cancelled: false, cancellation_requested: true });
+      }
+      return response.promise;
+    });
+    const body = new ReadableStream<Uint8Array>({ start() {} });
+    try {
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, { onContent });
+      // Stop arrives before the server has acknowledged the run, so the cancel
+      // sent at that moment finds nothing to cancel.
+      expect(adapter.canRecoverOnRefresh).toBe(false);
+      adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
+      response.resolve(new Response(body, { headers: { 'X-Harness-Run-ID': 'example-run' } }));
+      await stream;
+      expect(cancelCalls).toHaveLength(1);
+      expect(JSON.parse(cancelCalls[0])).toMatchObject({ conversation_id: 'example-chat', agent_id: 'example-agent' });
+      expect(onContent).not.toHaveBeenCalled();
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  it('leaves a run alone when Stop arrives but no run is admitted', async () => {
+    const adapter = new Adapter();
+    const cancelCalls: string[] = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/cancel')) {
+        cancelCalls.push(String(url));
+        return Response.json({ cancelled: false });
+      }
+      return new Response(`event: ${terminal}\ndata: {"outcome":"success"}\n\n`);
+    });
+    try {
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, {});
+      adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
+      await stream;
+      expect(cancelCalls).toHaveLength(0);
+    } finally { fetchMock.mockRestore(); }
+  });
+
   it.each([true, false])('uses server run admission (admitted=%s)', async admitted => {
     const adapter = new Adapter();
     const onRuntime = jest.fn();

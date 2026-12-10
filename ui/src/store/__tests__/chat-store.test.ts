@@ -2001,6 +2001,23 @@ describe('chat-store', () => {
       expect(abort).not.toHaveBeenCalled();
     });
 
+    it('fences Stop until the server admits the run when admission is unacknowledged', async () => {
+      const conv = makeConversation({ id: 'example-stop-early', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: '', isFinal: false })];
+      const cancel = jest.fn().mockResolvedValue(false);
+      const fence = jest.fn();
+      const abort = jest.fn();
+      useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, isStreaming: true,
+        streamingConversations: new Map([[conv.id, { conversationId: conv.id, messageId: 'example-response', client: { abort },
+          streamAdapter: { canRecoverOnRefresh: false, cancelStream: cancel, requestCancelOnAdmission: fence } as unknown as StreamAdapter }]]) });
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await Promise.resolve();
+      // The run may not exist yet, so the adapter has to cancel it once the
+      // server acknowledges it instead of letting it run with no client.
+      expect(fence).toHaveBeenCalledWith({ conversationId: conv.id, agentId: 'example-agent' });
+      expect(cancel).toHaveBeenCalledWith(conv.id, 'example-agent');
+    });
+
     it('does not save to MongoDB after cancelling (server-side persistence handles it)', async () => {
       const conv = makeConversation({ id: 'cancel-save-test' });
       const msg = makeMessage({

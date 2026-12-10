@@ -35,6 +35,8 @@ export class AGUIStreamAdapter implements StreamAdapter {
   private abortController: AbortController | null = null;
   private protocolState: AGUIProtocolState;
   private persistentRun = false;
+  private cancelOnAdmission = false;
+  private cancelScope: { conversationId: string; agentId: string } | null = null;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
@@ -49,6 +51,11 @@ export class AGUIStreamAdapter implements StreamAdapter {
       this.abortController.abort();
       this.abortController = null;
     }
+  }
+
+  requestCancelOnAdmission(scope: { conversationId: string; agentId: string }): void {
+    this.cancelOnAdmission = true;
+    this.cancelScope = scope;
   }
 
   async cancelStream(conversationId: string, agentId: string): Promise<boolean> {
@@ -149,6 +156,17 @@ export class AGUIStreamAdapter implements StreamAdapter {
       }
 
       this.persistentRun = Boolean(response.headers.get("X-Harness-Run-ID"));
+      if (this.persistentRun && this.cancelOnAdmission) {
+        // Stop was pressed while this request was still being admitted, so the
+        // earlier cancel found no run to cancel. The run exists now: cancel it
+        // and stop following it instead of letting it execute to completion.
+        const scope = this.cancelScope;
+        this.cancelOnAdmission = false;
+        this.cancelScope = null;
+        if (scope) await this.cancelStream(scope.conversationId, scope.agentId);
+        this.abort();
+        return;
+      }
       const harnessId = response.headers.get("X-Harness-ID");
       if (this.persistentRun && harnessId) callbacks.onRuntime?.(harnessId);
       for await (const raw of recoverableStream(response, "agui", this.abortController.signal)) {

@@ -36,6 +36,13 @@ export interface StreamAdapter {
   /** Cancel the stream on the backend */
   cancelStream(conversationId: string, agentId: string): Promise<boolean>;
 
+  /**
+   * Fence a Stop that arrived before the server acknowledged the run. The
+   * adapter keeps the request and cancels the admitted producer as soon as the
+   * server answers with a durable run id.
+   */
+  requestCancelOnAdmission?(scope: { conversationId: string; agentId: string }): void;
+
   /** Abort the client-side HTTP connection */
   abort(): void;
 }
