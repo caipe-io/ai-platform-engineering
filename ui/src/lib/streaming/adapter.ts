@@ -33,8 +33,9 @@ export interface StreamAdapter {
   /** Recover an existing Engine run without submitting another command. */
   recoverRun(runId: string, callbacks: StreamCallbacks, conversationId?: string): Promise<void>;
 
-  /** Cancel the stream on the backend */
-  cancelStream(conversationId: string, agentId: string): Promise<boolean>;
+  /** Cancel the stream on the backend. Pass the run id when it is known so a
+   * late cancel targets the run this turn was admitted as, not a newer one. */
+  cancelStream(conversationId: string, agentId: string, runId?: string): Promise<boolean>;
 
   /**
    * Fence a Stop that arrived before the server acknowledged the run. The

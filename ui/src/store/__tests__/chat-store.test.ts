@@ -2063,7 +2063,7 @@ describe('chat-store', () => {
         // The server admitted the run, so the fence cancels it instead of letting
         // it execute with no client attached.
         expect(cancelBodies).toHaveLength(2);
-        expect(cancelBodies[1]).toEqual({ conversation_id: conv.id, agent_id: 'late-agent' });
+        expect(cancelBodies[1]).toMatchObject({ conversation_id: conv.id, agent_id: 'late-agent', run_id: 'run-late' });
       } finally {
         global.fetch = originalFetch;
       }

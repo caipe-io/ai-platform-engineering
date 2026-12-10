@@ -58,7 +58,13 @@ describe.each([
       response.resolve(new Response(body, { headers: { 'X-Harness-Run-ID': 'example-run' } }));
       await stream;
       expect(cancelCalls).toHaveLength(1);
-      expect(JSON.parse(cancelCalls[0])).toMatchObject({ conversation_id: 'example-chat', agent_id: 'example-agent' });
+      expect(JSON.parse(cancelCalls[0])).toMatchObject({
+        conversation_id: 'example-chat',
+        agent_id: 'example-agent',
+        // The fence targets the run this turn was admitted as, so a late Stop
+        // cannot cancel a newer turn that has since become active.
+        run_id: 'example-run',
+      });
       expect(onContent).not.toHaveBeenCalled();
     } finally { fetchMock.mockRestore(); }
   });
@@ -78,6 +84,91 @@ describe.each([
       adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
       await stream;
       expect(cancelCalls).toHaveLength(0);
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  it('closes a fenced stream the server never admits', async () => {
+    jest.useFakeTimers();
+    const adapter = new Adapter();
+    const cancelCalls: string[] = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation((url, init) => {
+      if (String(url).endsWith('/cancel')) {
+        cancelCalls.push(String(url));
+        return Promise.resolve(Response.json({ cancelled: false }));
+      }
+      // The start request never answers, and honours the abort signal.
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    });
+    try {
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, {});
+      adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
+      jest.advanceTimersByTime(30_000);
+      await stream;
+      // Nothing was admitted, so there is nothing to cancel, but the connection
+      // must not stay open for good.
+      expect(cancelCalls).toHaveLength(0);
+    } finally {
+      fetchMock.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes a stream that Stop reaches after its headers when no run was admitted', async () => {
+    const adapter = new Adapter();
+    const received = Promise.withResolvers<void>();
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    let streamSignal: AbortSignal | undefined;
+    const body = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+    const cancelCalls: string[] = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/cancel')) {
+        cancelCalls.push(String(url));
+        return Response.json({ cancelled: false });
+      }
+      streamSignal = init?.signal as AbortSignal;
+      // No X-Harness-Run-ID: a compatibility stream whose headers already arrived.
+      return new Response(body, { headers: {} });
+    });
+    try {
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, {
+        onRawEvent: () => received.resolve(),
+      });
+      controller!.enqueue(new TextEncoder().encode('event: heartbeat\ndata: {}\n\n'));
+      await received.promise;
+      adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
+      // Admission already resolved without a run, so there is nothing to fence
+      // and the open connection has to close now.
+      expect(streamSignal?.aborted).toBe(true);
+      expect(cancelCalls).toHaveLength(0);
+      controller!.close();
+      await stream.catch(() => undefined);
+    } finally { fetchMock.mockRestore(); }
+  });
+
+  it('cancels a run the server admitted before answering an error', async () => {
+    const adapter = new Adapter();
+    const cancelBodies: string[] = [];
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/cancel')) {
+        cancelBodies.push(String(init?.body ?? ''));
+        return Response.json({ cancelled: true });
+      }
+      // Admitted, then the event subscription fails.
+      return Response.json({ error: 'event subscription failed' }, {
+        status: 503,
+        headers: { 'X-Harness-Run-ID': 'example-run' },
+      });
+    });
+    try {
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, {});
+      adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
+      await stream;
+      expect(cancelBodies).toHaveLength(1);
+      expect(JSON.parse(cancelBodies[0])).toMatchObject({ conversation_id: 'example-chat', run_id: 'example-run' });
     } finally { fetchMock.mockRestore(); }
   });
 

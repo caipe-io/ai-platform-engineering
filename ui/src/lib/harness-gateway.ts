@@ -842,15 +842,27 @@ export async function cancelHarnessGatewayRun(
 ): Promise<Response> {
   const config = getHarnessEngineConfig();
   if (config instanceof NextResponse) return config;
-  const response = await engineRequest(config, auth, "/api/v1/runs/cancel-active", {
-    method: "POST",
-    body: JSON.stringify({
-      agent_id: body.agent_id,
-      conversation_id: body.conversation_id,
-    }),
-  });
+  const targetRunId = typeof body.run_id === "string" && body.run_id ? body.run_id : null;
+  // A run id names the run this turn was admitted as. Cancel that run instead of
+  // whatever is active now, so a late Stop cannot cancel a newer turn.
+  const response = targetRunId
+    ? await engineRequest(config, auth, `/api/v1/runs/${encodeURIComponent(targetRunId)}`, {
+      method: "DELETE",
+    })
+    : await engineRequest(config, auth, "/api/v1/runs/cancel-active", {
+      method: "POST",
+      body: JSON.stringify({
+        agent_id: body.agent_id,
+        conversation_id: body.conversation_id,
+      }),
+    });
   if (response instanceof NextResponse) return response;
-  const envelope = await readEnvelope<{ cancelled: boolean; run_id?: string; cancellation_requested?: boolean }>(response);
+  const envelope = await readEnvelope<{
+    cancelled?: boolean;
+    run_id?: string;
+    cancellation_requested?: boolean;
+    status?: string;
+  }>(response);
   if (!response.ok || !envelope.success || !envelope.data) {
     return NextResponse.json(
       { success: false, error: engineErrorMessage(envelope, "Harness run could not be cancelled") },
@@ -859,9 +871,9 @@ export async function cancelHarnessGatewayRun(
   }
   return NextResponse.json({
     success: true,
-    cancelled: envelope.data.cancelled,
+    cancelled: targetRunId ? envelope.data.status === "cancelled" : Boolean(envelope.data.cancelled),
     cancellation_requested: envelope.data.cancellation_requested ?? false,
-    run_id: envelope.data.run_id,
+    run_id: envelope.data.run_id ?? targetRunId ?? undefined,
     agent_id: body.agent_id,
     conversation_id: body.conversation_id,
   });
