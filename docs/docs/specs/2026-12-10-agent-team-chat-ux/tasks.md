@@ -221,8 +221,13 @@ Then: T007 (TeamCard) → T008 (mount in panel) → T009 (green)
 ## Implementation notes (2026-12-10)
 
 - Fixtures live in `lib/coordination/__test-utils__/` because Jest treats every file under `__tests__/` as a suite.
-- T019 is partial: the room is a fixed, non-modal panel on the right (full width below 768 px) instead of a sibling column
-  in the chat layout. Revisit if it covers answer text on mid-width screens.
+- T019 is partial: the room is a fixed, non-modal panel on the right, below the app header (a full-screen sheet below
+  768 px), instead of a sibling column in the chat layout. It covers the right edge of the chat while open.
+- T024 changed: the announcer is one chat-level `TeamStatus` (the card moves under the answer when a run finishes). It
+  throttles progress to one message every five seconds and announces completion once.
 - Not done yet: T006 and T017 (chat panel integration tests), T021–T023 (select a thread entry or graph link to jump to its
-  transport row), T025 (edge-case tests), T028 (manual checks).
+  transport row), T025 (edge-case tests).
+- T028 manual checks on the preview (2026-12-10): default chatbot with no admin setting, admin enable, live card, ticker,
+  Pause, finished one-line card under the answer, Open room, Escape and focus return, Transport details, mobile sheet,
+  narrow chat column, reduced-motion CSS, and status announcements all passed. Not checked with a real screen reader.
 - Agent Teams are off until an administrator enables them (Admin → Agent Coordination); see `docs/docs/ui/chat-workspace.md`.
