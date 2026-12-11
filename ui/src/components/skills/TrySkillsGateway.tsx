@@ -181,6 +181,7 @@ export function TrySkillsGateway() {
   >("loading");
   const [liveSkillsError, setLiveSkillsError] = useState<string | null>(null);
   const [liveSkillsReloadToken, setLiveSkillsReloadToken] = useState(0);
+  const [liveSkillsResponseInputs, setLiveSkillsResponseInputs] = useState<string | null>(null);
 
   const [mintedKey, setMintedKey] = useState<string | null>(null);
   const [showMintedKey, setShowMintedKey] = useState(false);
@@ -306,6 +307,9 @@ export function TrySkillsGateway() {
             setLiveSkillsTemplateSource(data.source);
           }
           if (Array.isArray(data.agents)) setAgents(data.agents);
+          setLiveSkillsResponseInputs(
+            JSON.stringify([selectedAgent, selectedScope, skillCommandName, skillDescription]),
+          );
           setLiveSkillsStatus("ready");
           setLiveSkillsError(null);
         })
@@ -416,9 +420,13 @@ export function TrySkillsGateway() {
 
   // Rendered artifact + metadata from the server (per selected agent).
   // Falls back to placeholders while the first fetch is in flight.
-  const liveSkillsReady = liveSkillsStatus === "ready" && liveSkills !== null;
+  const liveSkillsReady =
+    liveSkillsStatus === "ready" &&
+    liveSkills !== null &&
+    liveSkillsResponseInputs ===
+      JSON.stringify([selectedAgent, selectedScope, skillCommandName, skillDescription]);
   const liveSkillsSkillContent =
-    liveSkills?.template ?? "# Loading live-skills skill template…\n";
+    liveSkillsReady ? liveSkills.template : "# Loading live-skills skill template…\n";
   const installPath = liveSkills?.install_path ?? null;
   // Fragment-config agents (Continue) are gone in the skills-only
   // overhaul; every supported agent uses the universal SKILL.md format.

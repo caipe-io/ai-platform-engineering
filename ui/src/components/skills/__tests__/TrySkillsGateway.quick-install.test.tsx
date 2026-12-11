@@ -1094,4 +1094,61 @@ describe("TrySkillsGateway → live-skills template load failures", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByText(/Installing to/i)).toHaveTextContent(projectPath);
   });
+
+  it("hides stale install and copy controls immediately when the scope changes before the refetch resolves", async () => {
+    let resolveProject: ((body: unknown) => void) | undefined;
+    liveSkillsResponder = (url) => {
+      const scope =
+        new URL(url, "http://localhost").searchParams.get("scope") ?? "none";
+      if (scope === "project") {
+        return new Promise<Response>((resolve) => {
+          resolveProject = (body) =>
+            resolve({ ok: true, status: 200, json: async () => body } as Response);
+        });
+      }
+      return jsonResponse({ ok: true, body: LIVE_SKILLS_BODY });
+    };
+    const user = await renderGateway();
+
+    const userPath = "~/.claude/skills/caipe-skills/SKILL.md";
+    expect(await screen.findByText(/Installing to/i)).toHaveTextContent(userPath);
+    expect(
+      screen.getByText(/Show manual install command/i),
+    ).toBeInTheDocument();
+    expect(previewPre()?.textContent).toContain("Do a thing.");
+    expect(previewPre()?.parentElement?.querySelector("button")).not.toBeNull();
+
+    await user.click(
+      screen.getByRole("radio", {
+        name: /project-local \(committed with this repo\)/i,
+      }),
+    );
+
+    expect(screen.queryByText(/Show manual install command/i)).toBeNull();
+    expect(screen.queryByText(/Installing to/i)).toBeNull();
+    expect(previewPre()?.textContent).toContain(LOADING_PLACEHOLDER);
+    expect(previewPre()?.textContent).not.toContain("Do a thing.");
+    expect(previewPre()?.parentElement?.querySelector("button")).toBeNull();
+
+    await waitFor(() => expect(resolveProject).toBeDefined());
+    expect(screen.queryByText(/Show manual install command/i)).toBeNull();
+    expect(previewPre()?.parentElement?.querySelector("button")).toBeNull();
+
+    const projectPath = "./.claude/skills/caipe-skills/SKILL.md";
+    resolveProject!({
+      ...LIVE_SKILLS_BODY,
+      scope: "project",
+      install_path: projectPath,
+      template: "# Live-skills\nProject template.",
+    });
+
+    expect(await screen.findByText(/Installing to/i)).toHaveTextContent(
+      projectPath,
+    );
+    expect(
+      screen.getByText(/Show manual install command/i),
+    ).toBeInTheDocument();
+    expect(previewPre()?.textContent).toContain("Project template.");
+    expect(previewPre()?.parentElement?.querySelector("button")).not.toBeNull();
+  });
 });
