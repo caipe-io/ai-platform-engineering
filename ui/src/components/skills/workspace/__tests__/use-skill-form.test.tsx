@@ -421,6 +421,37 @@ describe("useSkillForm — handleSubmit", () => {
     expect(result.current.isDirty).toBe(false);
   });
 
+  it("sends an empty supporting-file map when the last file is removed", async () => {
+    const { result } = renderHook(() =>
+      useSkillForm({
+        existingConfig: makeExisting({
+          ancillary_files: { "notes.txt": "Original content" },
+        }),
+      }),
+    );
+
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.setAncillaryFiles({});
+    });
+
+    expect(result.current.isDirty).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(mockUpdateSkill).toHaveBeenCalledWith(
+      "sk-1",
+      expect.objectContaining({
+        ancillary_files: {},
+      }),
+    );
+
+    expect(result.current.isDirty).toBe(false);
+  });
+
   it("tracks supporting-file changes after saving", async () => {
     const { result } = renderHook(() =>
       useSkillForm({ existingConfig: makeExisting() }),

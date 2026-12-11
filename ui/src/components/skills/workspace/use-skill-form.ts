@@ -323,7 +323,9 @@ export function useSkillForm({
         visibility,
         shared_with_teams: visibility === "team" ? selectedTeamIds : undefined,
         ancillary_files:
-          Object.keys(ancillaryFiles).length > 0 ? ancillaryFiles : undefined,
+          isEditMode || Object.keys(ancillaryFiles).length > 0
+            ? ancillaryFiles
+            : undefined,
         ...(extras ?? {}),
       };
 
