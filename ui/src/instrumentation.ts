@@ -21,7 +21,10 @@ export async function register() {
       "./lib/agentic-apps/tokens"
     );
     const apps = loadConfiguredAgenticApps();
-    validateAgenticAppTokenConfiguration();
+    await validateAgenticAppTokenConfiguration(
+      apps.filter(({ installation }) => installation.installed && installation.enabled)
+        .map(({ installation }) => installation.tokenSigningAlgorithm ?? "HS256"),
+    );
     console.log(`[external-apps] Validated ${apps.length} configured App(s)`);
   }
   const { applySeedConfig } = await import("./lib/seed-config");

@@ -120,6 +120,18 @@ describe("External Apps deployment config", () => {
     });
   });
 
+  it.each(["RS256", "HS256"])("loads %s signing from the deployment installation", algorithm => {
+    withConfig(validConfig().replace("      installed: true", `      token_signing_algorithm: ${algorithm}\n      installed: true`), path => {
+      expect(loadConfiguredAgenticApps(path)[0].installation.tokenSigningAlgorithm).toBe(algorithm);
+    });
+  });
+
+  it("rejects unknown token signing algorithms", () => {
+    withConfig(validConfig().replace("      installed: true", "      token_signing_algorithm: none\n      installed: true"), path => {
+      expect(() => loadConfiguredAgenticApps(path)).toThrow(/token_signing_algorithm/);
+    });
+  });
+
   it("rejects request-body limits outside the supported byte range", () => {
     for (const invalid of [0, 1.5, 67108865]) {
       withConfig(

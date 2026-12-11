@@ -1,7 +1,12 @@
 /** @jest-environment node */
 
 import { NextRequest } from "next/server";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLocalJWKSet, decodeProtectedHeader } from "jose";
+import { GET as getJwks } from "@/app/api/agentic-apps/.well-known/jwks.json/route";
 import { proxyAgenticAppRequest } from "@/lib/agentic-apps/proxy";
 import { verifyAgenticAppToken } from "@/lib/agentic-apps/tokens";
 
@@ -144,6 +149,56 @@ describe("External App runtime route", () => {
     expect(response.headers.get("x-frame-options")).toBeNull();
 
     fetchMock.mockRestore();
+  });
+
+  it("uses RS256 for the opted-in app and keeps the default proxy flow on HS256", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "agentic-app-proxy-"));
+    const issuer = "https://host.example.test";
+    const keyPath = join(directory, "signing.pem");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    writeFileSync(keyPath, privateKey.export({ format: "pem", type: "pkcs8" }));
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      AGENTIC_APP_TOKEN_RS256_ISSUER: issuer,
+      AGENTIC_APP_TOKEN_RS256_PRIVATE_KEY_FILE: keyPath,
+    });
+    const upstream = jest.spyOn(global, "fetch").mockImplementation(async () => new Response("example"));
+    try {
+      mockGetConfiguredAgenticApp.mockReturnValueOnce({
+        ...configuredApp,
+        installation: { ...configuredApp.installation, tokenSigningAlgorithm: "RS256" },
+      });
+      const request = new Request("https://host.example.test/apps/example-app");
+      const context = { params: Promise.resolve({ appId: "example-app" }) };
+      const result = await proxyAgenticAppRequest(request, context, undefined, {
+        client: "webex", kind: "direct", conversationId: "example-chat",
+      });
+      expect(result.status).toBe(200);
+      const headers = new Headers(upstream.mock.calls[0][1]?.headers);
+      const verify = { issuer, jwks: createLocalJWKSet(await (await getJwks()).json()) };
+      const bearer = headers.get("authorization")!.slice("Bearer ".length);
+      await expect(verifyAgenticAppToken(bearer, "example-app", verify))
+        .resolves.toMatchObject({ sub: "stable-subject", scp: ["example-app:read"] });
+      await expect(verifyAgenticAppToken(headers.get("x-caipe-assistant-context")!, "example-app", verify))
+        .resolves.toMatchObject({ purpose: "assistant-stream" });
+
+      const legacyAppId = "legacy-app";
+      mockGetConfiguredAgenticApp.mockReturnValueOnce({
+        manifest: { ...configuredApp.manifest, id: legacyAppId },
+        installation: { ...configuredApp.installation, appId: legacyAppId, packageId: legacyAppId },
+      });
+      const legacy = await GET(new Request("https://host.example.test/apps/legacy-app"), {
+        params: Promise.resolve({ appId: legacyAppId }),
+      });
+      expect(legacy.status).toBe(200);
+      const legacyBearer = new Headers(upstream.mock.calls[1][1]?.headers).get("authorization")!.slice("Bearer ".length);
+      expect(decodeProtectedHeader(legacyBearer).alg).toBe("HS256");
+      await expect(verifyAgenticAppToken(legacyBearer, legacyAppId)).resolves.toMatchObject({ sub: "stable-subject" });
+    } finally {
+      upstream.mockRestore();
+      env.restore();
+      rmSync(directory, { recursive: true });
+    }
   });
 
   it("signs the actual upstream bearer, body and runtime path for a validated Webex invocation", async () => {

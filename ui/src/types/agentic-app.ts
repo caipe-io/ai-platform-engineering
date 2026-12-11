@@ -45,12 +45,15 @@ export interface LegacyAgenticAppManifest {
   };
 }
 
+export type AgenticAppTokenSigningAlgorithm = "HS256" | "RS256";
+
 export interface AgenticAppInstallation {
   appId: string;
   packageId: string;
   installed: boolean;
   enabled: boolean;
   visible: boolean;
+  tokenSigningAlgorithm?: AgenticAppTokenSigningAlgorithm;
   selectedUiProfile?: string;
   appVersion?: string;
   bindings?: {
