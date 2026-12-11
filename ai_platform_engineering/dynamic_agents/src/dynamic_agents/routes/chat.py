@@ -32,7 +32,11 @@ from dynamic_agents.services.platform_helper import (
 )
 from dynamic_agents.services.platform_helper_page import helper_page_scope
 from dynamic_agents.services.platform_mcp import helper_proposal_scope
-from dynamic_agents.services.platform_review import PLATFORM_REVIEW_TYPE, PlatformReviewResumeError
+from dynamic_agents.services.platform_review import (
+    PLATFORM_REVIEW_REQUIRED_MESSAGE,
+    PLATFORM_REVIEW_TYPE,
+    PlatformReviewResumeError,
+)
 from dynamic_agents.services.runtime_cache import (
     RuntimeCapacityError,
     RuntimeInitError,
@@ -787,8 +791,11 @@ async def chat_invoke(
                 agent=agent,
             )
 
-    except PlatformReviewResumeError as exc:
-        return JSONResponse(status_code=409, content={"success": False, "error": str(exc), "code": "platform_review_required"})
+    except PlatformReviewResumeError:
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "error": PLATFORM_REVIEW_REQUIRED_MESSAGE, "code": "platform_review_required"},
+        )
     except NativeThreadBusyError:
         return JSONResponse(status_code=409, content={"success": False, "error": "Conversation is active or owned by another runtime"})
     except RuntimeInitError as exc:
