@@ -11,3 +11,7 @@
   - Two `@team` turns: 5 teammates admitted, 1 refused (`DENY_NO_IDENTITY`), 13 SLIM deliveries including the reply round.
   - Room opened live, stayed open after the turn, replayed older turns; filters and close/reopen worked.
   - Fixed during the run: OpenSSL 3 libraries in the worker image, token tmpfs ownership in Compose, room closing when the turn ended.
+- [x] T009 Browser regression test — `ui/e2e/rbac/chat-team-room.spec.ts`, in `npm run test:e2e:rbac-regression`
+  - Mocked team activity: a live turn with a refused teammate and the reply round, then an older finished turn.
+  - Covers auto-open, graph and feed text, filters, selection, the room staying open after the turn, turn picker replay, close and reopen, and the chat's minimum width.
+  - Add a case to the regression matrix once this branch picks up the matrix from main.
