@@ -176,6 +176,12 @@ export function TrySkillsGateway() {
     string | null
   >(null);
   const [, setAgents] = useState<AgentMeta[]>([]);
+  const [liveSkillsStatus, setLiveSkillsStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [liveSkillsError, setLiveSkillsError] = useState<string | null>(null);
+  const [liveSkillsReloadToken, setLiveSkillsReloadToken] = useState(0);
+  const [liveSkillsResponseInputs, setLiveSkillsResponseInputs] = useState<string | null>(null);
 
   const [mintedKey, setMintedKey] = useState<string | null>(null);
   const [showMintedKey, setShowMintedKey] = useState(false);
@@ -258,10 +264,12 @@ export function TrySkillsGateway() {
   // command name, or description changes. Debounced lightly so typing is
   // smooth. Scope is optional (null = "ask the user first"); if set we
   // forward it so the response carries an `install_path` for the chosen
-  // location.
+  // location. Each run owns its AbortController, so a dependency change or
+  // Retry aborts the previous request and late resolutions are dropped.
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
+      setLiveSkillsStatus((prev) => (prev === "error" ? "loading" : prev));
       const params = new URLSearchParams({
         agent: selectedAgent,
         command_name: skillCommandName.trim() || DEFAULT_SKILL_COMMAND_NAME,
@@ -273,26 +281,65 @@ export function TrySkillsGateway() {
         credentials: "include",
         signal: controller.signal,
       })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: LiveSkillsResponse | null) => {
-          if (!data || typeof data.template !== "string") return;
+        .then(async (res) => {
+          if (controller.signal.aborted) return;
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            if (controller.signal.aborted) return;
+            setLiveSkillsStatus("error");
+            setLiveSkillsError(
+              body?.message ||
+                body?.detail?.message ||
+                body?.error ||
+                `Failed to load live-skills template (${res.status})`,
+            );
+            return;
+          }
+          const data: LiveSkillsResponse | null = await res.json();
+          if (controller.signal.aborted) return;
+          if (!data || typeof data.template !== "string") {
+            setLiveSkillsStatus("error");
+            setLiveSkillsError("Live-skills template response was invalid");
+            return;
+          }
           setLiveSkills(data);
           if (typeof data.source === "string") {
             setLiveSkillsTemplateSource(data.source);
           }
           if (Array.isArray(data.agents)) setAgents(data.agents);
+          setLiveSkillsResponseInputs(
+            JSON.stringify([selectedAgent, selectedScope, skillCommandName, skillDescription]),
+          );
+          setLiveSkillsStatus("ready");
+          setLiveSkillsError(null);
         })
         .catch((err) => {
-          if (err?.name !== "AbortError") {
-            // Soft-fail; UI shows a fallback notice.
-          }
+          if (controller.signal.aborted || err?.name === "AbortError") return;
+          setLiveSkillsStatus("error");
+          setLiveSkillsError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load live-skills template",
+          );
         });
     }, 200);
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [selectedAgent, selectedScope, skillCommandName, skillDescription]);
+  }, [
+    selectedAgent,
+    selectedScope,
+    skillCommandName,
+    skillDescription,
+    liveSkillsReloadToken,
+  ]);
+
+  const retryLiveSkills = () => {
+    setLiveSkillsError(null);
+    setLiveSkillsStatus("loading");
+    setLiveSkillsReloadToken((t) => t + 1);
+  };
 
   // (Removed: the agent-change scope-reset effect is no longer needed.
   // The agent is pinned to Claude and every supported agent supports
@@ -373,8 +420,13 @@ export function TrySkillsGateway() {
 
   // Rendered artifact + metadata from the server (per selected agent).
   // Falls back to placeholders while the first fetch is in flight.
+  const liveSkillsReady =
+    liveSkillsStatus === "ready" &&
+    liveSkills !== null &&
+    liveSkillsResponseInputs ===
+      JSON.stringify([selectedAgent, selectedScope, skillCommandName, skillDescription]);
   const liveSkillsSkillContent =
-    liveSkills?.template ?? "# Loading live-skills skill template…\n";
+    liveSkillsReady ? liveSkills.template : "# Loading live-skills skill template…\n";
   const installPath = liveSkills?.install_path ?? null;
   // Fragment-config agents (Continue) are gone in the skills-only
   // overhaul; every supported agent uses the universal SKILL.md format.
@@ -389,7 +441,7 @@ export function TrySkillsGateway() {
   // null when the user hasn't picked a scope yet (UI hides the block in that
   // case so users don't run a half-resolved command).
   const installCommands = (() => {
-    if (!installPath) return null;
+    if (!liveSkillsReady || !installPath) return null;
     if (isFragment) {
       return `# ${agentLabel} stores commands as JSON fragments inside\n# ${installPath}. Merge the fragment shown in "Preview generated skill"\n# below into the top-level "slashCommands" array of that file.`;
     }
@@ -404,6 +456,27 @@ export function TrySkillsGateway() {
       liveSkillsSkillContent.endsWith("\n") ? "" : "\n"
     }SKILL`;
   })();
+
+  const liveSkillsErrorBlock =
+    liveSkillsStatus === "error" ? (
+      <div
+        role="alert"
+        data-testid="live-skills-error"
+        className="text-destructive text-xs flex items-center gap-2"
+      >
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <span>Couldn&apos;t load the live-skills template: {liveSkillsError}</span>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={retryLiveSkills}
+          className="gap-1"
+        >
+          Retry
+        </Button>
+      </div>
+    ) : null;
 
   // Build the curl|bash one-liner and the "download then run" snippet for
   // the install.sh endpoint. install.sh reads the API key from
@@ -1134,7 +1207,7 @@ export function TrySkillsGateway() {
                   <AlertCircle className="h-3 w-3" />
                   Pick an install scope to reveal the install command
                 </p>
-              ) : installPath ? (
+              ) : liveSkillsReady && installPath ? (
                 <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="h-3 w-3" />
                   Installing to{" "}
@@ -1142,6 +1215,8 @@ export function TrySkillsGateway() {
                 </p>
               ) : null}
             </div>
+
+            {liveSkillsErrorBlock}
 
             {selectedScope && installCommands ? (
               <>
@@ -1510,7 +1585,11 @@ export function TrySkillsGateway() {
 
             <p className="text-[11px] text-muted-foreground mt-4 mb-2 leading-relaxed">
               Template source:{" "}
-              <code>{liveSkillsTemplateSource ?? "loading…"}</code>
+              <code>
+                {liveSkillsStatus === "error"
+                  ? "unavailable"
+                  : (liveSkillsTemplateSource ?? "loading…")}
+              </code>
               {". Override via Helm value "}
               <code>skillsLiveSkills</code>
               {" (inline) or "}
@@ -1527,10 +1606,16 @@ export function TrySkillsGateway() {
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
                 Preview generated skill (md)
               </summary>
+              {liveSkillsStatus === "error" ? (
+                <p className="mt-2 text-muted-foreground">
+                  Template unavailable. Use Retry above to reload it.
+                </p>
+              ) : (
               <div className="relative group mt-2">
                 <pre className="rounded-md bg-muted p-3 pr-10 text-xs overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">
                   {liveSkillsSkillContent}
                 </pre>
+                {liveSkillsReady ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1548,7 +1633,9 @@ export function TrySkillsGateway() {
                     <Copy className="h-3.5 w-3.5" />
                   )}
                 </Button>
+                ) : null}
               </div>
+              )}
             </details>
             </div>
           </section>
