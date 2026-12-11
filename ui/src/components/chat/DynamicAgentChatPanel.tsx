@@ -42,7 +42,6 @@ import { createStreamEvent,FILE_TOOL_NAMES,TODO_TOOL_NAME,type StreamEvent } fro
 import { cn,deduplicateByKey,generateId } from "@/lib/utils";
 import { useChatStore } from "@/store/chat-store";
 import { agentStream, chatStreams } from "@/store/chat-stream-state";
-import { CollapsibleAgentText } from "./CollapsibleAgentText";
 import { AgentTeamActivity } from "./AgentTeamActivity";
 import { teamActivityEntries } from "@/lib/team-activity";
 import { persistFeatureFlag } from "@/store/feature-flag-store";
@@ -3948,7 +3947,7 @@ const ChatMessage = React.memo(function ChatMessage({
               />
             ) : displayContent ? (
               // Legacy fallback: completed message with no persisted events
-              teamActivity ? <CollapsibleAgentText><MarkdownRenderer content={displayContent} /></CollapsibleAgentText> :
+              teamActivity ? <div className="select-text"><MarkdownRenderer content={displayContent} /></div> :
                 <div className="rounded-xl bg-card/50 border border-border/50 px-4 py-3"><MarkdownRenderer content={displayContent} /></div>
             ) : effectiveTurnStatus === "interrupted" ? (
               <div className="text-xs text-destructive px-1">

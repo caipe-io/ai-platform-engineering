@@ -1,6 +1,5 @@
 "use client";
 
-import { CollapsibleAgentText } from "./CollapsibleAgentText";
 
 import { AgentAvatar } from "@/components/dynamic-agents/AgentAvatar";
 import { FileTree } from "@/components/dynamic-agents/FileTree";
@@ -312,8 +311,7 @@ export function AgentTimeline({
   if (showStreamingContent) {
     return (
       <div className={teamActivity ? "select-text" : "animate-reveal-ltr bg-muted/30 border border-border/30 rounded-lg px-4 py-3"}>
-        {teamActivity ? <CollapsibleAgentText><MarkdownRenderer content={finalAnswer} isStreaming /></CollapsibleAgentText> :
-          <MarkdownRenderer content={finalAnswer} isStreaming /> }
+        <MarkdownRenderer content={finalAnswer} isStreaming />
       </div>
     );
   }
@@ -404,8 +402,7 @@ export function AgentTimeline({
             teamActivity ? "select-text" : "bg-muted/30 border border-border/30 rounded-lg px-4 py-3",
             !wasStreaming && "animate-reveal-ltr"
           )}>
-            {teamActivity ? <CollapsibleAgentText><MarkdownRenderer content={finalAnswer} /></CollapsibleAgentText> :
-              <MarkdownRenderer content={finalAnswer} />}
+            <MarkdownRenderer content={finalAnswer} />
           </div>
         )}
 

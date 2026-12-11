@@ -213,7 +213,7 @@ sequenceDiagram
 
 - **Conversation:** teammate replies appear inline with avatars and runtime identity.
 - **Grouped:** teammate work stays in an expandable activity section; finished work collapses by default. Primary's combined answer remains in the main conversation.
-- Long replies preserve rendered Markdown and selection with **Show more / Show less**. Tools and workspace files stay outside the collapsed prose.
+- Primary's combined answer is always shown in full, never clamped. Tools and workspace files stay outside the answer.
 - Active avatars spin in the transcript and roster. Team progress and Stop team stay above the composer.
 - Settings → Chat Behavior → **Agent Team activity (Experimental)** restores Classic reply cards per user. View preferences sync to the account. These switches change presentation only.
 - Chats without joined agents keep their existing layout, including configured subagents; no migration is required.

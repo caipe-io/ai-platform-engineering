@@ -66,4 +66,29 @@ describe("AgentTimeline", () => {
       expect(toggle).toHaveAttribute("aria-expanded", "false");
     });
   });
+
+  it.each([
+    ["completed", false],
+    ["streaming", true],
+  ])("shows a long %s Agent Team answer in full", (_state, isStreaming) => {
+    const height = jest.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(2000);
+    const finalAnswer = "Summary\n\nFindings\n\nRisk: low\n\nRecommendation: approve";
+    render(
+      <AgentTimeline
+        data={{ isStreaming, hasTools: false, finalAnswer, segments: [] }}
+        files={[]}
+        tasks={[]}
+        isLatestMessage={true}
+        teamActivity={true}
+      />,
+    );
+
+    const answer = screen.getByText(/Recommendation: approve/);
+    expect(answer).toBeVisible();
+    expect(screen.queryByRole("button", { name: /show more/i })).not.toBeInTheDocument();
+    for (let node: HTMLElement | null = answer; node; node = node.parentElement) {
+      expect(node.style.maxHeight).toBe("");
+    }
+    height.mockRestore();
+  });
 });
