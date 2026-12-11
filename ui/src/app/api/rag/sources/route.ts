@@ -264,6 +264,7 @@ interface CreateIngestionSourceInput {
   defaultChunkSize?: number;
   defaultChunkOverlap?: number;
   reloadInterval?: number;
+  autoReloadEnabled?: boolean;
   configDriven?: boolean;
   configImportAdopted?: boolean;
   visibility?: string;
@@ -287,6 +288,7 @@ export async function createIngestionSource(
     default_chunk_size: input.defaultChunkSize ?? DEFAULT_CHUNK_SIZE,
     default_chunk_overlap: input.defaultChunkOverlap ?? DEFAULT_CHUNK_OVERLAP,
     reload_interval: input.reloadInterval ?? DEFAULT_RELOAD_INTERVAL,
+    ...(input.autoReloadEnabled === false ? { auto_reload_enabled: false } : {}),
     config_driven: input.configDriven ?? false,
     config_import_adopted: input.configImportAdopted ?? false,
     visibility: input.visibility ?? "team",
@@ -548,6 +550,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
   body.default_chunk_size = defaultChunkSize;
   body.default_chunk_overlap = defaultChunkOverlap;
   body.reload_interval = reloadInterval;
+  const autoReloadEnabled = optionalBoolean(body.auto_reload_enabled, "auto_reload_enabled");
   if (body.source_type === "slack_channel") {
     body.lookback_days = optionalInteger(body.lookback_days, "lookback_days", 0) ?? 30;
     body.include_bots = optionalBoolean(body.include_bots, "include_bots") ?? false;
@@ -734,6 +737,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     default_chunk_size: defaultChunkSize,
     default_chunk_overlap: defaultChunkOverlap,
     reload_interval: reloadInterval,
+    ...(autoReloadEnabled === false ? { auto_reload_enabled: false } : {}),
     config_driven: false,
     config_import_adopted: false,
     visibility: "team",
@@ -778,6 +782,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     defaultChunkSize,
     defaultChunkOverlap,
     reloadInterval,
+    autoReloadEnabled,
   });
 
   let publicationRequest: Awaited<ReturnType<typeof createPublicationRequest>> | null = null;

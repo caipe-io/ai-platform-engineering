@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from enum import Enum
 from typing import Dict, List, Optional
 from pymongo import ReturnDocument
@@ -19,12 +20,22 @@ class JobStatus(str, Enum):
   FAILED = "failed"
 
 
+class JobTrigger(str, Enum):
+  AUTOMATIC = "automatic"
+  MANUAL = "manual"
+
+
+# Worker tasks carry the trigger through to Client.create_job.
+CURRENT_JOB_TRIGGER: ContextVar[JobTrigger | None] = ContextVar("current_job_trigger", default=None)
+
+
 class JobInfo(BaseModel):
   job_id: str = Field(description="Job ID")
   status: JobStatus = Field(description="Job status")
   message: Optional[str] = Field(description="Current message", default=None)
   created_at: int = Field(description="Created at")
   completed_at: Optional[int] = Field(description="Completed at", default=None)
+  trigger: Optional[JobTrigger] = None
   total: Optional[int] = Field(description="Total items to process", default=None)
   progress_counter: Optional[int] = Field(description="Number of items processed", default=0)
   failed_counter: Optional[int] = Field(description="Number of items failed", default=0)
@@ -61,16 +72,30 @@ class JobManager:
     return query
 
   async def _cleanup_old_jobs_for_datasource(self, datasource_id: str) -> int:
-    old = [record["_id"] async for record in self.jobs.find({"datasource_id": datasource_id}).sort([("created_at", -1), ("_id", -1)]).skip(self.max_jobs_per_datasource)]
-    # Active jobs survive history cleanup so an overlapping enqueue cannot
-    # erase the current worker's counters or completion state.
-    inactive = [record["_id"] async for record in self.jobs.find({"_id": {"$in": old}, "status": {"$nin": ["pending", "in_progress"]}})]
-    if inactive:
-      await self.errors.delete_many({"job_id": {"$in": inactive}})
-      return (await self.jobs.delete_many({"_id": {"$in": inactive}})).deleted_count
+    history = self.jobs.find({"datasource_id": datasource_id}, {"status": 1})
+    history = history.sort([("created_at", -1), ("_id", -1)]).skip(self.max_jobs_per_datasource)
+    # Skip active jobs before looking up the latest success in case one
+    # finishes while history cleanup is running.
+    old = [
+      record["_id"] async for record in history
+      if record["status"] not in {JobStatus.PENDING.value, JobStatus.IN_PROGRESS.value}
+    ]
+    if not old:
+      return 0
+    # Keep the last successful run available even after many failed reloads.
+    last_success = await self.jobs.find_one(
+      {"datasource_id": datasource_id, "status": JobStatus.COMPLETED.value, **live_filter()},
+      sort=[("completed_at", -1), ("created_at", -1), ("_id", -1)],
+      projection={"_id": 1},
+    )
+    if last_success:
+      old = [job_id for job_id in old if job_id != last_success["_id"]]
+    if old:
+      await self.errors.delete_many({"job_id": {"$in": old}})
+      return (await self.jobs.delete_many({"_id": {"$in": old}})).deleted_count
     return 0
 
-  async def upsert_job(self, job_id: str, *, status: Optional[JobStatus] = None, message: Optional[str] = None, total: Optional[int] = None, datasource_id: Optional[str] = None) -> bool:
+  async def upsert_job(self, job_id: str, *, status: Optional[JobStatus] = None, message: Optional[str] = None, total: Optional[int] = None, datasource_id: Optional[str] = None, trigger: Optional[JobTrigger] = None) -> bool:
     updates = {key: value for key, value in {"status": status.value if status else None, "message": message, "total": total, "datasource_id": datasource_id}.items() if value is not None}
     if status in {JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_ERRORS, JobStatus.FAILED, JobStatus.TERMINATED}:
       updates["completed_at"] = int(time.time())
@@ -84,6 +109,8 @@ class JobManager:
       changed = await self.jobs.update_one(query, {"$set": updates})
       return changed.matched_count == 1
     new = {"_id": job_id, "job_id": job_id, "status": "pending", "created_at": int(time.time()), "progress_counter": 0, "failed_counter": 0, "document_count": 0, "chunk_count": 0, "error_sequence": 0, **updates}
+    if trigger is not None:
+      new["trigger"] = trigger.value
     claim = CURRENT_CLAIM.get()
     if claim:
       if datasource_id != claim["_id"]:

@@ -13,7 +13,7 @@ from common.ingestor_listener import reload_persisted_datasources
 from common import ingestor_listener as listener
 from common.mongo_storage import CURRENT_CLAIM
 from common.models.server import IngestorRequest
-from common.job_manager import JobInfo, JobStatus
+from common.job_manager import CURRENT_JOB_TRIGGER, JobInfo, JobStatus, JobTrigger
 from common.models.rag import DataSourceInfo
 
 
@@ -32,8 +32,10 @@ def _datasource(
   )
 
 
+@pytest.mark.parametrize("command_trigger", [None, JobTrigger.MANUAL])
 def test_reload_persisted_datasources_honors_each_interval(
   monkeypatch: pytest.MonkeyPatch,
+  command_trigger: JobTrigger | None,
 ) -> None:
   monkeypatch.setattr("common.ingestor_listener.time.time", lambda: 10_000)
   due = _datasource("due", last_updated=5_000, reload_interval=3600)
@@ -43,15 +45,21 @@ def test_reload_persisted_datasources_honors_each_interval(
   client.list_datasources.return_value = [due, fresh]
   job_manager = AsyncMock()
   job_manager.get_jobs_by_datasource.return_value = None
-  reload_handler = AsyncMock()
+  async def check_trigger(*_args: object) -> None:
+    assert CURRENT_JOB_TRIGGER.get() == (command_trigger or JobTrigger.AUTOMATIC)
 
-  result = asyncio.run(
-    reload_persisted_datasources(
-      client,
-      reload_handler,
-      job_manager=job_manager,
+  reload_handler = AsyncMock(side_effect=check_trigger)
+  trigger = CURRENT_JOB_TRIGGER.set(command_trigger)
+  try:
+    result = asyncio.run(
+      reload_persisted_datasources(
+        client,
+        reload_handler,
+        job_manager=job_manager,
+      )
     )
-  )
+  finally:
+    CURRENT_JOB_TRIGGER.reset(trigger)
 
   assert result == (1, 1)
   reload_handler.assert_awaited_once_with(client, job_manager, due, None)
@@ -131,6 +139,28 @@ def test_reload_persisted_datasources_handles_list_failure() -> None:
 
   assert result == (0, 0)
   reload_handler.assert_not_awaited()
+
+
+@pytest.mark.parametrize("command_trigger", [JobTrigger.AUTOMATIC, JobTrigger.MANUAL])
+def test_manual_only_source_can_still_be_reloaded_on_request(command_trigger: JobTrigger) -> None:
+  datasource = _datasource("primary", last_updated=None)
+  datasource.auto_reload_enabled = False
+  client = AsyncMock()
+  client.list_datasources.return_value = [datasource]
+  manager = AsyncMock()
+  manager.get_jobs_by_datasource.return_value = []
+  handler = AsyncMock()
+  token = CURRENT_JOB_TRIGGER.set(command_trigger)
+  try:
+    result = asyncio.run(reload_persisted_datasources(client, handler, job_manager=manager))
+  finally:
+    CURRENT_JOB_TRIGGER.reset(token)
+  if command_trigger is JobTrigger.MANUAL:
+    assert result == (1, 0)
+    handler.assert_awaited_once()
+  else:
+    assert result == (0, 1)
+    handler.assert_not_awaited()
 
 
 def test_periodic_reload_preserves_durable_old_pending_command():

@@ -21,6 +21,7 @@ export type IngestionJob = {
 	total: number
 	created_at: number  // Unix timestamp in seconds
 	completed_at?: number  // Unix timestamp in seconds
+	trigger?: 'automatic' | 'manual' | null
 	error_msgs?: string[]
 	document_count?: number
 	chunk_count?: number
@@ -54,6 +55,7 @@ export type DataSourceInfo = {
 	default_chunk_size?: number
 	default_chunk_overlap?: number
 	reload_interval?: number  // Reload interval in seconds (default: 86400 = 24h)
+	auto_reload_enabled?: boolean
 	last_updated: number
 	metadata?: Record<string, unknown>
 	creator_subject?: string | null

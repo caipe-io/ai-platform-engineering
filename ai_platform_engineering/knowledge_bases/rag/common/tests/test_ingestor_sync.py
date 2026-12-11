@@ -190,6 +190,18 @@ class TestCalculateNextSyncTime:
     assert has_ds is False
 
   @pytest.mark.asyncio
+  async def test_scheduler_waits_for_config_changes_when_all_sources_are_manual(self) -> None:
+    datasource = _make_datasource()
+    datasource.auto_reload_enabled = False
+    builder = IngestorBuilder().schedule_from_datasources()
+    builder._last_sync_time = int(time.time())
+
+    result = await builder._calculate_next_sync_time(_mock_client([datasource]))
+
+    assert result == (DATASOURCE_SCHEDULE_CHECK_INTERVAL, False)
+    assert builder._schedule_check_only
+
+  @pytest.mark.asyncio
   async def test_datasource_schedule_rechecks_before_a_long_interval_is_due(self):
     now = int(time.time())
     datasource = _make_datasource(

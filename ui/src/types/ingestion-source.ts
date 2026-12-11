@@ -36,6 +36,7 @@ export interface IngestionSourceConfigBase {
   default_chunk_size: number;
   default_chunk_overlap: number;
   reload_interval: number;
+  auto_reload_enabled?: boolean;
 
   config_driven: boolean;
   config_import_adopted: boolean;

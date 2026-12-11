@@ -24,7 +24,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from common.job_manager import JobInfo, JobStatus
+from common.job_manager import JobInfo, JobStatus, JobTrigger
 from common.models.rag import DataSourceInfo
 from common.models.rbac import Role, UserContext
 from server import restapi
@@ -236,12 +236,13 @@ def test_create_job_allowed_creates_job(client: TestClient, _wire, monkeypatch: 
 
     response = client.post(
         "/v1/job",
-        params={"datasource_id": "primary-ds"},
+        params={"datasource_id": "primary-ds", "trigger": "automatic"},
         headers=INGESTOR_HEADERS,
     )
 
     assert response.status_code == 201
     _wire.upsert_job.assert_awaited_once()
+    assert _wire.upsert_job.await_args.kwargs["trigger"] == JobTrigger.AUTOMATIC
 
 
 # ---------------------------------------------------------------------------
