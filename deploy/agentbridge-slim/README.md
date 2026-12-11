@@ -57,6 +57,80 @@ uv run python provision_identity.py --keys-dir ./keys --cid <approved-directory-
 1. Store every `./keys/*.key` file in one Secret mounted at `CAIPE_SLIM_TEAM_KEYS_DIR`. Delete the local copies.
 2. Merge the printed teammate bindings (not the coordinator) into the UI's `CAIPE_SLIM_TEAM_IDENTITIES` JSON.
 
+## Shared SLIM node
+
+One data-plane node, no control plane. It accepts a connection only when:
+
+- TLS succeeds against the node certificate;
+- the bearer token verifies against the Keycloak realm JWKS, with `aud=caipe-slim-node`;
+- the token's `azp` is the node client, `caipe-slim-team`.
+
+The node keeps no state between turns; groups and invites are per turn.
+Run one replica: without a control plane, two nodes do not share routes.
+
+## Keycloak client
+
+`init-token-exchange.sh` creates or reconciles the confidential client when `KC_SLIM_TEAM_CLIENT_ID` is set:
+
+- service-account only (client credentials), no user login;
+- audience mapper `slim-node-audience` adds `caipe-slim-node`;
+- access tokens last 15 minutes; the worker refreshes at 3 minutes left.
+
+## Deploy with Helm
+
+```yaml
+global:
+  slimTeam:
+    enabled: true
+slimTeam:
+  node:
+    tlsSecret: slim-node-tls        # kubernetes.io/tls; SAN <release>-slim-node
+    oidc:
+      issuerUrl: https://keycloak.example.test/realms/caipe   # exactly the token's iss
+    networkPolicy:
+      issuerEgress:                 # let the node fetch discovery + JWKS
+        - to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+          ports: [{protocol: TCP, port: 443}]
+caipe-ui:
+  slimTeam:
+    keysSecret: slim-team-keys      # coordinator.key + <agent-id>.key
+    caSecret: {name: slim-node-ca}
+    tokenUrl: https://keycloak.example.test/realms/caipe/protocol/openid-connect/token
+    profiles: {a2a-remote-example: reviewer}
+    identities:
+      a2a-remote-example: {did: "did:key:z6Mk...", cid: "<approved-directory-cid>"}
+```
+
+What it renders:
+
+| Resource | Notes |
+|---|---|
+| `<release>-slim-node` Deployment, Service, ConfigMap | Pinned image digest; `Recreate`; TCP probes |
+| NetworkPolicy | Ingress only from `caipe-ui` pods; egress to DNS and `issuerEgress` |
+| `<release>-keycloak-slim-team` Secret | Client secret; generated once, kept on uninstall |
+| `caipe-ui` sidecars | `slim-team-worker` and `slim-team-broker`; non-root, read-only root, memory volumes |
+
+The render fails if a required value is missing or the token or issuer URL is not HTTPS.
+Bring your own client secret with `keycloak.slimTeamClient.secretRef` and `caipe-ui.slimTeam.clientSecret.name`.
+
+## Run with Compose (development)
+
+```bash
+deploy/agentbridge-slim/compose/dev-certs.sh
+cd deploy/agentbridge-slim
+uv run python provision_identity.py --keys-dir compose/keys coordinator
+uv run python provision_identity.py --keys-dir compose/keys --cid <approved-directory-cid> a2a-remote-example
+cd ../..
+docker compose -f docker-compose.yaml -f deploy/agentbridge-slim/compose.slim-team.yaml \
+  --profile slim-team --profile caipe-ui-prod --profile rbac up -d
+```
+
+- Set `SLIM_TEAM_CLIENT_SECRET`, `SLIM_TEAM_PROFILES` and `SLIM_TEAM_IDENTITIES` in `.env` first (see `.env.example`).
+- On Linux, make the keys readable by the worker: `sudo chown -R 65532 deploy/agentbridge-slim/compose/keys`.
+- Keycloak is plain HTTP inside Compose, so the token URL is allowed over HTTP there only.
+- A small forwarder gives the node a loopback issuer URL, which `slim` accepts without HTTPS. Tokens must carry the same `iss`.
+- `compose/certs/` and `compose/keys/` are gitignored. Never reuse them outside your machine.
+
 ## Rotate a key
 
 1. `provision_identity.py --rotate ...` for that agent.

@@ -1,0 +1,263 @@
+name: "[CI] AgentBridge SLIM Team Worker Build and Push"
+
+on:
+  push:
+    tags:
+      - '**'
+    branches:
+      - main
+  pull_request:
+    paths:
+      - 'deploy/agentbridge-slim/**'
+      - '.github/workflows/ci-agentbridge-slim.yml'
+  workflow_dispatch:
+    inputs:
+      tag_version:
+        description: 'Version tag to apply (e.g., 1.2.0 or 1.2.0-rc.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  determine-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.set-outputs.outputs.should_build }}
+      tag_version: ${{ steps.version.outputs.tag_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Determine Tag
+        id: version
+        uses: ./.github/actions/determine-release-tag
+        with:
+          manual_tag: ${{ inputs.tag_version }}
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          filters: |
+            agentbridge_slim:
+              - 'deploy/agentbridge-slim/**'
+              - '.github/workflows/ci-agentbridge-slim.yml'
+
+      - name: Set Outputs
+        id: set-outputs
+        env:
+          AGENTBRIDGE_SLIM_CHANGED: ${{ steps.filter.outputs.agentbridge_slim }}
+        run: |
+          SHOULD_BUILD="true"
+
+          # A plain push to main (canary) should only rebuild when this
+          # component's own paths changed; tag pushes, PRs (already
+          # path-filtered by the trigger above) and manual dispatch always build.
+          if [ "${{ github.event_name }}" == "push" ] && [ "$GITHUB_REF" == "refs/heads/main" ] && [ "$AGENTBRIDGE_SLIM_CHANGED" != "true" ]; then
+            SHOULD_BUILD="false"
+          fi
+
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+  tests:
+    runs-on: ubuntu-latest
+    needs: determine-changes
+    if: needs.determine-changes.outputs.should_build == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: '3.14'
+      - name: Lint and test the team worker
+        working-directory: deploy/agentbridge-slim
+        run: |
+          uv sync --frozen
+          uv run ruff check .
+          uv run pytest -q
+
+  # Build natively per-platform (no QEMU) and push by digest only;
+  # merge-manifests combines the per-arch digests into the final tagged
+  # multi-arch manifest list. See ci-rag.yml for the incident this pattern
+  # was introduced to fix (QEMU-emulated arm64 timing out/OOMing).
+  build-and-push:
+    runs-on: ${{ matrix.runner }}
+    needs: [determine-changes, tests]
+    if: |
+      needs.determine-changes.outputs.should_build == 'true' &&
+      (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'prebuild/'))
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository_owner }}/caipe-agentbridge-slim
+      DOCKERFILE: deploy/agentbridge-slim/Dockerfile
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for Docker
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-rc.') && !contains(github.ref_name, '-hotfix.')) }}
+            type=raw,value=${{ needs.determine-changes.outputs.tag_version }},enable=${{ needs.determine-changes.outputs.tag_version != '' }}
+            type=ref,event=tag,prefix=
+            type=sha,format=short,prefix=,enable=${{ github.ref != 'refs/heads/main' }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: deploy/agentbridge-slim
+          file: ${{ env.DOCKERFILE }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=min,scope=${{ matrix.arch }}
+          provenance: false
+          sbom: false
+
+      - name: Export digest
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Combine the per-arch digests into a single tagged multi-arch manifest list.
+  merge-manifests:
+    runs-on: ubuntu-latest
+    needs: [determine-changes, build-and-push]
+    if: |
+      needs.determine-changes.outputs.should_build == 'true' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository_owner }}/caipe-agentbridge-slim
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for Docker
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-rc.') && !contains(github.ref_name, '-hotfix.')) }}
+            type=raw,value=${{ needs.determine-changes.outputs.tag_version }},enable=${{ needs.determine-changes.outputs.tag_version != '' }}
+            type=ref,event=tag,prefix=
+            type=sha,format=short,prefix=,enable=${{ github.ref != 'refs/heads/main' }}
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
+
+      - name: Inspect image
+        run: |
+          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+
+  notify-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    needs: [determine-changes, tests, build-and-push, merge-manifests]
+    if: |
+      always() &&
+      startsWith(github.ref, 'refs/tags/') &&
+      needs.determine-changes.outputs.tag_version != '' &&
+      !contains(needs.determine-changes.outputs.tag_version, '-')
+    steps:
+      - name: 🔔 Notify release finalize
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_VERSION: ${{ needs.determine-changes.outputs.tag_version }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        run: |
+          CONCLUSION="${{ needs.build-and-push.result }}"
+          if [[ "$CONCLUSION" == "skipped" ]]; then CONCLUSION="success"; fi
+          MERGE_CONCLUSION="${{ needs.merge-manifests.result }}"
+          if [[ "$MERGE_CONCLUSION" == "skipped" ]]; then MERGE_CONCLUSION="success"; fi
+          if [[ "$MERGE_CONCLUSION" != "success" ]]; then CONCLUSION="failure"; fi
+          if [[ "${{ needs.tests.result }}" == "failure" ]]; then CONCLUSION="failure"; fi
+
+          gh api /repos/${{ github.repository }}/dispatches --input - <<EOF
+          {
+            "event_type": "ci-completed",
+            "client_payload": {
+              "tag": "$TAG_VERSION",
+              "workflow": "$WORKFLOW_NAME",
+              "conclusion": "$CONCLUSION"
+            }
+          }
+          EOF

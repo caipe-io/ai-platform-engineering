@@ -55,15 +55,15 @@
 **Goal**: one node per deployment; unauthenticated connections refused.
 **Independent test**: a connection without a token is refused; a team turn uses the shared node.
 
-- [x] T020 [P] [US4] [C] `node_token.py`: client-credentials fetch with cache until 60 s before expiry, token written to a 0600 tmpfs file, never logged — `deploy/agentbridge-slim/node_token.py` (+ tests)
+- [x] T020 [P] [US4] [C] `node_token.py`: client-credentials fetch with cache until 180 s before expiry, token written to a 0600 tmpfs file, never logged — `deploy/agentbridge-slim/node_token.py` (+ tests)
 - [x] T021 [US4] [C] Replace `slim start-node` with the shared `SLIM_ENDPOINT` + `SLIM_TLS_CA` + `SLIM_AUTH_TOKEN_FILE`; fail fast with a retryable error when the node is unreachable — `deploy/agentbridge-slim/team_worker.py`
 - [x] T022 [US4] [C] Pinned `pyproject.toml` + `uv.lock`, `Dockerfile` (non-root 65532, AgentBridge release downloaded by version with SHA-256 verification), `README.md` — `deploy/agentbridge-slim/`
-- [ ] T023 [US4] [D] SLIM node config + Deployment + Service + PDB + NetworkPolicy (only caipe-ui pods), pinned image, TLS Secret, JWT auth against the Keycloak JWKS with `aud=caipe-slim-node` — `charts/ai-platform-engineering/templates/slim-node.yaml`, `slim-node-network.yaml`, `_slim.tpl`, `values.yaml` (`slimTeam:`)
-- [ ] T024 [US4] [D] Generic `extraContainers`, `extraVolumes`, `extraVolumeMounts` in `charts/ai-platform-engineering/charts/caipe-ui/templates/deployment.yaml` + values; umbrella wiring for the worker and broker sidecars when `slimTeam.enabled`
-- [ ] T025 [US4] [D] Keycloak `caipe-slim-team` confidential client (client credentials, audience mapper `caipe-slim-node`), secret via chart Secret / ExternalSecret / `secretRef` — `charts/ai-platform-engineering/charts/keycloak/scripts/init-token-exchange.sh`, keycloak chart templates
-- [ ] T026 [US4] [D] Compose opt-in overlay (profile `slim-team`): `slim-node`, worker, broker, secrets; `.env.example` section — `deploy/agentbridge-slim/compose.slim-team.yaml`
-- [ ] T027 [P] [US4] [D] CI: `ci-agentbridge-slim.yml` + `prebuild-agentbridge-slim.yml`, and register the image in `prebuild-manual.yml`, `prebuild-image-cleanup.yml`, `security-scan.yml`
-- [ ] T028 [US4] [D] Chart tests: render with `slimTeam.enabled` on/off, required values fail the render, NetworkPolicy selectors — `.github/workflows/helm-chart-test.yml` (replace the stale `global.slim` step) and `charts/ai-platform-engineering/tests/`
+- [x] T023 [US4] [D] SLIM node ConfigMap + Deployment (one replica, `Recreate`) + Service + NetworkPolicy (only caipe-ui pods), pinned image digest, TLS Secret, `oidc` auth against the Keycloak issuer with `aud=caipe-slim-node` and `azp` policy — `charts/ai-platform-engineering/templates/slim-node.yaml`, `values.yaml` (`slimTeam:`). No PDB: a single replica PDB would block node drains.
+- [x] T024 [US4] [D] Worker and broker sidecars, socket and token volumes, and value checks in `charts/ai-platform-engineering/charts/caipe-ui/templates/_slim-team.tpl` + `deployment.yaml` + values, when `global.slimTeam.enabled` (see research R7)
+- [x] T025 [US4] [D] Keycloak `caipe-slim-team` confidential client (client credentials, audience mapper `caipe-slim-node`), secret via chart Secret / ExternalSecret / `secretRef` — `charts/ai-platform-engineering/charts/keycloak/scripts/init-token-exchange.sh`, keycloak chart templates
+- [x] T026 [US4] [D] Compose opt-in overlay (profile `slim-team`): `slim-node`, worker, broker, secrets; `.env.example` section — `deploy/agentbridge-slim/compose.slim-team.yaml`
+- [x] T027 [P] [US4] [D] CI: `ci-agentbridge-slim.yml` + `prebuild-agentbridge-slim.yml`, and register the image in `prebuild-manual.yml`, `prebuild-image-cleanup.yml`, `security-scan.yml`
+- [x] T028 [US4] [D] Chart tests: render with `slimTeam.enabled` on/off and a missing required value fails the render — `.github/workflows/helm-chart-test.yml` (replaces the stale `global.slim` step)
 
 ## Phase 6: US3 — Revocation and rotation by the next turn (P2)
 
@@ -81,9 +81,9 @@
 
 ## Phase 8: Polish
 
-- [ ] T034 [D] Docs: Agent Team identity section in `docs/docs/ui/chat-workspace.md`, operator guide (provision keys, bindings, rotation, Keycloak client) in `deploy/agentbridge-slim/README.md`, update `deploy/openfga/README.md`
+- [x] T034 [D] Docs: Agent Team identity section in `docs/docs/ui/chat-workspace.md`, operator guide (provision keys, bindings, rotation, Keycloak client) in `deploy/agentbridge-slim/README.md`, update `deploy/openfga/README.md`
 - [ ] T035 Run the quality gates for every PR: `npm run lint`, targeted Jest, `uv run ruff check`, `uv run pytest`, `helm lint`/`helm template`, `docker compose config --quiet`
-- [ ] T036 Update the enforcement manifest notes for `conversation` (participant checked at team admission) in `ui/src/lib/rbac/fga-enforcement-manifest.ts`
+- [x] T036 Update the enforcement manifest notes for `conversation` (participant checked at team admission) in `ui/src/lib/rbac/fga-enforcement-manifest.ts`
 
 ## Dependencies
 

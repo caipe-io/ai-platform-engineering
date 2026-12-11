@@ -1,0 +1,142 @@
+{{- /*
+Shared SLIM data-plane node for Agent Teams. One replica: without a control
+plane, every member of a team group must reach the same node. Clients must
+present TLS-verified connections and a Keycloak token issued to the team
+client with the node audience.
+*/ -}}
+{{- if dig "slimTeam" "enabled" false .Values.global }}
+{{- $n := .Values.slimTeam.node -}}
+{{- $name := printf "%s-slim-node" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- if not $n.tlsSecret }}{{ fail "global.slimTeam.enabled requires slimTeam.node.tlsSecret (a kubernetes.io/tls Secret for the node)" }}{{ end }}
+{{- if not (hasPrefix "https://" ($n.oidc.issuerUrl | default "")) }}{{ fail "global.slimTeam.enabled requires an HTTPS slimTeam.node.oidc.issuerUrl that equals the Keycloak realm issuer" }}{{ end }}
+{{- if not (regexMatch "^[A-Za-z0-9._-]+$" $n.oidc.clientId) }}{{ fail "slimTeam.node.oidc.clientId must be a plain Keycloak client id" }}{{ end }}
+{{- if not (dig "tokenExchange" "enabled" true (index .Values "keycloak" | default dict)) }}{{ fail "global.slimTeam.enabled needs keycloak.tokenExchange.enabled to create the node client" }}{{ end }}
+{{- $ui := index .Values "caipe-ui" -}}
+{{- $uiName := (index $ui "nameOverride") | default "caipe-ui" | trunc 63 | trimSuffix "-" -}}
+{{- $config := dict
+  "tracing" (dict "log_level" $n.logLevel)
+  "runtime" (dict "n_cores" 0 "thread_name" "slim-data-plane" "drain_timeout" "10s")
+  "services" (dict "slim/0" (dict "dataplane" (dict
+    "clients" (list)
+    "servers" (list (dict
+      "endpoint" (printf "0.0.0.0:%d" (int $n.port))
+      "tls" (dict "source" (dict "type" "file" "cert" "/etc/slim/tls/tls.crt" "key" "/etc/slim/tls/tls.key"))
+      "auth" (dict
+        "type" "oidc"
+        "issuer_url" $n.oidc.issuerUrl
+        "audience" $n.oidc.audience
+        "jwks_ttl" $n.oidc.jwksTtl
+        "claim_cache_ttl" "5m"
+        "policy" (dict "cel" (printf "claims.azp == %q" $n.oidc.clientId))))))))
+-}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+data:
+  config.yaml: |
+    {{- toYaml $config | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+spec:
+  replicas: 1
+  # Never two nodes at once: a team group split across nodes cannot deliver.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+      annotations:
+        checksum/config: {{ toYaml $config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $n.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with $n.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $n.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: slim
+          {{- if $n.image.digest }}
+          image: "{{ $n.image.repository }}@{{ $n.image.digest }}"
+          {{- else }}
+          image: "{{ $n.image.repository }}:{{ $n.image.tag }}"
+          {{- end }}
+          imagePullPolicy: {{ $n.image.pullPolicy }}
+          command: ["/slim"]
+          args: ["--config", "/etc/slim/config.yaml"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports: [{name: slim, containerPort: {{ $n.port }}}]
+          # The node has no HTTP health endpoint.
+          readinessProbe: {tcpSocket: {port: slim}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: slim}, periodSeconds: 20, failureThreshold: 3}
+          resources:
+            {{- toYaml $n.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/slim/config.yaml, subPath: config.yaml, readOnly: true}
+            - {name: tls, mountPath: /etc/slim/tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: {{ $name }}}
+        - name: tls
+          secret: {secretName: {{ $n.tlsSecret | quote }}, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+  ports: [{name: slim, port: {{ $n.port }}, targetPort: slim}]
+{{- if $n.networkPolicy.enabled }}
+{{- if not $n.networkPolicy.issuerEgress }}{{ fail "slimTeam.node.networkPolicy.issuerEgress must allow the node to reach the Keycloak issuer (or disable the policy)" }}{{ end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: slim-node}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Only the UI pods, whose team worker sidecar connects members.
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: {{ $uiName | quote }}}
+      ports: [{protocol: TCP, port: {{ $n.port }}}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $n.networkPolicy.dnsNamespace | quote }}}}
+          podSelector:
+            matchLabels:
+              {{- toYaml $n.networkPolicy.dnsPodSelector | nindent 14 }}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- toYaml $n.networkPolicy.issuerEgress | nindent 4 }}
+{{- end }}
+{{- end }}

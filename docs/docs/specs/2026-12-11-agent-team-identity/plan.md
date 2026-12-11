@@ -10,7 +10,7 @@
 - Move team turns from a per-turn embedded node to one shared SLIM node with TLS and Keycloak-JWT transport auth.
 - The BFF admits each teammate through the existing OpenFGA adapters and drops refused teammates with reason codes.
   - New relation: `conversation.participant: [agent]`.
-  - The worker, as moderator, invites only admitted DIDs and proves each key matches its binding.
+  - The worker, as moderator, limits the group to the coordinator plus admitted DIDs (`SLIM_MEMBER_DIDS`) and checks each key matches its binding before that member joins.
 - Audit every decision. Ship Helm, Compose, the Keycloak client, worker image and CI.
 
 ```mermaid

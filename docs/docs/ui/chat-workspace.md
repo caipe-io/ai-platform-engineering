@@ -304,3 +304,26 @@ IDs to approved roles and mount the worker socket at `CAIPE_SLIM_TEAM_SOCKET`.
 The SLIM worker invokes a private broker that provisions and calls the
 corresponding Substrate templates. The broker holds the Substrate credentials.
 Each team turn resolves the current roster and opens a private SLIM group.
+
+#### Teammate identity and admission
+
+Each `@team` turn admits teammates one by one; a refused teammate sits out and
+the rest still run.
+
+| Check (in order) | Refusal | Fix |
+| --- | --- | --- |
+| Owner may use the agent (OpenFGA `can_use`) | `DENY_NOT_PERMITTED` | Grant Use on the agent |
+| Agent is a participant of this chat | `DENY_NOT_PARTICIPANT` | Add the agent to the chat again |
+| Directory record is approved and the agent is enabled | `DENY_NOT_APPROVED` | Approve or enable it |
+| A key and DID are bound to the agent | `DENY_NO_IDENTITY` | Provision and bind an identity |
+| The bound record is the approved one | `DENY_RECORD_CHANGED` | Re-bind after a new approval |
+
+- If OpenFGA can't answer, the whole turn stops (`DENY_PDP_UNAVAILABLE`).
+- The primary's reply names unavailable teammates and why.
+- Each teammate signs in to the shared SLIM node with a stable `did:key`; the
+  worker checks the key matches the bound DID before inviting it.
+- Removing an agent from the chat, or revoking Use, takes effect on the next turn.
+- Every decision is audited as `agent_team_admission`, with no message content.
+
+Set `CAIPE_SLIM_TEAM_IDENTITIES` to the bindings `provision_identity.py`
+prints. Operator steps: `deploy/agentbridge-slim/README.md`.

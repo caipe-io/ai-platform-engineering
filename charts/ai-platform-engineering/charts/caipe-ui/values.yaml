@@ -149,6 +149,48 @@ vpa:
 # Runs before the main container starts. Useful for pre-creating directories
 # needed by subPath volume mounts on runtimes (e.g. kind) that do not
 # auto-create missing parent paths.
+# Agent Team (@team) worker and actor broker sidecars. Rendered only when
+# global.slimTeam.enabled is true. See deploy/agentbridge-slim/README.md.
+slimTeam:
+  # Chat agent id -> role: summarizer, reviewer, risk, actions, evidence or editor.
+  profiles: {}
+  # Chat agent id -> {did, cid}, as printed by provision_identity.py. Public values.
+  identities: {}
+  # Required. Secret with coordinator.key and one <agent-id>.key per teammate.
+  keysSecret: ""
+  # Shared SLIM node host:port. Empty uses the node the parent chart deploys.
+  nodeEndpoint: ""
+  # Required. Secret holding the CA that signed the SLIM node certificate.
+  caSecret:
+    name: ""
+    key: ca.crt
+  # Required. HTTPS Keycloak token endpoint, e.g. https://keycloak.example.test/realms/caipe/protocol/openid-connect/token
+  tokenUrl: ""
+  clientId: caipe-slim-team
+  # Empty name uses the Secret the Keycloak chart creates for the node client.
+  clientSecret:
+    name: ""
+    key: KC_SLIM_TEAM_CLIENT_SECRET
+  # Group that owns the team sockets; becomes the pod fsGroup.
+  socketGroup: 65533
+  worker:
+    image:
+      repository: ghcr.io/caipe-io/caipe-agentbridge-slim
+      tag: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: "1", memory: 1Gi}
+  broker:
+    # Substrate CLI settings for actor_broker.py: ATE_CLI, ATE_KUBECONFIG, ATE_TEAM_SPACE.
+    env: {}
+    # Mount the Substrate CLI and its kubeconfig here.
+    volumeMounts: []
+    volumes: []
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+
 initContainers: []
 # - name: init-skill-dirs
 #   image: busybox:1.36

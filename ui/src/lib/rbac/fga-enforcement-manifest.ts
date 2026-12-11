@@ -197,9 +197,12 @@ export const FGA_ENFORCEMENT_MANIFEST: Record<
   },
   conversation: {
     status: "role_gated",
-    surfaces: ["ui/src/app/api/chat/conversations/route.ts"],
+    surfaces: [
+      "ui/src/app/api/chat/conversations/route.ts",
+      "ui/src/lib/coordination/team-admission.server.ts",
+    ],
     notes:
-      "Conversation ownership/sharing gated in-app; FGA enforcement tracked separately.",
+      "Conversation ownership/sharing gated in-app; FGA enforcement tracked separately. The `participant` relation is checked by OpenFGA when admitting Agent Team teammates.",
   },
   admin_surface: {
     status: "rebac_enforced",

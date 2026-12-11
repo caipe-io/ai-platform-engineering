@@ -30,6 +30,7 @@ on:
           - webex-bot
           - rag
           - openfga-bridge
+          - agentbridge-slim
 
 permissions:
   actions: read
@@ -57,6 +58,7 @@ jobs:
       webex_bot_changed: ${{ steps.pr.outputs.webex_bot_changed }}
       rag_changed: ${{ steps.pr.outputs.rag_changed }}
       openfga_bridge_changed: ${{ steps.pr.outputs.openfga_bridge_changed }}
+      agentbridge_slim_changed: ${{ steps.pr.outputs.agentbridge_slim_changed }}
       helm_changed: ${{ steps.pr.outputs.helm_changed }}
     steps:
       - name: Resolve PR metadata
@@ -174,6 +176,9 @@ jobs:
               ],
               openfga_bridge: [
                 'deploy/openfga/bridge/**',
+              ],
+              agentbridge_slim: [
+                'deploy/agentbridge-slim/**',
               ],
               helm: [
                 'charts/rag-stack/**',
@@ -353,6 +358,23 @@ jobs:
       packages: write
       pull-requests: write
     uses: ./.github/workflows/prebuild-openfga-authz-bridge.yml
+    with:
+      pr_number: ${{ fromJSON(needs.resolve-pr.outputs.pr_number) }}
+      head_ref: ${{ needs.resolve-pr.outputs.head_ref }}
+      head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
+      base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
+      base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
+    secrets: inherit
+
+  prebuild-agentbridge-slim:
+    name: AgentBridge SLIM Team Worker Image
+    needs: resolve-pr
+    if: ${{ needs.resolve-pr.outputs.target == 'agentbridge-slim' || ((needs.resolve-pr.outputs.target == 'all' || needs.resolve-pr.outputs.target == 'docker') && needs.resolve-pr.outputs.agentbridge_slim_changed == 'true') }}
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+    uses: ./.github/workflows/prebuild-agentbridge-slim.yml
     with:
       pr_number: ${{ fromJSON(needs.resolve-pr.outputs.pr_number) }}
       head_ref: ${{ needs.resolve-pr.outputs.head_ref }}

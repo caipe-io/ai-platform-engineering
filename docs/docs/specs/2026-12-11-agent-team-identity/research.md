@@ -50,6 +50,13 @@ Sources were checked on 2026-12-11. Versions move quickly; re-check before upgra
 
 ## R7. How the BFF reaches the worker
 
-- **Decision**: run the worker (and actor broker) as caipe-ui sidecars sharing an in-memory `emptyDir` for the Unix socket, through new generic `extraContainers`/`extraVolumes` values in the caipe-ui chart.
+- **Decision**: run the worker (and actor broker) as caipe-ui sidecars sharing an in-memory `emptyDir` for the Unix socket, rendered by the caipe-ui chart when `global.slimTeam.enabled` is true (named sidecars, not generic `extraContainers`, so the security context and mounts can't drift).
 - **Rationale**: keeps the existing socket contract and avoids building BFF→worker network authentication.
 - **Alternatives**: a separate Deployment over TCP (needs mutual auth and a NetworkPolicy); rejected for this slice.
+
+## R8. SLIM node configuration
+
+- **Decision**: `slim` 3.5.2 data plane, pinned by digest, with server auth `type: oidc`: `issuer_url` = the Keycloak realm, `audience: caipe-slim-node`, and a CEL policy `claims.azp == "caipe-slim-team"`. One replica, `Recreate`.
+- **Rationale**: `oidc` discovers and caches the JWKS (`jwks_ttl`), so Keycloak key rotation needs no restart. The `azp` check stops any other client that can mint that audience. One replica because, without a control plane, nodes don't share routes.
+- **Compose**: Keycloak is plain HTTP there, and `slim` allows a non-HTTPS issuer only on loopback. A forwarder in the node's network namespace maps `localhost:7080` to Keycloak, matching Keycloak's `iss`.
+- **Alternatives**: `type: jwt` with a static key (breaks on rotation); shared-secret auth (no per-client identity); a second replica (split groups without the control plane).

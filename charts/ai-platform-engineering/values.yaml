@@ -42,6 +42,10 @@ tags:
 
 # Global configuration shared across all subcharts
 global:
+  # Agent Teams on a shared SLIM node: deploys slimTeam.node, adds the team
+  # worker sidecars to caipe-ui and the Keycloak node client.
+  slimTeam:
+    enabled: false
   harnessEngine:
     enabled: false
     deepAgentsEnabled: false
@@ -1864,6 +1868,37 @@ rag-stack:
     enabled: true
 
 # Optional durable runtimes. Requires existing tokens, MongoDB and workspace storage.
+slimTeam:
+  node:
+    image:
+      repository: ghcr.io/agntcy/slim
+      tag: "3.5.2"
+      digest: "sha256:b21cc204e0ebc41d8c584fdeb16829df2b8aaeed227094ba574f7122f440d3a1"
+      pullPolicy: IfNotPresent
+    imagePullSecrets: []
+    port: 46357
+    # Required. kubernetes.io/tls Secret whose certificate names the node Service.
+    tlsSecret: ""
+    oidc:
+      # Required. Exactly the Keycloak realm issuer, over HTTPS, e.g. https://keycloak.example.test/realms/caipe
+      issuerUrl: ""
+      audience: caipe-slim-node
+      # Only tokens issued to this client (azp claim) are accepted.
+      clientId: caipe-slim-team
+      jwksTtl: 1h
+    logLevel: info
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: "1", memory: 512Mi}
+    nodeSelector: {}
+    tolerations: []
+    networkPolicy:
+      enabled: true
+      dnsNamespace: kube-system
+      dnsPodSelector: {k8s-app: kube-dns}
+      # Required when enabled: egress rules that let the node fetch the issuer's discovery document and JWKS.
+      issuerEgress: []
+
 harnessEngine:
   mongodbSecret:
     name: ''

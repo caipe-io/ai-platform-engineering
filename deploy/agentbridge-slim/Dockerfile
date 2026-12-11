@@ -63,6 +63,10 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 COPY --from=agentbridge /opt/slim/agentbridge /opt/slim/agentbridge
 COPY --from=builder --chown=root:root /app /app
 
+# Socket and token directories owned by the runtime user, so a fresh named
+# volume (Compose) inherits writable ownership. Kubernetes mounts emptyDirs here.
+RUN install -d -o 65532 -g 65532 -m 0770 /run/slim-team /run/actors /run/slim-token
+
 # Non-root. The service socket's group (65533) is shared with caipe-ui.
 USER 65532:65532
 
