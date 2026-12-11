@@ -40,7 +40,7 @@ import { NativeAgentCatalogCard } from "./NativeAgentCatalogCard";
 import { RemoteAgentRegistry } from "./RemoteAgentRegistry";
 import { AGENT_CARD_SIZES, useAgentCatalogCardSize, useAgentCatalogView } from "@/hooks/use-agent-catalog-view";
 import { LayoutGrid, List } from "lucide-react";
-import { AgentEditorSkeleton,AgentsListSkeleton } from "./AgentsLoadingSkeleton";
+import { AgentEditorSkeleton, AgentsGridSkeleton, AgentsListSkeleton } from "./AgentsLoadingSkeleton";
 import { DynamicAgentEditor } from "./DynamicAgentEditor";
 import type { AgentSetupStep } from "./deep-linking";
 
@@ -109,6 +109,7 @@ export function DynamicAgentsTab({
   const [cardSize, setCardSize] = useAgentCatalogCardSize();
   const cardSizeIndex = AGENT_CARD_SIZES.findIndex(size => size.id === cardSize);
   const cardSizeOption = AGENT_CARD_SIZES[cardSizeIndex];
+  const gridColumns = `repeat(auto-fill,minmax(min(100%,${cardSizeOption.minWidth}px),1fr))`;
   const [source, setSource] = React.useState("all");
   const [runtime, setRuntime] = React.useState("all");
   const [registryError, setRegistryError] = React.useState<string | null>(null);
@@ -464,7 +465,7 @@ export function DynamicAgentsTab({
         </div>
       </WorkspacePageActions>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="grid w-full grid-cols-3 gap-1 sm:flex sm:w-auto" role="group" aria-label="Agent source">{[["all", "All agents"], ["created", "Created in CAIPE"], ["connected", "Connected"]].map(([key, label]) => <Button key={key} type="button" className="h-auto min-h-9 min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:whitespace-nowrap sm:px-3 sm:text-sm" variant={source === key ? "secondary" : "ghost"} size="sm" aria-pressed={source === key} onClick={() => { setSource(key); setPage(1); }}>{label}</Button>)}</div>
+        <div className="grid w-full grid-cols-3 gap-1 sm:flex sm:w-auto" role="group" aria-label="Agent source">{[["all", "All agents"], ["created", "CAIPE agents"], ["connected", "Connected"]].map(([key, label]) => <Button key={key} type="button" className="h-auto min-h-9 min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:whitespace-nowrap sm:px-3 sm:text-sm" variant={source === key ? "secondary" : "ghost"} size="sm" aria-pressed={source === key} onClick={() => { setSource(key); setPage(1); }}>{label}</Button>)}</div>
         <div className="grid w-full min-w-0 grid-cols-1 items-center gap-2 min-[360px]:grid-cols-[minmax(0,1fr)_auto] sm:ml-auto sm:w-auto sm:flex sm:flex-wrap">
           <Select aria-label="Filter runtime or connection" className="w-full min-w-0 sm:w-48" value={runtime} onChange={event => { setRuntime(event.target.value); setPage(1); }}><option value="all">All runtimes</option><optgroup label="Runtime"><option value="dynamic_agents">Deep Agents</option><option value="claude_agent_sdk">Claude Agent SDK</option><option value="claude_code_cli_acp">Claude Code</option><option value="agentcore">AgentCore</option><option value="google_adk">Google ADK</option><option value="app">App assistant</option></optgroup><optgroup label="Connection"><option value="a2a">A2A</option><option value="acp">ACP</option></optgroup></Select>
           <div className="flex shrink-0 gap-1 rounded-lg border p-1 [&>button]:flex-1" role="group" aria-label="Catalog view"><Button type="button" size="sm" variant={view === "grid" ? "secondary" : "ghost"} aria-pressed={view === "grid"} onClick={() => setView("grid")}><LayoutGrid className="mr-2 h-4 w-4" />Grid</Button><Button type="button" size="sm" variant={view === "list" ? "secondary" : "ghost"} aria-pressed={view === "list"} onClick={() => setView("list")}><List className="mr-2 h-4 w-4" />List</Button></div>
@@ -478,7 +479,7 @@ export function DynamicAgentsTab({
       <Card className="@container/catalog min-w-0 rounded-none border-0 bg-transparent shadow-none">
         <CardContent className="px-0 pt-0">
         {loading ? (
-          <AgentsListSkeleton />
+          view === "grid" ? <AgentsGridSkeleton columns={gridColumns} /> : <AgentsListSkeleton />
         ) : error ? (
           <div className="text-center py-12">
             <p className="text-destructive">{error}</p>
@@ -532,7 +533,7 @@ export function DynamicAgentsTab({
             )}
 
             {/* Agent rows */}
-            <div className={view === "grid" ? "grid gap-3" : "space-y-2"} style={view === "grid" ? { gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${cardSizeOption.minWidth}px),1fr))` } : undefined} aria-label="Agent catalog">
+            <div className={view === "grid" ? "grid gap-3" : "space-y-2"} style={view === "grid" ? { gridTemplateColumns: gridColumns } : undefined} aria-label="Agent catalog">
             {agents.map((agent) => {
               if (isConnectedAgent(agent)) return remote.renderAgent(agent, view);
               const canManage = agentCanManage(agent);

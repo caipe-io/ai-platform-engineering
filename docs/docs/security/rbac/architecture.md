@@ -577,6 +577,28 @@ Credential APIs additionally keep concrete `secret_ref` checks for payload and m
 
 For a route-by-route breakdown of which BFF `/api/*` endpoints use resource-scoped PDP, which still rely on the legacy `withAuth` wrapper, and which have a `user.role === 'admin'` bypass, see the [PDP Coverage Audit](./pdp-coverage-audit.md). The audit also documents how to read `audit_event_id` rows and how to add explicit route capabilities.
 
+### Platform MCP authorization
+
+External clients call `/api/mcp` with a verified human OIDC bearer. The token
+must include the endpoint URL as an audience and the `caipe-mcp-dcr` scope.
+The BFF applies the browser sign-in policy to verified bearer claims and
+subject-matched UserInfo, including `OIDC_GROUP_CLAIM`, `OIDC_GROUP_INCLUDELIST`,
+and `OIDC_GROUP_EXCLUDELIST`. It restricts MCP credentials to the MCP endpoint.
+Discovery follows the caller's resource
+visibility. Proposals use the same resource permissions as the editor, and
+approval rechecks authorization before the canonical write.
+
+For web chat, the BFF sends a server-owned admission header with the signed-in
+user's bearer. The helper also requires a single-use turn ticket. Linked Slack
+and Webex chats use a short-lived admission ticket bound to the bearer, user,
+agent, and conversation. Service-account chats receive no management tools.
+Shared-channel admission and decisions require the current agent owner with
+manage and write permissions. Shared prompt reviews contain only the new
+instruction being appended. Prompt replacements and changes to knowledge
+selections require a private chat. Shared status reads omit the stored diff.
+The BFF stores ticket digests to verify admission.
+See [Platform MCP](../../features/platform-mcp.md) for the review flows.
+
 ### Dynamic Agent Execution Gate
 
 Dynamic Agent execution is a data-plane ReBAC decision, not a Keycloak UMA
@@ -1831,6 +1853,10 @@ user: UserContext = Depends(get_current_user)
 The middleware validates signature, expiry, issuer and configured audience
 against Keycloak JWKS. The gateway resolves the session or bearer identity and
 product permissions before forwarding the context.
+
+Dynamic Agents accepts Platform MCP admission only on the chat stream routes
+with a verified human bearer. The unauthenticated `GET /api/v1/builtin-tools`
+endpoint returns static tool definitions and configuration schema.
 
 ### A2A Probe Authorization Through CAS
 

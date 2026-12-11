@@ -9,6 +9,7 @@ import {
 } from "@/components/layout/ApplicationNavigation";
 import { ApplicationNavigationProvider } from "@/components/layout/ApplicationNavigationContext";
 import { HeaderBreadcrumbSlotProvider } from "@/components/layout/HeaderBreadcrumbSlot";
+import { PlatformHelper } from "@/components/platform/PlatformHelper";
 import { useUserInit } from "@/hooks/use-user-init";
 import { finishNavigationProgress } from "@/lib/navigation-progress";
 import { usePathname } from "next/navigation";
@@ -17,11 +18,19 @@ import React from "react";
 export function AppLayoutClient({
   children,
   initialNavigationCollapsed,
+  platformHelperEnabled,
+  platformHelperSubject,
 }: {
   children: React.ReactNode;
   initialNavigationCollapsed: boolean;
+  platformHelperEnabled?: boolean;
+  platformHelperSubject?: string;
 }): React.ReactElement {
   const pathname = usePathname();
+  const appContent = React.useRef<HTMLDivElement>(null);
+  const [liveHelper, setLiveHelper] = React.useState<{ subject: string; enabled: boolean; initial?: boolean }>();
+  const helperEnabled = liveHelper?.subject === platformHelperSubject && liveHelper?.initial === platformHelperEnabled
+    ? liveHelper?.enabled : platformHelperEnabled;
 
   // Initialize user in MongoDB on first login
   useUserInit();
@@ -29,6 +38,32 @@ export function AppLayoutClient({
   React.useEffect(() => {
     finishNavigationProgress();
   }, [pathname]);
+
+  React.useEffect(() => {
+    if (!platformHelperSubject) return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch("/api/platform/features", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) return;
+        const { data } = await response.json();
+        if (!controller.signal.aborted && typeof data?.helper_enabled === "boolean") {
+          setLiveHelper({ subject: platformHelperSubject, enabled: data.helper_enabled, initial: platformHelperEnabled });
+        }
+      } catch {
+        // The server supplies the initial preference when the status endpoint is unavailable.
+      }
+    };
+    const onVisible = () => void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(onVisible, 30_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [platformHelperEnabled, platformHelperSubject]);
 
   return (
     <ApplicationNavigationProvider
@@ -40,13 +75,14 @@ export function AppLayoutClient({
           <ApplicationNavigationRail />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
             <AppHeader />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
+            <div ref={appContent} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
                 {children}
               </div>
               <ProductTourGate />
             </div>
-            <SetupWizardGate />
+            {helperEnabled && <PlatformHelper key={platformHelperSubject} pathname={pathname} appContent={appContent} subject={platformHelperSubject} />}
+            <SetupWizardGate helperEnabled={helperEnabled} />
           </div>
           <ApplicationNavigationDrawer />
         </div>

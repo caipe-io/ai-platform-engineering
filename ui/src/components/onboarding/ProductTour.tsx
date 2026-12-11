@@ -17,6 +17,7 @@ import { getConfig } from "@/lib/config";
 import { GuardedNavigationLink } from "@/components/layout/GuardedNavigationLink";
 import { cn } from "@/lib/utils";
 import { pushWithNavigationProgress } from "@/lib/navigation-progress";
+import { spotlightBounds, type SpotlightBounds } from "@/lib/spotlight-geometry";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
 import {
   Check,
@@ -88,7 +89,7 @@ export function ProductTourDialog({
   const [completed, setCompleted] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const [minimized, setMinimized] = useState(false);
-  const [spotlight, setSpotlight] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [spotlight, setSpotlight] = useState<SpotlightBounds | null>(null);
   const [step, setStep] = useState(initialPayload?.state.current_step ?? 1);
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState(open && initialPayload?.state.status === "not_started");
@@ -230,8 +231,8 @@ export function ProductTourDialog({
     const update = () => {
       const element = document.querySelector(active.target);
       const rect = element?.getBoundingClientRect();
-      setSpotlight(rect && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
-        ? { left: Math.max(4, rect.left - 5), top: Math.max(4, rect.top - 5), width: Math.min(rect.width + 10, window.innerWidth - 8), height: rect.height + 10 }
+      setSpotlight(rect && rect.top >= 0 && rect.bottom <= window.innerHeight
+        ? spotlightBounds(rect)
         : null);
     };
     update();

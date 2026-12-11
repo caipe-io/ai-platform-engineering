@@ -21,6 +21,7 @@ from utils.obo_exchange import (
   impersonate_service_account,
   impersonate_user,
 )
+from utils.prompt_proposal import slack_review_action
 from utils.service_account_resolver import get_unlinked_service_account_sub
 from utils.slack_agent_routes import get_slack_agent_route_resolver, slack_workspace_ref
 from utils.slack_channel_auto_assign import get_slack_channel_auto_assigner
@@ -361,6 +362,14 @@ def _obo_token_from_context(context: Any) -> str | None:
         return None
 
 
+def linked_review_bearer(body: dict[str, Any], user_id: str, context: Any) -> str | None:
+    """Resolve the clicker's linked identity after the action is acknowledged."""
+    if not RBAC_ENABLED:
+        return None
+    result = asyncio.run(_rbac_enrich_context(body, user_id, context, require_mapping=False))
+    return _obo_token_from_context(context) if result == "ok" else None
+
+
 def _bind_obo_for_handler(context: Any) -> None:
     """Bind the per-request OBO token onto the SSE client's ContextVar.
 
@@ -433,6 +442,11 @@ def rbac_global_middleware(
     """
     _log_stage(body.get("event", {}), "middleware_entry")
     if not RBAC_ENABLED:
+        next()
+        return None
+
+    if slack_review_action(body):
+        # The action listener acknowledges first, then resolves the linked user.
         next()
         return None
 

@@ -28,10 +28,18 @@ from typing import Any, cast
 from uuid import uuid4
 
 from dynamic_agents.services.context_usage import CONTEXT_USAGE_EVENT
+from dynamic_agents.services.platform_mcp import (
+    platform_proposal_stream_result,
+    platform_tool_stream_approvals,
+    platform_tool_stream_args,
+    platform_tool_stream_content,
+)
+from dynamic_agents.services.platform_review import PLATFORM_REVIEW_RESOLUTION
 from dynamic_agents.services.stream_encoders import FrameT, StreamEncoder
 from dynamic_agents.services.stream_encoders.langgraph_helpers import (
     LangGraphStreamHelper,
     normalize_tool_message_content,
+    tool_result_was_rejected,
     truncate_tool_result,
 )
 from dynamic_agents.services.structured_response import STRUCTURED_OUTPUT_EVENT
@@ -255,12 +263,12 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
         if interrupt_type == "tool_approval":
             payload: dict[str, Any] = {
                 "tool_name": tool_name,
-                "tool_args": tool_args or {},
+                "tool_args": platform_tool_stream_args(tool_name, tool_args),
                 "allowed_decisions": allowed_decisions or ["approve", "edit", "reject"],
                 "agent": agent,
             }
             if tool_approvals and len(tool_approvals) > 1:
-                payload["tool_approvals"] = tool_approvals
+                payload["tool_approvals"] = platform_tool_stream_approvals(tool_approvals)
             reason = "tool_approval"
         else:
             payload = {
@@ -447,10 +455,8 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
             rejected_tool_call_ids: set[str] = set()
             for msg in messages:
                 tc_id = getattr(msg, "tool_call_id", None)
-                if tc_id:
-                    content = normalize_tool_message_content(getattr(msg, "content", ""))
-                    if "rejected" in content.lower() and not getattr(msg, "additional_kwargs", {}).get("harness_tool_completed"):
-                        rejected_tool_call_ids.add(tc_id)
+                if tc_id and tool_result_was_rejected(msg):
+                    rejected_tool_call_ids.add(tc_id)
 
             for msg in messages:
                 # Handle AIMessage with tool_calls
@@ -460,7 +466,7 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
                         tc_info = LangGraphStreamHelper.extract_tool_call(tc)
                         tool_name = tc_info["name"]
                         tool_call_id = tc_info["id"]
-                        args = tc_info["args"]
+                        args = platform_tool_stream_args(tool_name, tc_info["args"])
 
                         # Skip rejected tools (see pre-scan comment above)
                         if tool_call_id in rejected_tool_call_ids:
@@ -497,7 +503,7 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
 
                 # Handle ToolMessage (tool results)
                 tool_call_id = getattr(msg, "tool_call_id", None)
-                if tool_call_id:
+                if tool_call_id and not getattr(msg, "additional_kwargs", {}).get(PLATFORM_REVIEW_RESOLUTION):
                     # Skip rejected tools — already suppressed above
                     if tool_call_id in rejected_tool_call_ids:
                         logger.debug(f"[sse:TOOL_CALL_END] SUPPRESSED (rejected) id={tool_call_id[:8]}...")
@@ -509,7 +515,7 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
                     # regardless of LLM transport (kept in lockstep with the
                     # custom_sse encoder).
                     raw_content = getattr(msg, "content", "")
-                    content = normalize_tool_message_content(raw_content)
+                    content = platform_tool_stream_content(msg, normalize_tool_message_content(raw_content))
                     error = None
                     if content.startswith("ERROR: "):
                         error = content
@@ -518,7 +524,8 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
                     results.extend(self._emit_namespace_if_changed(namespace))
 
                     # Emit TOOL_CALL_RESULT with the content (errors have "ERROR:" prefix)
-                    if content:
+                    stream_result = platform_proposal_stream_result(msg, namespace) or truncate_tool_result(content)
+                    if stream_result:
                         results.append(
                             self._frame(
                                 "TOOL_CALL_RESULT",
@@ -526,7 +533,7 @@ class AGUIStreamEncoder(StreamEncoder[FrameT]):
                                     "type": "TOOL_CALL_RESULT",
                                     "message_id": getattr(msg, "id", tool_call_id),
                                     "tool_call_id": tool_call_id,
-                                    "content": truncate_tool_result(content),
+                                    "content": stream_result,
                                     "role": "tool",
                                     "timestamp": _ts(),
                                 },

@@ -56,6 +56,14 @@ export const ACCEPT_ATTRIBUTE = ACCEPTED_MIME_TYPES.join(",");
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** Cumulative cap across all attachments in one turn (40 MiB). */
 export const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+
+export const HELPER_IMAGE_LIMITS = {
+  mimeTypes: ACCEPTED_IMAGE_MIME_TYPES,
+  maxFiles: 3,
+  minFileBytes: 1,
+  maxFileBytes: 2 * 1024 * 1024,
+  maxTotalBytes: 4 * 1024 * 1024,
+};
 /**
  * Max attachment size (bytes) whose base64 data we persist inline in Mongo.
  * Above this we keep the name/size but drop the data, so the transcript still
@@ -126,31 +134,49 @@ export interface ValidationResult {
  * @param existing Files already staged in the composer (count toward the total cap).
  * @param incoming New files the user is trying to add.
  */
-export function validateFiles(existing: File[], incoming: File[]): ValidationResult {
+export function validateFiles(
+  existing: File[],
+  incoming: File[],
+  {
+    mimeTypes = ACCEPTED_MIME_TYPES,
+    maxFiles = Infinity,
+    minFileBytes = 0,
+    maxFileBytes = MAX_FILE_BYTES,
+    maxTotalBytes = MAX_TOTAL_BYTES,
+  }: { mimeTypes?: readonly string[]; maxFiles?: number; minFileBytes?: number; maxFileBytes?: number; maxTotalBytes?: number } = {},
+): ValidationResult {
   const accepted: File[] = [];
   const rejected: RejectedFile[] = [];
 
   let runningTotal = existing.reduce((sum, f) => sum + f.size, 0);
 
   for (const file of incoming) {
-    if (!isAcceptedMimeType(file.type)) {
+    if (!mimeTypes.includes(file.type)) {
       rejected.push({
         name: file.name,
         reason: `Unsupported file type${file.type ? ` (${file.type})` : ""}`,
       });
       continue;
     }
-    if (file.size > MAX_FILE_BYTES) {
+    if (file.size < minFileBytes) {
+      rejected.push({ name: file.name, reason: "The image is empty" });
+      continue;
+    }
+    if (existing.length + accepted.length >= maxFiles) {
+      rejected.push({ name: file.name, reason: "Only " + maxFiles + " images per message" });
+      continue;
+    }
+    if (file.size > maxFileBytes) {
       rejected.push({
         name: file.name,
-        reason: `Exceeds ${formatBytes(MAX_FILE_BYTES)} per-file limit`,
+        reason: `Exceeds ${formatBytes(maxFileBytes)} per-file limit`,
       });
       continue;
     }
-    if (runningTotal + file.size > MAX_TOTAL_BYTES) {
+    if (runningTotal + file.size > maxTotalBytes) {
       rejected.push({
         name: file.name,
-        reason: `Would exceed ${formatBytes(MAX_TOTAL_BYTES)} total attachment limit`,
+        reason: `Would exceed ${formatBytes(maxTotalBytes)} total attachment limit`,
       });
       continue;
     }

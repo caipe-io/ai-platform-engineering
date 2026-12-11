@@ -31,6 +31,7 @@ from dynamic_agents.models import (
 )
 from dynamic_agents.services.agent_runtime import AgentRuntime
 from dynamic_agents.services.llm_clients import close_all as close_llm_clients
+from dynamic_agents.services.platform_mcp import platform_tool_mode
 
 if TYPE_CHECKING:
     from dynamic_agents.services.mongo import MongoDBService
@@ -218,10 +219,13 @@ class AgentRuntimeCache:
                 # MCP, A2A and credential clients retain the bearer from initialization.
                 # Rebuild them together when the authenticated caller token changes.
                 caller_changed = getattr(runtime, "_auth_bearer", None) != caller_token
+                platform_tools_changed = getattr(runtime, "_platform_tool_mode", None) != platform_tool_mode(
+                    agent_config, get_settings().caipe_api_url, client_context,
+                )
                 if runtime._is_streaming:
                     # Do not tear down a graph while another request is using it.
                     raise RuntimeCapacityError(self._max_size)
-                if caller_changed or format_changed or not await runtime.model_credentials_current(user) or await asyncio.to_thread(runtime.is_stale, agent_config, mcp_servers):
+                if caller_changed or format_changed or platform_tools_changed or not await runtime.model_credentials_current(user) or await asyncio.to_thread(runtime.is_stale, agent_config, mcp_servers):
                     logger.info(
                         "Runtime cache invalidated due to configuration or credentials change for agent %s",
                         agent_config.id,

@@ -43,6 +43,7 @@ export function resolveAgentTheme(agent?: AgentAvatarAgent | null, agentId?: str
 }
 
 export interface AgentAvatarProps {
+  as?: "div" | "span";
   /** Agent object — component extracts theme from agent.ui (or legacy agent.gradient_theme) */
   agent?: AgentAvatarAgent | null;
   /** Stable identity used for an agent-specific fallback when no theme is configured. */
@@ -70,6 +71,7 @@ export interface AgentAvatarProps {
 }
 
 export function AgentAvatar({
+  as: Element = "div",
   agent,
   agentId,
   gradientTheme: gradientThemeOverride,
@@ -85,7 +87,7 @@ export function AgentAvatar({
 }: AgentAvatarProps) {
   if (isLoading) {
     return (
-      <div
+      <Element
         className={cn(
           "flex items-center justify-center shrink-0 bg-muted animate-pulse",
           rounded,
@@ -126,7 +128,7 @@ export function AgentAvatar({
   );
 
   return (
-    <div
+    <Element
       className={cn(
         "flex items-center justify-center shrink-0",
         rounded,
@@ -143,6 +145,6 @@ export function AgentAvatar({
       data-agent-theme={resolvedGradientTheme || "neutral"}
     >
       {renderedIcon}
-    </div>
+    </Element>
   );
 }

@@ -1,4 +1,5 @@
 import { withSkillReferenceLock } from "@/lib/skill-reference-lock";
+import { requireExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
 import {
 getAgentSkillVisibleToUser,
 hydrateAgentSkillTeamShares,
@@ -73,10 +74,6 @@ function validateAncillaryFiles(
   return { valid: true, totalBytes };
 }
 
-function isUserAdmin(user: { email: string; role?: string }): boolean {
-  return user.role === "admin";
-}
-
 /**
  * Extract the content-bearing fields of an `AgentSkill` for the
  * revision history.
@@ -137,81 +134,35 @@ async function saveAgentSkillToMongoDB(config: AgentSkill): Promise<void> {
 async function updateAgentSkillInMongoDB(
   id: string,
   updates: Partial<AgentSkill>,
-  user: { email: string; role?: string },
-): Promise<{ before: AgentSkill | null }> {
-  console.log(`[MongoDB] ========== updateAgentSkillInMongoDB START ==========`);
-  console.log(`[MongoDB] Config ID: ${id}`);
-  console.log(`[MongoDB] User: ${user.email}, IsAdmin: ${isUserAdmin(user)}`);
-
+  request: NextRequest,
+): Promise<{ before: AgentSkill }> {
   const collection = await getCollection<AgentSkill>("agent_skills");
-  console.log(`[MongoDB] Got collection`);
-
   const existing = await collection.findOne({ id });
-  console.log(`[MongoDB] Found existing config:`, {
-    id: existing?.id,
-    name: existing?.name,
-    is_system: existing?.is_system,
-    owner_id: existing?.owner_id,
-    tasks_count: existing?.tasks?.length,
-  });
-
   if (!existing) {
-    console.log(`[MongoDB] ERROR: Config not found`);
     throw new ApiError("Agent config not found", 404);
   }
 
   // Layered authorisation. Built-in lock first so a misconfigured
   // ownership check can't accidentally let a built-in through.
   if (existing.is_system && !canMutateBuiltinSkill(existing)) {
-    console.log(`[MongoDB] ERROR: Built-in skill mutation locked by policy`);
     throw new ApiError(BUILTIN_LOCKED_MESSAGE, 403);
   }
-  console.log(`[MongoDB] Permission checks passed`);
 
+  const hasExpectedRevision = requireExpectedPlatformRevision(request, "skill", existing);
+  const previousUpdatedAt = new Date(existing.updated_at).getTime();
   const updatePayload = {
     ...stripSharedWithTeamsFromMongoFields(updates),
-    updated_at: new Date(),
+    updated_at: new Date(Math.max(Date.now(), Number.isFinite(previousUpdatedAt) ? previousUpdatedAt + 1 : 0)),
   };
-  console.log(`[MongoDB] Update payload:`, JSON.stringify(updatePayload, null, 2));
-  console.log(`[MongoDB] Update payload tasks count:`, updatePayload.tasks?.length);
-  if (updatePayload.tasks && updatePayload.tasks.length > 0) {
-    console.log(`[MongoDB] First task llm_prompt:`, updatePayload.tasks[0].llm_prompt);
-  }
-
-  console.log(`[MongoDB] Executing updateOne...`);
   const updateResult = await collection.updateOne(
-    { id },
+    { id, ...(hasExpectedRevision && {
+      updated_at: existing.updated_at === undefined ? { $exists: false } : existing.updated_at,
+    }) },
     { $set: updatePayload, $unset: { shared_with_teams: "" } },
   );
-  console.log(`[MongoDB] UpdateOne result:`, {
-    matchedCount: updateResult.matchedCount,
-    modifiedCount: updateResult.modifiedCount,
-    acknowledged: updateResult.acknowledged,
-  });
-
-  console.log(`[MongoDB] Fetching updated config for verification...`);
-  const updated = await collection.findOne({ id });
-  console.log(`[MongoDB] Verified updated config:`, {
-    id: updated?.id,
-    name: updated?.name,
-    tasks_count: updated?.tasks?.length,
-    updated_at: updated?.updated_at,
-  });
-  if (updated?.tasks && updated.tasks.length > 0) {
-    console.log(`[MongoDB] First task after update:`, {
-      display_text: updated.tasks[0].display_text,
-      llm_prompt: updated.tasks[0].llm_prompt,
-      subagent: updated.tasks[0].subagent,
-    });
+  if (hasExpectedRevision && updateResult.matchedCount !== 1) {
+    throw new ApiError("The skill changed during save; reload before retrying", 409);
   }
-  console.log(`[MongoDB] ========== updateAgentSkillInMongoDB END ==========`);
-  // Return the pre-update row so the route handler can capture a
-  // revision without doing a duplicate read. We can't return the
-  // post-update doc here because the verification read (`updated`)
-  // is gated behind the same logging-only path; the route layer
-  // overlays the body onto `existing` to derive the post-update
-  // snapshot. Keeping the read here means existing tests that mock
-  // exactly two `findOne` calls keep working.
   return { before: existing };
 }
 
@@ -409,15 +360,6 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
         throw new ApiError("Agent config not found", 404);
       }
       await requireSkillPermission(session, id, "read");
-      console.log(`[API GET] Returning config:`, {
-        id: config.id,
-        name: config.name,
-        tasks_count: config.tasks?.length,
-        updated_at: config.updated_at,
-      });
-      if (config.tasks && config.tasks.length > 0) {
-        console.log(`[API GET] First task llm_prompt:`, config.tasks[0].llm_prompt);
-      }
       const hydrated = await hydrateAgentSkillTeamShares(config);
       return NextResponse.json(hydrated) as NextResponse;
     } else {
@@ -452,10 +394,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
   }
 
   return await withAuth(request, async (req, user, session) => {
-    console.log(`[API PUT] User: ${user.email}, Role: ${user.role}, IsAdmin: ${isUserAdmin(user)}`);
-
     const body: UpdateAgentSkillInput = await request.json();
-    console.log(`[API PUT] Request body:`, JSON.stringify(body, null, 2));
 
     if (Object.keys(body).length === 0) {
       throw new ApiError("At least one field must be provided for update", 400);
@@ -506,7 +445,6 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
         }
       }
       console.log(`[API PUT] Tasks validation passed`);
-      console.log(`[API PUT] First task llm_prompt:`, body.tasks[0].llm_prompt);
     }
 
     let ancillaryWarning: string | undefined;
@@ -549,7 +487,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     const { before: beforeUpdate } = await updateAgentSkillInMongoDB(
       id,
       body,
-      user,
+      request,
     );
     if (beforeUpdate) {
       const merged: AgentSkill = { ...beforeUpdate, ...(body as Partial<AgentSkill>) };

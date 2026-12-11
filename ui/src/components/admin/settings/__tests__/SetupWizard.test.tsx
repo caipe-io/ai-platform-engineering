@@ -225,12 +225,18 @@ describe("SetupWizardSettings", () => {
     const originalFetch = global.fetch;
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/admin/setup-wizard" && !init?.method) return response({ ...setupPayload, data: { ...setupPayload.data,
-        auto_start: true, state: { ...setupPayload.data.state, status: "in_progress", current_step: 1 },
+        auto_start: true, state: { ...setupPayload.data.state, status: "not_started", current_step: 1 },
       } });
       return originalFetch(input, init);
     }) as jest.Mock;
     render(<SetupWizardGate />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open setup checklist" }));
+    const checklist = await screen.findByRole("button", { name: "Setup checklist" });
+    expect(checklist).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(checklist);
+    expect(checklist).toHaveAttribute("aria-expanded", "true");
+    fireEvent.pointerDown(document.body);
+    expect(checklist).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(checklist);
     fireEvent.click(screen.getByRole("button", { name: /restart platform setup/i }));
     await screen.findByRole("heading", { name: "Welcome" });
     await waitFor(() => expect(screen.getByRole("button", { name: /get started/i })).toBeEnabled());
@@ -685,7 +691,9 @@ describe("SetupWizardSettings", () => {
 
   it("offers one-click resume after manually minimizing previously completed setup", async () => {
     const originalFetch = global.fetch;
-    const saved = { ...setupPayload.data, state: { ...setupPayload.data.state, current_step: 2, checklist_hidden: true } };
+    const saved = { ...setupPayload.data, state: { ...setupPayload.data.state,
+      current_step: 2, checklist_hidden: true, selection: { model_id: "model-primary", recipe_id: "sre" },
+    } };
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/admin/setup-wizard" && !init?.method) return response({ success: true, data: saved });
       return originalFetch(input, init);
@@ -694,8 +702,39 @@ describe("SetupWizardSettings", () => {
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Resume setup", exact: true })).not.toBeInTheDocument();
     act(() => { window.dispatchEvent(new CustomEvent("caipe:setup-minimized", { detail: saved })); });
-    fireEvent.click(await screen.findByRole("button", { name: "Resume setup", exact: true }));
+    const resume = await screen.findByRole("button", { name: "Resume setup", exact: true });
+    expect(resume).toHaveTextContent("2/3");
+    expect(resume).toHaveAccessibleDescription("2 of 3 basic tasks ready");
+    expect(screen.getAllByRole("button")).toEqual([resume]);
+    expect(screen.queryByText(/your place is saved/i)).not.toBeInTheDocument();
+    fireEvent.click(resume);
     expect(await screen.findByRole("heading", { name: "Choose a model" })).toBeInTheDocument();
+  });
+
+  it("lets administrators hide and restart paused setup from settings", async () => {
+    const originalFetch = global.fetch;
+    const saved = { ...setupPayload.data, auto_start: true, state: { ...setupPayload.data.state, status: "in_progress", current_step: 2 } };
+    let state = { ...saved.state, checklist_hidden: false };
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/api/admin/setup-wizard") return originalFetch(input, init);
+      if (init?.method === "PATCH") {
+        const action = JSON.parse(String(init.body)).action;
+        if (action === "hide_checklist") state = { ...state, checklist_hidden: true };
+        if (action === "reset") state = { ...state, current_step: 1, checklist_hidden: false };
+        return response({ success: true, data: { state } });
+      }
+      return response({ success: true, data: { ...saved, state } });
+    }) as jest.Mock;
+    render(<><SetupWizardSettings /><SetupWizardGate /></>);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Resume setup", exact: true })).toHaveLength(2));
+    fireEvent.click(screen.getByText("Deployment details", { exact: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide setup reminder" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Resume setup", exact: true })).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Hide setup reminder" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restart platform setup" }));
+    expect(await screen.findByRole("heading", { name: "Welcome" })).toBeInTheDocument();
+    const resets = (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === "PATCH" && JSON.parse(String(init.body)).action === "reset");
+    expect(resets).toHaveLength(1);
   });
 
   it("links to Platform Health instead of duplicating diagnostics and remediation", async () => {

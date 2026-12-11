@@ -1,5 +1,20 @@
-import { Card,CardContent } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AgentCatalogCardSkeleton } from "./AgentCatalogCard";
+
+export function AgentsGridSkeleton({ columns }: { columns: string }) {
+  return (
+    <div aria-busy="true" className="space-y-3" data-testid="agents-grid-skeleton" role="status">
+      <span className="sr-only">Loading agents...</span>
+      <div aria-hidden="true" className="px-2 pb-1.5 pt-0.5">
+        <Skeleton className="h-3 w-16" />
+      </div>
+      <div aria-hidden="true" className="pointer-events-none grid gap-3" style={{ gridTemplateColumns: columns }}>
+        {Array.from({ length: 6 }, (_, index) => <AgentCatalogCardSkeleton key={index} />)}
+      </div>
+    </div>
+  );
+}
 
 export function AgentsListSkeleton({ rows = 6 }: { rows?: number }) {
   return (

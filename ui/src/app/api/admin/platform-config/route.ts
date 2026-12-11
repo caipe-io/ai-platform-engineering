@@ -34,6 +34,12 @@ normalizeRagDefaultSearchTeamSlug,
 RAG_TEAM_SLUG_PATTERN,
 } from '@/lib/rag-settings';
 import { normalizeRagIngestorLimits } from '@/lib/rag-ingestor-limits';
+import { platformMcpOAuth,platformMcpOrigin } from '@/lib/platform-mcp/config';
+import {
+  isPlatformHelperRetentionDays,
+  normalizePlatformHelperRetentionDays,
+  platformHelperEnabled,
+} from '@/lib/platform-mcp/helper-settings.server';
 import { NextRequest,NextResponse } from 'next/server';
 
 const platformConfigCache = createJsonResponseCacheStore();
@@ -48,6 +54,8 @@ interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
   rag_default_search_team_slug?: unknown;
   rag_ingestor_limits?: unknown;
   platform_llm?: unknown;
+  platform_helper_enabled?: unknown;
+  platform_helper_retention_days?: unknown;
   caipe_tour?: { enabled?: unknown; enabled_tours?: unknown };
 }
 
@@ -337,6 +345,10 @@ async function getPlatformConfig(request: NextRequest) {
           : (scheduleEditorEnvFallback ? 'env' : 'fallback'),
         platform_llm: platformLlm,
         platform_llm_source: platformLlm ? 'db' : 'fallback',
+        platform_helper_available: Boolean(platformMcpOrigin()),
+        platform_helper_enabled: platformHelperEnabled(doc?.platform_helper_enabled),
+        platform_helper_retention_days: normalizePlatformHelperRetentionDays(doc?.platform_helper_retention_days),
+        platform_mcp_external_available: Boolean(platformMcpOAuth()),
         slack_victorops_escalation_agent_id: victoropsAgentId ?? victoropsEnvFallback,
         slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
@@ -396,6 +408,24 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       ? normalizePlatformLlm(body.platform_llm)
       : null;
     if (hasPlatformLlmUpdate) update.platform_llm = nextPlatformLlm;
+
+    if (Object.prototype.hasOwnProperty.call(body, 'platform_helper_enabled')) {
+      if (typeof body.platform_helper_enabled !== 'boolean') {
+        throw new ApiError('platform_helper_enabled must be a boolean', 400, 'INVALID_PLATFORM_HELPER_SETTING');
+      }
+      if (body.platform_helper_enabled && !platformMcpOrigin()) {
+        throw new ApiError('Enable Platform MCP in the deployment configuration first.', 409, 'PLATFORM_MCP_UNAVAILABLE');
+      }
+      update.platform_helper_enabled = body.platform_helper_enabled;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'platform_helper_retention_days')) {
+      const days = body.platform_helper_retention_days;
+      if (!isPlatformHelperRetentionDays(days)) {
+        throw new ApiError('Enter a positive whole number of days.', 400, 'INVALID_PLATFORM_HELPER_SETTING');
+      }
+      update.platform_helper_retention_days = days;
+    }
 
     // Slack VictorOps escalation agent (Admin → Integrations → Slack →
     // Advanced). Unlike the platform default this does NOT grant any user
@@ -616,6 +646,12 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
           : {}),
         ...(Object.prototype.hasOwnProperty.call(update, 'slack_victorops_escalation_agent_id')
           ? { slack_victorops_escalation_agent_id: update.slack_victorops_escalation_agent_id }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(update, 'platform_helper_enabled')
+          ? { platform_helper_enabled: platformHelperEnabled(update.platform_helper_enabled) }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(update, 'platform_helper_retention_days')
+          ? { platform_helper_retention_days: update.platform_helper_retention_days }
           : {}),
         ...((Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') || Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled_tours'))
           ? { caipe_tour: {

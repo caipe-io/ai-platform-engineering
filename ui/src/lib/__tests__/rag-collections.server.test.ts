@@ -27,6 +27,7 @@ jest.mock("@/lib/rbac/resource-authz", () => ({
 import {
   collectionMembershipTuple,
   collectionRelationshipTuples,
+  reconcileCollectionRelationships,
   searchableDatasourceIdsForCollectionPublishing,
   removeDatasourceFromAgentPins,
   removeRagCollectionFromAgentPins,
@@ -121,6 +122,21 @@ describe("RAG collection tuple projection", () => {
     expect(
       tuples.some((tuple) => tuple.object.startsWith("knowledge_base:")),
     ).toBe(false);
+  });
+
+  it("projects initial memberships together with the personal owner relationships", async () => {
+    const collection = { ...previous, maintainer_team_slugs: [], reader_team_slugs: [] };
+    await reconcileCollectionRelationships(null, collection);
+
+    expect(mockWriteOpenFgaTuples).toHaveBeenCalledWith({
+      writes: expect.arrayContaining([
+        collectionMembershipTuple("primary", "source-a"),
+        collectionMembershipTuple("primary", "source-b"),
+        { user: "user:owner-sub", relation: "reader", object: "rag_collection:primary" },
+      ]),
+      deletes: [],
+    }, { source: "rag_collection_relationships" });
+    expect(mockWriteOpenFgaTuples.mock.calls[0][0].writes).toHaveLength(5);
   });
 
   it("projects membership as a read-only parent_collection edge", () => {

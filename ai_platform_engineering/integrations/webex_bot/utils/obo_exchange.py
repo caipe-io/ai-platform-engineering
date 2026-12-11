@@ -90,6 +90,8 @@ async def impersonate_user(
         "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "client_id": cfg.bot_client_id,
         "audience": cfg.caipe_platform_audience,
+        # The platform verifies the linked user's required group through UserInfo.
+        "scope": "openid",
     }
     if cfg.bot_client_secret:
         data["client_secret"] = cfg.bot_client_secret

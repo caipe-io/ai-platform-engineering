@@ -43,4 +43,33 @@ describe("SettingsWorkspace",() => {
     expect(PERSONAL_SETTINGS_ROUTES.some((route) => route.id === "developer")).toBe(false);
   });
 
+  it("shows client setup and sign-in instructions in Connect settings", () => {
+    const endpoint = "https://example.test/api/mcp";
+    render(<SettingsWorkspace activeRouteId="connect" connectEndpoint={endpoint} />);
+
+    expect(findSettingsRouteBySegment("connect")).toMatchObject({ href: "/settings/connect", label: "Connect" });
+    expect(screen.getByRole("region", { name: "Connect settings" })).toBeInTheDocument();
+    expect(screen.getByText(/codex mcp add caipe/)).toHaveTextContent("codex mcp login caipe");
+    expect(screen.getByText(/claude mcp add --transport http/)).toHaveTextContent(endpoint);
+    expect(screen.getByRole("button", { name: "Copy Codex commands" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy Claude Code commands" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "OpenCode" })).toBeInTheDocument();
+    expect(screen.getByText("opencode.json")).toBeInTheDocument();
+    expect(screen.getByText("opencode mcp auth caipe")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy OpenCode configuration" })).toBeInTheDocument();
+    const openCodeConfig = screen.getByText(/opencode\.ai\/config\.json/);
+    expect(JSON.parse(openCodeConfig.textContent ?? "")).toEqual({
+      $schema: "https://opencode.ai/config.json",
+      mcp: { servers: { caipe: { type: "remote", url: endpoint } } },
+    });
+    expect(screen.queryByText(/Open a new client session/)).not.toBeInTheDocument();
+  });
+
+  it("offers no configuration when external OAuth is unavailable", () => {
+    render(<SettingsWorkspace activeRouteId="connect" />);
+
+    expect(screen.getByText("External client sign-in is unavailable on this deployment.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "OpenCode" })).not.toBeInTheDocument();
+  });
+
 });

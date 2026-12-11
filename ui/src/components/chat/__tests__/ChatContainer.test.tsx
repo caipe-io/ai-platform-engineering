@@ -96,6 +96,20 @@ it("keeps task provenance on a direct-open chat so run follow-ups work without t
   expect(mockSetActiveConversation).toHaveBeenCalledWith("task-chat");
 });
 
+it("updates the browser tab title when the open conversation is renamed", async () => {
+  mockState.conversations = [{
+    id: "task-chat", title: "New Conversation", createdAt: new Date(), updatedAt: new Date(), messages: [],
+    streamEvents: [], participants: [{ type: "agent", id: "example-agent" }],
+  }];
+  const view = render(<ChatContainer />);
+  await waitFor(() => expect(document.title).toContain("Example agent · Chat"));
+  expect(document.title).not.toContain("New Conversation");
+
+  mockState.conversations = [{ ...mockState.conversations[0], title: "Review deployment plan" }];
+  view.rerender(<ChatContainer />);
+  expect(document.title).toContain("Review deployment plan · Example agent · Chat");
+});
+
 describe("informational logging", () => {
   type WithConfig = { __APP_CONFIG__?: { uiDebugLogging?: boolean } };
   let logSpy: jest.SpyInstance;

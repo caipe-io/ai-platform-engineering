@@ -559,6 +559,7 @@ function ApplicationNavigationContents({
               >
                 <CollapsedNavigationFlyout
                   active={active}
+                  data-tour={item.key === "knowledge" ? "knowledge-bases" : undefined}
                   icon={Icon}
                   label={item.label}
                 >
@@ -607,6 +608,7 @@ function ApplicationNavigationContents({
               aria-current={active && !appSections ? "page" : undefined}
               aria-label={collapsed ? item.label : undefined}
               className={cn(className, appSections && "min-w-0 w-auto flex-1 rounded-r-none")}
+              data-tour={item.key === "schedules" ? "schedules" : undefined}
               href={item.href}
               onClick={closeMobileNavigation}
               prefetch
@@ -673,6 +675,7 @@ function ApplicationNavigationContents({
               aria-controls={sectionNavigationId}
               aria-current={active ? "page" : undefined}
               aria-expanded={contextExpanded}
+              data-tour={item.key === "knowledge" ? "knowledge-bases" : undefined}
               className={className}
               onClick={toggleContext}
               type="button"
@@ -838,6 +841,7 @@ export function ApplicationNavigationMenuButton(): React.ReactElement | null {
   return (
     <button
       aria-label="Open navigation"
+      data-tour="application-navigation-menu"
       className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
       onClick={applicationNavigation.openMobileNavigation}
       type="button"

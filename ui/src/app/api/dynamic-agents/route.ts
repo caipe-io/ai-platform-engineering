@@ -1,4 +1,5 @@
 import { withSkillReferenceLock, assertSavedSkillsExist } from "@/lib/skill-reference-lock";
+import { agentHasKnowledgeBaseSearch, platformChangeEnablesKnowledgeBaseSearch, requireExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
 import { normalizeSkillPackagePins } from "@/lib/skill-package-pins";
 /**
  * API routes for Dynamic Agents management.
@@ -7,7 +8,7 @@ import { normalizeSkillPackagePins } from "@/lib/skill-package-pins";
  * The gateway owns all config writes — DA is a pure runtime reader.
  */
 
-import { projectAgentAppIdentity } from "@/lib/agentic-apps/agent-catalog";
+import { filterVisibleCatalogAgents, getAgentCatalogRelationships } from "@/lib/agent-catalog-visibility";
 import {
   ApiError,
   getAuthFromBearerOrSession,
@@ -17,6 +18,7 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
+import { normalizeRagCollectionIds, requireSubagentSelection, validateRagCollectionSelection } from "@/lib/dynamic-agent-config.server";
 import { readRemoteAgentRegistry } from "@/lib/remote-agent-registry.server";
 import { normalizeHarnessId } from "@/lib/agent-presentation";
 import { withAgentMutationLock } from "@/lib/agent-mutation-lock";
@@ -27,19 +29,13 @@ import {
   proxyHarnessEngine,
 } from "@/lib/harness-engine-proxy";
 import {
-  RAG_COLLECTION_ID_PATTERN,
-  RAG_COLLECTIONS_COLLECTION,
-} from "@/lib/rag-collections.server";
-import {
   allowedToolsFromAgent,
   deleteAllAgentToolTuples,
   reconcileAgentRelationships,
 } from "@/lib/rbac/openfga-agent-tools";
 import { cascadeDeleteAutonomousTasksForAgent } from "@/lib/dynamic-agents/autonomousTaskCascade";
-import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
 import { caipeOrgKey } from "@/lib/rbac/organization";
 import {
-  getPlatformDefaultAgentId,
   isPlatformDefaultAgent,
 } from "@/lib/rbac/platform-default";
 import {
@@ -64,8 +60,7 @@ import type {
   SubAgentRef,
   VisibilityType,
 } from "@/types/dynamic-agent";
-import { type RagCollection } from "@/types/rag-collection";
-import { Collection, ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 
 const PLATFORM_DEFAULT_VISIBILITY_ERROR =
@@ -414,41 +409,6 @@ function normalizeDatasourceIds(value: unknown): string[] | undefined {
   return ids;
 }
 
-function normalizeRagCollectionIds(value: unknown): string[] | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value)) {
-    throw new ApiError(
-      "rag_collection_ids must be an array of knowledge base ids",
-      400,
-      "INVALID_RAG_COLLECTION_IDS",
-    );
-  }
-  if (value.length > 50) {
-    throw new ApiError(
-      "An agent cannot select more than 50 knowledge bases",
-      400,
-      "TOO_MANY_RAG_COLLECTIONS",
-    );
-  }
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  for (const item of value) {
-    const id = normalizeString(item);
-    if (!id || !RAG_COLLECTION_ID_PATTERN.test(id)) {
-      throw new ApiError(
-        "rag_collection_ids must contain only valid knowledge base ids",
-        400,
-        "INVALID_RAG_COLLECTION_IDS",
-      );
-    }
-    if (!seen.has(id)) {
-      seen.add(id);
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
 async function validateDatasourceSelection(
   datasourceIds: string[] | undefined,
   ownerTeamSlug: string | null,
@@ -472,44 +432,6 @@ async function validateDatasourceSelection(
       `Neither you nor the Owner team has Search access to: ${denied.join(", ")}`,
       403,
       "DATASOURCE_NOT_ACCESSIBLE",
-    );
-  }
-}
-
-async function validateRagCollectionSelection(
-  collectionIds: string[] | undefined,
-  session: ResourceAuthzSession,
-): Promise<void> {
-  if (!collectionIds?.length) return;
-  const collection = await getCollection<RagCollection>(
-    RAG_COLLECTIONS_COLLECTION,
-  );
-  const existing = await collection
-    .find({ _id: { $in: collectionIds } } as never)
-    .project({ _id: 1 })
-    .toArray();
-  const existingIds = new Set(existing.map((row) => row._id));
-  const missing = collectionIds.filter((id) => !existingIds.has(id));
-  if (missing.length > 0) {
-    throw new ApiError(
-      `These knowledge bases do not exist: ${missing.join(", ")}`,
-      400,
-      "RAG_COLLECTION_NOT_FOUND",
-    );
-  }
-  const readable = await filterResourcesByPermission(
-    session,
-    collectionIds.map((id) => ({ id })),
-    { type: "rag_collection", action: "read", id: (row) => row.id },
-    { bypassForOrgAdmin: true },
-  );
-  const readableIds = new Set(readable.map((row) => row.id));
-  const denied = collectionIds.filter((id) => !readableIds.has(id));
-  if (denied.length > 0) {
-    throw new ApiError(
-      `You do not have access to these knowledge bases: ${denied.join(", ")}`,
-      403,
-      "RAG_COLLECTION_NOT_ACCESSIBLE",
     );
   }
 }
@@ -591,63 +513,6 @@ async function requireAgentWritePermission(
   await requireAgentPermission(session, agentId, "write");
 }
 
-/**
- * Validate that subagents have compatible visibility with parent.
- *
- * Rules:
- * - Private agent → can use private, team, or global subagents
- * - Team agent → can use team or global subagents
- * - Global agent → can only use global subagents
- */
-async function validateSubagentVisibility(
-  session: Parameters<typeof requireAgentPermission>[0],
-  parentVisibility: VisibilityType,
-  subagents: SubAgentRef[],
-  collection: Collection<DynamicAgentConfig>,
-): Promise<{ valid: boolean; error?: string }> {
-  if (!subagents || subagents.length === 0) return { valid: true };
-
-  for (const ref of subagents) {
-    if (typeof ref?.agent_id !== "string" || !ref.agent_id) {
-      throw new ApiError("Invalid subagent ID", 400);
-    }
-    await requireAgentPermission(session, ref.agent_id, "use");
-    const sub = await collection.findOne({ _id: { $eq: ref.agent_id } });
-    if (!sub) {
-      return {
-        valid: false,
-        error: `Subagent "${ref.agent_id}" not found`,
-      };
-    }
-
-    // Sub agents read from the DB may still carry the legacy "private" visibility
-    // until the migration script rewrites them. Treat any non team/global value as
-    // private for the purpose of these checks.
-    const subVis = sub.visibility as LegacyVisibilityType;
-
-    // Global parent → only global subagents
-    if (parentVisibility === "global" && subVis !== "global") {
-      return {
-        valid: false,
-        error: `Global agents can only use global subagents. "${sub.name}" is ${subVis}.`,
-      };
-    }
-    // Team parent → team or global subagents only
-    if (
-      parentVisibility === "team" &&
-      subVis !== "team" &&
-      subVis !== "global"
-    ) {
-      return {
-        valid: false,
-        error: `Team agents can only use team or global subagents. "${sub.name}" is ${subVis}.`,
-      };
-    }
-  }
-
-  return { valid: true };
-}
-
 // ═══════════════════════════════════════════════════════════════
 // GET — list agents
 // ═══════════════════════════════════════════════════════════════
@@ -705,23 +570,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   const normalizedItems = allItems.map((item) =>
     normalizeAgentDoc(item as unknown as Record<string, unknown>),
   ) as unknown as DynamicAgentConfig[];
-  const platformDefaultAgentId = await getPlatformDefaultAgentId();
-  const scopedItems = await filterAgentsByOwnershipScopeForSession(
-    session,
-    normalizedItems,
-    platformDefaultAgentId,
-  );
-  const listTarget = {
-    type: "agent" as const,
-    action: enabledOnly ? ("use" as const) : ("discover" as const),
-    id: (agent: DynamicAgentConfig) => String(agent._id),
-  };
-  const visibleItems = await filterResourcesByPermission(
-    session,
-    scopedItems,
-    listTarget,
-  );
-  const projectedItems = projectAgentAppIdentity(visibleItems, session, { availableOnly: enabledOnly });
+  const projectedItems = await filterVisibleCatalogAgents(session, normalizedItems, { availableOnly: enabledOnly });
   let catalog: (DynamicAgentConfig | import("@/types/dynamic-agent").ConnectedAgentCatalogEntry)[] = source === "connected" ? [] : projectedItems;
   let registryError: string | undefined;
   if (unified && source !== "created") {
@@ -748,10 +597,15 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     nativePage.map((agent) => String(agent._id)),
   );
 
-  const readiness = await getHarnessToolReadiness(nativePage);
+  const [readiness, relationships] = await Promise.all([
+    getHarnessToolReadiness(nativePage),
+    getAgentCatalogRelationships(session, nativePage),
+  ]);
   const items: AgentCatalogEntry[] = pageItems.map((agent) => "catalog_source" in agent ? agent : ({
     ...(agent as DynamicAgentConfig),
     permissions: agentRowPermissionsOrDefault(rows, String(agent._id)),
+    catalog_relationship: relationships.get(String(agent._id))?.relationship,
+    catalog_created_by_you: relationships.get(String(agent._id))?.createdByYou,
     ...(readiness.has(String(agent._id)) && { execution_readiness: readiness.get(String(agent._id)) }),
   }));
 
@@ -876,15 +730,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     // Subagent visibility validation
     const subagents: SubAgentRef[] = body.subagents ?? [];
     if (subagents.length > 0) {
-      const result = await validateSubagentVisibility(
-        session,
-        visibility,
-        subagents,
-        collection,
-      );
-      if (!result.valid) {
-        throw new ApiError(result.error!, 400);
-      }
+      await requireSubagentSelection(session, visibility, subagents, collection);
     }
 
     // Resolve `shared_with_teams` (which historically held Mongo `_id`
@@ -1047,6 +893,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
       403,
     );
   }
+  const hasExpectedRevision = requireExpectedPlatformRevision(request, "agent", agent);
 
   // Build update with explicit field allowlist
   const updateData = pickMutableFields(body);
@@ -1109,6 +956,10 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
   const requestedCollectionIds = collectionSelectionChanged
     ? normalizeRagCollectionIds(body.rag_collection_ids)
     : undefined;
+  const enableKnowledgeBaseSearch = platformChangeEnablesKnowledgeBaseSearch(request);
+  if (enableKnowledgeBaseSearch && (!hasExpectedRevision || !requestedCollectionIds?.length)) {
+    throw new ApiError("Enabling Knowledge Base search requires a reviewed, nonempty Knowledge Base selection", 400);
+  }
   const collectionCleared =
     collectionSelectionChanged && requestedCollectionIds === undefined;
   if (collectionCleared) {
@@ -1162,15 +1013,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
   }
 
   if (finalSubagents.length > 0) {
-    const result = await validateSubagentVisibility(
-      session,
-      finalVisibility,
-      finalSubagents,
-      collection,
-    );
-    if (!result.valid) {
-      throw new ApiError(result.error!, 400);
-    }
+    await requireSubagentSelection(session, finalVisibility, finalSubagents, collection);
   }
 
   // Resolve `shared_with_teams` on update so the OpenFGA reconciler
@@ -1272,9 +1115,6 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     : agent.rag_collection_ids == null
       ? undefined
       : normalizeRagCollectionIds(agent.rag_collection_ids);
-  const finalAllowedTools = (updateData.allowed_tools ??
-    agent.allowed_tools ??
-    {}) as Record<string, string[] | boolean>;
   if (datasourceSelectionChanged || resolvedOwnership.transferred) {
     await validateDatasourceSelection(
       finalDatasourceIds,
@@ -1291,12 +1131,34 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     if (!current || new Date(current.updated_at ?? 0).getTime() !== new Date(agent.updated_at ?? 0).getTime()) {
       throw new ApiError("The agent changed during save; reload before retrying", 409);
     }
+    requireExpectedPlatformRevision(request, "agent", current);
+    if (hasExpectedRevision && updateData.builtin_tools) {
+      // Reviewed tool toggles preserve each tool's other settings.
+      const saved = (current.builtin_tools ?? {}) as Record<string, object | undefined>;
+      const toggles = updateData.builtin_tools as Record<string, { enabled: boolean }>;
+      updateData.builtin_tools = {
+        ...saved,
+        ...Object.fromEntries(Object.entries(toggles).map(([id, toggle]) => [id, { ...saved[id], ...toggle }])),
+      };
+    }
+    const previousAllowedTools = allowedToolsFromAgent(current);
+    if (enableKnowledgeBaseSearch) {
+      delete updateData.allowed_tools;
+      if (!agentHasKnowledgeBaseSearch({ allowed_tools: previousAllowedTools })) {
+        const previousKnowledgeTools = previousAllowedTools["knowledge-base"];
+        updateData.allowed_tools = {
+          ...previousAllowedTools,
+          "knowledge-base": [...(Array.isArray(previousKnowledgeTools) ? previousKnowledgeTools : []), "search"],
+        };
+      }
+    }
+    const finalAllowedTools = (updateData.allowed_tools ?? previousAllowedTools) as Record<string, string[] | boolean>;
     // SDK availability is enforced from the agent row at admission; changing
     // only that flag does not change its published provider configuration.
     const availabilityOnly = nextHarnessId !== "dynamic_agents" && body.harness_save === undefined &&
       !isTransferRequest && Object.keys(updateData).every(field => ["enabled", "updated_at"].includes(field)) &&
       typeof updateData.enabled === "boolean" && Object.keys(unsetData).length === 0;
-    const execution = availabilityOnly ? null : await prepareAgentExecution({ ...agent, ...updateData }, requireStableSubject(session), body.harness_save);
+    const execution = availabilityOnly ? null : await prepareAgentExecution({ ...current, ...updateData }, requireStableSubject(session), body.harness_save);
     if (execution) updateData.execution_blueprint_version = execution.version;
 
     // Resolve the unlinked SA grant state whenever the Everyone grant is being
@@ -1309,7 +1171,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
 
     const relationships = {
       agentId: id,
-      previousAllowedTools: allowedToolsFromAgent(agent),
+      previousAllowedTools,
       nextAllowedTools: finalAllowedTools,
       ownerSubject: agent.owner_subject ?? agent.owner_id,
       organizationId: caipeOrgKey(),
@@ -1335,7 +1197,9 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
       const updated = await withSkillReferenceLock(nextSkills, async () => {
         await assertSavedSkillsExist(nextSkills, Object.keys(updateData.skill_pins ?? agent.skill_pins ?? {}));
         return collection.findOneAndUpdate(
-        { _id: id, ...(execution && { updated_at: agent.updated_at }) },
+        { _id: id, ...((execution || hasExpectedRevision) && {
+          updated_at: agent.updated_at === undefined ? { $exists: false } : agent.updated_at,
+        }) },
         Object.keys(unsetData).length > 0
           ? { $set: updateData, $unset: unsetData }
           : { $set: updateData },
@@ -1354,7 +1218,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
       await reconcileAgentRelationships({
         ...relationships,
         previousAllowedTools: finalAllowedTools,
-        nextAllowedTools: allowedToolsFromAgent(agent),
+        nextAllowedTools: previousAllowedTools,
         ownerTeamSlug: transferPreviousOwner ?? nextOwnerTeamSlug,
         previousOwnerTeamSlug: nextOwnerTeamSlug,
         nextSharedTeamSlugs: previousSharedTeamSlugs,

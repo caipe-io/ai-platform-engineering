@@ -170,6 +170,7 @@ export interface WebSourceSettings {
   chunk_overlap?: number;
   user_agent?: string | null;
   allow_non_public_urls?: boolean;
+  restrict_to_url_scope?: boolean;
   auth_headers?: WebAuthHeader[];
 }
 

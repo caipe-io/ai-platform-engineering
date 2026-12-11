@@ -89,6 +89,102 @@ describe("admin platform-config route", () => {
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.caipe_tour).toEqual({ enabled: false, enabled_tours: ["chat"] });
   });
 
+  describe("CAIPE helper", () => {
+    const savedEnv = process.env;
+    beforeEach(() => {
+      process.env = {
+        ...savedEnv,
+        CAIPE_PLATFORM_MCP_ENABLED: "true",
+        CAIPE_PLATFORM_MCP_OAUTH_ENABLED: "true",
+        CAIPE_UNSAFE_RBAC_BYPASS: "false",
+        NEXTAUTH_URL: "https://example.test",
+        OIDC_ISSUER: "https://id.example.test/realms/example",
+      };
+    });
+    afterEach(() => { process.env = savedEnv; });
+
+    function patch(enabled: unknown) {
+      return request("/api/admin/platform-config", {
+        method: "PATCH",
+        body: JSON.stringify({ platform_helper_enabled: enabled }),
+      });
+    }
+
+    it("saves the helper switch independently of the deployment's external OAuth", async () => {
+      const { GET, PATCH } = await import("../route");
+      const doc: Record<string, unknown> = {};
+      const col = {
+        findOne: jest.fn(async () => doc),
+        updateOne: jest.fn(async (_filter, { $set }) => Object.assign(doc, $set)),
+      };
+      mockGetCollection.mockResolvedValue(col);
+      const read = async () => (await (await GET(request("/api/admin/platform-config?refresh=true"))).json()).data;
+      expect(await read()).toMatchObject({
+        platform_helper_available: true, platform_helper_enabled: true, platform_mcp_external_available: true,
+      });
+      expect((await (await PATCH(patch(false))).json()).data).toEqual({ platform_helper_enabled: false });
+      expect(col.updateOne.mock.calls[0][1].$set).toEqual({
+        platform_helper_enabled: false, updated_at: expect.any(Date), updated_by: "admin@example.com",
+      });
+      expect(await read()).toMatchObject({ platform_helper_enabled: false, platform_mcp_external_available: true });
+      expect((await (await PATCH(patch(true))).json()).data).toEqual({ platform_helper_enabled: true });
+      expect(await read()).toMatchObject({ platform_helper_enabled: true });
+    });
+
+    it("denies non-admin writes without touching configuration", async () => {
+      const { PATCH } = await import("../route");
+      mockRequireAdmin.mockRejectedValueOnce(new Error("admin required"));
+      await expect(PATCH(patch(false))).rejects.toThrow("admin required");
+      expect(mockRequireAdmin).toHaveBeenCalledWith(expect.anything(), "admin_ui", "admin");
+      expect(mockGetCollection).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid values and cannot enable the helper on an unconfigured deployment", async () => {
+      const { GET, PATCH } = await import("../route");
+      await expect(PATCH(patch("true"))).rejects.toMatchObject({ statusCode: 400 });
+      process.env.CAIPE_PLATFORM_MCP_ENABLED = "false";
+      await expect(PATCH(patch(true))).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockGetCollection).not.toHaveBeenCalled();
+      expect((await (await GET(request("/api/admin/platform-config?refresh=true"))).json()).data).toMatchObject({
+        platform_helper_available: false, platform_helper_enabled: false, platform_mcp_external_available: false,
+      });
+    });
+
+    it("defaults to 90 days and persists retention without exposing or changing a legacy collection setting", async () => {
+      const { GET, PATCH } = await import("../route");
+      const { getPlatformHelperRetentionDays } = await import("@/lib/platform-mcp/helper-settings.server");
+      const legacy = { id: "example-collection", created_at: "2026-01-01T00:00:00.000Z" };
+      const doc: Record<string, unknown> = { platform_helper_knowledge: legacy };
+      const updateOne = jest.fn(async (_filter, { $set }) => Object.assign(doc, $set));
+      mockGetCollection.mockResolvedValue({ findOne: async () => doc, updateOne });
+      const read = async () => (await (await GET(request("/api/admin/platform-config?refresh=true"))).json()).data;
+      const defaults = await read();
+      expect(defaults.platform_helper_retention_days).toBe(90);
+      expect(defaults).not.toHaveProperty("platform_helper_collection_id");
+      expect(defaults).not.toHaveProperty("platform_helper_knowledge");
+      await expect(getPlatformHelperRetentionDays()).resolves.toBe(90);
+      const response = await PATCH(request("/api/admin/platform-config", {
+        method: "PATCH", body: JSON.stringify({ platform_helper_retention_days: 120 }),
+      }));
+      expect((await response.json()).data).toEqual({ platform_helper_retention_days: 120 });
+      expect(updateOne.mock.calls[0][1].$set).toEqual({
+        platform_helper_retention_days: 120, updated_at: expect.any(Date), updated_by: "admin@example.com",
+      });
+      expect(doc.platform_helper_knowledge).toEqual(legacy);
+      expect((await read()).platform_helper_retention_days).toBe(120);
+      await expect(getPlatformHelperRetentionDays()).resolves.toBe(120);
+    });
+
+    it.each([0, -1, 1.5, "90", null, Number.MAX_SAFE_INTEGER + 1])("rejects an invalid retention period: %p", async days => {
+      const { PATCH } = await import("../route");
+      await expect(PATCH(request("/api/admin/platform-config", {
+        method: "PATCH", body: JSON.stringify({ platform_helper_retention_days: days }),
+      }))).rejects.toMatchObject({ statusCode: 400 });
+      expect(mockGetCollection).not.toHaveBeenCalled();
+    });
+
+  });
+
   it("saves an explicit empty tour selection without touching other config", async () => {
     const { PATCH } = await import("../route");
     const col = { updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };

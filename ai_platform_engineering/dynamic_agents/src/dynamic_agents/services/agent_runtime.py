@@ -40,7 +40,7 @@ from llm_wrapper.bedrock_family import resolve_bedrock_client
 from pymongo import MongoClient
 
 from dynamic_agents.auth.authz import require_agent_use_permission
-from dynamic_agents.auth.token_context import get_caller_token
+from dynamic_agents.auth.token_context import get_caller_token, platform_bot_chat_ticket
 from dynamic_agents.config import Settings, get_settings
 from dynamic_agents.metrics import metrics as prom_metrics
 from dynamic_agents.models import (
@@ -59,6 +59,7 @@ from dynamic_agents.models import (
 from dynamic_agents.services.app_context_prompt import AppContextPromptMiddleware
 from dynamic_agents.services.attachment_store import (
     AttachmentStore,
+    ExpiringAttachmentStore,
     build_attachment_store,
 )
 from dynamic_agents.services.builtin_tools import (
@@ -98,6 +99,38 @@ from dynamic_agents.services.model_capabilities import (
 )
 from dynamic_agents.services.model_connections import ResolvedModel, resolve_registered_model
 from dynamic_agents.services.mongo_checkpoint import MongoDBSaver
+from dynamic_agents.services.platform_helper import PLATFORM_HELPER_CHECKPOINT_TTL, show_me
+from dynamic_agents.services.platform_helper_docs import search_caipe_documentation
+from dynamic_agents.services.platform_helper_page import (
+    HelperPageMiddleware,
+    build_helper_page_tool,
+)
+from dynamic_agents.services.platform_mcp import (
+    PLATFORM_BOT_MANAGEMENT_INSTRUCTIONS,
+    PLATFORM_CHANGE_STATUS_INSTRUCTIONS,
+    PLATFORM_MANAGEMENT_OFF_INSTRUCTIONS,
+    PLATFORM_MANAGEMENT_UNAVAILABLE_INSTRUCTIONS,
+    PLATFORM_NATIVE_TOOL_NAMES,
+    PLATFORM_PROMPT_INSTRUCTIONS,
+    PLATFORM_PROPOSAL_TOOL_NAMES,
+    PlatformHelperAgentConfig,
+    build_bot_platform_tools,
+    build_platform_helper_tools,
+    build_platform_prompt_tools,
+    platform_tool_mode,
+    platform_tools_enabled,
+    read_platform_proposal,
+)
+from dynamic_agents.services.platform_review import (
+    PLATFORM_REVIEW_REQUIRED_MESSAGE,
+    PLATFORM_REVIEW_STATUS,
+    PLATFORM_REVIEW_TOOL,
+    PLATFORM_REVIEW_TYPE,
+    PlatformChangeReviewMiddleware,
+    PlatformReviewResumeError,
+    platform_review_change_id,
+    platform_review_turn,
+)
 from dynamic_agents.services.remote_agent_subagent import create_remote_agent_subagent
 from dynamic_agents.services.remote_agent_tool import create_remote_agent_tool
 from dynamic_agents.services.skills import build_skills_files, detect_missing_skills, load_skills, verify_skill_pins
@@ -156,11 +189,12 @@ def _with_general_purpose_tool_result_recovery(
     built-in ``general-purpose`` subagent. An explicit same-name specification
     suppresses that default while preserving the public ``task`` tool contract.
     """
+    parent_only_tools = PLATFORM_PROPOSAL_TOOL_NAMES | {"submit_structured_response"}
     recovered_general_purpose = {
         **GENERAL_PURPOSE_SUBAGENT,
-        "tools": [tool for tool in tools if getattr(tool, "name", None) != "submit_structured_response"],
+        "tools": [tool for tool in tools if getattr(tool, "name", None) not in parent_only_tools],
         "model": model,
-        "interrupt_on": {name: policy for name, policy in interrupt_on.items() if name != "submit_structured_response"},
+        "interrupt_on": {name: policy for name, policy in interrupt_on.items() if name not in parent_only_tools},
         "middleware": [ToolCallRecoveryMiddleware(), ToolResultInvariantMiddleware()],
     }
     configured_subagents = [
@@ -344,6 +378,9 @@ def _mb(num_bytes: int) -> str:
     return f"{mb:.0f}MB" if mb == int(mb) else f"{mb:.1f}MB"
 
 
+SKIP_STORAGE_UNAVAILABLE = "attachment_storage_unavailable"
+
+
 def _skip_phrase(
     skip: SkippedFile,
     model_id: str | None = None,
@@ -367,6 +404,8 @@ def _skip_phrase(
     if skip.reason == SKIP_TURN_TOO_LARGE:
         limit = f" ({_mb(max_turn_bytes)} max)" if max_turn_bytes else ""
         return f"the attachments exceed the per-message size limit{limit}"
+    if skip.reason == SKIP_STORAGE_UNAVAILABLE:
+        return "private attachment storage is temporarily unavailable"
     # SKIP_UNSUPPORTED_BY_PROVIDER (default)
     return f"its file type ({skip.mime_type}) isn't supported for model input"
 
@@ -454,6 +493,7 @@ def _build_user_content(
     max_file_bytes: int = 0,
     max_turn_bytes: int = 0,
     store: "AttachmentStore | None" = None,
+    require_file_store: bool = False,
 ) -> "tuple[str | list[dict[str, Any]], list[SkippedFile]]":
     """Build the user-turn content for the agent's message list.
 
@@ -559,6 +599,9 @@ def _build_user_content(
         needs_text_source = (
             is_anthropic and block_type == "file" and f.mime_type in TEXT_DOCUMENT_MIME_TYPES
         )
+        if require_file_store and (store is None or not f.data):
+            skipped.append(SkippedFile(f.name, f.mime_type, SKIP_STORAGE_UNAVAILABLE))
+            continue
         if store is not None and f.data:
             # Reference form: upload bytes once (content-addressed) and persist
             # only the key. The rehydration middleware turns this back into the
@@ -571,6 +614,10 @@ def _build_user_content(
                 key = store.put(raw, content_type=f.mime_type)
                 block["source"] = {"store_key": key}
             except Exception as exc:  # noqa: BLE001 — never fail the turn on storage
+                if require_file_store:
+                    logger.warning("Private helper image storage is unavailable")
+                    skipped.append(SkippedFile(f.name, f.mime_type, SKIP_STORAGE_UNAVAILABLE))
+                    continue
                 logger.warning(
                     f"[stream] Attachment store put failed for '{f.name!r}' "
                     f"({f.mime_type}); falling back to inline: {exc}"
@@ -623,6 +670,8 @@ class AgentRuntime:
         self._user = user
         self._client_context = client_context.model_copy(deep=True) if client_context else None
         self._auth_bearer: str | None = get_caller_token(user)
+        self._platform_tool_mode = platform_tool_mode(config, self.settings.caipe_api_url, client_context)
+        self._platform_mcp_available = self._platform_tool_mode is not None
         # Spec 104: never silently substitute the dynamic-agents service
         # account token here — the runtime must run with the user's OBO
         # token so AgentGateway/OpenFGA can evaluate the signed active-team
@@ -785,6 +834,13 @@ class AgentRuntime:
         """
         if not self._attachment_store_built:
             self._attachment_store_built = True
+            if isinstance(self.config, PlatformHelperAgentConfig):
+                if self._mongo_client is not None and self._session_id:
+                    db = self._mongo_client[self.settings.mongodb_database]
+                    self._attachment_store = ExpiringAttachmentStore(
+                        db["platform_helper_attachment_blobs"], self._session_id, PLATFORM_HELPER_CHECKPOINT_TTL
+                    )
+                return self._attachment_store
             try:
                 self._attachment_store = build_attachment_store(self.settings)
                 logger.info(
@@ -1019,11 +1075,21 @@ class AgentRuntime:
         if builtin_tools:
             tools = tools + builtin_tools
 
-        # 2b. Resolve selected A2A transports; native mode registers them as subagents
+        # Proposal events use names reserved for the built-in platform tools.
         remote_agent_tools = await self._build_remote_agent_tools()
         native_remote = self._uses_remote_subagents(self.config)
         if not native_remote:
             tools = tools + remote_agent_tools
+        tools = [tool for tool in tools if tool.name not in PLATFORM_NATIVE_TOOL_NAMES]
+
+        if isinstance(self.config, PlatformHelperAgentConfig) and self._platform_mcp_available:
+            tools.extend(build_platform_helper_tools(self.settings.caipe_api_url, self.config.model))
+            tools.append(search_caipe_documentation)
+            tools.append(build_helper_page_tool(self.settings.caipe_api_url))
+            tools.append(show_me)
+        elif self._platform_mcp_available:
+            build_tools = build_platform_prompt_tools if self._platform_tool_mode == "web" else build_bot_platform_tools
+            tools.extend(build_tools(self.settings.caipe_api_url, self.config.id))
 
         # 3. Wrap all tools with error handling
         #    Exceptions become LLM-visible "ERROR: ..." strings instead of crashing the agent loop.
@@ -1043,6 +1109,19 @@ class AgentRuntime:
 
         if response_format:
             system_prompt += build_structured_response_instruction(response_format)
+        system_prompt += PLATFORM_CHANGE_STATUS_INSTRUCTIONS
+        if not self._platform_mcp_available and not isinstance(self.config, PlatformHelperAgentConfig):
+            system_prompt += (
+                PLATFORM_MANAGEMENT_UNAVAILABLE_INSTRUCTIONS
+                if platform_tools_enabled(self.config) else PLATFORM_MANAGEMENT_OFF_INSTRUCTIONS
+            )
+        if self._platform_mcp_available and not isinstance(self.config, PlatformHelperAgentConfig):
+            if self._platform_tool_mode != "web":
+                system_prompt += PLATFORM_BOT_MANAGEMENT_INSTRUCTIONS
+                if self._platform_tool_mode == "shared_bot":
+                    system_prompt += "\nThis turn is in a shared channel.\n"
+            else:
+                system_prompt += PLATFORM_PROMPT_INSTRUCTIONS
 
         # 5. Instantiate LLM
         logger.info(
@@ -1226,6 +1305,9 @@ class AgentRuntime:
             isinstance(middleware, PIIMiddleware) for middleware in middleware_stack
         ):
             middleware_stack.insert(0, AppContextPromptMiddleware())
+        if isinstance(self.config, PlatformHelperAgentConfig) and self._platform_mcp_available:
+            middleware_stack.insert(0, HelperPageMiddleware())
+        middleware_stack.insert(0, PlatformChangeReviewMiddleware())
         # Prepend skills middleware so it runs before other middleware
         if skills_middleware:
             middleware_stack = [skills_middleware] + middleware_stack
@@ -1823,6 +1905,7 @@ class AgentRuntime:
             tools.extend(builtin_tools)
 
         # 4. Wrap all subagent tools with error handling
+        tools = [tool for tool in tools if tool.name not in PLATFORM_NATIVE_TOOL_NAMES]
         if tools:
             tools = wrap_tools_with_error_handling(tools, agent_name=subagent_config.name)
 
@@ -2186,6 +2269,12 @@ class AgentRuntime:
         self._cancelled = cancellation_event.is_set() if cancellation_event else False
         if self._cancelled:
             return
+        pending = await self.has_pending_interrupt(session_id, strict=True)
+        if pending and pending.get("tool_name") == PLATFORM_REVIEW_TOOL:
+            message = PLATFORM_REVIEW_REQUIRED_MESSAGE
+            if platform_bot_chat_ticket.get():
+                message += f" If you already decided or the review is unavailable, reply with `continue {pending['tool_args']['change_id']}`."
+            raise PlatformReviewResumeError(message)
 
         config = self._build_stream_config(session_id, user_id, trace_id)
         run_id = f"run-{uuid4().hex[:12]}"
@@ -2249,7 +2338,8 @@ class AgentRuntime:
         model_id = self._resolved_model_id
         max_file_bytes = self.settings.max_input_file_bytes
         max_turn_bytes = self.settings.max_input_turn_bytes
-        user_content, skipped_files = _build_user_content(
+        user_content, skipped_files = await asyncio.to_thread(
+            _build_user_content,
             message,
             files,
             get_model_capabilities(model_id),
@@ -2258,6 +2348,7 @@ class AgentRuntime:
             max_file_bytes=max_file_bytes,
             max_turn_bytes=max_turn_bytes,
             store=self._get_attachment_store(),
+            require_file_store=isinstance(self.config, PlatformHelperAgentConfig),
         )
         for skip in skipped_files:
             prom_metrics.dropped_input_files_total.labels(
@@ -2376,6 +2467,16 @@ class AgentRuntime:
                 if not isinstance(interrupt_value, dict):
                     continue
 
+                change_id = platform_review_change_id(interrupt_value)
+                if change_id:
+                    return {
+                        "type": "tool_approval",
+                        "interrupt_id": str(interrupt.id),
+                        "tool_name": PLATFORM_REVIEW_TOOL,
+                        "tool_args": {"change_id": change_id},
+                        "allowed_decisions": ["approve", "reject"],
+                    }
+
                 action_requests = interrupt_value.get("action_requests", [])
                 review_policies = {
                     config.get("action_name"): config.get("allowed_decisions")
@@ -2464,12 +2565,33 @@ class AgentRuntime:
     async def _build_resume_payload(self, session_id: str, resume_data: str) -> dict[str, Any]:
         """Build the langgraph Command(resume=...) payload from frontend resume_data.
 
-        Handles both form_input and tool_approval interrupt types.
+        Require the canonical status for a checkpoint paused on a platform proposal.
         """
+        pending = await self.has_pending_interrupt(session_id, strict=True)
         try:
             data = json.loads(resume_data)
         except json.JSONDecodeError:
-            logger.warning(f"[resume] Invalid resume_data JSON: {resume_data[:100]}")
+            data = None
+
+        if pending and pending.get("tool_name") == PLATFORM_REVIEW_TOOL:
+            change_id = platform_review_change_id(data)
+            if not change_id or change_id != pending["tool_args"]["change_id"] or not platform_review_turn():
+                raise PlatformReviewResumeError("Resume with the verified outcome of the pending platform proposal.")
+            proposal = await read_platform_proposal(self.settings.caipe_api_url, change_id)
+            status = proposal.get("status")
+            if proposal.get("change_id") != change_id or status not in PLATFORM_REVIEW_STATUS:
+                raise PlatformReviewResumeError("The platform proposal has no verified decision yet.")
+            result = proposal.get("result")
+            return {
+                "change_id": change_id,
+                "status": status,
+                **({"result": result} if status == "applied" and isinstance(result, dict) else {}),
+            }
+        if isinstance(data, dict) and data.get("type") == PLATFORM_REVIEW_TYPE:
+            raise PlatformReviewResumeError("This turn has no matching pending platform proposal.",
+                                            code="platform_review_already_resumed" if not pending else "platform_review_required")
+        if not isinstance(data, dict):
+            logger.warning("[resume] Invalid resume_data")
             return {"decisions": [{"type": "approve"}]}
 
         interrupt_type = data.get("type", "form_input")
@@ -2503,17 +2625,14 @@ class AgentRuntime:
             decision = data.get("decision", "approve")
             if decision == "approve":
                 # If there are multiple pending tools, approve all of them
-                interrupt_data = await self.has_pending_interrupt(session_id)
-                tool_count = len(interrupt_data.get("tool_approvals", [])) if interrupt_data else 1
+                tool_count = len(pending.get("tool_approvals", [])) if pending else 1
                 return {"decisions": [{"type": "approve"}] * tool_count}
             elif decision == "reject":
-                interrupt_data = await self.has_pending_interrupt(session_id)
-                tool_count = len(interrupt_data.get("tool_approvals", [])) if interrupt_data else 1
+                tool_count = len(pending.get("tool_approvals", [])) if pending else 1
                 return {"decisions": [{"type": "reject"}] * tool_count}
             elif decision == "edit":
                 edited_args = data.get("edited_args", {})
-                interrupt_data = await self.has_pending_interrupt(session_id)
-                tool_name = interrupt_data["tool_name"] if interrupt_data else "unknown"
+                tool_name = pending["tool_name"] if pending else "unknown"
                 return {
                     "decisions": [
                         {
@@ -2536,9 +2655,8 @@ class AgentRuntime:
             }
 
         user_values = data.get("values", {})
-        interrupt_data = await self.has_pending_interrupt(session_id)
-        if interrupt_data and interrupt_data.get("type") == "form_input":
-            original_fields = interrupt_data.get("fields", [])
+        if pending and pending.get("type") == "form_input":
+            original_fields = pending.get("fields", [])
             edited_fields = []
             for field in original_fields:
                 field_copy = dict(field)
@@ -2554,7 +2672,7 @@ class AgentRuntime:
                         "edited_action": {
                             "name": "request_user_input",
                             "args": {
-                                "prompt": interrupt_data.get("prompt", ""),
+                                "prompt": pending.get("prompt", ""),
                                 "fields": edited_fields,
                             },
                         },

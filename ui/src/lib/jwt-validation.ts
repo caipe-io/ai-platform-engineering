@@ -14,6 +14,8 @@
 
 import { createRemoteJWKSet,decodeProtectedHeader,errors as joseErrors,jwtVerify,SignJWT,type JWTPayload } from 'jose';
 
+import { ApiError } from './api-error';
+import { PLATFORM_MCP_SCOPE } from './platform-mcp/config';
 import {
 getSafeNextAuthSecret,
 isStrictSecretMode,
@@ -24,6 +26,8 @@ export interface JWTIdentity {
   email: string;
   name: string;
   groups: string[];
+  /** Signature-verified claims for the strict bearer admission policy. */
+  verifiedClaims?: JWTPayload;
   /** Stable subject identifier from the JWT (`sub` claim). */
   sub?: string;
   /**
@@ -162,6 +166,12 @@ function getAdditionalJWKSets(): ReturnType<typeof createRemoteJWKSet>[] {
  */
 export async function validateBearerJWT(
   token: string,
+  options: {
+    requirePrimaryAudience?: boolean;
+    requireDirectOidcUser?: boolean;
+    linkedBot?: { audience: string; client: string };
+    resource?: { audience: string; scope: string };
+  } = {},
 ): Promise<JWTIdentity> {
   const issuer = process.env.OIDC_ISSUER;
 
@@ -198,20 +208,65 @@ export async function validateBearerJWT(
     if (!accepted.includes(a)) accepted.push(a);
   }
   const audience: string | string[] | undefined =
-    accepted.length === 0 ? undefined : accepted;
+    options.resource?.audience ?? options.linkedBot?.audience ?? (accepted.length === 0 ? undefined : accepted);
+  const strict = options.requirePrimaryAudience || options.requireDirectOidcUser || !!options.resource || !!options.linkedBot;
+
+  if (strict && !audience) throw new Error("A CAIPE bearer audience must be configured");
 
   try {
     const { payload } = await jwtVerify(token, jwks, {
       issuer,
       audience,
+      ...(strict ? { requiredClaims: ["sub", "exp"] } : {}),
     });
+    const scopes = typeof payload.scope === "string" ? payload.scope.split(/\s+/) : [];
+    if (!options.resource && scopes.includes(PLATFORM_MCP_SCOPE)) {
+      throw new ApiError("This token is only valid for the Platform MCP endpoint.", 401, "BEARER_AUDIENCE_MISMATCH");
+    }
+    if ((options.requireDirectOidcUser || options.resource) &&
+        ("act" in payload || "may_act" in payload || !payload.sub?.trim() ||
+          (typeof payload.preferred_username === "string" && payload.preferred_username.startsWith("service-account-")))) {
+      throw new ApiError("A direct user sign-in is required.", 401, "BEARER_INVALID");
+    }
+    if (options.linkedBot) {
+      const { client } = options.linkedBot;
+      const actor = payload.act as { client_id?: unknown; preferred_username?: unknown; act?: unknown } | undefined;
+      const serviceUsername = `service-account-${client}`;
+      const validActor = !("act" in payload) || (
+        !!actor && typeof actor === "object" && !Array.isArray(actor) && !("act" in actor) &&
+        (actor.client_id === client || actor.preferred_username === serviceUsername) &&
+        (actor.client_id === undefined || actor.client_id === client) &&
+        (actor.preferred_username === undefined || actor.preferred_username === serviceUsername)
+      );
+      if (payload.azp !== client || payload.typ !== "Bearer" || !payload.sub?.trim() ||
+          "cnf" in payload || "may_act" in payload || !validActor ||
+          typeof payload.email !== "string" || !payload.email.trim() ||
+          typeof payload.preferred_username !== "string" || !payload.preferred_username.trim() ||
+          payload.preferred_username.startsWith("service-account-")) {
+        throw new ApiError("A linked user token issued to the configured bot is required.", 401, "BEARER_INVALID");
+      }
+    }
+    if (options.resource) {
+      const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+      if (audiences.length !== 1 || audiences[0] !== options.resource.audience ||
+          payload.typ !== "Bearer" || "cnf" in payload ||
+          typeof payload.azp !== "string" || !payload.azp.trim() ||
+          typeof payload.sid !== "string" || !payload.sid.trim() ||
+          typeof payload.email !== "string" || !payload.email.trim()) {
+        throw new ApiError("An MCP user access token is required.", 401, "BEARER_INVALID");
+      }
+      if (!scopes.includes(options.resource.scope)) {
+        throw new ApiError("The MCP permission is required.", 403, "MCP_INSUFFICIENT_SCOPE");
+      }
+    }
     jwtDebugLog(`[jwt] Validated via primary JWKS (iss=${issuer})`);
-    return extractIdentity(payload);
+    const identity = extractIdentity(payload);
+    return strict ? { ...identity, verifiedClaims: payload } : identity;
   } catch (primaryError) {
     // Only fall back to additional JWKS on key-not-found errors.
     // Expiry, audience mismatch, etc. should fail immediately.
     const message = primaryError instanceof Error ? primaryError.message : '';
-    if (!message.includes('no applicable key found')) {
+    if (strict || !message.includes('no applicable key found')) {
       throw primaryError;
     }
 
