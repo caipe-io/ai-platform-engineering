@@ -22,7 +22,67 @@ Use an isolated origin/sandbox profile when those privileges are inappropriate.
 
 New packages use [AgenticAppManifest 2.0](./agentic-app-manifest.md), with a
 native UI profile declaring `contractVersion: "2.0"` and the same installation
-model as hosted apps. Existing packages can retain the following native v1.1
+model as hosted apps. Start with the checked-in [v2 reference manifest](https://github.com/caipe-io/ai-platform-engineering/blob/main/ui/examples/agentic-apps/shared/manifest.json) and use its native
+profile as the template for your package.
+
+New publisher modules declare the same `2.0` version as their native profile:
+
+```ts
+export interface NativeExtensionProps {
+  apiBasePath: string;
+  pathname: string;
+  search: string;
+  navigate(href: string): void;
+  Link?: typeof import("next/link").default;
+  setBreadcrumbs(items: Array<{ label: string; href?: string }>): void;
+}
+
+export default {
+  contractVersion: "2.0",
+  Component,
+};
+```
+
+The package must expose these entries in `package.json`. Each target must
+point to a file in the built package.
+
+```json
+{
+  "exports": {
+    ".": "./dist/index.js",
+    "./manifest": "./dist/manifest.json",
+    "./styles.css": "./dist/styles.css"
+  }
+}
+```
+
+The manifest export may point into `dist/`. The publisher checker and the host
+resolve the declaration through that export. React, React DOM, Next.js,
+NextAuth, and next-themes must remain peer dependencies so the host supplies
+one copy.
+The package may not export a server entry. Its entry must be compiled client
+JavaScript beginning with `"use client"`; the checker rejects declared server
+exports, listed server-only import patterns, and start/postinstall hooks.
+These checks do not prove that dependencies or arbitrary code are safe.
+Next.js can prerender Client Components, so this is not a browser-only execution
+boundary. App APIs, MCP endpoints, ingestion, and agents remain separately
+deployed services.
+
+`navigation` is optional. An app with owned routes but no navigation item can
+be opened only through an authorized deep link or another host surface. A
+route-less app can instead declare `"hostPaths": []` and `"slots": ["home"]`;
+the host mounts that component on the home page. Every app must claim at least
+one route or supported slot. Slots, routes, and API mounts are exclusive across
+installed packages.
+For a non-advertised internal app, the Agentic App installation may set
+`visible: false`: the native route/slot and gateway still enforce installed,
+enabled, session, role, and API policy checks, while the public app catalog
+and left navigation remain hidden. The same visibility/access distinction now
+applies to hosted iframe apps.
+
+### v1.1 compatibility
+
+Existing packages can retain the following native v1.1
 descriptor as an explicit compatibility input; it is not the new-publisher format:
 
 ```json
@@ -47,54 +107,10 @@ descriptor as an explicit compatibility input; it is not the new-publisher forma
 }
 ```
 
-New publisher modules declare the same `2.0` version as their native profile:
-
-```ts
-export interface NativeExtensionProps {
-  apiBasePath: string;
-  pathname: string;
-  search: string;
-  navigate(href: string): void;
-  Link?: typeof import("next/link").default;
-  setBreadcrumbs(items: Array<{ label: string; href?: string }>): void;
-}
-
-export default {
-  contractVersion: "2.0",
-  Component,
-};
-```
-
 Legacy descriptors must instead pair with a `1.1` module. The host rejects
 unknown versions or a descriptor/module mismatch. The 2.0 release retains
 the same props and browser trust boundary; aligned versioning does not add
 isolation or grants.
-
-The package must expose `.` for its ESM entry, `./manifest` for the JSON
-manifest, and `./styles.css` for scoped styles. The manifest export may target
-a nested built file such as `./dist/manifest.json`; publisher and host checks
-use that export, not a separate root-level declaration. React, React DOM, Next.js,
-NextAuth, and next-themes must remain peer dependencies so the host supplies
-one copy.
-The package may not export a server entry. Its entry must be compiled client
-JavaScript beginning with `"use client"`; the checker rejects declared server
-exports, listed server-only import patterns, and start/postinstall hooks.
-These checks do not prove that dependencies or arbitrary code are safe.
-Next.js can prerender Client Components, so this is not a browser-only execution
-boundary. App APIs, MCP endpoints, ingestion, and agents remain separately
-deployed services.
-
-`navigation` is optional. An app with owned routes but no navigation item can
-be opened only through an authorized deep link or another host surface. A
-route-less app can instead declare `"hostPaths": []` and `"slots": ["home"]`;
-the host mounts that component on the home page. Every app must claim at least
-one route or supported slot. Slots, routes, and API mounts are exclusive across
-installed packages.
-For a non-advertised internal app, the Agentic App installation may set
-`visible: false`: the native route/slot and gateway still enforce installed,
-enabled, session, role, and API policy checks, while the public app catalog
-and left navigation remain hidden. The same visibility/access distinction now
-applies to hosted iframe apps.
 
 ## Build and routing
 
