@@ -237,7 +237,11 @@ export function useSkillForm({
       JSON.stringify(selectedTeamIds) !== JSON.stringify(s.selectedTeamIds) ||
       JSON.stringify(allowedTools) !== JSON.stringify(s.allowedTools) ||
       JSON.stringify(inputVariables) !== JSON.stringify(s.inputVariables) ||
-      JSON.stringify(ancillaryFiles) !== JSON.stringify(s.ancillaryFiles)
+      Object.keys(ancillaryFiles).length !==
+        Object.keys(s.ancillaryFiles).length ||
+      Object.keys(ancillaryFiles).some(
+        (fileName) => ancillaryFiles[fileName] !== s.ancillaryFiles[fileName],
+      )
     );
   })();
 

@@ -106,6 +106,38 @@ describe("useSkillForm — initialisation", () => {
 
 describe("useSkillForm — dirty tracking", () => {
 
+  it("returns to clean when a supporting file is deleted and restored", () => {
+    const { result } = renderHook(() =>
+      useSkillForm({
+        existingConfig: makeExisting({
+          ancillary_files: {
+            "notes.txt": "Original notes",
+            "config.txt": "Original config",
+          },
+        }),
+      }),
+    );
+
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.setAncillaryFiles({
+        "config.txt": "Original config",
+      });
+    });
+
+    expect(result.current.isDirty).toBe(true);
+
+    act(() => {
+      result.current.setAncillaryFiles({
+        "config.txt": "Original config",
+        "notes.txt": "Original notes",
+      });
+    });
+
+    expect(result.current.isDirty).toBe(false);
+  });
+
   it("returns to clean when changes are reverted", () => {
     const { result } = renderHook(() =>
       useSkillForm({ existingConfig: makeExisting() }),
