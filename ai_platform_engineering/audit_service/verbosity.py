@@ -9,12 +9,22 @@ from __future__ import annotations
 PRESET_TYPES: dict[str, frozenset[str]] = {
     "minimal": frozenset({"cas_grant", "cas_reconcile"}),
     "standard": frozenset(
-        {"auth", "cas_grant", "cas_reconcile", "cas_decision", "credential_action", "openfga_rebac"}
+        {
+            "auth",
+            "cas_grant",
+            "cas_reconcile",
+            "cas_decision",
+            "credential_action",
+            "openfga_rebac",
+            "agent_team_admission",
+        }
     ),
     "verbose": frozenset(),
     "il2": frozenset({"auth", "cas_grant", "cas_decision", "credential_action"}),
     "il5": frozenset(),
-    "soc2": frozenset({"auth", "cas_grant", "cas_decision", "credential_action", "agent_delegation"}),
+    "soc2": frozenset(
+        {"auth", "cas_grant", "cas_decision", "credential_action", "agent_delegation", "agent_team_admission"}
+    ),
 }
 
 PRESET_LABELS: dict[str, str] = {

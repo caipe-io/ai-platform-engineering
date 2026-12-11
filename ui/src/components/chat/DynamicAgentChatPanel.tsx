@@ -3,7 +3,7 @@
 import { agentMentionColor } from "@/lib/agent-mention-colors";
 import { handoffAssistantMessageId, participantAssistantMessageId, deduplicateParticipantReplies } from "@/lib/chat-coordination";
 import type { ChatCoordination } from "@/hooks/use-chat-coordination";
-import { agentMentionQuery, agentMentionTokens, leadingAgentMentions } from "@/lib/chat-coordination";
+import { agentMentionQuery, agentMentionTokens, leadingAgentMentions, RESERVED_HANDLES, TEAM_MENTION } from "@/lib/chat-coordination";
 
 import { fetchChatRunStatus } from "@/lib/harness-engine-session-client";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
@@ -42,7 +42,6 @@ import { createStreamEvent,FILE_TOOL_NAMES,TODO_TOOL_NAME,type StreamEvent } fro
 import { cn,deduplicateByKey,generateId } from "@/lib/utils";
 import { useChatStore } from "@/store/chat-store";
 import { agentStream, chatStreams } from "@/store/chat-stream-state";
-import { CollapsibleAgentText } from "./CollapsibleAgentText";
 import { AgentTeamActivity } from "./AgentTeamActivity";
 import { teamActivityEntries } from "@/lib/team-activity";
 import { persistFeatureFlag } from "@/store/feature-flag-store";
@@ -73,6 +72,7 @@ import { useSlashCommands } from "./useSlashCommands";
 import { RunFollowUpButton } from "@/components/autonomous/RunFollowUpButton";
 import { useAutonomousFollowUps } from "@/hooks/use-autonomous-follow-ups";
 
+const TEAM_UNAVAILABLE = "@team needs SLIM teammates and Team coordination in this chat.";
 type ReadOnlyReason = 'admin_audit' | 'shared_readonly' | 'agent_deleted' | 'agent_disabled' | 'agent_unavailable';
 
 /**
@@ -1455,7 +1455,13 @@ export function ChatPanel({
     if (validMessages.length === 0 || (!coordination?.agents.length && (isThisConversationStreaming || isRemoteResponse))) return;
     const recipients = leadingAgentMentions(validMessages[0].text);
     const mentioned = recipients.handles[0];
-    const mentionTarget = mentioned === "primary" ? coordination?.primaryAgentId : coordination?.agents.find(member => member.handle === mentioned)?.agent_id;
+    // `@team` is the primary turn with the chat's SLIM team; it never fans out.
+    const teamRun = Boolean(coordination) && recipients.handles.includes(TEAM_MENTION);
+    if (teamRun && !explicitAgentId && (recipients.handles.length > 1 || !coordination?.slimTeamAvailable || coordination.enabled === false)) {
+      toast(recipients.handles.length > 1 ? "Start the message with @team alone to run the SLIM team." : TEAM_UNAVAILABLE, "error", 6000);
+      return false;
+    }
+    const mentionTarget = mentioned === "primary" || (teamRun && mentioned === TEAM_MENTION) ? coordination?.primaryAgentId : coordination?.agents.find(member => member.handle === mentioned)?.agent_id;
     if (coordination && coordination.enabled !== false && mentioned && !mentionTarget && !explicitAgentId) {
       toast(`@${mentioned} has not joined this chat. Add the agent in Agent coordination first.`, "error", 6000);
       return;
@@ -1592,7 +1598,7 @@ export function ChatPanel({
       // Persist each addressed prompt before admission so refresh can discover
       // every participant run, even before the first streamed event arrives.
       if (coordination?.agents.length) {
-        if (targetAgentId === coordination.primaryAgentId && recipients.handles.every(handle => handle === "primary")) await coordination.prepareTeam?.();
+        if (targetAgentId === coordination.primaryAgentId && recipients.handles.every(handle => handle === "primary" || (teamRun && handle === TEAM_MENTION))) await coordination.prepareTeam?.();
         await saveMessagesToServer(convId, { turnId, skipNonFinal: true, requireSuccess: true });
       }
       const callbacks = buildStreamCallbacks(convId, assistantMsgId, loopState, toolCallIdToName, targetAgentId);
@@ -1604,7 +1610,7 @@ export function ChatPanel({
           agentId: targetAgentId,
           turnId,
           reasoningEffort: targetAgentId === agentId ? requestReasoningEffort : targetConfig?.model?.reasoning_effort,
-          clientContext: { ...clientContext, ...(coordination?.agents.length && { coordination_dispatch: recipients.handles.some(handle => handle !== "primary") ? "direct" : "automatic" }) },
+          clientContext: { ...clientContext, ...(coordination?.agents.length && { coordination_dispatch: teamRun ? "slim_team" : recipients.handles.some(handle => handle !== "primary") ? "direct" : "automatic" }) },
           forwardedProps: targetAgentId === coordination?.primaryAgentId || !coordination ? requestOptions : undefined,
           ...(filesToSend.length > 0 && { files: filesToSend }),
         },
@@ -2062,9 +2068,19 @@ export function ChatPanel({
     const trimmed = input.trim();
     const recipients = leadingAgentMentions(trimmed);
     if (coordination) {
+      if (recipients.handles.includes(TEAM_MENTION)) {
+        if (recipients.handles.length > 1 || !coordination.slimTeamAvailable || coordination.enabled === false) {
+          toast(recipients.handles.length > 1 ? "Start the message with @team alone to run the SLIM team." : TEAM_UNAVAILABLE, "error", 6000);
+          return;
+        }
+        if (!trimmed.slice(recipients.end).trim()) {
+          toast("Add a request after @team.", "error", 6000);
+          return;
+        }
+      }
       for (const handle of recipients.handles) {
         const member = coordination.agents.find(candidate => candidate.handle === handle);
-        if (handle !== "primary" && (!member || coordination.enabled === false || !coordination.availableAgents.some(candidate => candidate._id === member.agent_id))) {
+        if (!RESERVED_HANDLES.has(handle) && (!member || coordination.enabled === false || !coordination.availableAgents.some(candidate => candidate._id === member.agent_id))) {
           toast(`@${handle} is unavailable. Add the agent in Agent coordination and check your Use access.`, "error", 6000);
           return;
         }
@@ -2075,7 +2091,7 @@ export function ChatPanel({
       }
     }
     if (coordination?.agents.length) {
-      const targetIds = recipients.handles.length ? recipients.handles.map(handle => handle === "primary" ? coordination.primaryAgentId : coordination.agents.find(member => member.handle === handle)?.agent_id) : [coordination.primaryAgentId];
+      const targetIds = recipients.handles.length ? recipients.handles.map(handle => RESERVED_HANDLES.has(handle) ? coordination.primaryAgentId : coordination.agents.find(member => member.handle === handle)?.agent_id) : [coordination.primaryAgentId];
       const active = chatStreams(useChatStore.getState().streamingConversations.get(activeConversationId ?? ""));
       const waiting = [...Object.values(participantInputs), ...Object.values(participantApprovals)].some(request => targetIds.includes(request.agentId));
       if (waiting) {
@@ -2387,6 +2403,10 @@ export function ChatPanel({
   const mentionHandles = coordination?.agents.map(member => member.handle) ?? [];
   const mentionCommands: SlashCommand[] = coordination && coordination.enabled !== false ? [
     { id: coordination.primaryAgentId, label: "primary", description: "Primary chat agent", category: "participant", action: "insert", value: "@primary", labelClassName: agentMentionColor("primary", mentionHandles) },
+    ...(coordination.slimTeamAvailable ? [{
+      id: `${coordination.primaryAgentId}:${TEAM_MENTION}`, label: TEAM_MENTION, description: "Run the SLIM team on this message",
+      category: "participant" as const, action: "insert" as const, value: `@${TEAM_MENTION}`, labelClassName: agentMentionColor(TEAM_MENTION, mentionHandles),
+    }] : []),
     ...coordination.agents.filter(member => coordination.availableAgents.some(candidate => candidate._id === member.agent_id)).map(member => ({
       id: member.agent_id, label: member.handle, description: member.name,
       category: "participant" as const, action: "insert" as const, value: `@${member.handle}`, labelClassName: agentMentionColor(member.handle, mentionHandles),
@@ -2395,7 +2415,7 @@ export function ChatPanel({
   const menuCommands = mentionMenu ? mentionCommands : slashCommands;
   const inputRecipients = leadingAgentMentions(input);
   const highlightedMentions = coordination && coordination.enabled !== false
-    ? agentMentionTokens(input).filter(token => token.handle === "primary" || mentionHandles.includes(token.handle)) : [];
+    ? agentMentionTokens(input).filter(token => token.handle === "primary" || (coordination.slimTeamAvailable && token.handle === TEAM_MENTION) || mentionHandles.includes(token.handle)) : [];
 
   // Handle slash command detection in input
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -2636,7 +2656,7 @@ export function ChatPanel({
         )}
 
             {teamActivity && <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-2">
-              <span className="text-sm font-medium">Agent Team activity <span className="ml-1 text-xs font-normal text-muted-foreground">Experimental</span></span>
+              <span className="text-sm font-medium">Agent Team activity</span>
               <Tabs value={groupedActivity ? "grouped" : "conversation"} onValueChange={selectActivityView}>
                 <TabsList aria-label="Agent Team activity view" className="h-8">
                   <TabsTrigger value="conversation" className="text-xs">Conversation</TabsTrigger>
@@ -3927,7 +3947,7 @@ const ChatMessage = React.memo(function ChatMessage({
               />
             ) : displayContent ? (
               // Legacy fallback: completed message with no persisted events
-              teamActivity ? <CollapsibleAgentText><MarkdownRenderer content={displayContent} /></CollapsibleAgentText> :
+              teamActivity ? <div className="select-text"><MarkdownRenderer content={displayContent} /></div> :
                 <div className="rounded-xl bg-card/50 border border-border/50 px-4 py-3"><MarkdownRenderer content={displayContent} /></div>
             ) : effectiveTurnStatus === "interrupted" ? (
               <div className="text-xs text-destructive px-1">

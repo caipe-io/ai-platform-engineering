@@ -445,6 +445,8 @@ type conversation
     define sharer: [user, service_account, team#member, team#admin]
     define manager: [user, service_account, team#admin]
     define auditor: [user, service_account, team#admin]
+    # A joined Agent Team teammate. Grants nothing on its own; checked at team admission.
+    define participant: [agent]
     define can_discover: can_read
     define can_read: reader or can_write or can_delete or owner
     define can_write: writer or can_delete or owner

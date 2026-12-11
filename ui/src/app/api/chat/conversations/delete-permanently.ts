@@ -18,6 +18,9 @@ export async function deleteConversationsPermanently(
   const admissions = await getCollection<{ _id: string }>('chat_coordination_admissions');
   await admissions.deleteMany({ _id: { $in: ids } });
 
+  const slimActivity = await getCollection('chat_slim_team_activity');
+  await slimActivity.deleteMany({ conversationId: { $in: ids } });
+
   const messages = await getCollection('messages');
   await messages.deleteMany({ conversation_id: { $in: ids } });
 

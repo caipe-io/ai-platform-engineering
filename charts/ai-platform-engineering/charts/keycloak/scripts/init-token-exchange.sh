@@ -349,6 +349,92 @@ else
   echo "${TAG} KC_SCHEDULER_CLIENT_ID not set; skipping scheduler-runner reconciliation."
 fi
 
+# Reconcile the Agent Team node client. The team worker uses client
+# credentials to get a token that the shared SLIM node accepts only when its
+# audience is KC_SLIM_TEAM_AUDIENCE and it was issued to this client.
+SLIM_TEAM_CLIENT_ID="${KC_SLIM_TEAM_CLIENT_ID:-}"
+if [ -n "${SLIM_TEAM_CLIENT_ID}" ]; then
+  if [ -z "${KC_SLIM_TEAM_CLIENT_SECRET:-}" ] || [ -z "${KC_SLIM_TEAM_AUDIENCE:-}" ]; then
+    echo "${TAG}   ERROR: KC_SLIM_TEAM_CLIENT_SECRET and KC_SLIM_TEAM_AUDIENCE are required with KC_SLIM_TEAM_CLIENT_ID." >&2
+    exit 1
+  fi
+  SLIM_TEAM_CLIENT_JSON=$(SLIM_TEAM_CLIENT_ID="${SLIM_TEAM_CLIENT_ID}" \
+    SLIM_TEAM_CLIENT_SECRET="${KC_SLIM_TEAM_CLIENT_SECRET}" \
+    SLIM_TEAM_AUDIENCE="${KC_SLIM_TEAM_AUDIENCE}" \
+    SLIM_TEAM_TOKEN_LIFESPAN="${KC_SLIM_TEAM_TOKEN_LIFESPAN:-900}" python3 -c '
+import json
+import os
+
+print(json.dumps({
+    "clientId": os.environ["SLIM_TEAM_CLIENT_ID"],
+    "name": "CAIPE Agent Team node access",
+    "description": "Confidential client the Agent Team worker uses to connect to the shared SLIM node.",
+    "enabled": True,
+    "publicClient": False,
+    "bearerOnly": False,
+    "standardFlowEnabled": False,
+    "implicitFlowEnabled": False,
+    "directAccessGrantsEnabled": False,
+    "serviceAccountsEnabled": True,
+    "authorizationServicesEnabled": False,
+    "protocol": "openid-connect",
+    "fullScopeAllowed": False,
+    "defaultClientScopes": [],
+    "optionalClientScopes": [],
+    "attributes": {"access.token.lifespan": os.environ["SLIM_TEAM_TOKEN_LIFESPAN"]},
+    "protocolMappers": [{
+        "name": "slim-node-audience",
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-audience-mapper",
+        "config": {
+            "included.custom.audience": os.environ["SLIM_TEAM_AUDIENCE"],
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+        },
+    }],
+    "secret": os.environ["SLIM_TEAM_CLIENT_SECRET"],
+}))
+')
+  SLIM_TEAM_CLIENTS_RESP=$(curl -sf -H "${AUTH}" \
+    "${KC_URL}/admin/realms/${REALM}/clients?clientId=${SLIM_TEAM_CLIENT_ID}" 2>/dev/null || echo "[]")
+  SLIM_TEAM_INTERNAL_ID=$(json_field "${SLIM_TEAM_CLIENTS_RESP}" "id")
+  if [ -z "${SLIM_TEAM_INTERNAL_ID}" ]; then
+    echo "${TAG} Creating Agent Team node client '${SLIM_TEAM_CLIENT_ID}' ..."
+    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+      -X POST -H "${AUTH}" -H "Content-Type: application/json" \
+      "${KC_URL}/admin/realms/${REALM}/clients" \
+      -d "${SLIM_TEAM_CLIENT_JSON}" 2>/dev/null || echo "000")
+  else
+    # PUT keeps the client, its secret, lifespan and audience mapper in step with the chart.
+    echo "${TAG} Reconciling Agent Team node client '${SLIM_TEAM_CLIENT_ID}' ..."
+    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+      -X PUT -H "${AUTH}" -H "Content-Type: application/json" \
+      "${KC_URL}/admin/realms/${REALM}/clients/${SLIM_TEAM_INTERNAL_ID}" \
+      -d "${SLIM_TEAM_CLIENT_JSON}" 2>/dev/null || echo "000")
+  fi
+  case "${HTTP_CODE}" in
+    200|201|204) echo "${TAG}   Agent Team node client ready (HTTP ${HTTP_CODE})." ;;
+    *) echo "${TAG}   ERROR: failed to reconcile the Agent Team node client (HTTP ${HTTP_CODE})." >&2; exit 1 ;;
+  esac
+  if [ -n "${SLIM_TEAM_INTERNAL_ID}" ]; then
+    MAPPERS=$(curl -sf -H "${AUTH}" \
+      "${KC_URL}/admin/realms/${REALM}/clients/${SLIM_TEAM_INTERNAL_ID}/protocol-mappers/models" 2>/dev/null || echo "[]")
+    if ! printf '%s' "${MAPPERS}" | grep -q '"slim-node-audience"'; then
+      MAPPER_JSON=$(printf '%s' "${SLIM_TEAM_CLIENT_JSON}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["protocolMappers"][0]))')
+      HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+        -X POST -H "${AUTH}" -H "Content-Type: application/json" \
+        "${KC_URL}/admin/realms/${REALM}/clients/${SLIM_TEAM_INTERNAL_ID}/protocol-mappers/models" \
+        -d "${MAPPER_JSON}" 2>/dev/null || echo "000")
+      if [ "${HTTP_CODE}" != "201" ]; then
+        echo "${TAG}   ERROR: failed to add the SLIM node audience mapper (HTTP ${HTTP_CODE})." >&2
+        exit 1
+      fi
+    fi
+  fi
+else
+  echo "${TAG} KC_SLIM_TEAM_CLIENT_ID not set; skipping Agent Team node client."
+fi
+
 # ------------------------------------------------------------------
 # 5. Get service account users + assign impersonation role
 # ------------------------------------------------------------------

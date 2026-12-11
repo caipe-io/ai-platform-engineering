@@ -1,0 +1,108 @@
+# Opt-in Agent Team stack on a shared SLIM node, for local development.
+# Production uses the Helm chart (global.slimTeam.enabled).
+#
+#   deploy/agentbridge-slim/compose/dev-certs.sh
+#   (provision keys into deploy/agentbridge-slim/compose/keys; see README.md)
+#   docker compose -f docker-compose.yaml -f deploy/agentbridge-slim/compose.slim-team.yaml \
+#     --profile slim-team --profile caipe-ui-prod --profile rbac up -d
+#
+# Required in .env: SLIM_TEAM_CLIENT_SECRET, SLIM_TEAM_PROFILES, SLIM_TEAM_IDENTITIES,
+# and the Substrate settings the actor broker needs (ATE_CLI, ATE_KUBECONFIG, ATE_TEAM_SPACE).
+
+services:
+  keycloak-init-token-exchange:
+    environment:
+      KC_SLIM_TEAM_CLIENT_ID: caipe-slim-team
+      KC_SLIM_TEAM_AUDIENCE: caipe-slim-node
+      KC_SLIM_TEAM_CLIENT_SECRET: ${SLIM_TEAM_CLIENT_SECRET:?set SLIM_TEAM_CLIENT_SECRET in .env}
+
+  # Owns the node's network namespace (and the slim-node name) and forwards
+  # loopback :7080 to Keycloak so the token issuer resolves for the node.
+  slim-node:
+    image: nginx:1.27-alpine
+    command: ["nginx", "-g", "daemon off;"]
+    volumes:
+      - ./deploy/agentbridge-slim/compose/issuer-forwarder.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    profiles: [slim-team]
+
+  slim-node-server:
+    image: ghcr.io/agntcy/slim:3.5.2@sha256:b21cc204e0ebc41d8c584fdeb16829df2b8aaeed227094ba574f7122f440d3a1
+    command: ["/slim", "--config", "/etc/slim/config.yaml"]
+    network_mode: "service:slim-node"
+    read_only: true
+    volumes:
+      - ./deploy/agentbridge-slim/compose/slim-node.yaml:/etc/slim/config.yaml:ro
+      - ./deploy/agentbridge-slim/compose/certs/tls.crt:/etc/slim/tls/tls.crt:ro
+      - ./deploy/agentbridge-slim/compose/certs/tls.key:/etc/slim/tls/tls.key:ro
+    depends_on:
+      - slim-node
+    profiles: [slim-team]
+
+  slim-team-worker:
+    image: ${SLIM_TEAM_IMAGE:-ghcr.io/caipe-io/caipe-agentbridge-slim:${IMAGE_TAG:-latest}}
+    build:
+      context: ./deploy/agentbridge-slim
+    command: ["python", "team_worker.py"]
+    group_add: ["65533"]
+    read_only: true
+    # The worker runs as 65532 and writes its node token here.
+    tmpfs: [/tmp, "/run/slim-token:uid=65532,gid=65532,mode=0700"]
+    environment:
+      SLIM_ENDPOINT: slim-node:46357
+      SLIM_TLS_CA: /etc/slim-team/ca/ca.crt
+      CAIPE_SLIM_TEAM_KEYS_DIR: /etc/slim-team/keys
+      CAIPE_SLIM_TEAM_TOKEN_URL: http://keycloak:7080/realms/caipe/protocol/openid-connect/token
+      CAIPE_SLIM_TEAM_TOKEN_URL_ALLOW_HTTP: "true"
+      CAIPE_SLIM_TEAM_CLIENT_ID: caipe-slim-team
+      CAIPE_SLIM_TEAM_CLIENT_SECRET_FILE: /run/secrets/slim_team_client_secret
+      CAIPE_SLIM_TEAM_TOKEN_FILE: /run/slim-token/node.jwt
+    secrets: [slim_team_client_secret]
+    volumes:
+      - slim-team-socket:/run/slim-team
+      - slim-team-actors:/run/actors
+      - ./deploy/agentbridge-slim/compose/keys:/etc/slim-team/keys:ro
+      - ./deploy/agentbridge-slim/compose/certs/ca.crt:/etc/slim-team/ca/ca.crt:ro
+    depends_on:
+      keycloak-init-token-exchange:
+        condition: service_completed_successfully
+      slim-node-server:
+        condition: service_started
+    profiles: [slim-team]
+
+  slim-team-broker:
+    image: ${SLIM_TEAM_IMAGE:-ghcr.io/caipe-io/caipe-agentbridge-slim:${IMAGE_TAG:-latest}}
+    command: ["python", "actor_broker.py"]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      ATE_BROKER_SOCKET: /run/actors/actor.sock
+      ATE_CLI: ${ATE_CLI:-}
+      ATE_KUBECONFIG: ${ATE_KUBECONFIG:-}
+      ATE_TEAM_SPACE: ${ATE_TEAM_SPACE:-}
+    volumes:
+      - slim-team-actors:/run/actors
+      - ${SLIM_TEAM_SUBSTRATE_DIR:-./deploy/agentbridge-slim/compose/substrate}:/etc/substrate:ro
+    profiles: [slim-team]
+
+  caipe-ui:
+    group_add: ["65533"]
+    environment:
+      - CAIPE_SLIM_TEAM_SOCKET=/run/slim-team/team.sock
+      - CAIPE_SLIM_TEAM_PROFILES=${SLIM_TEAM_PROFILES:-{}}
+      - CAIPE_SLIM_TEAM_IDENTITIES=${SLIM_TEAM_IDENTITIES:-{}}
+    volumes:
+      - slim-team-socket:/run/slim-team
+    depends_on:
+      slim-team-worker:
+        condition: service_started
+
+secrets:
+  slim_team_client_secret:
+    environment: SLIM_TEAM_CLIENT_SECRET
+
+volumes:
+  slim-team-socket: {}
+  slim-team-actors: {}

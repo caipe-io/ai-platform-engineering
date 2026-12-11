@@ -5,12 +5,12 @@ sidebar_position: 6
 # Chat workspace
 
 Dynamic-agent chats have a resizable workspace panel to the right of the
-conversation. It opens by default with **Chat team** selected as the
+conversation. It opens by default with **Agent Teams** selected as the
 first tab, followed by **Agent info**. Collapse it to an icon rail or select an
 icon to reopen a specific section.
 On narrow screens, the workspace stacks below the conversation.
 
-The **Chat team** tab contains:
+The **Agent Teams** tab contains:
 
 - **Agents:** Primary and the agents joined to this chat, with handles and runtime icons.
 - **Tasks:** the latest task list published by the primary agent,
@@ -62,7 +62,7 @@ caipe-ui:
 
 ## Add an agent from chat
 
-1. Open **Chat team → Add agent** as the chat owner.
+1. Open **Agent Teams → Add agent** as the chat owner.
 2. Choose an existing enabled agent you can Use and a unique handle, for example `reviewer`.
 3. Select **Join chat**. The primary agent and conversation URL stay unchanged.
 4. Ask normally: Primary decides whether to delegate and returns one combined answer.
@@ -209,13 +209,13 @@ sequenceDiagram
   shared filesystem or sandbox isolation. Existing container hardening and runtime
   security boundaries still apply.
 
-## Agent Team activity views (Experimental)
+## Agent Team activity views
 
 - **Conversation:** teammate replies appear inline with avatars and runtime identity.
 - **Grouped:** teammate work stays in an expandable activity section; finished work collapses by default. Primary's combined answer remains in the main conversation.
-- Long replies preserve rendered Markdown and selection with **Show more / Show less**. Tools and workspace files stay outside the collapsed prose.
+- Primary's combined answer is always shown in full, never clamped. Tools and workspace files stay outside the answer.
 - Active avatars spin in the transcript and roster. Team progress and Stop team stay above the composer.
-- Settings → Chat Behavior → **Agent Team activity (Experimental)** restores Classic reply cards per user. View preferences sync to the account. These switches change presentation only.
+- Settings → Chat Behavior → **Agent Team activity** restores Classic reply cards per user. View preferences sync to the account. These switches change presentation only.
 - Chats without joined agents keep their existing layout, including configured subagents; no migration is required.
 
 ## Remote A2A participants
@@ -262,4 +262,88 @@ sequenceDiagram
   authorized bridge to initiate handoffs. Remote files, tools and model policy
   remain owned by the remote service; attachments and local execution overrides
   are unsupported.
+
+### Find by skill
+
+1. Open the chat workspace and choose **Add agent**.
+2. Under **Agent source**, choose **Find by skill**. Open the **Skill** dropdown
+   to browse or type a keyword such as `summar`. The dropdown also matches OASF paths.
+3. Choose a match, set its chat handle, and select **Join chat**.
+
+The picker shows approved Directory entries that you have permission to use
+and that can still join the chat. Directory skills are matched against the
+names in the OASF record. To add more teammates, repeat the search and join steps.
+
+To enable the option, set `AGNTCY_DIRECTORY_URL` to the Directory HTTP gateway
+origin and `AGNTCY_DIRECTORY_APPROVALS` to a JSON object mapping enabled remote
+registry IDs to approved Directory record CIDs. Set these variables on the
+CAIPE UI server. Use the same A2A endpoint in the registry entry and the
+record's locators. Joining still uses the registry's existing permissions and
+credentials.
+
+### AgentBridge SLIM preview
+
+An opt-in preview runs supported skills when the chat owner starts a message
+with `@team`, for example `@team Review this draft`. Other messages go to the
+primary agent as usual, and it can plan and hand off work on its own. `@team`
+appears in the mention menu only when Team coordination is on and the chat has
+joined at least one configured SLIM teammate. If the team can't run, the chat
+says why instead of answering without it. The server checks Use permission and
+Directory approval for each eligible teammate. The first run creates a
+Substrate actor from its approved template. Later runs reuse the same actor for
+that caller, chat, and teammate, and the broker suspends idle actors after
+their work.
+
+The six-skill demo joins a summarizer, reviewer, risk checker, action planner,
+evidence verifier, and editor using **Find by skill**. The summarizer shares
+the draft over AgentBridge SLIMRPC. The editor receives the other teammates'
+contributions over SLIM, and the primary posts one combined reply.
+
+Set `CAIPE_SLIM_TEAM_PROFILES` to a JSON object mapping namespaced remote agent
+IDs to approved roles and mount the worker socket at `CAIPE_SLIM_TEAM_SOCKET`.
+The SLIM worker invokes a private broker that provisions and calls the
+corresponding Substrate templates. The broker holds the Substrate credentials.
+Each team turn resolves the current roster and opens a private SLIM group.
+
+#### Teammate identity and admission
+
+Each `@team` turn admits teammates one by one; a refused teammate sits out and
+the rest still run.
+
+| Check (in order) | Refusal | Fix |
+| --- | --- | --- |
+| Owner may use the agent (OpenFGA `can_use`) | `DENY_NOT_PERMITTED` | Grant Use on the agent |
+| Agent is a participant of this chat | `DENY_NOT_PARTICIPANT` | Add the agent to the chat again |
+| Directory record is approved and the agent is enabled | `DENY_NOT_APPROVED` | Approve or enable it |
+| A key and DID are bound to the agent | `DENY_NO_IDENTITY` | Provision and bind an identity |
+| The bound record is the approved one | `DENY_RECORD_CHANGED` | Re-bind after a new approval |
+
+- If OpenFGA can't answer, the whole turn stops (`DENY_PDP_UNAVAILABLE`).
+- The primary's reply names unavailable teammates and why.
+- Each teammate signs in to the shared SLIM node with a stable `did:key`; the
+  worker checks the key matches the bound DID before inviting it.
+- Removing an agent from the chat, or revoking Use, takes effect on the next turn.
+- Every decision is audited as `agent_team_admission`, with no message content.
+
+Set `CAIPE_SLIM_TEAM_IDENTITIES` to the bindings `provision_identity.py`
+prints. Operator steps: `deploy/agentbridge-slim/README.md`.
+
+#### Team room
+
+The chat owner sees a **Team Room** tab in the Workspace, between
+**Agent Teams** and **Agent info**. Each `@team` turn switches the
+Workspace to it, expanding a collapsed Workspace. Closing the room, or
+choosing another tab, keeps it closed for that turn only; the next `@team`
+turn switches to it again.
+
+- **Graph:** one node per teammate (waiting, working, done, or sat out). Edges
+  are dashed while work is sent and solid once SLIM confirms delivery. Replies
+  between analysts arc within their row.
+- **Feed:** messages with their recipients, replies, deliveries, and room
+  notices. Filter by kind; select an item to highlight its edges.
+- **Replay:** pick an earlier turn to replay its stored feed.
+- **Reply round:** with two or more analysts, each reads its peers' notes and
+  replies once before the editor runs. It is skipped when under 50 seconds
+  remain. Set `CAIPE_SLIM_TEAM_DISCUSSION=false` to turn it off.
+- Teammate text is hidden if your access to any teammate in the turn changed.
 

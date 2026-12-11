@@ -19,8 +19,8 @@ beforeEach(() => { global.fetch = jest.fn().mockResolvedValue({ ok: true, json: 
 
 it("shows actual configured agents and saved tasks, with no pretend coordination toggle", () => {
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} readOnly />);
-  expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName("Agent coordination");
-  expect(screen.getByRole("tab", { name: "Agent coordination" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName("Agent Teams");
+  expect(screen.getByRole("tab", { name: "Agent Teams" })).toHaveAttribute("aria-selected", "true");
   const agents = within(screen.getByRole("region", { name: "Agents" }));
   expect(agents.getByText("Example agent")).toBeInTheDocument();
   expect(agents.getByText("Helper")).toBeInTheDocument();
@@ -36,7 +36,7 @@ it("loads files on demand, distinguishes errors from empty results, and retries"
   const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
   expect(fetch).not.toHaveBeenCalled();
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   fireEvent.click(screen.getByRole("button", { name: "Workspace files" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
   fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
@@ -59,7 +59,7 @@ it("does not mark an unfinished delegation complete just because no browser is s
   const previous = mockConversation.streamEvents;
   mockConversation.streamEvents = [createStreamEvent("tool_start", { tool_name: "task", tool_call_id: "child-run", namespace: [], args: { subagent_type: "Example helper", description: "Review the change" } })];
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   expect(screen.getByText("Completion unconfirmed")).toBeInTheDocument();
   mockConversation.streamEvents = previous;
 });
@@ -69,8 +69,49 @@ it("does not infer child completion from a done parent turn", () => {
   mockConversation.streamEvents = [createStreamEvent("tool_start", { tool_name: "task", tool_call_id: "unfinished-child", namespace: [], args: { subagent_type: "Example helper", description: "Review the change" } })];
   mockConversation.messages = [{ id: "parent", role: "assistant", content: "Done", timestamp: new Date(), turnStatus: "done", streamEvents: mockConversation.streamEvents }];
   render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent coordination" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent Teams" }), { button: 0, ctrlKey: false });
   expect(screen.getByText("Completion unconfirmed")).toBeInTheDocument();
   mockConversation.streamEvents = previous;
   mockConversation.messages = [];
+});
+
+describe("Team Room tab", () => {
+  const room = <section aria-label="Example room">Room feed</section>;
+
+  it("is only offered when the chat view provides a room", () => {
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
+    expect(screen.queryByRole("tab", { name: "Team Room" })).not.toBeInTheDocument();
+  });
+
+  it("shows the room as the selected Workspace tab while it is open", () => {
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} teamRoomOpen />);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Agent Teams", "Team Room", "Agent info"]);
+    expect(screen.getByRole("tab", { name: "Team Room" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Team Room" })).toContainElement(screen.getByRole("region", { name: "Example room" }));
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+  });
+
+  it("opens the room from its tab and closes it when another tab is chosen", () => {
+    const onTeamRoomOpenChange = jest.fn();
+    const { rerender } = render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    expect(screen.getByRole("tab", { name: "Agent Teams" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Team Room" }), { button: 0, ctrlKey: false });
+    expect(onTeamRoomOpenChange).toHaveBeenLastCalledWith(true);
+
+    rerender(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} teamRoomOpen onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent info" }), { button: 0, ctrlKey: false });
+    expect(onTeamRoomOpenChange).toHaveBeenLastCalledWith(false);
+    rerender(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    expect(screen.getByRole("tab", { name: "Agent info" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Download Chat" })).toBeInTheDocument();
+  });
+
+  it("opens the room from the collapsed rail", () => {
+    const onCollapse = jest.fn();
+    const onTeamRoomOpenChange = jest.fn();
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} collapsed onCollapse={onCollapse} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open team room" }));
+    expect(onTeamRoomOpenChange).toHaveBeenCalledWith(true);
+    expect(onCollapse).toHaveBeenCalledWith(false);
+  });
 });

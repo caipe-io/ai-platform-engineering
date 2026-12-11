@@ -40,6 +40,7 @@ The model is intentionally richer than the current coarse AGW check:
 | `agent:<agent_id>` | base `user`, `manager`; derived `can_use`, `can_manage` | Dynamic agent use/manage grants from Team Resources. |
 | `tool:<server>/*` | base `caller`; derived `can_call` | AgentGateway runtime grant for every tool on a concrete MCP server. Team Resources expands "all MCP servers" into one tuple per registered server. |
 | `knowledge_base:<id>` | base `reader`, `ingestor`, `manager`; derived `can_read`, `can_ingest`, `can_manage` | Reserved for the KB admin surface. |
+| `conversation:<chat_id>` | `participant: [agent]` | Agents added to a chat. Grants nothing alone; checked only when admitting Agent Team teammates. Migration `agent_team_participants_v1` backfills existing chats. |
 
 When `OPENFGA_RECONCILE_ENABLED=true` on `caipe-ui`, saving
 `Admin → Teams → Resources` writes the corresponding team/resource tuples before

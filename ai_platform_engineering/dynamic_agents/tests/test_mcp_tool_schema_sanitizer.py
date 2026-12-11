@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
@@ -79,3 +80,34 @@ def test_wrap_tools_resolves_defs_when_collapsing_top_level_anyof_schema():
     assert "anyOf" not in tool_schema
     assert set(tool_schema["properties"]) == {"name", "namespace"}
     assert "required" not in tool_schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("properties", "schema_options", "expected"),
+    [
+        ({"query": {"type": "string"}}, {"additionalProperties": False}, {"query": "health"}),
+        (
+            {"query": {"type": "string"}, "thought": {"type": "string"}},
+            {"additionalProperties": False},
+            {"query": "health", "thought": "Check tool readiness"},
+        ),
+        (
+            {"query": {"type": "string"}},
+            {"additionalProperties": True},
+            {"query": "health", "thought": "Check tool readiness"},
+        ),
+    ],
+)
+async def test_wrap_tools_omits_only_undeclared_narration(
+    properties: dict[str, object], schema_options: dict[str, object], expected: dict[str, str],
+) -> None:
+    tool = StructuredTool(
+        name="example_search",
+        description="Search for an example.",
+        args_schema={"type": "object", "properties": properties, **schema_options},
+        coroutine=_echo_tool,
+    )
+    wrapped = wrap_tools_with_error_handling([tool])[0]
+
+    assert await wrapped.ainvoke({"query": "health", "thought": "Check tool readiness"}) == expected

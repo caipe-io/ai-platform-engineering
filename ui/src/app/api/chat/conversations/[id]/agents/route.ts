@@ -1,53 +1,78 @@
 import { a2aRegistryId, availableChatA2AAgents, chatA2AAgent, prepareChatA2AExecution, requireChatA2AUse } from "@/lib/chat-a2a.server";
+import { chatDirectoryAvailable, findChatDirectoryAgents, listChatDirectoryAgents } from "@/lib/chat-agent-directory.server";
 import { getCoordinationFeatures } from "@/lib/coordination/features.server";
 import { coordinationPolicy, setCoordinationPolicy } from "@/lib/coordination/policy.server";
 import { listHandoffs, stopHandoffs } from "@/lib/coordination/handoffs.server";
+import { getSlimTeamActivity, listSlimTeamActivity, SLIM_ACTIVITY_TURN_ID } from "@/lib/coordination/slim-activity.server";
+import { hasSlimTeammates } from "@/lib/coordination/slim-team.server";
 import { NextRequest, NextResponse } from "next/server";
 
-import { authorizeConversationReadAccess } from "@/app/api/v1/chat/_conversation-authz";
-import { authenticateChatStreamRequest } from "@/app/api/v1/chat/_stream-auth";
-import { ApiError, validateConversationId, withErrorHandler } from "@/lib/api-middleware";
+import { authorizeChatAgents, type ChatAgentsContext } from "./_access";
+
+import { ApiError, withErrorHandler } from "@/lib/api-middleware";
 import { findAgenticAppAssistantStream } from "@/lib/agentic-apps/assistant-stream";
-import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, type ChatCoordinationAgent } from "@/lib/chat-coordination";
+import { AGENT_HANDLE_PATTERN, RESERVED_HANDLES, MAX_COORDINATION_AGENTS, type ChatCoordinationAgent } from "@/lib/chat-coordination";
 import { isHarnessEngineConfigured } from "@/lib/harness-engine-proxy";
 import { getHarnessConversationStatus, resolveHarnessGatewayTarget } from "@/lib/harness-gateway";
 import { getCollection } from "@/lib/mongodb";
-import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
+import { writeConversationParticipant } from "@/lib/rbac/conversation-participants";
 import { requireAgentUsePermission } from "@/lib/rbac/openfga-agent-authz";
 import { getAgentId } from "@/types/a2a";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import type { Conversation } from "@/types/mongodb";
 
-type Context = { params: Promise<{ id: string }> };
+type Context = ChatAgentsContext;
 
 async function authorize(request: NextRequest, context: Context) {
-  const auth = await authenticateChatStreamRequest(request);
-  if (auth instanceof NextResponse) return auth;
-  const { id } = await context.params;
-  if (!validateConversationId(id)) throw new ApiError("Invalid conversation ID", 400);
-  const access = await authorizeConversationReadAccess(auth, id);
-  if (access.denial) return access.denial;
-  const conversation = access.conversation;
-  const canManage = isImplicitConversationOwner({ sub: auth.subject }, auth.email ?? "", conversation) &&
-    conversation.source !== "autonomous" && !conversation.deleted_at &&
-    conversation.client_type === "webui" && !findAgenticAppAssistantStream(getAgentId(conversation) ?? "");
-  return { auth, conversation, canManage };
+  return authorizeChatAgents(request, (await context.params).id);
 }
 
 export const GET = withErrorHandler(async (request: NextRequest, context: Context) => {
   const access = await authorize(request, context);
   if (access instanceof NextResponse) return access;
   const features = await getCoordinationFeatures();
+  const available = features.enabled && isHarnessEngineConfigured();
+  const slimTurnId = request.nextUrl.searchParams.get("slim_activity");
+  const ownerSubject = available && features.activity && process.env.CAIPE_SLIM_TEAM_SOCKET &&
+    access.canManage && !access.auth.isServiceAccount ? access.auth.subject : undefined;
+  if (slimTurnId !== null) {
+    if (!ownerSubject) throw new ApiError("Only this chat's owner can view Agent Handoff details.", 403);
+    if (!SLIM_ACTIVITY_TURN_ID.test(slimTurnId)) throw new ApiError("Invalid chat turn ID", 400);
+    const activity = await getSlimTeamActivity(access.conversation._id, ownerSubject, slimTurnId);
+    if (!activity) throw new ApiError("Agent Handoff details were not found", 404);
+    const denials = await Promise.all(activity.contributions.map(({ agentId }) => requireAgentUsePermission({ ...access.auth, agentId })));
+    const denial = denials.find(Boolean);
+    if (denial) return denial;
+    const contributions = activity.contributions.map(({ handle, role, result, actorCreated, receivedFrom }) =>
+      ({ handle, result, actorCreated, receivedFrom, ...(role && { role }) }));
+    return NextResponse.json({
+      success: true, data: contributions, events: activity.events,
+      ...(activity.replies && { replies: activity.replies }), ...(activity.unavailable && { unavailable: activity.unavailable }),
+    },
+      { headers: { "Cache-Control": "no-store" } });
+  }
+  const skill = request.nextUrl.searchParams.get("skill");
+  const directory = request.nextUrl.searchParams.get("directory") === "skills";
+  if (skill !== null || directory) {
+    if (!available || !access.canManage) throw new ApiError("Only the chat owner can find teammates for this chat.", 403);
+    const data = skill === null
+      ? { agents: await listChatDirectoryAgents(access.auth, request.signal) }
+      : { matches: await findChatDirectoryAgents(access.auth, access.conversation, skill, request.signal) };
+    return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "no-store" } });
+  }
   return NextResponse.json({ success: true, data: {
     agents: access.conversation.coordination_agents ?? [],
     enabled: features.enabled,
     team_available: features.team,
     activity_available: features.activity,
     can_manage: features.enabled && access.canManage,
-    available: features.enabled && isHarnessEngineConfigured(),
+    available,
+    directory_available: available && access.canManage && chatDirectoryAvailable(),
     mode: features.team ? (await coordinationPolicy(access.conversation._id))?.mode ?? "mentions" : "mentions",
     remote_agents: features.enabled ? await availableChatA2AAgents(access.auth) : [],
     handoffs: await listHandoffs(access.conversation._id),
+    slim_team_available: available && features.team && hasSlimTeammates(access.conversation.coordination_agents ?? []),
+    ...(ownerSubject && { slim_activity: await listSlimTeamActivity(access.conversation._id, { ...access.auth, subject: ownerSubject }, getAgentId(access.conversation)) }),
   } }, { headers: { "Cache-Control": "no-store" } });
 });
 
@@ -61,7 +86,7 @@ export const POST = withErrorHandler(async (request: NextRequest, context: Conte
   try { body = await request.json(); } catch { throw new ApiError("Invalid request body", 400); }
   const { agent_id: agentId, handle } = (body ?? {}) as Record<string, unknown>;
   if (typeof agentId !== "string" || !/^[A-Za-z0-9._-]{1,192}$/.test(agentId) ||
-      typeof handle !== "string" || !AGENT_HANDLE_PATTERN.test(handle) || handle === "primary") {
+      typeof handle !== "string" || !AGENT_HANDLE_PATTERN.test(handle) || RESERVED_HANDLES.has(handle)) {
     throw new ApiError("Choose an agent and a unique handle of 2–32 lowercase letters, numbers or hyphens, starting with a letter. The handle primary is reserved.", 400);
   }
   const { auth, conversation } = access;
@@ -100,6 +125,18 @@ export const POST = withErrorHandler(async (request: NextRequest, context: Conte
     coordination_agents: { $not: { $elemMatch: { $or: [{ agent_id: agentId }, { handle }] } } },
   }, { $push: { coordination_agents: membership }, $set: { updated_at: new Date() } });
   if (!result.modifiedCount) throw new ApiError("This agent or handle is already in the chat, or the chat has reached its limit of eight additional agents. Refresh the list and try again.", 409);
+  try {
+    await writeConversationParticipant(conversation._id, agentId);
+  } catch (error) {
+    // Membership without its participant tuple would be refused at team
+    // admission, so undo the join instead of leaving a half-joined teammate.
+    await conversations.updateOne(
+      { _id: conversation._id },
+      { $pull: { coordination_agents: { agent_id: agentId, added_at: membership.added_at } } },
+    );
+    console.error("[chat-agents] participant write failed", { conversationId: conversation._id, agentId, error });
+    throw new ApiError("Could not add this agent right now. Try again.", 503, "PARTICIPANT_WRITE_FAILED");
+  }
   return NextResponse.json({ success: true, data: membership }, { status: 201 });
 });
 

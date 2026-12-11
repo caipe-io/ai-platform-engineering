@@ -275,17 +275,51 @@ jobs:
           --set tags.basic=true \
           --set tags.rag-stack=false
 
-    - name: Test with SLIM integration
+    - name: Test Agent Team SLIM node
       run: |
         cd charts/ai-platform-engineering
+        values="$RUNNER_TEMP/slim-team-values.yaml"
+        cat > "$values" <<'YAML'
+        global:
+          slimTeam:
+            enabled: true
+        slimTeam:
+          node:
+            tlsSecret: slim-node-tls
+            oidc:
+              issuerUrl: https://keycloak.example.test/realms/caipe
+            networkPolicy:
+              issuerEgress:
+                - to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+                  ports: [{protocol: TCP, port: 443}]
+        caipe-ui:
+          slimTeam:
+            keysSecret: slim-team-keys
+            caSecret: {name: slim-node-ca}
+            tokenUrl: https://keycloak.example.test/realms/caipe/protocol/openid-connect/token
+            profiles: {a2a-remote-example-review: reviewer}
+            identities:
+              a2a-remote-example-review:
+                did: did:key:z6Mk11111111111111111111111111111111111111111111
+                cid: baeareiexampleexampleexample
+        YAML
+        common=(--set tags.caipe-ui=true --set tags.keycloak=true --set tags.rag-stack=false --set keycloak.admin.secretRef=kc-admin)
 
-        # Test with SLIM enabled
-        helm template test-slim . \
-          --set global.slim.enabled=true \
-          --set global.slim.endpoint=http://slim-service:46357 \
-          --set global.slim.transport=slim \
-          --set tags.basic=true \
-          --set tags.rag-stack=false
+        out=$(helm template test-slim-team . "${common[@]}" -f "$values")
+        for want in "name: test-slim-team-slim-node" "name: slim-team-worker" "name: slim-team-broker" \
+                    "name: KC_SLIM_TEAM_CLIENT_ID" "kind: NetworkPolicy"; do
+          grep -qF "$want" <<<"$out" || { echo "missing: $want"; exit 1; }
+        done
+
+        # Off by default: nothing Agent Team specific renders.
+        if helm template test-off . "${common[@]}" | grep -qE "name: (test-off-slim-node|slim-team-worker|KC_SLIM_TEAM_CLIENT_ID)$"; then
+          echo "Agent Team resources rendered while disabled"; exit 1
+        fi
+
+        # Missing node TLS must fail the render.
+        if helm template test-bad . "${common[@]}" -f "$values" --set slimTeam.node.tlsSecret= 2>/dev/null >/dev/null; then
+          echo "render without slimTeam.node.tlsSecret should fail"; exit 1
+        fi
 
     - name: Test with different agent configurations
       run: |

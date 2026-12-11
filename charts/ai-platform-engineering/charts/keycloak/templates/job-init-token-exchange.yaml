@@ -140,6 +140,19 @@ spec:
                   name: {{ include "keycloak.schedulerRunnerSecretName" . }}
                   key: KC_SCHEDULER_CLIENT_SECRET
             {{- end }}
+            {{- if eq (include "keycloak.slimTeamClientEnabled" .) "true" }}
+            - name: KC_SLIM_TEAM_CLIENT_ID
+              value: {{ .Values.slimTeamClient.clientId | quote }}
+            - name: KC_SLIM_TEAM_AUDIENCE
+              value: {{ .Values.slimTeamClient.audience | quote }}
+            - name: KC_SLIM_TEAM_TOKEN_LIFESPAN
+              value: {{ .Values.slimTeamClient.accessTokenLifespan | int | toString | quote }}
+            - name: KC_SLIM_TEAM_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "keycloak.slimTeamSecretName" . }}
+                  key: KC_SLIM_TEAM_CLIENT_SECRET
+            {{- end }}
             {{- /* Strict client-secret mode — fail the Job if any of the four
                    dev placeholder secrets is still accepted by Keycloak after
                    reconciliation. See values.yaml `strictClientSecrets`. */}}

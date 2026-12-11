@@ -40,7 +40,17 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "caipe-ui.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
-      {{- with .Values.podSecurityContext }}
+      {{- $slimTeam := eq (include "caipe-ui.slimTeamEnabled" .) "true" }}
+      {{- if $slimTeam }}{{ include "caipe-ui.slimTeamValidate" . }}{{ end }}
+      {{- $podSecurityContext := deepCopy (.Values.podSecurityContext | default dict) }}
+      {{- if $slimTeam }}
+      {{- /* The team sockets are group-owned by socketGroup; fsGroup adds it to every container. */}}
+      {{- if and (hasKey $podSecurityContext "fsGroup") (ne (int $podSecurityContext.fsGroup) (int .Values.slimTeam.socketGroup)) }}
+      {{- fail "caipe-ui.podSecurityContext.fsGroup must equal caipe-ui.slimTeam.socketGroup when global.slimTeam.enabled" }}
+      {{- end }}
+      {{- $_ := set $podSecurityContext "fsGroup" (int .Values.slimTeam.socketGroup) }}
+      {{- end }}
+      {{- with $podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -87,6 +97,9 @@ spec:
           {{- $schedulerRunnerSecretName = printf "%s-scheduler-runner" $schedulerRunnerBase }}
           {{- end }}
           env:
+            {{- if $slimTeam }}
+            {{- include "caipe-ui.slimTeamEnv" . | nindent 12 }}
+            {{- end }}
             - name: CAIPE_RELEASE_VERSION
               value: {{ index .Values.config "CAIPE_RELEASE_VERSION" | default (.Values.image.tag | default (include "caipe-ui.appVersion" .)) | quote }}
             {{- if $hasAppConfig }}
@@ -265,6 +278,12 @@ spec:
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if $slimTeam }}
+            {{- include "caipe-ui.slimTeamMounts" . | nindent 12 }}
+            {{- end }}
+        {{- if $slimTeam }}
+        {{- include "caipe-ui.slimTeamContainers" . | nindent 8 }}
+        {{- end }}
       volumes:
         {{- if $hasAppConfig }}
         - name: app-config
@@ -273,6 +292,9 @@ spec:
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $slimTeam }}
+        {{- include "caipe-ui.slimTeamVolumes" . | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

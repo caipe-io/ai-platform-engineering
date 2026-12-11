@@ -156,6 +156,8 @@ jobs:
           if Path("ai_platform_engineering/harness_engine/build/Dockerfile.worker-egress").exists():
               images += ["caipe-harness-engine", "caipe-harness-engine-deep",
                          "caipe-claude-acp-worker", "caipe-claude-cli-acp-worker", "caipe-worker-egress"]
+          if Path("deploy/agentbridge-slim/Dockerfile").exists():
+              images.append("caipe-agentbridge-slim")
           images += ["caipe-rag-" + name for name in rag]
           # GitHub uses an externally published server rather than a local image.
           images += ["mcp-" + name for name in agents if name != "github"]

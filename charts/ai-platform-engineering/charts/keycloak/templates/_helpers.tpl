@@ -223,3 +223,16 @@ keycloak.webexBotSecretName). Consumed by the keycloak init-token-exchange Job
 true
 {{- end -}}
 {{- end -}}
+
+{{- define "keycloak.slimTeamClientEnabled" -}}
+{{- if dig "slimTeam" "enabled" false (.Values.global | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "keycloak.slimTeamSecretName" -}}
+{{- if .Values.slimTeamClient.secretRef }}
+{{- .Values.slimTeamClient.secretRef }}
+{{- else }}
+{{- $base := include "keycloak.fullname" . | trunc 46 | trimSuffix "-" -}}
+{{- printf "%s-slim-team" $base -}}
+{{- end }}
+{{- end }}

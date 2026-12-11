@@ -4236,6 +4236,9 @@
         "auditor": {
           "this": {}
         },
+        "participant": {
+          "this": {}
+        },
         "can_discover": {
           "computedUserset": {
             "relation": "can_read"
@@ -4433,6 +4436,13 @@
               {
                 "type": "team",
                 "relation": "admin"
+              }
+            ]
+          },
+          "participant": {
+            "directly_related_user_types": [
+              {
+                "type": "agent"
               }
             ]
           }

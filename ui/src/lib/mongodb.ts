@@ -352,6 +352,8 @@ async function createIndexes(db: Db) {
     // Reusable publication approval workflow. Requested state remains
     // separate from effective state until a domain adapter applies approval.
     safeCreateIndex(db, 'publication_requests', { status: 1, created_at: -1 }),
+    safeCreateIndex(db, 'chat_slim_team_activity', { conversationId: 1, ownerSubject: 1, createdAt: -1 }),
+    safeCreateIndex(db, 'chat_slim_team_activity', { createdAt: 1 }, { expireAfterSeconds: 30 * 86400 }),
     // Durable chat assignments use a separate queue from execution runs.
     safeCreateIndex(db, 'chat_agent_handoffs', { status: 1, availableAt: 1 }),
     safeCreateIndex(db, 'chat_agent_handoffs', { conversationId: 1, createdAt: -1 }),

@@ -32,6 +32,11 @@ export const SCHEMA_AREA_CLASSIFICATIONS: Record<string, SchemaAreaClassificatio
     classification: "baseline_v1",
     description: "Conversation bookmark records.",
   },
+  conversation_participants: {
+    classification: "migration",
+    description:
+      "OpenFGA `agent participant conversation` tuples for joined Agent Team teammates. `agent_team_participants_v1` backfills them from `conversations.coordination_agents`.",
+  },
   conversations: {
     classification: "migration",
     description: "Conversation owner identity migration target.",

@@ -1,0 +1,28 @@
+# Shared SLIM node for local development. Production uses the Helm chart.
+# The issuer is the browser-facing Keycloak URL; the forwarder in the node's
+# network namespace makes it reachable, and SLIM allows HTTP only on loopback.
+tracing:
+  log_level: info
+runtime:
+  n_cores: 0
+  thread_name: slim-data-plane
+  drain_timeout: 10s
+services:
+  slim/0:
+    dataplane:
+      servers:
+        - endpoint: "0.0.0.0:46357"
+          tls:
+            source:
+              type: file
+              cert: /etc/slim/tls/tls.crt
+              key: /etc/slim/tls/tls.key
+          auth:
+            type: oidc
+            issuer_url: "http://localhost:7080/realms/caipe"
+            audience: caipe-slim-node
+            jwks_ttl: 1h
+            claim_cache_ttl: 5m
+            policy:
+              cel: 'claims.azp == "caipe-slim-team"'
+      clients: []

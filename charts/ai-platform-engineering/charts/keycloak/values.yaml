@@ -400,6 +400,19 @@ schedulerTokenExchange:
       key: ""
       property: ""
 
+# ---------- Agent Team node client ----------
+# Confidential client the Agent Team worker uses to connect to the shared SLIM
+# node. Reconciled by the init-token-exchange Job when global.slimTeam.enabled.
+slimTeamClient:
+  clientId: "caipe-slim-team"
+  # Audience the SLIM node requires (slimTeam.node.oidc.audience in the parent chart).
+  audience: "caipe-slim-node"
+  # Must exceed the worker's 180 s refresh margin.
+  accessTokenLifespan: 900
+  # Existing Secret with key KC_SLIM_TEAM_CLIENT_SECRET (for example one ESO writes).
+  # Empty: the chart creates "<keycloak-fullname>-slim-team" and keeps it across upgrades.
+  secretRef: ""
+
 # ---------- User profile ----------
 userProfile:
   unmanagedAttributePolicy: "ADMIN_EDIT"
