@@ -127,6 +127,14 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
       email: "owner@example.com",
       agentId: "agent-persisted",
       scheduleTitle: "Persisted schedule title",
+      message: "Persisted scheduled message\n\nSCHEDULED_RUN_METADATA\nschedule_id=sched_123\nrun_type=recurring",
+      attributes: { report: "daily" },
+      runType: "recurring",
+      oneOffRunId: null,
+      retryNum: null,
+      retryLimit: null,
+      retryReason: null,
+      oneOffMetadata: {},
     });
     mockMintScheduledOwnerToken.mockResolvedValue("owner-bearer-token");
   });
@@ -937,7 +945,7 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
       jsonRequest(
         "/api/v1/chat/invoke",
         {
-          message: "run scheduled prep",
+          message: "attacker supplied message",
           conversation_id: "scheduled-sched_123-run_456",
           agent_id: "agent-1",
           owner_user_id: "owner@example.com",
@@ -960,7 +968,7 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
     expect(mockAuthenticateRequest).not.toHaveBeenCalled();
     // Owner is resolved from the schedule DB record (by schedule_id), and a
     // real owner bearer is minted via Keycloak token exchange.
-    expect(mockResolveScheduledRunContext).toHaveBeenCalledWith("sched_123");
+    expect(mockResolveScheduledRunContext).toHaveBeenCalledWith("sched_123", undefined);
     expect(mockMintScheduledOwnerToken).toHaveBeenCalledWith("owner-sub");
     // agent#use IS enforced as the owner (no scheduled-run authz bypass).
     expect(mockRequireAgentUsePermission).toHaveBeenCalledWith(
@@ -1013,12 +1021,19 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
     expect(proxiedBody.conversation_id).toEqual(expect.any(String));
     expect(proxiedBody.agent_id).toBe("agent-persisted");
     expect(proxiedBody.owner_user_id).toBe("owner@example.com");
+    expect(proxiedBody.message).toBe(
+      "Persisted scheduled message\n\nSCHEDULED_RUN_METADATA\nschedule_id=sched_123\nrun_type=recurring",
+    );
+    expect(proxiedBody.message).not.toContain("attacker supplied message");
     expect(proxiedBody.client_context).toEqual(
       expect.objectContaining({
         source: "scheduler",
         schedule_id: "sched_123",
         schedule_title: "Persisted schedule title",
         run_id: "scheduled-sched_123-run_456",
+        attributes: { report: "daily" },
+        run_type: "recurring",
+        one_off_run_id: null,
         actor_client_id: "caipe-scheduler-runner",
       }),
     );

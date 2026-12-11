@@ -659,7 +659,7 @@ services:
       - SCHEDULER_ENABLED=${SCHEDULER_ENABLED:-true}
       - SCHEDULER_ADMIN_ONLY=${SCHEDULER_ADMIN_ONLY:-false}
       - SCHEDULER_URL=${SCHEDULER_URL:-http://caipe-scheduler:8080}
-      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-}
       - PROVIDE_FEEDBACK_ENABLED=${PROVIDE_FEEDBACK_ENABLED:-false}
       # Dynamic Agents - set DYNAMIC_AGENTS_ENABLED=true and add dynamic-agents profile to enable Custom Agents tab
       - DYNAMIC_AGENTS_ENABLED=${DYNAMIC_AGENTS_ENABLED:-false}
@@ -786,6 +786,8 @@ services:
     volumes:
       - harness_token:/run/harness-engine:ro
       - ./deploy/harness-engine/run-with-token.sh:/opt/harness/run-with-token.sh:ro
+      - scheduler_token:/run/caipe-scheduler:ro
+      - ./deploy/scheduler/run-with-token.sh:/opt/scheduler/run-with-token.sh:ro
       # APP_CONFIG_FILE remains accepted as an alias for CAIPE_APP_CONFIG_FILE.
       # If neither is set, mount the committed example template config/app-config.yaml.
       - ${CAIPE_APP_CONFIG_FILE:-${APP_CONFIG_FILE:-./config/app-config.yaml}}:/app/config/app-config.yaml:ro
@@ -808,7 +810,7 @@ services:
       # bind-mounts only selected source/config files, so the dev image's
       # installed dependencies and generated Next cache stay intact.
     # Hot-reload command: next dev rebuilds on edits to bind-mounted ./ui/src.
-    command: ["/bin/sh", "/opt/harness/run-with-token.sh", "npm", "run", "dev"]
+    command: ["/bin/sh", "/opt/scheduler/run-with-token.sh", "/bin/sh", "/opt/harness/run-with-token.sh", "npm", "run", "dev"]
     depends_on:
       # On Keycloak 26.8+, wait until keycloak-init assigns kc-admin-api to
       # caipe-platform so the first cached Admin API token carries it.
@@ -816,6 +818,8 @@ services:
         condition: service_completed_successfully
         required: false
       harness-token-init:
+        condition: service_completed_successfully
+      scheduler-token-init:
         condition: service_completed_successfully
       # RBAC profile: wait for realm/JWKS readiness before UI startup seed/scope sync
       # calls Keycloak Admin APIs. Non-RBAC UI runs keep working because this
@@ -948,7 +952,7 @@ services:
       - SCHEDULER_ENABLED=${SCHEDULER_ENABLED:-true}
       - SCHEDULER_ADMIN_ONLY=${SCHEDULER_ADMIN_ONLY:-false}
       - SCHEDULER_URL=${SCHEDULER_URL:-http://caipe-scheduler:8080}
-      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-}
       - PROVIDE_FEEDBACK_ENABLED=${PROVIDE_FEEDBACK_ENABLED:-false}
       - DYNAMIC_AGENTS_ENABLED=${DYNAMIC_AGENTS_ENABLED:-false}
       - SETUP_WIZARD_ENABLED=${SETUP_WIZARD_ENABLED:-true}
@@ -1024,6 +1028,8 @@ services:
     volumes:
       - harness_token:/run/harness-engine:ro
       - ./deploy/harness-engine/run-with-token.sh:/opt/harness/run-with-token.sh:ro
+      - scheduler_token:/run/caipe-scheduler:ro
+      - ./deploy/scheduler/run-with-token.sh:/opt/scheduler/run-with-token.sh:ro
       # App config only — NO source bind-mounts. The runner stage uses the
       # prebuilt .next/standalone bundle and ignores ./ui/src etc., so any
       # bind-mount here would either be dead weight or actively shadow
@@ -1032,7 +1038,7 @@ services:
       - ${CAIPE_APP_CONFIG_FILE:-${APP_CONFIG_FILE:-./config/app-config.yaml}}:/app/config/app-config.yaml:ro
       - ${AGENTIC_APPS_CONFIG_FILE:-./config/agentic-apps.yaml}:/app/config/agentic-apps.yaml:ro
       - ./charts/ai-platform-engineering/data/skills:/charts/ai-platform-engineering/data/skills:ro
-    command: ["/bin/sh", "/opt/harness/run-with-token.sh", "/app/entrypoint.sh"]
+    command: ["/bin/sh", "/opt/scheduler/run-with-token.sh", "/bin/sh", "/opt/harness/run-with-token.sh", "/app/entrypoint.sh"]
     depends_on:
       # On Keycloak 26.8+, wait until keycloak-init assigns kc-admin-api to
       # caipe-platform so the first cached Admin API token carries it.
@@ -1040,6 +1046,8 @@ services:
         condition: service_completed_successfully
         required: false
       harness-token-init:
+        condition: service_completed_successfully
+      scheduler-token-init:
         condition: service_completed_successfully
       keycloak:
         condition: service_healthy
@@ -1312,13 +1320,30 @@ services:
   ####################################################################################################
   #                                     Scheduler Service                                           #
   ####################################################################################################
+  # Persist a private per-install trigger credential before either consumer starts.
+  scheduler-token-init:
+    image: ghcr.io/caipe-io/caipe-scheduler:${SCHEDULER_IMAGE_TAG:-1.1.1}
+    command: ["python", "/opt/scheduler/init-token.py"]
+    environment:
+      SCHEDULER_SERVICE_TOKEN: ${SCHEDULER_SERVICE_TOKEN:-}
+    network_mode: none
+    read_only: true
+    mem_limit: 64m
+    pids_limit: 32
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - scheduler_token:/home/app
+      - ./deploy/scheduler/init-token.py:/opt/scheduler/init-token.py:ro
+    profiles: [dynamic-agents, caipe-ui, caipe-ui-prod]
+
   caipe-scheduler:
     image: ghcr.io/caipe-io/caipe-scheduler:${SCHEDULER_IMAGE_TAG:-1.1.1}
     container_name: caipe-scheduler
     env_file: [.env]
     environment:
       - SCHEDULER_BACKEND=${SCHEDULER_BACKEND:-local}
-      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-}
       - SCHEDULER_JWT_JWKS_URL=${SCHEDULER_JWT_JWKS_URL:-http://keycloak:7080/realms/caipe/protocol/openid-connect/certs}
       - SCHEDULER_JWT_ISSUER=${SCHEDULER_JWT_ISSUER:-${OIDC_ISSUER:-http://localhost:7080/realms/caipe}}
       - SCHEDULER_JWT_AUDIENCES=${SCHEDULER_JWT_AUDIENCES:-caipe-platform}
@@ -1327,7 +1352,13 @@ services:
       - CAIPE_API_URL=${SCHEDULER_CAIPE_API_URL:-http://caipe-ui:3000}
       - CAIPE_CHAT_PATH=/api/v1/chat/invoke
       - SCHEDULER_INTERNAL_URL=http://caipe-scheduler:8080
+    command: ["/bin/sh", "/opt/scheduler/run-with-token.sh", "caipe-scheduler"]
+    volumes:
+      - scheduler_token:/run/caipe-scheduler:ro
+      - ./deploy/scheduler/run-with-token.sh:/opt/scheduler/run-with-token.sh:ro
     depends_on:
+      scheduler-token-init:
+        condition: service_completed_successfully
       caipe-mongodb:
         condition: service_healthy
         required: false
@@ -2960,6 +2991,7 @@ services:
 volumes:
   harness_workspace:
   harness_token:
+  scheduler_token:
   mongodb_data:
     driver: local
   mongodb_config:

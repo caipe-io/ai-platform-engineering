@@ -6,6 +6,9 @@ from caipe_scheduler.app import require_caller_identity, require_service_token
 from caipe_scheduler.config import Settings
 
 
+PRIVATE_TOKEN = "private-scheduler-token-for-example"
+
+
 def test_service_token_auth_fails_closed_when_unconfigured():
   with pytest.raises(HTTPException) as exc_info:
     require_service_token(
@@ -20,7 +23,7 @@ def test_service_token_auth_rejects_wrong_token():
   with pytest.raises(HTTPException) as exc_info:
     require_service_token(
       x_scheduler_token="wrong",
-      settings=Settings(service_token="expected"),
+      settings=Settings(service_token=PRIVATE_TOKEN),
     )
 
   assert exc_info.value.status_code == 401
@@ -29,8 +32,8 @@ def test_service_token_auth_rejects_wrong_token():
 def test_service_token_auth_accepts_exact_token():
   assert (
     require_service_token(
-      x_scheduler_token="expected",
-      settings=Settings(service_token="expected"),
+      x_scheduler_token=PRIVATE_TOKEN,
+      settings=Settings(service_token=PRIVATE_TOKEN),
     )
     is None
   )

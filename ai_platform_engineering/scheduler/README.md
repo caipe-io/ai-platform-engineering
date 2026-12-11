@@ -45,6 +45,9 @@ between fires (`1800`, or 30 minutes, by default). The scheduler enforces this
 on both creation and cron edits before changing MongoDB or Kubernetes.
 
 All but `/healthz` require `X-Scheduler-Token: <SCHEDULER_SERVICE_TOKEN>`.
+The service refuses to start unless this is a private value containing at
+least 32 non-whitespace characters. Canonical Compose generates and persists
+one automatically when no override is configured.
 User-owned create/list/get/patch/delete and one-off endpoints additionally
 require a caller bearer. The service validates that JWT and derives immutable
 `owner_sub`; ownership is not accepted in request bodies. Internal runner and
@@ -81,7 +84,7 @@ Use `{"dry_run": true}` to inspect drift and `{"dry_run": false}` to repair it.
 
 ```sh
 uv sync
-SCHEDULER_SERVICE_TOKEN=devtoken \
+SCHEDULER_SERVICE_TOKEN="$(openssl rand -base64 32)" \
 MONGODB_URI=mongodb://admin:changeme@localhost:27017/caipe?authSource=admin \
 caipe-scheduler
 ```
