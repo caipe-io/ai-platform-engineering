@@ -48,7 +48,12 @@ describe.each([
       }
       return response.promise;
     });
-    const body = new ReadableStream<Uint8Array>({ start() {} });
+    let terminalController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { terminalController = controller; } });
+    const bodyTerminal = () => {
+      terminalController?.enqueue(new TextEncoder().encode(`event: ${terminal}\ndata: {"outcome":"cancelled"}\n\n`));
+      terminalController?.close();
+    };
     try {
       const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, { onContent });
       // Stop arrives before the server has acknowledged the run, so the cancel
@@ -56,6 +61,10 @@ describe.each([
       expect(adapter.canRecoverOnRefresh).toBe(false);
       adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
       response.resolve(new Response(body, { headers: { 'X-Harness-Run-ID': 'example-run' } }));
+      await Promise.resolve();
+      // The cancel is accepted, but the run only releases its session when it
+      // ends, so the client keeps following it until then.
+      bodyTerminal();
       await stream;
       expect(cancelCalls).toHaveLength(1);
       expect(JSON.parse(cancelCalls[0])).toMatchObject({
@@ -158,6 +167,10 @@ describe.each([
         return Response.json({ cancelled: true });
       }
       // Admitted, then the event subscription fails.
+      if (String(url).includes('/events/stream')) {
+        // Recovery follows the admitted run until it releases its session.
+        return new Response(`event: ${terminal}\ndata: {"outcome":"cancelled"}\n\n`);
+      }
       return Response.json({ error: 'event subscription failed' }, {
         status: 503,
         headers: { 'X-Harness-Run-ID': 'example-run' },

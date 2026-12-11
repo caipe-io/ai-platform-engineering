@@ -33,6 +33,8 @@ const CANCEL_URL = `${STREAM_BASE}/cancel`;
 
 /** How long a Stop waits for the server to admit a run before the client gives up. */
 const ADMISSION_FENCE_TIMEOUT_MS = 30_000;
+/** How long a cancel request may take before the Stop is reported unconfirmed. */
+const CANCEL_REQUEST_TIMEOUT_MS = 10_000;
 
 export class AGUIStreamAdapter implements StreamAdapter {
   private abortController: AbortController | null = null;
@@ -43,6 +45,8 @@ export class AGUIStreamAdapter implements StreamAdapter {
   private admissionFenceTimer: ReturnType<typeof setTimeout> | null = null;
   private admissionResolved = false;
   private runId: string | null = null;
+  /** Run whose Stop the server accepted but whose producer has not released it. */
+  private deferredStopRunId: string | null = null;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
@@ -60,12 +64,12 @@ export class AGUIStreamAdapter implements StreamAdapter {
     }
   }
 
-  requestCancelOnAdmission(scope: { conversationId: string; agentId: string }): void {
+  requestCancelOnAdmission(scope: { conversationId: string; agentId: string }): boolean {
     // A stream whose headers already arrived without a run id has nothing to
     // fence and no run id coming, so close it now instead of leaving it open.
     if (this.admissionResolved && !this.persistentRun) {
       this.abort();
-      return;
+      return false;
     }
     this.cancelOnAdmission = true;
     this.cancelScope = scope;
@@ -78,6 +82,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
       this.cancelScope = null;
       this.abort();
     }, ADMISSION_FENCE_TIMEOUT_MS);
+    return true;
   }
 
   private clearAdmissionFence(): void {
@@ -94,6 +99,12 @@ export class AGUIStreamAdapter implements StreamAdapter {
     // fetch here would reject it before the run id ever arrives.
     if (!this.persistentRun && !this.cancelOnAdmission) this.abort();
 
+    // A cancel request that never answers would leave the turn unfinishable:
+    // the stream loop never starts and the store refuses another Stop while
+    // the turn is stopping. Bound the request and report it unconfirmed.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), CANCEL_REQUEST_TIMEOUT_MS);
+
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
 
@@ -101,6 +112,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
         method: "POST",
         credentials: "same-origin",
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           conversation_id: conversationId,
           agent_id: agentId,
@@ -118,6 +130,8 @@ export class AGUIStreamAdapter implements StreamAdapter {
     } catch (error) {
       console.error("[AGUIAdapter] Cancel error:", error);
       return false;
+    } finally {
+      clearTimeout(deadline);
     }
   }
 
@@ -166,6 +180,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
     this.persistentRun = false;
     this.admissionResolved = false;
     this.runId = null;
+    this.deferredStopRunId = null;
     resetProtocolState(this.protocolState);
 
     if (this.abortController) {
@@ -196,27 +211,46 @@ export class AGUIStreamAdapter implements StreamAdapter {
       this.runId = admittedRunId;
       if (this.cancelOnAdmission) {
         // Stop was pressed while this request was still being admitted, so the
-        // earlier cancel found no run to cancel. If the server has admitted a
-        // run now, cancel it and tell the caller whether the server accepted it.
+        // earlier cancel found no run to cancel.
         const scope = this.cancelScope;
         const fenceRunId = this.runId;
         this.cancelOnAdmission = false;
         this.cancelScope = null;
         this.clearAdmissionFence();
-        // A stream that was never admitted has no producer to cancel, so the
-        // turn is already dead once this request ends.
-        const confirmed = !this.persistentRun || !scope
-          ? true
-          // Target the run this turn was admitted as, so a late fence cannot
-          // cancel a newer turn that has since become the conversation's run.
-          : await this.cancelStream(scope.conversationId, scope.agentId, fenceRunId ?? undefined);
-        callbacks.onDeferredStopResult?.(confirmed, fenceRunId);
-        if (confirmed) {
+        if (!this.persistentRun || !scope || !fenceRunId) {
+          // Nothing was admitted, so no producer is running and the turn is
+          // dead as soon as this request closes.
+          callbacks.onDeferredStopResult?.(true, null);
           this.abort();
           return;
         }
-        // A rejected Stop leaves the run live. Keep following it so the turn
-        // stays visible and Stop can be retried against the admitted run.
+        // Target the run this turn was admitted as, so a late fence cannot
+        // cancel a newer turn that has since become the conversation's run.
+        const accepted = await this.cancelStream(scope.conversationId, scope.agentId, fenceRunId);
+        if (!accepted) {
+          // The server did not accept the Stop. Report that and keep following
+          // the admitted run so the turn stays visible and Stop stays usable.
+          callbacks.onDeferredStopResult?.(false, fenceRunId);
+          if (!response.ok) {
+            // The start request admitted the run and then failed, so its body
+            // cannot be followed. Recover the run instead of dropping it.
+            await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
+            return;
+          }
+        } else {
+          // The Stop was accepted, but the producer may still be draining its
+          // session. Keep the stream open and report the release only when the
+          // run ends, so a new turn cannot start on top of it.
+          this.deferredStopRunId = fenceRunId;
+          if (!response.ok) {
+            // The start response admitted the run and then failed, so its body
+            // cannot be followed. Watch the run through recovery instead of
+            // dropping a run that is still releasing its session.
+            await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
+            callbacks.onDeferredStopResult?.(true, fenceRunId);
+            return;
+          }
+        }
       }
 
       if (!response.ok) {
@@ -239,8 +273,10 @@ export class AGUIStreamAdapter implements StreamAdapter {
         const terminal = processAGUIEvent(raw.event, parsed, this.protocolState, callbacks);
         if (terminal) break;
       }
+      this.reportDeferredStopRelease(callbacks);
     } catch (error) {
       this.admissionResolved = true;
+      this.reportDeferredStopRelease(callbacks);
       if ((error as Error).name === "AbortError") {
         return;
       }
@@ -248,6 +284,17 @@ export class AGUIStreamAdapter implements StreamAdapter {
     } finally {
       this.abortController = null;
     }
+  }
+
+  /**
+   * Report the release of a run whose Stop the server accepted, once its stream
+   * ends. The turn stays in its stopping state until this fires.
+   */
+  private reportDeferredStopRelease(callbacks: StreamCallbacks): void {
+    const runId = this.deferredStopRunId;
+    if (!runId) return;
+    this.deferredStopRunId = null;
+    callbacks.onDeferredStopResult?.(true, runId);
   }
 
   /**

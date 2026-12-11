@@ -14,22 +14,26 @@ interface Harness {
   aborted: () => boolean;
   /** Releases the start request, which then admits the run. */
   admit: () => void;
+  /** Ends the admitted run's stream with its terminal event. */
+  finish: () => void;
   cancelBodies: Array<Record<string, unknown>>;
 }
 
 /**
- * Start a stream that stays unacknowledged until `admit()` is called, with a
- * cancel endpoint that answers `cancelled`.
+ * Start a stream that stays unacknowledged until `admit()` is called and ends
+ * only when `finish()` is called, with a cancel endpoint that answers
+ * `cancelled`.
  */
 function startFencedStream(
   Adapter: new () => StreamAdapter,
   cancelled: boolean,
+  terminalEvent: string,
   callbacks: StreamCallbacks,
 ): Harness {
   const adapter = new Adapter();
   const cancelBodies: Array<Record<string, unknown>> = [];
   let aborted = false;
-  let rejectBody: (() => void) | null = null;
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
   let admit: () => void = () => {};
   const admitted = new Promise<void>((resolve) => { admit = resolve; });
   const originalFetch = global.fetch;
@@ -40,15 +44,16 @@ function startFencedStream(
     }
     init?.signal?.addEventListener("abort", () => {
       aborted = true;
-      rejectBody?.();
+      controller?.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { controller = c; },
+    });
+    void admitted.then(() => {
+      // The response is admitted, but its body stays quiet until the test ends it.
     });
     return new Promise((resolve) => {
       void admitted.then(() => {
-        const body = new ReadableStream({
-          start(controller) {
-            rejectBody = () => controller.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
-          },
-        });
         resolve(new Response(body, { status: 200, headers: { "X-Harness-Run-ID": "run-late" } }));
       });
     });
@@ -56,42 +61,110 @@ function startFencedStream(
   const stream = adapter
     .streamMessage({ conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" }, callbacks)
     .finally(() => { global.fetch = originalFetch; });
-  return { adapter, stream, aborted: () => aborted, admit, cancelBodies };
+  const finish = () => {
+    controller?.enqueue(new TextEncoder().encode(`event: ${terminalEvent}\ndata: {"outcome":"cancelled"}\n\n`));
+    controller?.close();
+  };
+  return { adapter, stream, aborted: () => aborted, admit, finish, cancelBodies };
 }
 
 describe.each([
-  ["agui", AGUIStreamAdapter],
-  ["custom", CustomStreamAdapter],
-])("%s adapter deferred Stop", (_label, Adapter) => {
+  ["agui", AGUIStreamAdapter, "RUN_FINISHED"],
+  ["custom", CustomStreamAdapter, "done"],
+])("%s adapter deferred Stop", (_label, Adapter, terminalEvent) => {
   it("reports a rejected cancellation and keeps following the run", async () => {
     const onDeferredStopResult = jest.fn();
-    const harness = startFencedStream(Adapter as unknown as new () => StreamAdapter, false, { onDeferredStopResult });
+    const harness = startFencedStream(Adapter as unknown as new () => StreamAdapter, false, terminalEvent, { onDeferredStopResult });
 
     harness.adapter.requestCancelOnAdmission?.(SCOPE);
     harness.admit();
     // Let the admitted response, the cancel request and its reply settle.
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(harness.cancelBodies.at(-1)).toMatchObject({ conversation_id: SCOPE.conversationId, agent_id: SCOPE.agentId, run_id: "run-late" });
+    expect(harness.cancelBodies.at(-1)).toMatchObject({
+      conversation_id: SCOPE.conversationId, agent_id: SCOPE.agentId, run_id: "run-late",
+    });
     // The server refused the Stop, so the turn is still live and the client has
     // to keep reading it instead of detaching.
     expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
     expect(harness.aborted()).toBe(false);
 
-    harness.adapter.abort();
+    harness.finish();
     await harness.stream.catch(() => {});
   });
 
-  it("stops following the run when the deferred cancellation is accepted", async () => {
+  it("keeps following an accepted cancellation until the producer releases the run", async () => {
     const onDeferredStopResult = jest.fn();
-    const harness = startFencedStream(Adapter as unknown as new () => StreamAdapter, true, { onDeferredStopResult });
+    const harness = startFencedStream(Adapter as unknown as new () => StreamAdapter, true, terminalEvent, { onDeferredStopResult });
 
     harness.adapter.requestCancelOnAdmission?.(SCOPE);
     harness.admit();
-    await harness.stream.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(harness.cancelBodies.at(-1)).toMatchObject({ conversation_id: SCOPE.conversationId, agent_id: SCOPE.agentId, run_id: "run-late" });
+    expect(harness.cancelBodies.at(-1)).toMatchObject({
+      conversation_id: SCOPE.conversationId, agent_id: SCOPE.agentId, run_id: "run-late",
+    });
+    // Accepted is not released: the producer may still be draining, so the turn
+    // stays open and the release is reported only when the run ends.
+    expect(onDeferredStopResult).not.toHaveBeenCalled();
+    expect(harness.aborted()).toBe(false);
+
+    harness.finish();
+    await harness.stream.catch(() => {});
     expect(onDeferredStopResult).toHaveBeenCalledWith(true, "run-late");
-    expect(harness.aborted()).toBe(true);
+  });
+
+  it("reports a stalled cancel request as unconfirmed instead of hanging", async () => {
+    jest.useFakeTimers();
+    try {
+      const onDeferredStopResult = jest.fn();
+      const adapter = new (Adapter as unknown as new () => StreamAdapter)();
+      let cancelCalls = 0;
+      let aborted = false;
+      let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+      let admit: () => void = () => {};
+      const admitted = new Promise<void>((resolve) => { admit = resolve; });
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn((url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/cancel")) {
+          cancelCalls += 1;
+          // A cancel request the server never answers.
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            });
+          });
+        }
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          streamController?.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+        const body = new ReadableStream<Uint8Array>({ start(c) { streamController = c; } });
+        return new Promise((resolve) => {
+          void admitted.then(() => resolve(new Response(body, { status: 200, headers: { "X-Harness-Run-ID": "run-late" } })));
+        });
+      }) as unknown as typeof fetch;
+      try {
+        const stream = adapter
+          .streamMessage({ conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" }, { onDeferredStopResult })
+          .catch(() => {});
+        adapter.requestCancelOnAdmission?.(SCOPE);
+        admit();
+        await Promise.resolve();
+        await Promise.resolve();
+        // The cancel deadline expires: the Stop is reported unconfirmed and the
+        // client keeps the run instead of waiting forever.
+        await jest.advanceTimersByTimeAsync(10_001);
+        expect(cancelCalls).toBeGreaterThan(0);
+        expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
+        expect(aborted).toBe(false);
+        adapter.abort();
+        await stream;
+      } finally {
+        global.fetch = originalFetch;
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -41,8 +41,12 @@ export interface StreamAdapter {
    * Fence a Stop that arrived before the server acknowledged the run. The
    * adapter keeps the request and cancels the admitted producer as soon as the
    * server answers with a durable run id.
+   *
+   * Returns true when the fence is armed and the caller has to wait for
+   * onDeferredStopResult. Returns false when the stream was never admitted and
+   * the adapter closed it here, so there is nothing left to wait for.
    */
-  requestCancelOnAdmission?(scope: { conversationId: string; agentId: string }): void;
+  requestCancelOnAdmission?(scope: { conversationId: string; agentId: string }): boolean;
 
   /** Abort the client-side HTTP connection */
   abort(): void;

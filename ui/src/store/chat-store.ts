@@ -663,8 +663,10 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
               // durable run id, so the run may not exist yet and this cancel can land before it.
               // Leave the adapter a fence so it cancels the producer as soon as the server
               // admits it, instead of letting it run on with no client attached.
-              streamingState.streamAdapter.requestCancelOnAdmission?.({ conversationId, agentId });
-              fencedCancel = Boolean(streamingState.streamAdapter.requestCancelOnAdmission);
+              const fence = streamingState.streamAdapter.requestCancelOnAdmission;
+              // The adapter answers false when the stream was never admitted and
+              // it closed the request itself: nothing is left to wait for.
+              fencedCancel = fence ? fence.call(streamingState.streamAdapter, { conversationId, agentId }) === true : false;
               // Fire-and-forget backend cancel - the abort below will close the client connection
               streamingState.streamAdapter.cancelStream(conversationId, agentId)
                 .then((cancelled) => {
