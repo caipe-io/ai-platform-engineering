@@ -156,7 +156,7 @@ export function RunHistory({
       const message =
         err instanceof AutonomousApiError ? err.message : "Failed to load run history";
       setError(message);
-      setRuns([]);
+      // Keep the last successful runs visible when a refresh fails.
     } finally {
       if (requestId === inflightRef.current && !options.silent) setLoading(false);
     }
