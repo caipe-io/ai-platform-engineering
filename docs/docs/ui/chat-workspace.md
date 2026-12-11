@@ -327,3 +327,20 @@ the rest still run.
 
 Set `CAIPE_SLIM_TEAM_IDENTITIES` to the bindings `provision_identity.py`
 prints. Operator steps: `deploy/agentbridge-slim/README.md`.
+
+#### Team room
+
+The chat owner can open a **Team room** beside the chat; it opens by itself
+when an `@team` turn starts.
+
+- **Graph:** one node per teammate (waiting, working, done, or sat out). Edges
+  are dashed while work is sent and solid once SLIM confirms delivery. Replies
+  between analysts arc within their row.
+- **Feed:** messages with their recipients, replies, deliveries, and room
+  notices. Filter by kind; select an item to highlight its edges.
+- **Replay:** pick an earlier turn to replay its stored feed.
+- **Reply round:** with two or more analysts, each reads its peers' notes and
+  replies once before the editor runs. It is skipped when under 50 seconds
+  remain. Set `CAIPE_SLIM_TEAM_DISCUSSION=false` to turn it off.
+- Teammate text is hidden if your access to any teammate in the turn changed.
+

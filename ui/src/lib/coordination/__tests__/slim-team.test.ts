@@ -214,15 +214,17 @@ it("checks every teammate's Use permission before exposing any live output", asy
 type WorkerMember = { role: string; actor_key: string; agent_id: string; did: string };
 type WorkerReply = (roster: WorkerMember[]) => { frames?: unknown[]; result?: Record<string, unknown> };
 
-async function runWithWorker(reply: WorkerReply, run: () => Promise<unknown>): Promise<{ outcome: unknown; roster: WorkerMember[] }> {
+async function runWithWorker(reply: WorkerReply, run: () => Promise<unknown>): Promise<{ outcome: unknown; roster: WorkerMember[]; sent: Record<string, unknown> }> {
   const directory = await mkdtemp("/tmp/slim-test-");
   const path = `${directory}/team.sock`;
   process.env.CAIPE_SLIM_TEAM_SOCKET = path;
   let roster: WorkerMember[] = [];
+  let sent: Record<string, unknown> = {};
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    roster = JSON.parse(Buffer.concat(chunks).toString("utf8")).roster;
+    sent = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    roster = sent.roster as WorkerMember[];
     const { frames = [], result } = reply(roster);
     response.writeHead(200, { "Content-Type": "application/x-ndjson" });
     for (const frame of frames) response.write(JSON.stringify(frame) + "\n");
@@ -235,7 +237,7 @@ async function runWithWorker(reply: WorkerReply, run: () => Promise<unknown>): P
       if (update.$set?.slim_snapshot) mockFind.mockResolvedValue({ slim_snapshot: update.$set.slim_snapshot });
     });
     const outcome = await run().catch(error => error);
-    return { outcome, roster };
+    return { outcome, roster, sent };
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
@@ -298,4 +300,55 @@ it("withholds a teammate whose access is revoked while the team runs", async () 
   expect(outcome).toContain("summarizer done");
   expect(outcome).not.toContain("reviewer done");
   expect(outcome).toContain('{"agent":"@review","reason":"not permitted for you"}');
+});
+
+describe("reply round", () => {
+  const risk = "a2a-remote-risk";
+  const riskDid = "did:key:z6Mkef1w29eU7SP9XmbDzTwbiisHZ3uTS5JpNEuu1R6pADkW";
+  const turnBody = { ...body, turn_id: "example-turn" };
+  const replyFrames = [
+    { type: "started", role: "reviewer" }, { type: "started", role: "risk" },
+    { type: "finished", role: "reviewer", output: "reviewer note" }, { type: "finished", role: "risk", output: "risk note" },
+    { type: "handoff", role: "reviewer", recipient: "risk", round: 2 }, { type: "handoff", role: "risk", recipient: "reviewer", round: 2 },
+    { type: "started", role: "reviewer", round: 2 }, { type: "finished", role: "reviewer", output: "reviewer reply", round: 2 },
+  ];
+
+  beforeEach(() => {
+    process.env.CAIPE_SLIM_TEAM_PROFILES = JSON.stringify({ [review]: "reviewer", [risk]: "risk" });
+    process.env.CAIPE_SLIM_TEAM_IDENTITIES = JSON.stringify({ [review]: { did: reviewDid, cid }, [risk]: { did: riskDid, cid } });
+    mockAccess.mockResolvedValue({ conversation: { ...chat, coordination_agents: [
+      { agent_id: review, handle: "review", name: "Review" }, { agent_id: risk, handle: "risk", name: "Risk" },
+    ] }, denial: null });
+    mockDirectory.mockResolvedValue([{ id: review }, { id: risk }]);
+  });
+
+  it("asks for it, stores replies apart from first notes, and gives them to the primary", async () => {
+    const { outcome, sent } = await runWithWorker(members => ({
+      frames: replyFrames,
+      result: teamResult(members, { deliveries: 2, replies: { reviewer: "reviewer reply", risk: "risk reply" } }),
+    }), () => prepareSlimTeamTurn(turnBody, auth, fence, policy));
+    expect(sent.discussion).toBe(true);
+    expect(outcome).toContain('"reply":"reviewer reply"');
+    const updates = mockUpdate.mock.calls.map(([, update]) => update);
+    expect(updates).toContainEqual(expect.objectContaining({ $set: { "slim_progress.replies.reviewer": "reviewer reply" } }));
+    expect(updates).toContainEqual(expect.objectContaining({ $set: { "slim_progress.outputs.reviewer": "reviewer note" } }));
+    const activity = updates.find(update => update.$set?.slim_snapshot).$set.slim_snapshot.activity;
+    expect(activity.replies).toEqual({ reviewer: "reviewer reply", risk: "risk reply" });
+    expect(activity.contributions.find((item: { role: string }) => item.role === "reviewer").receivedFrom).toEqual(["risk"]);
+  });
+
+  it("rejects reply-round frames when the deployment turned the round off", async () => {
+    process.env.CAIPE_SLIM_TEAM_DISCUSSION = "false";
+    const { outcome, sent } = await runWithWorker(members => ({ frames: replyFrames, result: teamResult(members) }),
+      () => prepareSlimTeamTurn(turnBody, auth, fence, policy));
+    expect(sent).not.toHaveProperty("discussion");
+    expect(String(outcome)).toContain("approved roster");
+  });
+
+  it("rejects replies from a role that is not an analyst", async () => {
+    const { outcome } = await runWithWorker(members => ({
+      result: teamResult(members, { deliveries: 2, replies: { editor: "not allowed" } }),
+    }), () => prepareSlimTeamTurn(turnBody, auth, fence, policy));
+    expect(outcome).toMatchObject({ statusCode: 502 });
+  });
 });

@@ -100,14 +100,27 @@ export function deduplicateParticipantReplies<T extends { id: string; role: stri
 export const SLIM_TEAM_ROLES = ["summarizer", "reviewer", "risk", "actions", "evidence", "editor"] as const;
 export type SlimTeamRole = typeof SLIM_TEAM_ROLES[number];
 
+/** Round 2 is the analysts' reply round; round 1 events carry no `round`. */
 export type SlimTeamProgressEvent =
-  | { type: "started" | "finished"; role: SlimTeamRole }
-  | { type: "sending" | "handoff"; role: SlimTeamRole; recipient: SlimTeamRole };
+  | { type: "started" | "finished"; role: SlimTeamRole; round?: 2 }
+  | { type: "sending" | "handoff"; role: SlimTeamRole; recipient: SlimTeamRole; round?: 2 };
+
+/** Admission reason codes shown in the Team Room; never message text. */
+export type SlimTeamUnavailableReason =
+  | "DENY_NOT_PERMITTED" | "DENY_NOT_PARTICIPANT" | "DENY_NOT_APPROVED" | "DENY_NO_IDENTITY" | "DENY_RECORD_CHANGED";
+
+export interface SlimTeamUnavailable {
+  handle: string;
+  role: SlimTeamRole;
+  reason: SlimTeamUnavailableReason;
+}
 
 export interface SlimTeamLiveActivity {
   teammates: { role: SlimTeamRole; handle: string }[];
   events: SlimTeamProgressEvent[];
   outputs?: Partial<Record<SlimTeamRole, string>>;
+  replies?: Partial<Record<SlimTeamRole, string>>;
+  unavailable?: SlimTeamUnavailable[];
 }
 
 export interface SlimTeamActivitySummary {
@@ -128,4 +141,6 @@ export interface SlimTeamContribution {
 export interface SlimTeamActivityDetails {
   contributions: SlimTeamContribution[];
   events?: SlimTeamProgressEvent[];
+  replies?: Partial<Record<SlimTeamRole, string>>;
+  unavailable?: SlimTeamUnavailable[];
 }

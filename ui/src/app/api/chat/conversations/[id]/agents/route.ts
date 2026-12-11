@@ -45,7 +45,10 @@ export const GET = withErrorHandler(async (request: NextRequest, context: Contex
     if (denial) return denial;
     const contributions = activity.contributions.map(({ handle, role, result, actorCreated, receivedFrom }) =>
       ({ handle, result, actorCreated, receivedFrom, ...(role && { role }) }));
-    return NextResponse.json({ success: true, data: contributions, events: activity.events },
+    return NextResponse.json({
+      success: true, data: contributions, events: activity.events,
+      ...(activity.replies && { replies: activity.replies }), ...(activity.unavailable && { unavailable: activity.unavailable }),
+    },
       { headers: { "Cache-Control": "no-store" } });
   }
   const skill = request.nextUrl.searchParams.get("skill");

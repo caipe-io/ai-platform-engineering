@@ -27,13 +27,14 @@ def main() -> int:
     if args[:2] == ["slim", "a2a-collaborate"]:
         options = dict(zip(args[2::2], args[3::2]))
         mailbox = Path(os.environ["AGENTBRIDGE_TMP_DIR"])
-        (mailbox / f"{options['--agent-id']}.msg").write_text(options["--message"], encoding="utf-8")
-        peers = options["--peer-agent-ids"].split(",")
+        # Every member joins every exchange, so the nth call of each member belongs together.
+        exchange = len(list(mailbox.glob(f"{options['--agent-id']}.*.msg")))
+        (mailbox / f"{options['--agent-id']}.{exchange}.msg").write_text(options["--message"], encoding="utf-8")
+        peers = [mailbox / f"{peer}.{exchange}.msg" for peer in options["--peer-agent-ids"].split(",")]
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not all((mailbox / f"{peer}.msg").exists() for peer in peers):
+        while time.monotonic() < deadline and not all(peer.exists() for peer in peers):
             time.sleep(0.02)
-        received = [(mailbox / f"{peer}.msg").read_text(encoding="utf-8") for peer in peers
-                    if (mailbox / f"{peer}.msg").exists()]
+        received = [peer.read_text(encoding="utf-8") for peer in peers if peer.exists()]
         print("received:\n" + "\n".join(received))
         return 0
     return 2

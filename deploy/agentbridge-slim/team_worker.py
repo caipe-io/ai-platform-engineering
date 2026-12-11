@@ -29,6 +29,12 @@ SERVICE_SOCKET = Path("/run/slim-team/team.sock")
 ACTOR_BROKER_SOCKET = "/run/actors/actor.sock"
 LOG = logging.getLogger("uvicorn.error")
 MAX_BODY = 65_536
+# Total worker budget per turn, and the time the reply round needs to be worth starting.
+TURN_BUDGET_SECONDS = 118
+REPLY_ROUND_MIN_SECONDS = 50
+# Round 1 (6 starts, 6 finishes, 9 sends, 9 deliveries) + a reply round for four analysts
+# (4 starts, 4 finishes, 12 sends, 12 deliveries) + refusals and one terminal frame.
+MAX_FRAMES = 72
 PROGRESS_MEDIA_TYPE = "application/x-ndjson"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 capacity = asyncio.Semaphore(2)
@@ -57,6 +63,8 @@ class TeamRequest(BaseModel):
     group: str = Field(pattern=r"^[a-f0-9]{32}$")
     text: str = Field(min_length=1, max_length=4000)
     roster: list[Member] = Field(min_length=1, max_length=6)
+    # Analysts read each other's notes and reply once before the editor runs.
+    discussion: bool = False
 
 
 _node_token: NodeToken | None = None
@@ -200,9 +208,11 @@ async def exchange(
     deliveries = {}
     for recipient, output in zip(recipients, outputs, strict=True):
         received = dict(re.findall(r"data-([a-z]+):([A-Za-z0-9_=-]+)", output.partition("received:\n")[2]))
-        if any(not secrets.compare_digest(token, received.get(role, "")) for role, token in tokens.items()):
+        # A member that also sent a note receives only its peers' notes.
+        expected = {role: token for role, token in tokens.items() if role != recipient}
+        if any(not secrets.compare_digest(token, received.get(role, "")) for role, token in expected.items()):
             raise RuntimeError("A teammate did not receive all SLIM inputs")
-        deliveries[recipient] = {role: cipher.decrypt(received[role].encode()).decode() for role in tokens}
+        deliveries[recipient] = {role: cipher.decrypt(received[role].encode()).decode() for role in expected}
     return deliveries
 
 
@@ -242,29 +252,37 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
     roster = {member.role: member for member in task.roster if member.role in keys}
     roles = list(roster)
 
-    async def run_actor(role: Role, inputs: dict[str, str]) -> ActorResult:
-        emit({"type": "started", "role": role})
+    def tagged(event: dict, round_: int) -> dict:
+        return {**event, "round": round_} if round_ > 1 else event
+
+    async def run_actor(role: Role, inputs: dict[str, str], round_: int = 1) -> ActorResult:
+        emit(tagged({"type": "started", "role": role}, round_))
         result = await actor(roster[role], source, inputs)
-        emit({"type": "finished", "role": role, "output": result.result})
+        emit(tagged({"type": "finished", "role": role, "output": result.result}, round_))
         return result
 
     async def share(
         env: dict[str, str], members: dict[str, str], contributions: dict[str, str], recipients: list[str],
+        round_: int = 1,
     ) -> dict[str, dict[str, str]]:
         nonlocal deliveries
         for recipient in recipients:
             for sender in contributions:
-                emit({"type": "sending", "role": sender, "recipient": recipient})
+                if sender != recipient:
+                    emit(tagged({"type": "sending", "role": sender, "recipient": recipient}, round_))
         inputs = await exchange(env, members, keys, contributions, recipients)
         for recipient, received in inputs.items():
             for sender in received:
-                emit({"type": "handoff", "role": sender, "recipient": recipient})
+                emit(tagged({"type": "handoff", "role": sender, "recipient": recipient}, round_))
                 deliveries += 1
         return inputs
 
+    replies: dict[str, str] = {}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TURN_BUDGET_SECONDS
     try:
         keys[COORDINATOR] = load_key(keys_dir, COORDINATOR)
-        async with asyncio.timeout(118), capacity, slim_group(task.group, keys) as (env, members):
+        async with asyncio.timeout(TURN_BUDGET_SECONDS), capacity, slim_group(task.group, keys) as (env, members):
             analysts = [role for role in roles if role not in {"summarizer", "editor"}]
             peer_inputs: dict[str, dict[str, str]] = {}
             if "summarizer" in roster:
@@ -279,9 +297,22 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
                 analyses = {role: group.create_task(run_actor(role, peer_inputs.get(role, {})))
                             for role in analysts}
             results.update({role: action.result() for role, action in analyses.items()})
+            if (task.discussion and len(analysts) >= 2 and
+                    deadline - loop.time() >= REPLY_ROUND_MIN_SECONDS):
+                phase = "share notes"
+                notes = await share(env, members, {role: results[role].result for role in analysts}, analysts, 2)
+                phase = "reply"
+                summary_input = peer_inputs.get(analysts[0], {}).get("summarizer")
+                async with asyncio.TaskGroup() as group:
+                    answers = {role: group.create_task(run_actor(
+                        role, {**notes[role], **({"summarizer": summary_input} if summary_input else {})}, 2))
+                        for role in analysts}
+                replies = {role: answer.result().result for role, answer in answers.items()}
             if "editor" in roster:
                 phase = "share contributions"
-                contributions = {role: result.result for role, result in results.items()}
+                contributions = {role: result.result + (f"\n\nReply after reading peers:\n{replies[role]}"
+                                                        if role in replies else "")
+                                 for role, result in results.items()}
                 editor_inputs = await share(env, members, contributions, ["editor"]) if contributions else {"editor": {}}
                 phase = "edit"
                 results["editor"] = await run_actor("editor", editor_inputs["editor"])
@@ -295,6 +326,7 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
         "transport": "agentbridge-slimrpc",
         "contributions": {role: result.result for role, result in results.items()},
         "actors": [{"role": role, **result.model_dump(exclude={"result"})} for role, result in results.items()],
+        "replies": replies,
         "deliveries": deliveries,
         "refused": refused,
         "identities": [{"role": role, "did": roster[role].did} for role in results],
@@ -302,9 +334,7 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
 
 
 async def stream_team(task: TeamRequest, include_outputs: bool) -> AsyncIterator[bytes]:
-    # Six starts, six completions, nine sends, nine deliveries and one terminal frame.
-    # Each refusal replaces at least one start and one completion.
-    frames: asyncio.Queue[dict] = asyncio.Queue(maxsize=31)
+    frames: asyncio.Queue[dict] = asyncio.Queue(maxsize=MAX_FRAMES)
 
     def emit(event: dict) -> None:
         if include_outputs:

@@ -27,6 +27,7 @@ flowchart LR
 - `SLIM_MEMBER_DIDS` is exactly the coordinator plus the admitted teammates.
 - Keys reach AgentBridge only through the member process environment, never `argv`, logs or responses.
 - Keys are read every turn, so a rotated Secret applies without a restart.
+- With `discussion: true` and two or more analysts, analysts exchange notes over SLIM and reply once (frames tagged `round: 2`), only if 50 s of the 118 s budget remain.
 
 ## Configuration
 

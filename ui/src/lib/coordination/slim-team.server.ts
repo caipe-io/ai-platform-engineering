@@ -4,7 +4,7 @@ import { z } from "zod";
 import { authorizeConversationWriteAccess } from "@/app/api/v1/chat/_conversation-authz";
 import { ApiError } from "@/lib/api-error";
 import { listChatDirectoryAgents } from "@/lib/chat-agent-directory.server";
-import { SLIM_TEAM_ROLES as roles, type SlimTeamProgressEvent } from "@/lib/chat-coordination";
+import { SLIM_TEAM_ROLES as roles, type SlimTeamProgressEvent, type SlimTeamRole, type SlimTeamUnavailable } from "@/lib/chat-coordination";
 import type { AuthResult } from "@/lib/da-proxy";
 import { getCollection } from "@/lib/mongodb";
 import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
@@ -36,15 +36,17 @@ const resultSchema = z.object({
   actors: z.array(actorResult).min(1).max(roles.length),
   deliveries: z.number().int().nonnegative(),
   refused: z.array(workerRefusal).max(roles.length),
+  replies: z.record(roleSchema, outputSchema).optional(),
   identities: z.array(z.object({ role: roleSchema, did: z.string() })).min(1).max(roles.length),
 });
 const mediaType = "application/x-ndjson";
+const round = z.literal(2).optional();
 const frameSchema = z.discriminatedUnion("type", [
   workerRefusal.extend({ type: z.literal("refused") }),
-  z.object({ type: z.literal("started"), role: roleSchema }),
-  z.object({ type: z.literal("finished"), role: roleSchema, output: outputSchema.optional() }),
-  z.object({ type: z.literal("sending"), role: roleSchema, recipient: roleSchema }),
-  z.object({ type: z.literal("handoff"), role: roleSchema, recipient: roleSchema }),
+  z.object({ type: z.literal("started"), role: roleSchema, round }),
+  z.object({ type: z.literal("finished"), role: roleSchema, output: outputSchema.optional(), round }),
+  z.object({ type: z.literal("sending"), role: roleSchema, recipient: roleSchema, round }),
+  z.object({ type: z.literal("handoff"), role: roleSchema, recipient: roleSchema, round }),
   z.object({ type: z.literal("result"), result: resultSchema }),
   z.object({ type: z.literal("error") }),
 ]);
@@ -61,12 +63,17 @@ type Snapshot = {
 };
 type Member = { role: z.infer<typeof roleSchema>; actor_key: string; agent_id: string; did: string };
 type Refusal = { agentId: string; handle: string; role: z.infer<typeof roleSchema>; reason: TeamAdmissionRefusal };
+/** Round 1 frames, plus a reply round for four analysts and the terminal frame. */
+const MAX_FRAMES = 72;
+const MAX_RESPONSE_BYTES = 640 * 1024;
+const isAnalyst = (role: SlimTeamRole) => role !== "summarizer" && role !== "editor";
 
 function executeTeam(
-  socketPath: string, group: string, text: string, roster: Member[],
+  socketPath: string, group: string, text: string, roster: Member[], discussion: boolean,
   onProgress: (event: SlimTeamProgressEvent, output?: string) => Promise<void>,
+  onRefused: (role: SlimTeamRole) => Promise<void>,
 ): Promise<TeamResult> {
-  const data = JSON.stringify({ group, text, roster });
+  const data = JSON.stringify({ group, text, roster, ...(discussion && { discussion }) });
   const activeRoles = new Set(roster.map(member => member.role));
   return new Promise((resolve, reject) => {
     const client = request({
@@ -84,12 +91,12 @@ function executeTeam(
         let started = false;
         for await (const chunk of response) {
           size += chunk.length;
-          if (size > 320 * 1024) throw new Error("SLIM worker response exceeded its bound");
+          if (size > MAX_RESPONSE_BYTES) throw new Error("SLIM worker response exceeded its bound");
           pending += decoder.decode(chunk, { stream: true });
           if (!streaming) continue;
           let newline: number;
           while ((newline = pending.indexOf("\n")) !== -1) {
-            if (++frames > 31 || result) throw new Error("Unexpected SLIM progress frame");
+            if (++frames > MAX_FRAMES || result) throw new Error("Unexpected SLIM progress frame");
             const frame = frameSchema.parse(JSON.parse(pending.slice(0, newline)));
             pending = pending.slice(newline + 1);
             if (frame.type === "error") throw new Error("SLIM team execution failed");
@@ -98,16 +105,21 @@ function executeTeam(
             } else if (frame.type === "refused") {
               // Refusals precede all work and remove the role from the run.
               if (started || !activeRoles.delete(frame.role)) throw new Error("Unexpected SLIM refusal frame");
+              await onRefused(frame.role);
             } else {
               started = true;
               const handoff = frame.type === "sending" || frame.type === "handoff";
+              // Only analysts take part in the reply round, and only when it was asked for.
+              const replyRound = frame.round === 2;
               if (!activeRoles.has(frame.role) ||
-                  (handoff && (frame.role === frame.recipient || !activeRoles.has(frame.recipient)))) {
+                  (handoff && (frame.role === frame.recipient || !activeRoles.has(frame.recipient))) ||
+                  (replyRound && (!discussion || !isAnalyst(frame.role) || (handoff && !isAnalyst(frame.recipient))))) {
                 throw new Error("SLIM progress did not match the approved roster");
               }
+              const tag = replyRound ? { round: 2 as const } : {};
               const event: SlimTeamProgressEvent = handoff
-                ? { type: frame.type, role: frame.role, recipient: frame.recipient }
-                : { type: frame.type, role: frame.role };
+                ? { type: frame.type, role: frame.role, recipient: frame.recipient, ...tag }
+                : { type: frame.type, role: frame.role, ...tag };
               await onProgress(event, frame.type === "finished" ? frame.output : undefined);
             }
           }
@@ -143,6 +155,9 @@ function readConfiguration() {
     throw new ApiError("SLIM team configuration is unavailable", 503);
   }
 }
+
+/** Analysts reply to each other once unless the deployment turns it off. */
+const discussionEnabled = () => process.env.CAIPE_SLIM_TEAM_DISCUSSION !== "false";
 
 /** Client dispatch for a message that starts with the reserved `@team` mention. */
 export const SLIM_TEAM_DISPATCH = "slim_team";
@@ -232,23 +247,31 @@ export async function prepareSlimTeamTurn(
   const candidateTurnId = body.turn_id ?? body.client_request_id;
   const turnId = typeof candidateTurnId === "string" && SLIM_ACTIVITY_TURN_ID.test(candidateTurnId) ? candidateTurnId : undefined;
   const activeAdmission = { ...turnKey, owner_subject: auth.subject, slim_snapshot: { $exists: false } };
+  const unavailableAtStart: SlimTeamUnavailable[] = refused.map(({ handle, role, reason }) => ({ handle, role, reason }));
   if (turnId) {
     await snapshots.updateOne({ ...activeAdmission, slim_progress: { $exists: false } }, {
       $set: { slim_progress: {
         turnId, expiresAt: new Date(Date.now() + 130_000), events: [],
         teammates: admitted.map(({ role, handle, agent_id }) => ({ role, handle, agentId: agent_id })),
+        ...(unavailableAtStart.length && { unavailable: unavailableAtStart }),
       } },
     });
   }
   const events: SlimTeamProgressEvent[] = [];
-  const result = await executeTeam(socket, group, text, members, async (event, output) => {
+  const progress = { ...activeAdmission, "slim_progress.turnId": turnId };
+  const result = await executeTeam(socket, group, text, members, discussionEnabled(), async (event, output) => {
     if (!turnId) return;
     events.push(event);
-    await snapshots.updateOne({
-      ...activeAdmission, "slim_progress.turnId": turnId, "slim_progress.events": { $ne: event },
-    }, {
+    const field = event.round === 2 ? "replies" : "outputs";
+    await snapshots.updateOne({ ...progress, "slim_progress.events": { $ne: event } }, {
       $push: { "slim_progress.events": event },
-      ...(output !== undefined && { $set: { [`slim_progress.outputs.${event.role}`]: output } }),
+      ...(output !== undefined && { $set: { [`slim_progress.${field}.${event.role}`]: output } }),
+    });
+  }, async role => {
+    const peer = admitted.find(candidate => candidate.role === role);
+    if (!turnId || !peer) return;
+    await snapshots.updateOne(progress, {
+      $push: { "slim_progress.unavailable": { handle: peer.handle, role, reason: "DENY_NO_IDENTITY" } },
     });
   });
   const workerRefused = new Set(result.refused.map(refusal => refusal.role));
@@ -274,8 +297,13 @@ export async function prepareSlimTeamTurn(
   for (const peer of ran) {
     if (!contributors.includes(peer)) refused.push({ agentId: peer.agent_id, handle: peer.handle, role: peer.role, reason: "DENY_NOT_PERMITTED" });
   }
+  const replies = result.replies ?? {};
+  if (Object.keys(replies).some(role => !isAnalyst(role as SlimTeamRole) || !ran.some(peer => peer.role === role))) {
+    throw new ApiError("SLIM results did not match the approved team roster", 502);
+  }
   const team = contributors.map(peer => ({
     agent: `@${peer.handle}`, role: peer.role, result: result.contributions[peer.role],
+    ...(replies[peer.role] && { reply: replies[peer.role] }),
   }));
   const unavailable = refused.map(peer => ({ agent: `@${peer.handle}`, reason: REFUSAL_MESSAGES[peer.reason] }));
   const message = "Answer the user's request in one combined response. Attribute the teammates' contributions by handle. " +
@@ -283,15 +311,21 @@ export async function prepareSlimTeamTurn(
     (unavailable.length ? " Tell the user which teammates could not take part and why." : "") + "\n" +
     JSON.stringify({ request: text, team, ...(unavailable.length && { unavailable }) });
   const summarizer = ran.find(peer => peer.role === "summarizer");
+  const replied = Object.keys(replies).length > 0;
   const incoming = ran.map(peer => peer.role === "editor"
     ? ran.filter(sender => sender.role !== "editor").map(sender => sender.handle)
-    : peer.role !== "summarizer" && summarizer ? [summarizer.handle] : []);
+    : !isAnalyst(peer.role) ? []
+      : [...(summarizer ? [summarizer.handle] : []),
+        ...(replied ? ran.filter(sender => sender !== peer && isAnalyst(sender.role)).map(sender => sender.handle) : [])]);
   // Each worker stage succeeds only after all expected recipients verify delivery.
   const matchedDeliveries = incoming.reduce((count, senders) => count + senders.length, 0) === result.deliveries;
   const activity = turnId ? {
     conversationId: chatId, ownerSubject: auth.subject, turnId, createdAt: new Date(),
     participantCount: contributors.length, deliveries: result.deliveries,
     ...(events.length > 0 && { events }),
+    ...(refused.length > 0 && { unavailable: refused.map(({ handle, role, reason }) => ({ handle, role, reason })) }),
+    ...(replied && { replies: Object.fromEntries(contributors.flatMap(peer =>
+      replies[peer.role] ? [[peer.role, replies[peer.role]]] : [])) }),
     contributions: ran.flatMap((peer, index) => !contributors.includes(peer) ? [] : [{
       agentId: peer.agent_id,
       handle: peer.handle,

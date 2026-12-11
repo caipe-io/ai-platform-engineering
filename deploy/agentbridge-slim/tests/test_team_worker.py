@@ -73,9 +73,10 @@ def calls(log: Path) -> list[dict]:
     return [json.loads(line) for line in log.read_text().splitlines()]
 
 
-async def run(roster: list[dict[str, str]]) -> tuple[dict, list[dict]]:
+async def run(roster: list[dict[str, str]], discussion: bool = False) -> tuple[dict, list[dict]]:
     events: list[dict] = []
-    result = await run_team(TeamRequest(group=GROUP, text="Review the release plan.", roster=roster), events.append)
+    task = TeamRequest(group=GROUP, text="Review the release plan.", roster=roster, discussion=discussion)
+    result = await run_team(task, events.append)
     return result, events
 
 
@@ -160,3 +161,34 @@ def test_requires_an_https_endpoint_with_a_port(monkeypatch, endpoint) -> None:
 def test_rejects_v1_requests_and_shared_identities(roster) -> None:
     response = TestClient(team_worker.app).post("/team", json={"group": GROUP, "text": "x", "roster": roster})
     assert response.status_code == 400
+
+
+def discussion_team(keys: Path) -> list[dict[str, str]]:
+    return [teammate(keys, "summarizer", 1), teammate(keys, "reviewer", 2),
+            teammate(keys, "risk", 3), teammate(keys, "editor", 4)]
+
+
+async def test_analysts_reply_to_each_other_before_the_editor(node) -> None:
+    result, events = await run(discussion_team(node["keys"]), discussion=True)
+    # Summarizer -> 2 analysts, analysts -> each other, 3 notes -> editor.
+    assert result["deliveries"] == 7
+    assert set(result["replies"]) == {"reviewer", "risk"}
+    # The reply sees the peer's note and the summary.
+    assert result["replies"]["reviewer"] == "reviewer: 2 inputs"
+    assert {"type": "handoff", "role": "risk", "recipient": "reviewer", "round": 2} in events
+    assert {"type": "started", "role": "risk", "round": 2} in events
+    assert not any(event.get("recipient") == event["role"] for event in events)
+    assert len(events) + 1 <= team_worker.MAX_FRAMES
+
+
+async def test_skips_the_reply_round_without_enough_time(node, monkeypatch) -> None:
+    monkeypatch.setattr(team_worker, "REPLY_ROUND_MIN_SECONDS", 10_000)
+    result, events = await run(discussion_team(node["keys"]), discussion=True)
+    assert result["replies"] == {}
+    assert result["deliveries"] == 5
+    assert not any(event.get("round") for event in events)
+
+
+async def test_runs_no_reply_round_unless_asked(node) -> None:
+    result, _ = await run(discussion_team(node["keys"]))
+    assert result["replies"] == {}

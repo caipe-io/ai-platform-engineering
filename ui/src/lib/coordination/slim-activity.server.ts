@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { coordinationAdmissionId } from "@/lib/chat-coordination-admission";
-import type { SlimTeamActivitySummary, SlimTeamContribution, SlimTeamLiveActivity, SlimTeamProgressEvent } from "@/lib/chat-coordination";
+import type {
+  SlimTeamActivitySummary, SlimTeamContribution, SlimTeamLiveActivity, SlimTeamProgressEvent, SlimTeamRole, SlimTeamUnavailable,
+} from "@/lib/chat-coordination";
 import type { AuthResult } from "@/lib/da-proxy";
 import { getCollection } from "@/lib/mongodb";
 import { requireAgentUsePermission } from "@/lib/rbac/openfga-agent-authz";
@@ -14,6 +16,8 @@ export interface SlimTeamActivityRecord extends SlimTeamActivitySummary {
   createdAt: Date;
   contributions: (SlimTeamContribution & { agentId: string })[];
   events?: SlimTeamProgressEvent[];
+  replies?: Partial<Record<SlimTeamRole, string>>;
+  unavailable?: SlimTeamUnavailable[];
 }
 
 export interface SlimTeamProgress extends SlimTeamLiveActivity {
@@ -68,7 +72,10 @@ export async function listSlimTeamActivity(
     live: {
       teammates: progress.teammates.map(({ role, handle }) => ({ role, handle })),
       events: progress.events,
-      ...(denials && !denials.some(Boolean) && { outputs: progress.outputs }),
+      ...(progress.unavailable?.length && { unavailable: progress.unavailable }),
+      ...(denials && !denials.some(Boolean) && {
+        outputs: progress.outputs, ...(progress.replies && { replies: progress.replies }),
+      }),
     },
   }, ...finished];
 }

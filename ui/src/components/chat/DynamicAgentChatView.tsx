@@ -8,6 +8,8 @@ import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { useCallback,useState,useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useChatCoordination } from "@/hooks/use-chat-coordination";
+import { TeamRoom } from "@/components/chat/team-room/TeamRoom";
+import { Users } from "lucide-react";
 
 interface ChatViewProps {
   /** MongoDB conversation UUID */
@@ -65,6 +67,12 @@ export function ChatView({
   const options = app?.assistantOptions;
   const { requestOptions, composerHeader } = useAssistantComposerOptions(options, configuration, app?.appId);
   const assistantLabel = app ? app.assistantLabel?.trim() || "Ask CAIPE" : undefined;
+  // The Team Room opens for a live @team turn unless the owner closed it in this chat.
+  const [room, setRoom] = useState({ conversationId, open: false, closed: false });
+  const roomState = room.conversationId === conversationId ? room : { conversationId, open: false, closed: false };
+  const roomAvailable = Boolean(coordination.slimTeamAvailable && coordination.canManage && !readOnly);
+  const liveTeamTurn = Boolean(coordination.slimActivity?.[0]?.live);
+  const roomOpen = roomAvailable && (roomState.open || (liveTeamTurn && !roomState.closed));
 
   const handleCollapse = useCallback((collapsed: boolean) => {
     // Enable transition for programmatic expand/collapse, disable after animation
@@ -89,8 +97,20 @@ export function ChatView({
       data-animating={isAnimating || undefined}
     >
       {/* Chat Panel */}
-      <ResizablePanel minSize={40}>
+      <ResizablePanel id="chat" minSize={30}>
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden h-full">
+          {roomAvailable && !roomOpen && (
+            <div className="flex justify-end border-b px-3 py-1">
+              <button
+                type="button"
+                onClick={() => setRoom({ conversationId, open: true, closed: false })}
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                Open team room
+              </button>
+            </div>
+          )}
           <ChatPanel
             conversationId={conversationId}
             readOnly={readOnly || isDisabled}
@@ -109,9 +129,18 @@ export function ChatView({
           />
         </div>
       </ResizablePanel>
+      {roomOpen && (
+        <>
+          <ResizableHandle className="bg-border hover:bg-primary/40 focus-visible:bg-primary/40" />
+          <ResizablePanel id="team-room" defaultSize={narrow ? "45%" : "40%"} minSize={narrow ? "180px" : "300px"}>
+            <TeamRoom coordination={coordination} onClose={() => setRoom({ conversationId, open: false, closed: true })} />
+          </ResizablePanel>
+        </>
+      )}
       <ResizableHandle className="bg-transparent hover:bg-primary/40 focus-visible:bg-primary/40" />
       {/* Workspace stays to the right of chat (below it on narrow screens). */}
       <ResizablePanel
+        id="context"
         panelRef={contextPanelRef}
         defaultSize={narrow ? "240px" : "340px"}
         minSize={narrow ? "160px" : "280px"}

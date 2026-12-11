@@ -1,0 +1,10 @@
+# Tasks: Agent Team Room
+
+- [x] T001 [US3] Worker: `round` on frames, `discuss` phase with time guard, `replies` in result, frame limit 72 — `deploy/agentbridge-slim/team_worker.py` + tests
+- [x] T002 [US3] BFF: accept round-2 frames; `replies`, `unavailable` in live progress and activity record; delivery accounting — `ui/src/lib/coordination/slim-team.server.ts`, `slim-activity.server.ts`, `ui/src/lib/chat-coordination.ts` + tests
+- [x] T003 [US2] Activity details API returns `replies`, `unavailable` — `ui/src/app/api/chat/conversations/[id]/agents/route.ts`, `ui/src/hooks/use-chat-coordination.ts`
+- [x] T004 [US1,US2] `buildRoomFeed()` pure model + tests — `ui/src/components/chat/team-room/room-model.ts`
+- [x] T005 [US1] `TeamRoom` pane: graph, filters, feed, turn picker, a11y — `ui/src/components/chat/team-room/TeamRoom.tsx`
+- [x] T006 [US1] Mount in `DynamicAgentChatView.tsx`; auto-open on a live turn; toggle in chat header
+- [x] T007 Docs: Team Room section in `docs/docs/ui/chat-workspace.md`
+- [ ] T008 Quality gates; deploy to the validation stack; end-to-end run

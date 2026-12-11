@@ -128,12 +128,13 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
 
   const loadSlimActivity = useCallback(async (turnId: string, signal: AbortSignal) => {
     const params = new URLSearchParams({ slim_activity: turnId });
-    const { data: contributions, events } = await readEnvelope<{
+    const { data: contributions, events, replies, unavailable } = await readEnvelope<{
       data: SlimTeamActivityDetails["contributions"]; events?: SlimTeamActivityDetails["events"];
+      replies?: SlimTeamActivityDetails["replies"]; unavailable?: SlimTeamActivityDetails["unavailable"];
     }>(await fetch(
       `/api/chat/conversations/${encodeURIComponent(conversationId)}/agents?${params}`, { signal, cache: "no-store" }
     ));
-    return { contributions, events };
+    return { contributions, events, replies, unavailable };
   }, [conversationId]);
 
   const setMode = useCallback(async (next: "mentions" | "team") => {
