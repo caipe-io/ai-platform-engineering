@@ -9,6 +9,7 @@ on:
       - '.github/actions/publish-prebuild-manifest/**'
       - 'ai_platform_engineering/dynamic_agents/**'
       - 'ai_platform_engineering/llm_wrapper/**'
+      - 'ai_platform_engineering/telemetry/**'
   workflow_call:
     inputs:
       pr_number:
@@ -79,6 +80,7 @@ jobs:
               .github/actions/prebuild-status \
               .github/actions/publish-prebuild-manifest \
               ai_platform_engineering/dynamic_agents \
+              ai_platform_engineering/telemetry \
               ai_platform_engineering/llm_wrapper | grep -q .; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           else

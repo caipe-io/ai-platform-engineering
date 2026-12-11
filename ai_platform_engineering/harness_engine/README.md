@@ -582,6 +582,11 @@ uv run ruff check src tests
 uv run pytest -q
 ```
 
+## Optional Scope tracing
+
+See [optional tracing configuration](../../docs/docs/architecture/optional-scope-tracing.md)
+for runtime variables, Helm configuration, and exported metadata.
+
 ## Opt-in Deep Agents integration
 
 - Install Python 3.14 and run `uv sync --python 3.14 --extra deep-agents`
