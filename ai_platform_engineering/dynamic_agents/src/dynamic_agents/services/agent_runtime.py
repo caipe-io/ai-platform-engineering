@@ -122,6 +122,7 @@ from dynamic_agents.services.platform_mcp import (
     read_platform_proposal,
 )
 from dynamic_agents.services.platform_review import (
+    PLATFORM_REVIEW_REQUIRED_MESSAGE,
     PLATFORM_REVIEW_STATUS,
     PLATFORM_REVIEW_TOOL,
     PLATFORM_REVIEW_TYPE,
@@ -2270,7 +2271,7 @@ class AgentRuntime:
             return
         pending = await self.has_pending_interrupt(session_id, strict=True)
         if pending and pending.get("tool_name") == PLATFORM_REVIEW_TOOL:
-            message = "Finish the pending platform review before sending a new message."
+            message = PLATFORM_REVIEW_REQUIRED_MESSAGE
             if platform_bot_chat_ticket.get():
                 message += f" If you already decided or the review is unavailable, reply with `continue {pending['tool_args']['change_id']}`."
             raise PlatformReviewResumeError(message)

@@ -14,6 +14,7 @@ from dynamic_agents.services.platform_mcp import PLATFORM_CHANGE_ID_PATTERN, PLA
 
 PLATFORM_REVIEW_TOOL = "platform_change_review"
 PLATFORM_REVIEW_TYPE = "platform_change"
+PLATFORM_REVIEW_REQUIRED_MESSAGE = "Finish the pending platform review before sending a new message."
 PLATFORM_REVIEW_STATUS = ("applied", "cancelled", "expired", "uncertain", "unavailable")
 _REVIEW_RESULT = {
     "applied": "The user approved the proposal and the change has been saved. This review is complete.",

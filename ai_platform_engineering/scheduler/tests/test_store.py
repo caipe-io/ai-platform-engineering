@@ -77,8 +77,9 @@ def test_mutation_lock_releases_only_its_token_on_failure() -> None:
   store = ScheduleStore.__new__(ScheduleStore)
   store._col = Mock()
   store._col.update_one.side_effect = [Mock(modified_count=1), Mock(modified_count=1)]
-  with pytest.raises(ValueError, match="Test failure"), store.mutation_lock("schedule-1") as token:
-    raise ValueError("Test failure")
+  with pytest.raises(ValueError, match="Test failure"):
+    with store.mutation_lock("schedule-1") as token:
+      raise ValueError("Test failure")
 
   acquire, release = store._col.update_one.call_args_list
   assert acquire.args[0]["$or"][0] == {"mutation_lock_expires_at": {"$exists": False}}
