@@ -32,6 +32,7 @@ Info,
 Sparkles,
 ListTodo,
 Loader2,
+Network,
 NotebookText,
 PanelRightClose,
 PanelRightOpen,
@@ -58,6 +59,12 @@ interface DynamicAgentContextProps {
   onCollapse?: (collapsed: boolean) => void;
   readOnly?: boolean;
   coordination?: ChatCoordination;
+  /** Live Team Room for this chat, shown as its own Workspace tab when provided. */
+  teamRoom?: ReactNode;
+  /** Whether the Team Room tab is the selected view. */
+  teamRoomOpen?: boolean;
+  /** Selecting the Team Room tab opens it; choosing another tab closes it. */
+  onTeamRoomOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -73,6 +80,9 @@ export function DynamicAgentContext({
   onCollapse,
   readOnly = false,
   coordination,
+  teamRoom,
+  teamRoomOpen = false,
+  onTeamRoomOpenChange,
 }: DynamicAgentContextProps) {
   const { data: session } = useSession();
   const { clearStreamEvents, contextUsageByConversation, conversations, streamingConversations, externalActivity } = useChatStore(
@@ -102,13 +112,24 @@ export function DynamicAgentContext({
   const primaryAgent = coordination?.availableAgents.find(candidate => candidate._id === primaryId) ?? (primaryId === agentId ? agent : undefined);
   const coordinationEnabled = coordination?.enabled !== false;
   const [activeTab, setActiveTab] = useState("coordination");
+  const hasTeamRoom = coordinationEnabled && teamRoom !== undefined;
+  // The Team Room tab is selected while the chat view keeps the room open.
+  const selectedTab = !coordinationEnabled ? "info" : hasTeamRoom && teamRoomOpen ? "room" : activeTab;
+  const selectTab = (tab: string) => {
+    if (tab === "room") {
+      onTeamRoomOpenChange?.(true);
+      return;
+    }
+    if (teamRoomOpen) onTeamRoomOpenChange?.(false);
+    setActiveTab(tab);
+  };
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [filesError, setFilesError] = useState<string | null>(null);
   const sectionId = useId();
   const toggleSection = (section: string) => setOpenSections((sections) =>
     sections.includes(section) ? sections.filter((value) => value !== section) : [...sections, section]);
   const openSection = (section: string) => {
-    setActiveTab(section === "context" ? "info" : "coordination");
+    selectTab(section === "context" ? "info" : "coordination");
     setOpenSections((sections) => sections.includes(section) ? sections : [...sections, section]);
     onCollapse?.(false);
   };
@@ -170,7 +191,7 @@ export function DynamicAgentContext({
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const showFiles = openSections.includes("files");
   useEffect(() => {
-    if (!showFiles || collapsed || activeTab !== "coordination" || !agentId || !conversationId) return;
+    if (!showFiles || collapsed || selectedTab !== "coordination" || !agentId || !conversationId) return;
     const controller = new AbortController();
     const load = async () => {
       setIsLoadingFiles(true);
@@ -195,7 +216,7 @@ export function DynamicAgentContext({
     };
     void load();
     return () => controller.abort();
-  }, [showFiles, collapsed, activeTab, agentId, conversationId, filesRefreshKey, isStreaming]);
+  }, [showFiles, collapsed, selectedTab, agentId, conversationId, filesRefreshKey, isStreaming]);
 
   const handleFileDownload = useCallback(async (path: string) => {
     if (!agentId || !conversationId) return;
@@ -332,12 +353,15 @@ export function DynamicAgentContext({
 
       {/* Content */}
       {!collapsed && (
-        <Tabs value={coordinationEnabled ? activeTab : "info"} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
-          <TabsList aria-label="Workspace views" className={cn("mx-2 mt-2 grid h-auto shrink-0", coordinationEnabled ? "grid-cols-2" : "grid-cols-1")}>
+        <Tabs value={selectedTab} onValueChange={selectTab} className="flex min-h-0 flex-1 flex-col">
+          <TabsList aria-label="Workspace views" className={cn("mx-2 mt-2 grid h-auto shrink-0", !coordinationEnabled ? "grid-cols-1" : hasTeamRoom ? "grid-cols-3" : "grid-cols-2")}>
             <TabsTrigger value="coordination" aria-label="Agent Teams" className={cn("flex-col gap-0.5 whitespace-normal px-2 text-xs", !coordinationEnabled && "hidden")}><span>Agent Teams</span><Badge variant="secondary" className="px-1 py-0 text-[10px]">Experimental</Badge></TabsTrigger>
+            {hasTeamRoom && <TabsTrigger value="room" className="whitespace-normal px-2 text-xs">Team Room</TabsTrigger>}
             <TabsTrigger value="info" className="whitespace-normal px-2 text-xs">Agent info</TabsTrigger>
           </TabsList>
-        <ScrollArea className="flex-1">
+        {/* The room manages its own scrolling, so it sits outside the shared scroll area. */}
+        {hasTeamRoom && <TabsContent value="room" className="mt-2 min-h-0 flex-1 overflow-hidden border-t">{teamRoom}</TabsContent>}
+        {selectedTab !== "room" && <ScrollArea className="flex-1">
           <div className="p-3 space-y-4">
             {/* Agent Not Found Warning */}
             {agentNotFound && (
@@ -454,7 +478,7 @@ export function DynamicAgentContext({
             />
             </TabsContent>
           </div>
-        </ScrollArea>
+        </ScrollArea>}
         </Tabs>
       )}
 
@@ -463,6 +487,7 @@ export function DynamicAgentContext({
         <div className="flex flex-row items-center gap-2 py-1 md:flex-col md:py-2">
           <Button variant="ghost" size="icon" aria-label="Expand workspace panel" aria-expanded={false} onClick={() => onCollapse(false)}><PanelRightOpen className="h-4 w-4" /></Button>
           {[{ id: "agents", label: "Open agents", icon: Users }, { id: "coordination", label: "Open coordination", icon: ListTodo }, { id: "files", label: "Open workspace files", icon: FolderOpen }, { id: "context", label: "Open context and agent details", icon: NotebookText }].filter(({ id }) => coordinationEnabled || id === "context").map(({ id, label, icon: Icon }) => <Button key={id} variant="ghost" size="icon" aria-label={label} title={label} onClick={() => openSection(id)}><Icon className="h-4 w-4" /></Button>)}
+          {hasTeamRoom && <Button variant="ghost" size="icon" aria-label="Open team room" title="Open team room" onClick={() => { onTeamRoomOpenChange?.(true); onCollapse?.(false); }}><Network className="h-4 w-4" /></Button>}
         </div>
       )}
     </div>

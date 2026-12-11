@@ -90,10 +90,14 @@ export function ChatView({
     setTimeout(() => setIsAnimating(false), 300);
   }, [contextPanelRef]);
 
-  // Chat and room share the width; the Workspace folds to its rail meanwhile.
+  // The room is a Workspace tab, so opening it expands the Workspace.
   useEffect(() => {
-    if (roomOpen && !narrow) contextPanelRef.current?.collapse();
-  }, [roomOpen, narrow, contextPanelRef]);
+    if (roomOpen) contextPanelRef.current?.expand();
+  }, [roomOpen, contextPanelRef]);
+  const setRoomOpen = useCallback(
+    (open: boolean) => setRoom({ conversationId, open, closed: !open }),
+    [conversationId],
+  );
 
   const isDisabled = recipientId === selectedAgentId
     ? agentNotFound || agentUnavailable || agent?.enabled === false
@@ -112,7 +116,7 @@ export function ChatView({
             <div className="flex justify-end border-b px-3 py-1">
               <button
                 type="button"
-                onClick={() => setRoom({ conversationId, open: true, closed: false })}
+                onClick={() => setRoomOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Users className="h-3.5 w-3.5" aria-hidden="true" />
@@ -138,14 +142,6 @@ export function ChatView({
           />
         </div>
       </ResizablePanel>
-      {roomOpen && (
-        <>
-          <ResizableHandle className="bg-border hover:bg-primary/40 focus-visible:bg-primary/40" />
-          <ResizablePanel id="team-room" defaultSize={narrow ? "45%" : "40%"} minSize={narrow ? "180px" : "300px"}>
-            <TeamRoom coordination={coordination} onClose={() => setRoom({ conversationId, open: false, closed: true })} />
-          </ResizablePanel>
-        </>
-      )}
       <ResizableHandle className="bg-transparent hover:bg-primary/40 focus-visible:bg-primary/40" />
       {/* Workspace stays to the right of chat (below it on narrow screens). */}
       <ResizablePanel
@@ -171,6 +167,9 @@ export function ChatView({
           onCollapse={handleCollapse}
           readOnly={readOnly || isDisabled}
           coordination={coordination}
+          teamRoom={roomAvailable ? <TeamRoom coordination={coordination} onClose={() => setRoomOpen(false)} /> : undefined}
+          teamRoomOpen={roomOpen}
+          onTeamRoomOpenChange={setRoomOpen}
         />
       </ResizablePanel>
     </ResizablePanelGroup>

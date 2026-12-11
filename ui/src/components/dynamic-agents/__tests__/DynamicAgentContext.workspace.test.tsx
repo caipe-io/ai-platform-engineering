@@ -74,3 +74,44 @@ it("does not infer child completion from a done parent turn", () => {
   mockConversation.streamEvents = previous;
   mockConversation.messages = [];
 });
+
+describe("Team Room tab", () => {
+  const room = <section aria-label="Example room">Room feed</section>;
+
+  it("is only offered when the chat view provides a room", () => {
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} />);
+    expect(screen.queryByRole("tab", { name: "Team Room" })).not.toBeInTheDocument();
+  });
+
+  it("shows the room as the selected Workspace tab while it is open", () => {
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} teamRoomOpen />);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Agent TeamsExperimental", "Team Room", "Agent info"]);
+    expect(screen.getByRole("tab", { name: "Team Room" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Team Room" })).toContainElement(screen.getByRole("region", { name: "Example room" }));
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+  });
+
+  it("opens the room from its tab and closes it when another tab is chosen", () => {
+    const onTeamRoomOpenChange = jest.fn();
+    const { rerender } = render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    expect(screen.getByRole("tab", { name: "Agent Teams" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Team Room" }), { button: 0, ctrlKey: false });
+    expect(onTeamRoomOpenChange).toHaveBeenLastCalledWith(true);
+
+    rerender(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} teamRoomOpen onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Agent info" }), { button: 0, ctrlKey: false });
+    expect(onTeamRoomOpenChange).toHaveBeenLastCalledWith(false);
+    rerender(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    expect(screen.getByRole("tab", { name: "Agent info" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Download Chat" })).toBeInTheDocument();
+  });
+
+  it("opens the room from the collapsed rail", () => {
+    const onCollapse = jest.fn();
+    const onTeamRoomOpenChange = jest.fn();
+    render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} collapsed onCollapse={onCollapse} teamRoom={room} onTeamRoomOpenChange={onTeamRoomOpenChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open team room" }));
+    expect(onTeamRoomOpenChange).toHaveBeenCalledWith(true);
+    expect(onCollapse).toHaveBeenCalledWith(false);
+  });
+});
