@@ -676,6 +676,39 @@ describe("useSkillForm — handleSubmit", () => {
     );
   });
 
+  it("sends an empty description when clearing an existing description", async () => {
+    const { result } = renderHook(() =>
+      useSkillForm({
+        existingConfig: makeExisting({
+          description: "Original description",
+        }),
+      }),
+    );
+
+    act(() => {
+      result.current.setFormData((f) => ({
+        ...f,
+        description: "",
+      }));
+      result.current.setSkillContent("Skill body without frontmatter");
+    });
+
+    expect(result.current.isDirty).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(mockUpdateSkill).toHaveBeenCalledWith(
+      "sk-1",
+      expect.objectContaining({
+        description: "",
+      }),
+    );
+
+    expect(result.current.isDirty).toBe(false);
+  });
+
   it("recognizes a trimmed description after saving", async () => {
     const { result } = renderHook(() =>
       useSkillForm({ existingConfig: makeExisting() }),

@@ -316,7 +316,9 @@ export function useSkillForm({
         const configData: CreateAgentSkillInput = {
           name: formData.name.trim(),
           description:
-            formData.description.trim() || parsed.description || undefined,
+            formData.description.trim() ||
+            parsed.description ||
+            (isEditMode ? "" : undefined),
           category: formData.category,
           tasks: [
             {
