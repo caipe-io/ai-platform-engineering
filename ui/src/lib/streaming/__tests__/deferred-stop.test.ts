@@ -114,6 +114,44 @@ describe.each([
     expect(onDeferredStopResult).toHaveBeenCalledWith(true, "run-late");
   });
 
+  it("keeps the admitted run when a rejected Stop meets an error start response", async () => {
+    const onDeferredStopResult = jest.fn();
+    const adapter = new (Adapter as unknown as new () => StreamAdapter)();
+    const cancelBodies: string[] = [];
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/cancel")) {
+        cancelBodies.push(String(init?.body ?? ""));
+        return { ok: true, json: async () => ({ cancelled: false }) };
+      }
+      if (String(url).includes("/events/stream")) {
+        // Recovery follows the run the start request had already admitted.
+        return new Response(`event: ${terminalEvent}\ndata: {"outcome":"cancelled"}\n\n`, { status: 200 });
+      }
+      // Admitted, then the event subscription fails.
+      return new Response(JSON.stringify({ error: "event subscription failed" }), {
+        status: 503,
+        headers: { "X-Harness-Run-ID": "run-late" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const stream = adapter.streamMessage(
+        { conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" },
+        { onDeferredStopResult },
+      );
+      adapter.requestCancelOnAdmission?.(SCOPE);
+      await stream;
+
+      expect(cancelBodies).toHaveLength(1);
+      expect(JSON.parse(cancelBodies[0])).toMatchObject({ conversation_id: SCOPE.conversationId, run_id: "run-late" });
+      // The run stayed reachable instead of being thrown away with the failed
+      // start response, so the turn kept its Stop.
+      expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("reports a stalled cancel request as unconfirmed instead of hanging", async () => {
     jest.useFakeTimers();
     try {
