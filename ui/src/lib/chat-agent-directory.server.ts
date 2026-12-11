@@ -33,6 +33,12 @@ export function chatDirectoryAvailable(): boolean {
   return directoryConfig() !== null;
 }
 
+/** The approved Directory record CID for a chat agent id, or null when it is not approved. */
+export function approvedDirectoryCid(agentId: string): string | null {
+  const registryId = a2aRegistryId(agentId);
+  return (registryId && directoryConfig()?.approvals.get(registryId)) || null;
+}
+
 function normalizeSkill(value: string): string {
   return value.toLowerCase().replace(/[\/_-]+/g, " ").replace(/\s+/g, " ").trim();
 }

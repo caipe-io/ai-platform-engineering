@@ -172,6 +172,12 @@ const TYPE_FILTER_GROUPS: {
           "When work or authority is delegated from one agent to another in a multi-agent flow.",
       },
       {
+        value: "agent_team_admission",
+        label: "Agent team admissions",
+        description:
+          "Whether each joined teammate was admitted to an Agent Team turn, with the reason it was refused.",
+      },
+      {
         value: "auth",
         label: "Login & API auth",
         description:

@@ -38,7 +38,7 @@
 ```json
 {"type": "agent_team_admission", "outcome": "deny", "reason_code": "DENY_NOT_PARTICIPANT",
  "subject_hash": "...", "resource_ref": "agent:a2a-remote-example-risk",
- "context_id": "<chatId>", "correlation_id": "<group>", "identity": "did:key:z6Mk...",
+ "context_id": "<chatId>", "correlation_id": "<turn generation>", "identity": "did:key:z6Mk...",
  "component": "caipe-ui", "source": "agent_team"}
 ```
 

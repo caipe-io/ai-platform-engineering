@@ -33,11 +33,11 @@
 
 ### Admission (PR B)
 
-- [ ] T010 [P] [US2] [B] Parse and validate `CAIPE_SLIM_TEAM_IDENTITIES` (did:key Ed25519 shape, unique DIDs, CID shape, agent id shape; fail closed) in `ui/src/lib/coordination/team-identities.server.ts` with tests in `ui/src/lib/coordination/__tests__/team-identities.test.ts`
-- [ ] T011 [US2] [B] Implement `admitTeammates({auth, chatId, roster, approvals, identities, checks})` returning `{admitted, refused}` with the reason codes from data-model.md; any PDP error throws `TeamAdmissionUnavailableError` — `ui/src/lib/coordination/team-admission.server.ts`
-- [ ] T012 [US2] [B] Admission tests: all allowed; each deny reason; PDP unavailable fails closed; record changed; checks run in parallel — `ui/src/lib/coordination/__tests__/team-admission.test.ts`
-- [ ] T013 [US2] [B] Wire admission into `prepareSlimTeamTurn`: drop refused teammates, 403 `TEAM_NO_ADMITTED_TEAMMATES` when none remain, 503 on PDP error, v2 roster `{role, actor_key, agent_id, did}`, accept `refused` frames and verify returned `identities`, list refused teammates in the primary's context — `ui/src/lib/coordination/slim-team.server.ts`, `ui/src/lib/chat-coordination.ts`
-- [ ] T014 [US2] [B] Update `ui/src/lib/coordination/__tests__/slim-team.test.ts` for the v2 contract, partial rosters, refused frames and identity verification
+- [x] T010 [P] [US2] [B] Parse and validate `CAIPE_SLIM_TEAM_IDENTITIES` (did:key Ed25519 shape, unique DIDs, CID shape, agent id shape; fail closed) in `ui/src/lib/coordination/team-identities.server.ts` with tests in `ui/src/lib/coordination/__tests__/team-identities.test.ts`
+- [x] T011 [US2] [B] Implement `admitTeammates({auth, chatId, roster, approvals, identities, checks})` returning `{admitted, refused}` with the reason codes from data-model.md; any PDP error throws `TeamAdmissionUnavailableError` — `ui/src/lib/coordination/team-admission.server.ts`
+- [x] T012 [US2] [B] Admission tests: all allowed; each deny reason; PDP unavailable fails closed; record changed; checks run in parallel — `ui/src/lib/coordination/__tests__/team-admission.test.ts`
+- [x] T013 [US2] [B] Wire admission into `prepareSlimTeamTurn`: drop refused teammates, 403 `TEAM_NO_ADMITTED_TEAMMATES` when none remain, 503 on PDP error, v2 roster `{role, actor_key, agent_id, did}`, accept `refused` frames and verify returned `identities`, list refused teammates in the primary's context — `ui/src/lib/coordination/slim-team.server.ts`, `ui/src/lib/chat-coordination.ts`
+- [x] T014 [US2] [B] Update `ui/src/lib/coordination/__tests__/slim-team.test.ts` for the v2 contract, partial rosters, refused frames and identity verification
 
 ## Phase 4: US1 — Stable identity bound to registration (P1)
 
@@ -71,13 +71,13 @@
 **Independent test**: revoke between two turns; the second excludes the teammate.
 
 - [x] T029 [US3] [A] `DELETE /api/chat/conversations/[id]/agents/[agentId]` (owner-managed, 409 while a turn runs, idempotent; `$pull` + participant delete) — `ui/src/app/api/chat/conversations/[id]/agents/[agentId]/route.ts` + `route.test.ts`
-- [ ] T030 [US3] [B] Tests: after removal, revocation, disabling or binding change, the next `prepareSlimTeamTurn` refuses the teammate; the old DID after rotation is refused — `ui/src/lib/coordination/__tests__/team-admission.test.ts`
+- [x] T030 [US3] [B] Tests: after removal, revocation, disabling or binding change, the next `prepareSlimTeamTurn` refuses the teammate; the old DID after rotation is refused — `ui/src/lib/coordination/__tests__/team-admission.test.ts`
 
 ## Phase 7: US5 — Auditable admission decisions (P3)
 
-- [ ] T031 [P] [US5] [B] Add `agent_team_admission` to `AuditEventType` and an emitter `logTeamAdmissionDecision` (hashed subject, no content) — `ui/src/lib/rbac/types.ts`, `ui/src/lib/rbac/audit.ts`
-- [ ] T032 [US5] [B] Emit one event per teammate from `admitTeammates` (T011) and test the payload has no prompt or key material
-- [ ] T033 [P] [US5] [B] Add the type to the `standard` preset in `ai_platform_engineering/audit_service/verbosity.py` + test in `ai_platform_engineering/audit_service/tests/`
+- [x] T031 [P] [US5] [B] Add `agent_team_admission` to `AuditEventType`, the audit-events filter and the admin audit tab; emitter `logTeamAdmissionDecision` (hashed subject, no content) in `ui/src/lib/coordination/team-admission.server.ts`
+- [x] T032 [US5] [B] Emit one event per teammate from `admitTeammates` (T011) and test the payload has no prompt or key material
+- [x] T033 [P] [US5] [B] Add the type to the `standard` preset in `ai_platform_engineering/audit_service/verbosity.py` (and `soc2`) + test in `ai_platform_engineering/audit_service/test_audit_service.py`
 
 ## Phase 8: Polish
 

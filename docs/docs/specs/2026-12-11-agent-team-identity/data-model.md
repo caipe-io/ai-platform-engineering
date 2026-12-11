@@ -62,9 +62,9 @@ type conversation
 | Field | Values |
 |---|---|
 | `outcome` | `allow` / `deny` |
-| `reason_code` | `OK`, `DENY_NOT_PERMITTED`, `DENY_NOT_PARTICIPANT`, `DENY_AGENT_DISABLED`, `DENY_NOT_APPROVED`, `DENY_NO_IDENTITY`, `DENY_RECORD_CHANGED`, `DENY_PDP_UNAVAILABLE` |
+| `reason_code` | `OK`, `DENY_NOT_PERMITTED`, `DENY_NOT_PARTICIPANT`, `DENY_NOT_APPROVED`, `DENY_NO_IDENTITY`, `DENY_RECORD_CHANGED`, `DENY_PDP_UNAVAILABLE` |
 | `resource_ref` | `agent:<agentId>` |
-| `context` | conversation id, turn generation, group key, identity DID |
+| `context` | conversation id (`context_id`), turn generation (`correlation_id`), identity DID |
 
 ### Reason codes and owner messages
 
@@ -72,7 +72,7 @@ type conversation
 |---|---|
 | `DENY_NOT_PERMITTED` | not permitted for you |
 | `DENY_NOT_PARTICIPANT` | not in this chat |
-| `DENY_AGENT_DISABLED`, `DENY_NOT_APPROVED` | not available |
+| `DENY_NOT_APPROVED` (also a disabled agent) | not available |
 | `DENY_NO_IDENTITY` | identity not recognised |
 | `DENY_RECORD_CHANGED` | record changed, needs approval |
 | `DENY_PDP_UNAVAILABLE` | the whole turn fails as retryable (fail closed) |

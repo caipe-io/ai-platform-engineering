@@ -548,8 +548,22 @@ def test_verbosity_allowed_types_minimal() -> None:
 def test_verbosity_allowed_types_standard() -> None:
     types = allowed_types("standard")
     assert types == frozenset(
-        {"auth", "cas_grant", "cas_reconcile", "cas_decision", "credential_action", "openfga_rebac"}
+        {
+            "auth",
+            "cas_grant",
+            "cas_reconcile",
+            "cas_decision",
+            "credential_action",
+            "openfga_rebac",
+            "agent_team_admission",
+        }
     )
+
+
+def test_agent_team_admission_is_kept_where_access_decisions_are() -> None:
+    assert is_event_allowed("agent_team_admission", "standard") is True
+    assert is_event_allowed("agent_team_admission", "soc2") is True
+    assert is_event_allowed("agent_team_admission", "minimal") is False
 
 
 def test_verbosity_allowed_types_il2() -> None:

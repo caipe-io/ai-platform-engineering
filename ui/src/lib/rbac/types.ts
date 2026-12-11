@@ -130,7 +130,8 @@ export type AuditEventType =
   | "cas_decision"
   | "cas_grant"
   | "cas_reconcile"
-  | "credential_action";
+  | "credential_action"
+  | "agent_team_admission";
 
 /** Unified audit event outcome — superset of AuditOutcome for tool/delegation */
 export type UnifiedAuditOutcome = "allow" | "deny" | "success" | "error";
