@@ -1,6 +1,6 @@
 # Tasks: Agent Team Identity and Admission
 
-**Input**: [plan.md](./plan.md), [spec.md](./spec.md), [data-model.md](./data-model.md), [contracts/](./contracts/), [research.md](./research.md)
+**Input**: [plan.md](./plan.md), [spec.md](./spec.md), [data-model.md](./data-model.md), contracts ([REST API](./contracts/rest-api.md), [team worker](./contracts/team-worker.md)), [research.md](./research.md)
 
 **Tests**: requested — every PR ships its own tests.
 
