@@ -54,7 +54,7 @@ type conversation
 
 - Written when a teammate joins (`POST /api/chat/conversations/{id}/agents`).
 - Deleted when a teammate is removed (`DELETE /api/chat/conversations/{id}/agents/{agentId}`).
-- Backfilled for existing `coordination_agents` by migration `agent-team-participants-v1`.
+- Backfilled for existing `coordination_agents` by migration `agent_team_participants_v1`.
 - `participant` grants nothing by itself. It is checked only at team admission.
 
 ## Admission decision

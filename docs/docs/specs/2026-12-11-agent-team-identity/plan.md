@@ -124,7 +124,7 @@ Each PR keeps the previous behaviour working:
 
 ## Database migrations
 
-- **OpenFGA**: model upload is automatic on upgrade (the init job posts the chart JSON). Then run migration `agent-team-participants-v1` (registry, explicit, idempotent): for each non-deleted conversation, write `participant` for each `coordination_agents[].agent_id`. Rollback deletes the tuples written with `source_id = agent-team-participants-v1`.
+- **OpenFGA**: model upload is automatic on upgrade (the init job posts the chart JSON). Then run migration `agent_team_participants_v1` (registry, explicit, idempotent): for each non-deleted conversation, write `participant` for each `coordination_agents[].agent_id`. Rollback deletes `participant` tuples; they grant nothing alone.
 - **MongoDB**: no schema change. See [db-migration.md](./db-migration.md).
 
 ## Rationale and alternatives

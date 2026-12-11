@@ -8,14 +8,14 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the stack base: `prebuild/feat/agent-team-identity` is on top of `origin/prebuild/feat/agent-team-slim-coordination` and UI + Python test baselines pass (`ui/`: `npx jest src/lib/coordination`; worker: none yet)
+- [x] T001 Confirm the stack base: `prebuild/feat/agent-team-identity` is on top of `origin/prebuild/feat/agent-team-slim-coordination` and UI + Python test baselines pass (`ui/`: `npx jest src/lib/coordination`; worker: none yet)
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T002 [A] Add `define participant: [agent]` to `type conversation` in `deploy/openfga/model.fga`
-- [ ] T003 [A] Mirror the relation in `charts/ai-platform-engineering/charts/openfga/authorization-model.json` (relation + `metadata.relations.participant.directly_related_user_types: [{type: agent}]`)
-- [ ] T004 [P] [A] Add a model test asserting `conversation#participant` accepts only `agent` in `ui/src/lib/rbac/__tests__/conversation-participants.test.ts`
-- [ ] T005 [A] Implement `writeConversationParticipant`, `deleteConversationParticipant`, `isConversationParticipant` and `batchCheckConversationParticipants` over `writeOpenFgaTuples` / `deleteExactOpenFgaTuples` / `batchCheckOpenFgaTuples` in `ui/src/lib/rbac/conversation-participants.ts` (unit tests in T004's file)
+- [x] T002 [A] Add `define participant: [agent]` to `type conversation` in `deploy/openfga/model.fga`
+- [x] T003 [A] Mirror the relation in `charts/ai-platform-engineering/charts/openfga/authorization-model.json` (relation + `metadata.relations.participant.directly_related_user_types: [{type: agent}]`)
+- [x] T004 [P] [A] Add a model test asserting `conversation#participant` accepts only `agent` in `ui/src/lib/rbac/__tests__/conversation-participants.test.ts`
+- [x] T005 [A] Implement `writeConversationParticipant`, `deleteConversationParticipant` and `checkConversationParticipants` over `writeOpenFgaTuples` / `batchCheckOpenFgaTuples` in `ui/src/lib/rbac/conversation-participants.ts` (unit tests in T004's file)
 
 **Checkpoint**: the model and helpers exist; nothing calls them yet.
 
@@ -26,10 +26,10 @@
 
 ### Participation (PR A)
 
-- [ ] T006 [US2] [A] Write the participant tuple after the conditional `$push` in `POST` and `$pull` back on failure (503 `PARTICIPANT_WRITE_FAILED`) in `ui/src/app/api/chat/conversations/[id]/agents/route.ts`
-- [ ] T007 [US2] [A] Route tests for the participant write and rollback in `ui/src/app/api/chat/conversations/[id]/agents/route.test.ts`
-- [ ] T008 [US2] [A] Backfill migration `agent-team-participants-v1` (explicit, idempotent, batches of 500, provenance `source_type: migration`) in `ui/src/lib/rbac/migrations/agent-team-participants.ts`; register it in `ui/src/lib/rbac/migrations/registry.ts` and classify its schema area in `schema-area-classifications.ts`
-- [ ] T009 [P] [US2] [A] Migration plan/apply/rollback tests in `ui/src/lib/rbac/migrations/__tests__/agent-team-participants.test.ts`
+- [x] T006 [US2] [A] Write the participant tuple after the conditional `$push` in `POST` and `$pull` back on failure (503 `PARTICIPANT_WRITE_FAILED`) in `ui/src/app/api/chat/conversations/[id]/agents/route.ts`
+- [x] T007 [US2] [A] Route tests for the participant write and rollback in `ui/src/app/api/chat/conversations/[id]/agents/route.test.ts`
+- [x] T008 [US2] [A] Backfill migration `agent_team_participants_v1` (explicit, optional, idempotent) in `ui/src/lib/rbac/migrations/agent-team-participants.ts`; register it in `ui/src/lib/rbac/migrations/registry.ts` and classify its schema area in `schema-area-classifications.ts`
+- [x] T009 [P] [US2] [A] Migration registration/plan/apply tests in `ui/src/lib/rbac/migrations/__tests__/agent-team-participants.test.ts`
 
 ### Admission (PR B)
 
@@ -70,7 +70,7 @@
 **Goal**: removal, revocation, disabling and rotation apply on the next turn.
 **Independent test**: revoke between two turns; the second excludes the teammate.
 
-- [ ] T029 [US3] [A] `DELETE /api/chat/conversations/[id]/agents/[agentId]` (owner-managed, 409 while a turn runs, idempotent; `$pull` + participant delete) — `ui/src/app/api/chat/conversations/[id]/agents/[agentId]/route.ts` + `route.test.ts`
+- [x] T029 [US3] [A] `DELETE /api/chat/conversations/[id]/agents/[agentId]` (owner-managed, 409 while a turn runs, idempotent; `$pull` + participant delete) — `ui/src/app/api/chat/conversations/[id]/agents/[agentId]/route.ts` + `route.test.ts`
 - [ ] T030 [US3] [B] Tests: after removal, revocation, disabling or binding change, the next `prepareSlimTeamTurn` refuses the teammate; the old DID after rotation is refused — `ui/src/lib/coordination/__tests__/team-admission.test.ts`
 
 ## Phase 7: US5 — Auditable admission decisions (P3)

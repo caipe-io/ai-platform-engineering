@@ -43,6 +43,8 @@ const mockStatus = jest.fn();
 jest.mock("@/app/api/v1/chat/_stream-auth", () => ({ authenticateChatStreamRequest: async () => ({ subject: "owner", email: "owner@example.test" }) }));
 jest.mock("@/app/api/v1/chat/_conversation-authz", () => ({ authorizeConversationReadAccess: (...args: unknown[]) => mockRead(...args) }));
 jest.mock("@/lib/rbac/openfga-agent-authz", () => ({ requireAgentUsePermission: (...args: unknown[]) => mockUse(...args) }));
+const mockWriteParticipant = jest.fn();
+jest.mock("@/lib/rbac/conversation-participants", () => ({ writeConversationParticipant: (...args: unknown[]) => mockWriteParticipant(...args) }));
 jest.mock("@/lib/rbac/conversation-implicit-authz", () => ({ isImplicitConversationOwner: (...args: unknown[]) => mockOwner(...args) }));
 jest.mock("@/lib/harness-engine-proxy", () => ({ isHarnessEngineConfigured: () => true }));
 jest.mock("@/lib/harness-gateway", () => ({ resolveHarnessGatewayTarget: (...args: unknown[]) => mockRuntime(...args), getHarnessConversationStatus: (...args: unknown[]) => mockStatus(...args) }));
@@ -68,6 +70,7 @@ beforeEach(() => {
   mockUpdate.mockResolvedValue({ modifiedCount: 1 });
   mockRuntime.mockResolvedValue({ kind: "harness_engine" });
   mockStatus.mockResolvedValue(null);
+  mockWriteParticipant.mockResolvedValue({ enabled: true, writes: 1, deletes: 0 });
 });
 it("adds a member atomically without replacing the primary or granting permissions", async () => {
   const response = await POST(request(), context);
@@ -214,6 +217,25 @@ it("limits Stop team to the chat owner", async () => {
   expect(mockStop).toHaveBeenCalledWith(expect.objectContaining({ subject: "owner" }), conversation);
 });
 
+it("records the joined agent as a participant of this chat", async () => {
+  const response = await POST(request(), context);
+  expect(response.status).toBe(201);
+  expect(mockWriteParticipant).toHaveBeenCalledWith("chat-example", "agent-helper");
+});
+it("undoes the join when the participant record cannot be written", async () => {
+  mockWriteParticipant.mockRejectedValueOnce(new Error("OpenFGA unavailable"));
+  const response = await POST(request(), context);
+  expect(response.status).toBe(503);
+  expect(mockUpdate).toHaveBeenLastCalledWith(
+    { _id: "chat-example" },
+    { $pull: { coordination_agents: { agent_id: "agent-helper", added_at: expect.any(String) } } },
+  );
+});
+it("does not write a participant when the join itself is refused", async () => {
+  mockUpdate.mockResolvedValueOnce({ modifiedCount: 0 });
+  expect((await POST(request(), context)).status).toBe(409);
+  expect(mockWriteParticipant).not.toHaveBeenCalled();
+});
 describe("SLIM turn activity", () => {
   const savedSocket = process.env.CAIPE_SLIM_TEAM_SOCKET;
   const turnId = "turn-example";

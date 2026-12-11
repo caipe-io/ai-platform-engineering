@@ -71,6 +71,10 @@ import {
   ZIP_IMPORT_OWNER_BACKFILL_CONFIRMATION,
   ZIP_IMPORT_OWNER_BACKFILL_MIGRATION_ID,
 } from "./zip-import-owner-backfill";
+import {
+  AGENT_TEAM_PARTICIPANTS_CONFIRMATION,
+  AGENT_TEAM_PARTICIPANTS_MIGRATION_ID,
+} from "./agent-team-participants";
 import { schemaAreasNeedingVersionBootstrap } from "./schema-bootstrap";
 export {
   getUnclassifiedSchemaAreas,
@@ -667,6 +671,20 @@ export const MIGRATION_DEFINITIONS: MigrationDefinition[] = [
     description:
       "Drop checkpoint collections not used by Dynamic Agents and strip message metadata fields that the current runtime does not read. Conversation/message stat data is preserved.",
     confirmation: LEGACY_RUNTIME_CLEANUP_CONFIRMATION,
+    required: false,
+    implemented: true,
+  },
+  {
+    id: AGENT_TEAM_PARTICIPANTS_MIGRATION_ID,
+    release: RELEASE_060,
+    schema_area: "conversation_participants",
+    from_version: 1,
+    to_version: 2,
+    kind: "explicit",
+    title: "Agent Team participants backfill",
+    description:
+      "Record every teammate already joined to a live chat as an OpenFGA `participant` of that conversation. Team admission refuses teammates without it, so run this before enabling identity-enforced team turns. Participation grants nothing by itself; strictly additive and idempotent.",
+    confirmation: AGENT_TEAM_PARTICIPANTS_CONFIRMATION,
     required: false,
     implemented: true,
   },
@@ -3136,6 +3154,10 @@ export async function planMigration(migrationId: string, now = new Date().toISOS
     );
     return planAgentSkillOpenFgaReconcileMigration();
   }
+  if (migrationId === AGENT_TEAM_PARTICIPANTS_MIGRATION_ID) {
+    const { planAgentTeamParticipantsMigration } = await import("./agent-team-participants");
+    return planAgentTeamParticipantsMigration();
+  }
   if (migrationId === ZIP_IMPORT_OWNER_BACKFILL_MIGRATION_ID) {
     const { planZipImportOwnerBackfillMigration } = await import(
       "./zip-import-owner-backfill"
@@ -3447,6 +3469,15 @@ export async function applyMigration(input: {
       actor: input.actor,
       now,
     });
+    await recordCompletedMigration({ definition, result, now, actor: input.actor });
+    return result;
+  }
+
+  if (input.migrationId === AGENT_TEAM_PARTICIPANTS_MIGRATION_ID) {
+    const { planAgentTeamParticipantsMigration, applyAgentTeamParticipantsMigration } =
+      await import("./agent-team-participants");
+    const plan = await planAgentTeamParticipantsMigration();
+    const result = await applyAgentTeamParticipantsMigration({ plan, actor: input.actor, now });
     await recordCompletedMigration({ definition, result, now, actor: input.actor });
     return result;
   }

@@ -7,34 +7,24 @@ import { getSlimTeamActivity, listSlimTeamActivity, SLIM_ACTIVITY_TURN_ID } from
 import { hasSlimTeammates } from "@/lib/coordination/slim-team.server";
 import { NextRequest, NextResponse } from "next/server";
 
-import { authorizeConversationReadAccess } from "@/app/api/v1/chat/_conversation-authz";
-import { authenticateChatStreamRequest } from "@/app/api/v1/chat/_stream-auth";
-import { ApiError, validateConversationId, withErrorHandler } from "@/lib/api-middleware";
+import { authorizeChatAgents, type ChatAgentsContext } from "./_access";
+
+import { ApiError, withErrorHandler } from "@/lib/api-middleware";
 import { findAgenticAppAssistantStream } from "@/lib/agentic-apps/assistant-stream";
 import { AGENT_HANDLE_PATTERN, RESERVED_HANDLES, MAX_COORDINATION_AGENTS, type ChatCoordinationAgent } from "@/lib/chat-coordination";
 import { isHarnessEngineConfigured } from "@/lib/harness-engine-proxy";
 import { getHarnessConversationStatus, resolveHarnessGatewayTarget } from "@/lib/harness-gateway";
 import { getCollection } from "@/lib/mongodb";
-import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
+import { writeConversationParticipant } from "@/lib/rbac/conversation-participants";
 import { requireAgentUsePermission } from "@/lib/rbac/openfga-agent-authz";
 import { getAgentId } from "@/types/a2a";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import type { Conversation } from "@/types/mongodb";
 
-type Context = { params: Promise<{ id: string }> };
+type Context = ChatAgentsContext;
 
 async function authorize(request: NextRequest, context: Context) {
-  const auth = await authenticateChatStreamRequest(request);
-  if (auth instanceof NextResponse) return auth;
-  const { id } = await context.params;
-  if (!validateConversationId(id)) throw new ApiError("Invalid conversation ID", 400);
-  const access = await authorizeConversationReadAccess(auth, id);
-  if (access.denial) return access.denial;
-  const conversation = access.conversation;
-  const canManage = isImplicitConversationOwner({ sub: auth.subject }, auth.email ?? "", conversation) &&
-    conversation.source !== "autonomous" && !conversation.deleted_at &&
-    conversation.client_type === "webui" && !findAgenticAppAssistantStream(getAgentId(conversation) ?? "");
-  return { auth, conversation, canManage };
+  return authorizeChatAgents(request, (await context.params).id);
 }
 
 export const GET = withErrorHandler(async (request: NextRequest, context: Context) => {
@@ -132,6 +122,18 @@ export const POST = withErrorHandler(async (request: NextRequest, context: Conte
     coordination_agents: { $not: { $elemMatch: { $or: [{ agent_id: agentId }, { handle }] } } },
   }, { $push: { coordination_agents: membership }, $set: { updated_at: new Date() } });
   if (!result.modifiedCount) throw new ApiError("This agent or handle is already in the chat, or the chat has reached its limit of eight additional agents. Refresh the list and try again.", 409);
+  try {
+    await writeConversationParticipant(conversation._id, agentId);
+  } catch (error) {
+    // Membership without its participant tuple would be refused at team
+    // admission, so undo the join instead of leaving a half-joined teammate.
+    await conversations.updateOne(
+      { _id: conversation._id },
+      { $pull: { coordination_agents: { agent_id: agentId, added_at: membership.added_at } } },
+    );
+    console.error("[chat-agents] participant write failed", { conversationId: conversation._id, agentId, error });
+    throw new ApiError("Could not add this agent right now. Try again.", 503, "PARTICIPANT_WRITE_FAILED");
+  }
   return NextResponse.json({ success: true, data: membership }, { status: 201 });
 });
 
