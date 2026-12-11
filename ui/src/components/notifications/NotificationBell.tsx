@@ -84,17 +84,20 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const [markingAll, setMarkingAll] = React.useState(false);
   const [markAllError, setMarkAllError] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async (targetPage: number) => {
-    const request = { page: targetPage };
-    requestedPage.current = request;
+  // A background load refreshes the latest request instead of replacing it,
+  // so a slow poll never discards a pending load and any load started
+  // meanwhile still wins. It leaves `loading` alone unless its data lands.
+  const load = React.useCallback(async (targetPage: number, background = false) => {
+    const request = background ? requestedPage.current : { page: targetPage };
+    if (!background) requestedPage.current = request;
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
     }
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const response = await fetch(
-        `/api/notifications?page=${targetPage}&page_size=10`,
+        `/api/notifications?page=${request.page}&page_size=10`,
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
@@ -102,11 +105,12 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       if (requestedPage.current !== request) return;
       setData(next);
       setPage(next.pagination.page);
+      setLoading(false);
     } catch {
       // Header notifications should never make the rest of the header noisy.
       // A later poll retries automatically.
     } finally {
-      if (requestedPage.current === request) setLoading(false);
+      if (!background && requestedPage.current === request) setLoading(false);
     }
   }, [enabled]);
 
@@ -116,7 +120,11 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       return;
     }
     void load(1);
-    const interval = window.setInterval(() => void load(1), 30_000);
+    // Polls refresh the page the user last requested in the background.
+    const interval = window.setInterval(
+      () => void load(requestedPage.current.page, true),
+      30_000,
+    );
     const refresh = () => void load(1);
     window.addEventListener("in-app-notifications:refresh", refresh);
     return () => {
@@ -174,12 +182,11 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       });
       if (!response.ok) throw new Error(`Mark all read returned ${response.status}`);
     } catch {
-      // Undo the optimistic update, then reconcile with the server inbox.
-      // Reconcile with the page the user last requested, even if its request
-      // is still pending. If that is not the snapshot's page, only the reload
-      // applies.
+      // Undo the optimistic update while the shown data still belongs to the
+      // snapshot's page, then reconcile with the page the user last
+      // requested, even if its request is still pending.
+      setData((current) => current.pagination.page === previousPage ? previous : current);
       const currentPage = requestedPage.current.page;
-      if (currentPage === previousPage) setData(previous);
       setMarkAllError("Could not mark all notifications as read. Try again.");
       await load(currentPage);
     } finally {

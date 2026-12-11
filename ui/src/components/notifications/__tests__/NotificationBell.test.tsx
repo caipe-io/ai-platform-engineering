@@ -299,3 +299,111 @@ it("stays on the requested page when mark all read fails while Next is loading",
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toBeInTheDocument();
 });
+
+it("keeps the inbox updating when polls respond slower than the poll interval", async () => {
+  let poll: () => void = () => undefined;
+  const setIntervalSpy = jest.spyOn(window, "setInterval").mockImplementation(((
+    handler: () => void,
+    timeout?: number,
+  ) => {
+    if (timeout === 30_000) poll = handler;
+    return 1;
+  }) as typeof window.setInterval);
+  const pageRequests: Array<{ url: string; resolve: (title: string) => void }> = [];
+  const fetchMock = jest.fn((input: RequestInfo | URL) => new Promise<Response>((resolve) => {
+    const url = String(input);
+    const page = new URL(url, "http://localhost").searchParams.get("page") === "2" ? 2 : 1;
+    pageRequests.push({ url, resolve: (title) => resolve({ ok: true, json: async () => ({
+      notifications: [{
+        id: `notification-${title}`, title, message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+      }],
+      unread_count: 1,
+      pagination: { page, page_size: 10, total: 11, total_pages: 2 },
+    }) } as Response) });
+  }));
+  global.fetch = fetchMock as typeof fetch;
+
+  try {
+    render(<NotificationBell enabled />);
+    await act(async () => pageRequests[0].resolve("Example version 1"));
+    fireEvent.click(await screen.findByRole("button", { name: "1 unread notifications" }));
+    await act(async () => pageRequests[1].resolve("Example version 1"));
+    const next = await screen.findByRole("button", { name: /Next/ });
+    await waitFor(() => expect(next).toBeEnabled());
+
+    // The first poll never settles and the second outlasts the next tick.
+    act(() => poll());
+    act(() => poll());
+    act(() => poll());
+    expect(pageRequests).toHaveLength(5);
+    expect(pageRequests[3].url).toBe("/api/notifications?page=1&page_size=10");
+
+    await act(async () => pageRequests[3].resolve("Example version 2"));
+    expect(await screen.findByText("Example version 2")).toBeInTheDocument();
+    await act(async () => pageRequests[4].resolve("Example version 3"));
+    expect(await screen.findByText("Example version 3")).toBeInTheDocument();
+    expect(next).toBeEnabled();
+
+    // Explicit navigation still wins over a poll that is still pending.
+    act(() => poll());
+    fireEvent.click(next);
+    expect(pageRequests).toHaveLength(7);
+    expect(pageRequests[6].url).toBe("/api/notifications?page=2&page_size=10");
+    await act(async () => pageRequests[5].resolve("Example stale poll"));
+    expect(screen.queryByText("Example stale poll")).not.toBeInTheDocument();
+    await act(async () => pageRequests[6].resolve("Example page 2"));
+    expect(await screen.findByText("Example page 2")).toBeInTheDocument();
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Previous/ })).toBeEnabled();
+  } finally {
+    setIntervalSpy.mockRestore();
+  }
+});
+
+it("restores unread state when reconciliation also fails while Next is loading", async () => {
+  let failReadAll: () => void = () => undefined;
+  const pageTwoRequests: Array<() => void> = [];
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/notifications/read-all") {
+      return new Promise<Response>((resolve) => {
+        failReadAll = () => resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
+      });
+    }
+    if (new URL(url, "http://localhost").searchParams.get("page") === "2") {
+      return new Promise<Response>((resolve) => {
+        pageTwoRequests.push(() => resolve({ ok: false, status: 503, json: async () => ({}) } as Response));
+      });
+    }
+    return { ok: true, json: async () => ({
+      notifications: [{
+        id: "notification-page-1", title: "Example page 1", message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+      }],
+      unread_count: 2,
+      pagination: { page: 1, page_size: 10, total: 11, total_pages: 2 },
+    }) } as Response;
+  });
+  global.fetch = fetchMock;
+  render(<NotificationBell enabled />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 unread notifications" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Next/ }));
+  await waitFor(() => expect(pageTwoRequests).toHaveLength(1));
+
+  failReadAll();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not mark all notifications as read. Try again.",
+  );
+  await waitFor(() => expect(pageTwoRequests).toHaveLength(2));
+  await act(async () => pageTwoRequests[1]());
+  await act(async () => pageTwoRequests[0]());
+
+  expect(screen.getByText("2 unread")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "2 unread notifications" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark all read" })).toBeEnabled());
+  expect(screen.getByText("Example page 1")).toBeInTheDocument();
+});
