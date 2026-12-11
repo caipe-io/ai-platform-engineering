@@ -28,7 +28,7 @@ export interface FeatureFlag {
 export const FEATURE_FLAGS: FeatureFlag[] = [
   {
     id: "agentTeamActivity",
-    label: "Agent Team activity (Experimental)",
+    label: "Agent Team activity",
     description: "Use Conversation and Grouped views for chat teams",
     detail: "Turn off to restore Classic agent reply cards. This changes presentation only; agent assignments, permissions, and running tasks are preserved. Available when enabled by the administrator.",
     icon: "Eye", category: "chat", defaultValue: true,

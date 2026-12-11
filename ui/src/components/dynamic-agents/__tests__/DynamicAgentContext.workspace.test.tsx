@@ -85,7 +85,7 @@ describe("Team Room tab", () => {
 
   it("shows the room as the selected Workspace tab while it is open", () => {
     render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} teamRoom={room} teamRoomOpen />);
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Agent TeamsExperimental", "Team Room", "Agent info"]);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Agent Teams", "Team Room", "Agent info"]);
     expect(screen.getByRole("tab", { name: "Team Room" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Team Room" })).toContainElement(screen.getByRole("region", { name: "Example room" }));
     expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();

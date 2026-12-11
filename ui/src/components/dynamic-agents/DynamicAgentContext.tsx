@@ -10,7 +10,6 @@ import { TaskList } from "@/components/shared/timeline/TaskList";
 import { useAgentTimeline } from "@/hooks/useDynamicAgentTimeline";
 import { getWorkspaceTasks, getWorkspaceTurnEvents } from "@/lib/chat-workspace";
 import { FileTree } from "@/components/dynamic-agents/FileTree";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -355,7 +354,7 @@ export function DynamicAgentContext({
       {!collapsed && (
         <Tabs value={selectedTab} onValueChange={selectTab} className="flex min-h-0 flex-1 flex-col">
           <TabsList aria-label="Workspace views" className={cn("mx-2 mt-2 grid h-auto shrink-0", !coordinationEnabled ? "grid-cols-1" : hasTeamRoom ? "grid-cols-3" : "grid-cols-2")}>
-            <TabsTrigger value="coordination" aria-label="Agent Teams" className={cn("flex-col gap-0.5 whitespace-normal px-2 text-xs", !coordinationEnabled && "hidden")}><span>Agent Teams</span><Badge variant="secondary" className="px-1 py-0 text-[10px]">Experimental</Badge></TabsTrigger>
+            <TabsTrigger value="coordination" className={cn("whitespace-normal px-2 text-xs", !coordinationEnabled && "hidden")}>Agent Teams</TabsTrigger>
             {hasTeamRoom && <TabsTrigger value="room" className="whitespace-normal px-2 text-xs">Team Room</TabsTrigger>}
             <TabsTrigger value="info" className="whitespace-normal px-2 text-xs">Agent info</TabsTrigger>
           </TabsList>

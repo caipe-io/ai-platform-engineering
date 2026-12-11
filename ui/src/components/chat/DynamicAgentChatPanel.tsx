@@ -2656,7 +2656,7 @@ export function ChatPanel({
         )}
 
             {teamActivity && <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-2">
-              <span className="text-sm font-medium">Agent Team activity <span className="ml-1 text-xs font-normal text-muted-foreground">Experimental</span></span>
+              <span className="text-sm font-medium">Agent Team activity</span>
               <Tabs value={groupedActivity ? "grouped" : "conversation"} onValueChange={selectActivityView}>
                 <TabsList aria-label="Agent Team activity view" className="h-8">
                   <TabsTrigger value="conversation" className="text-xs">Conversation</TabsTrigger>
