@@ -5,7 +5,7 @@ import { useAppAssistantPresentation, useAssistantComposerOptions } from "@/comp
 import { DynamicAgentContext } from "@/components/dynamic-agents/DynamicAgentContext";
 import { ResizableHandle,ResizablePanel,ResizablePanelGroup } from "@/components/ui/resizable";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
-import { useCallback,useState,useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useChatCoordination } from "@/hooks/use-chat-coordination";
 import { TeamRoom } from "@/components/chat/team-room/TeamRoom";
@@ -72,6 +72,10 @@ export function ChatView({
   const roomState = room.conversationId === conversationId ? room : { conversationId, open: false, closed: false };
   const roomAvailable = Boolean(coordination.slimTeamAvailable && coordination.canManage && !readOnly);
   const liveTeamTurn = Boolean(coordination.slimActivity?.[0]?.live);
+  // Keep an auto-opened room after the turn finishes so its replay stays in view.
+  if (roomAvailable && liveTeamTurn && !roomState.open && !roomState.closed) {
+    setRoom({ conversationId, open: true, closed: false });
+  }
   const roomOpen = roomAvailable && (roomState.open || (liveTeamTurn && !roomState.closed));
 
   const handleCollapse = useCallback((collapsed: boolean) => {
@@ -86,6 +90,11 @@ export function ChatView({
     setTimeout(() => setIsAnimating(false), 300);
   }, [contextPanelRef]);
 
+  // Chat and room share the width; the Workspace folds to its rail meanwhile.
+  useEffect(() => {
+    if (roomOpen && !narrow) contextPanelRef.current?.collapse();
+  }, [roomOpen, narrow, contextPanelRef]);
+
   const isDisabled = recipientId === selectedAgentId
     ? agentNotFound || agentUnavailable || agent?.enabled === false
     : !recipient?.enabled;
@@ -97,7 +106,7 @@ export function ChatView({
       data-animating={isAnimating || undefined}
     >
       {/* Chat Panel */}
-      <ResizablePanel id="chat" minSize={30}>
+      <ResizablePanel id="chat" minSize={narrow ? "30%" : "360px"}>
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden h-full">
           {roomAvailable && !roomOpen && (
             <div className="flex justify-end border-b px-3 py-1">

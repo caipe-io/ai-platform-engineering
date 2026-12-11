@@ -43,8 +43,9 @@ COPY actor_broker.py identity.py node_token.py provision_identity.py team_worker
 FROM cgr.dev/chainguard/wolfi-base
 
 RUN echo "https://packages.wolfi.dev/os" > /etc/apk/repositories
+# AgentBridge links against OpenSSL 3 (libcrypto.so.3, libssl.so.3).
 RUN for i in 1 2 3; do \
-        apk add --no-cache python-3.14 && break; \
+        apk add --no-cache python-3.14 openssl-3.6-libcrypto openssl-3.6-libssl && break; \
         [ $i -lt 3 ] && sleep $((i * 5)); \
     done && \
     apk upgrade --no-cache
@@ -61,6 +62,8 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     AGENTBRIDGE_BIN=/opt/slim/agentbridge
 
 COPY --from=agentbridge /opt/slim/agentbridge /opt/slim/agentbridge
+# Fail the build, not a team turn, if a shared library is missing.
+RUN /opt/slim/agentbridge slim --help >/dev/null
 COPY --from=builder --chown=root:root /app /app
 
 # Socket and token directories owned by the runtime user, so a fresh named

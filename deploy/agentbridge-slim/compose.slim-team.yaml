@@ -48,7 +48,8 @@ services:
     command: ["python", "team_worker.py"]
     group_add: ["65533"]
     read_only: true
-    tmpfs: [/tmp, /run/slim-token]
+    # The worker runs as 65532 and writes its node token here.
+    tmpfs: [/tmp, "/run/slim-token:uid=65532,gid=65532,mode=0700"]
     environment:
       SLIM_ENDPOINT: slim-node:46357
       SLIM_TLS_CA: /etc/slim-team/ca/ca.crt
