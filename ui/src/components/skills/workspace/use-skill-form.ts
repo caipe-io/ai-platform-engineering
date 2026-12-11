@@ -101,6 +101,7 @@ export interface UseSkillFormResult {
   submitStatus: "idle" | "success" | "error";
   validateForm: () => boolean;
   handleSubmit: (extras?: Partial<CreateAgentSkillInput>) => Promise<void>;
+  cancelPendingNavigation: () => void;
 
   // ---- Dirty / discard plumbing ------------------------------------------
   isDirty: boolean;
@@ -139,8 +140,14 @@ export function useSkillForm({
 }: UseSkillFormOptions = {}): UseSkillFormResult {
   // Keep the server-assigned ID after creation so later saves update the same Skill.
   const createdSkillIdRef = useRef<string | undefined>(undefined);
+  // Prevent the creation callback from firing more than once.
+  const creationCompletionDeliveredRef = useRef(false);
   const [pendingCreationId, setPendingCreationId] = useState<string>();
   const [pendingUpdateId, setPendingUpdateId] = useState<string>();
+  const cancelPendingNavigation = useCallback(() => {
+    setPendingCreationId(undefined);
+    setPendingUpdateId(undefined);
+  }, []);
   const onSuccessRef = useRef(onSuccess);
 
   useEffect(() => {
@@ -308,17 +315,23 @@ export function useSkillForm({
       submittingRef.current = true;
       const submitResetVersion = formResetVersionRef.current;
 
+      // A new Save must not complete an earlier pending navigation.
+      setPendingCreationId(undefined);
+      setPendingUpdateId(undefined);
+
       setIsSubmitting(true);
       setSubmitStatus("idle");
 
       try {
         const parsed = parseSkillMd(skillContent);
+        const targetSkillId =
+          existingConfig?.id ?? createdSkillIdRef.current;
+
         const configData: CreateAgentSkillInput = {
           name: formData.name.trim(),
-          description:
-            formData.description.trim() ||
-            parsed.description ||
-            (isEditMode ? "" : undefined),
+          description: targetSkillId
+            ? formData.description.trim()
+            : formData.description.trim() || parsed.description || undefined,
           category: formData.category,
           tasks: [
             {
@@ -364,7 +377,6 @@ export function useSkillForm({
 
         let savedId: string;
         let created = false;
-        const targetSkillId = existingConfig?.id ?? createdSkillIdRef.current;
 
         if (targetSkillId) {
           await updateSkill(targetSkillId, configData);
@@ -378,7 +390,6 @@ export function useSkillForm({
         }
         if (created) {
           createdSkillIdRef.current = savedId;
-          setPendingCreationId(savedId);
         }
 
         initialSnapshotRef.current = submittedSnapshot;
@@ -386,7 +397,13 @@ export function useSkillForm({
         setSaved(true);
         toast(isEditMode ? "Skill updated!" : "Skill created!", "success");
 
-        if (!created && !pendingCreationId && onSuccess) {
+        if (
+          createdSkillIdRef.current &&
+          !creationCompletionDeliveredRef.current
+        ) {
+          // A successful retry can finish the original creation flow.
+          setPendingCreationId(savedId);
+        } else if (!created && onSuccess) {
           setPendingUpdateId(savedId);
         }
       } catch (error: unknown) {
@@ -394,7 +411,8 @@ export function useSkillForm({
           return;
         }
 
-        // A failed save must not complete navigation from an earlier save.
+        // Failed saves must never trigger deferred navigation.
+        setPendingCreationId(undefined);
         setPendingUpdateId(undefined);
 
         const message =
@@ -421,7 +439,6 @@ export function useSkillForm({
       ancillaryFiles,
       isEditMode,
       existingConfig,
-      pendingCreationId,
       updateSkill,
       createSkill,
       toast,
@@ -436,6 +453,7 @@ export function useSkillForm({
   const resetForConfig = useCallback((next?: AgentSkill) => {
     formResetVersionRef.current += 1;
     createdSkillIdRef.current = undefined;
+    creationCompletionDeliveredRef.current = false;
     setPendingCreationId(undefined);
     setPendingUpdateId(undefined);
     const md = resolvePersistedSkillMarkdownForEditor(next);
@@ -513,6 +531,7 @@ export function useSkillForm({
       }
 
       setPendingCreationId(undefined);
+      creationCompletionDeliveredRef.current = true;
       onSuccessRef.current?.({
         id: pendingCreationId,
         created: true,
@@ -575,6 +594,7 @@ export function useSkillForm({
     submitStatus,
     validateForm,
     handleSubmit,
+    cancelPendingNavigation,
     isDirty,
     saved,
     showDiscardConfirm,

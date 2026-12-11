@@ -427,6 +427,70 @@ describe("useSkillForm — handleSubmit", () => {
     );
     expect(result.current.isDirty).toBe(false);
   });
+  it("cancels pending creation navigation when another Save begins review", async () => {
+    jest.useFakeTimers();
+
+    try {
+      const onSuccess = jest.fn();
+      const { result, unmount } = renderHook(() =>
+        useSkillForm({ onSuccess }),
+      );
+
+      act(() => {
+        result.current.setFormData((f) => ({
+          ...f,
+          name: "New Skill",
+        }));
+        result.current.setSkillContent("Skill body");
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // Workspace calls this as soon as Save starts,
+      // before blocking AI Review finishes.
+      act(() => {
+        result.current.cancelPendingNavigation();
+      });
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      // The earlier creation timer must not navigate.
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // A successful Save can complete the original creation flow.
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSkill).toHaveBeenCalledWith(
+        "new-skill-id",
+        expect.anything(),
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledWith({
+        id: "new-skill-id",
+        created: true,
+      });
+
+      unmount();
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
   it("completes creation once after pending edits are saved", async () => {
     jest.useFakeTimers();
 
@@ -504,7 +568,122 @@ describe("useSkillForm — handleSubmit", () => {
       jest.useRealTimers();
     }
   });
+  it("does not navigate after a failed follow-up Save on a new Skill", async () => {
+    jest.useFakeTimers();
 
+    try {
+      let finishCreate!: (id: string) => void;
+
+      mockCreateSkill.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finishCreate = resolve;
+          }),
+      );
+
+      const onSuccess = jest.fn();
+      const { result, unmount } = renderHook(() =>
+        useSkillForm({ onSuccess }),
+      );
+
+      act(() => {
+        result.current.setFormData((f) => ({
+          ...f,
+          name: "New Skill",
+        }));
+        result.current.setSkillContent("Skill body");
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      let createPromise!: Promise<void>;
+
+      act(() => {
+        createPromise = result.current.handleSubmit();
+      });
+
+      // Edit the supporting file while creation is pending.
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      await act(async () => {
+        finishCreate("new-skill-id");
+        await createPromise;
+      });
+
+      expect(result.current.isDirty).toBe(true);
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // The follow-up update fails.
+      mockUpdateSkill.mockRejectedValueOnce(new Error("Save failed"));
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(result.current.submitStatus).toBe("error");
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // Revert to the last successfully saved content.
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      expect(result.current.isDirty).toBe(false);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      // Becoming clean must NOT trigger navigation after a failed Save.
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // Restore the intended edit and retry.
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSkill).toHaveBeenCalledTimes(2);
+
+      expect(mockUpdateSkill).toHaveBeenLastCalledWith(
+        "new-skill-id",
+        expect.objectContaining({
+          ancillary_files: { "notes.txt": "Version B" },
+        }),
+      );
+
+      expect(result.current.submitStatus).toBe("success");
+      expect(result.current.isDirty).toBe(false);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledWith({
+        id: "new-skill-id",
+        created: true,
+      });
+
+      unmount();
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
   it("does not navigate if an existing Skill changes after saving", async () => {
     jest.useFakeTimers();
 
@@ -686,11 +865,19 @@ describe("useSkillForm — handleSubmit", () => {
     );
 
     act(() => {
+      result.current.setSkillContent(`---
+name: existing-skill
+description: Original description
+---
+# Existing Skill
+
+Original body.
+`);
+
       result.current.setFormData((f) => ({
         ...f,
         description: "",
       }));
-      result.current.setSkillContent("Skill body without frontmatter");
     });
 
     expect(result.current.isDirty).toBe(true);
