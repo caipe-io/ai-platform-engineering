@@ -130,6 +130,13 @@ export interface StreamCallbacks {
   /** The server confirmed that the response stopped. */
   onCancelled?(): void;
 
+  /**
+   * The deferred Stop reached the server after it admitted the run. `confirmed`
+   * is false when the server did not accept the cancellation, so the turn is
+   * still live and Stop has to stay available for the same run.
+   */
+  onDeferredStopResult?(confirmed: boolean, runId: string | null): void;
+
   /** Unrecoverable error */
   onError?(message: string): void;
 

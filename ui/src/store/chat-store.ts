@@ -117,6 +117,8 @@ interface StreamingState {
   /** Keep the subscription and execution fence until the server confirms stop. */
   stopping?: boolean;
   stopError?: string;
+  /** Run this turn was admitted as, once the server has named it. */
+  runId?: string | null;
 }
 
 interface MessageHistoryState {
@@ -166,6 +168,8 @@ interface ChatState {
   setConversationStreaming: (conversationId: string, state: StreamingState | null) => void;
   isConversationStreaming: (conversationId: string) => boolean;
   cancelConversationRequest: (conversationId: string) => void;
+  /** Resolve a Stop whose cancellation reply arrives after the turn was fenced. */
+  resolveDeferredStop: (conversationId: string, messageId: string, confirmed: boolean, runId: string | null) => void;
   // Stream events (for Dynamic Agents)
   addStreamEvent: (event: StreamEvent, conversationId?: string) => void;
   setContextUsage: (conversationId: string,usage: ContextUsageEventData) => void;
@@ -632,7 +636,9 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
             if (!agentId) return;
             const pending = { ...streamingState, stopping: true, stopError: undefined };
             set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, pending) });
-            void persistentAdapter.cancelStream(conversationId, agentId).catch((error) => {
+            // Target the run this turn was admitted as when the server has named
+            // one, so a retry after a rejected Stop cannot cancel a newer turn.
+            void persistentAdapter.cancelStream(conversationId, agentId, streamingState.runId ?? undefined).catch((error) => {
               console.error('[ChatStore] Backend cancel failed:', error);
               return false;
             }).then((accepted) => {
@@ -672,49 +678,82 @@ const storeImplementation: StateCreator<ChatState> = (set, get) => ({
             }
           }
 
-          // Abort the active stream (Dynamic Agent wrapper). With a fence armed the
-          // request stays open until the server admits the run, because aborting it
-          // would reject the fetch that carries the run id and the producer would
-          // keep running with no client. The adapter aborts itself once it cancels.
-          if (!fencedCancel) streamingState.client.abort();
-          // Remove from streaming map
-          const newMap = new Map(state.streamingConversations);
-          newMap.delete(conversationId);
-          set({
-            streamingConversations: newMap,
-            isStreaming: newMap.size > 0,
-          });
-          // Mark the message as cancelled with interrupted status
-          const msg = conv?.messages.find((m: ChatMessage) => m.id === streamingState.messageId);
-          if (msg && !msg.isFinal) {
-            // CRITICAL: Copy conversation-level streamEvents to the message for persistence.
-            // During streaming, events are collected at conversation.streamEvents. When we cancel,
-            // we must attach them to the message so historical messages render timelines correctly.
-            const turnStreamEvents = conv?.streamEvents || [];
-            state.appendToMessage(conversationId, streamingState.messageId, "\n\n*Request cancelled*");
-            state.updateMessage(conversationId, streamingState.messageId, { 
-              isFinal: true,
-              turnStatus: "interrupted",
-              streamEvents: turnStreamEvents.length > 0 ? turnStreamEvents : undefined,
-            });
+          if (fencedCancel) {
+            // The run may not exist yet, so keep the turn registered in its
+            // stopping state. The adapter reports the deferred cancellation
+            // once the server admits the run, and a rejected one has to leave
+            // the turn retryable instead of detaching it silently.
+            set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, {
+              ...streamingState, stopping: true, stopError: undefined,
+            }) });
+            return;
           }
 
-          // Reset periodic save counter and save to MongoDB after cancel —
-          // previously skipped because cancel bypassed setConversationStreaming(null).
-          eventCountSinceLastSave.delete(conversationId);
-          pendingSaveTimestamps.set(conversationId, Date.now());
-          setTimeout(() => {
-            get().saveMessagesToServer(conversationId)
-              .then(() => {
-                pendingSaveTimestamps.delete(conversationId);
-                debugLog(`[ChatStore] Post-cancel save completed for: ${conversationId.substring(0, 8)}`);
-              })
-              .catch((error) => {
-                pendingSaveTimestamps.delete(conversationId);
-                console.error('[ChatStore] Save after cancel failed:', error);
-              });
-          }, 500);
+          // Nothing was fenced, so the turn is dead as soon as the client
+          // connection closes. Resolve it through the same path a confirmed
+          // deferred stop takes.
+          get().resolveDeferredStop(conversationId, streamingState.messageId, true, null);
         }
+      },
+
+      resolveDeferredStop: (conversationId: string, messageId: string, confirmed: boolean, runId: string | null) => {
+        const state = get();
+        const current = state.streamingConversations.get(conversationId);
+        // Only the turn that asked for this stop may be resolved by its reply,
+        // so a late answer cannot touch a newer turn's registration.
+        if (!current || current.messageId !== messageId) return;
+        if (!confirmed) {
+          set({ streamingConversations: new Map(state.streamingConversations).set(conversationId, {
+            ...current,
+            runId: runId ?? current.runId ?? null,
+            stopping: false,
+            stopError: 'Could not confirm Stop. The response is still active; try again.',
+          }) });
+          return;
+        }
+        // Abort the active stream (Dynamic Agent wrapper). With a fence armed the
+        // request stays open until the server admits the run, because aborting it
+        // would reject the fetch that carries the run id and the producer would
+        // keep running with no client. The adapter aborts itself once it cancels.
+        current.client.abort();
+        // Remove from streaming map
+        const newMap = new Map(state.streamingConversations);
+        newMap.delete(conversationId);
+        set({
+          streamingConversations: newMap,
+          isStreaming: newMap.size > 0,
+        });
+        // Mark the message as cancelled with interrupted status
+        const conv = state.conversations.find((c: Conversation) => c.id === conversationId);
+        const msg = conv?.messages.find((m: ChatMessage) => m.id === messageId);
+        if (msg && !msg.isFinal) {
+          // CRITICAL: Copy conversation-level streamEvents to the message for persistence.
+          // During streaming, events are collected at conversation.streamEvents. When we cancel,
+          // we must attach them to the message so historical messages render timelines correctly.
+          const turnStreamEvents = conv?.streamEvents || [];
+          state.appendToMessage(conversationId, messageId, "\n\n*Request cancelled*");
+          state.updateMessage(conversationId, messageId, {
+            isFinal: true,
+            turnStatus: "interrupted",
+            streamEvents: turnStreamEvents.length > 0 ? turnStreamEvents : undefined,
+          });
+        }
+
+        // Reset periodic save counter and save to MongoDB after cancel —
+        // previously skipped because cancel bypassed setConversationStreaming(null).
+        eventCountSinceLastSave.delete(conversationId);
+        pendingSaveTimestamps.set(conversationId, Date.now());
+        setTimeout(() => {
+          get().saveMessagesToServer(conversationId)
+            .then(() => {
+              pendingSaveTimestamps.delete(conversationId);
+              debugLog(`[ChatStore] Post-cancel save completed for: ${conversationId.substring(0, 8)}`);
+            })
+            .catch((error) => {
+              pendingSaveTimestamps.delete(conversationId);
+              console.error('[ChatStore] Save after cancel failed:', error);
+            });
+        }, 500);
       },
 
       // ═══════════════════════════════════════════════════════════════

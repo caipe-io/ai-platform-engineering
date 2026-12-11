@@ -843,6 +843,34 @@ export async function cancelHarnessGatewayRun(
   const config = getHarnessEngineConfig();
   if (config instanceof NextResponse) return config;
   const targetRunId = typeof body.run_id === "string" && body.run_id ? body.run_id : null;
+  if (targetRunId) {
+    // The chat route authorized this caller for body.agent_id and
+    // body.conversation_id, not for an arbitrary run id. Load the run the id
+    // names and require it to be the caller's own run on those same bindings,
+    // the way authorizeHarnessRunAccess scopes a run route, so a caller cannot
+    // cancel another user's run by quoting its id.
+    const lookup = await engineRequest(config, auth, `/api/v1/runs/${encodeURIComponent(targetRunId)}`, {
+      method: "GET",
+    });
+    if (lookup instanceof NextResponse) return lookup;
+    if (!lookup.ok) {
+      return NextResponse.json(
+        { success: false, error: "Harness run could not be authorized" },
+        { status: lookup.status },
+      );
+    }
+    const envelope = await readEnvelope<HarnessRun>(lookup);
+    const run = envelope.data;
+    if (
+      !auth.subject || !envelope.success || !run ||
+      run.run_id !== targetRunId ||
+      run.owner_subject !== auth.subject ||
+      run.agent_id !== body.agent_id ||
+      run.conversation_id !== body.conversation_id
+    ) {
+      return NextResponse.json({ success: false, error: "Run not found" }, { status: 404 });
+    }
+  }
   // A run id names the run this turn was admitted as. Cancel that run instead of
   // whatever is active now, so a late Stop cannot cancel a newer turn.
   const response = targetRunId

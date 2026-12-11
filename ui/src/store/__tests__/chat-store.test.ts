@@ -2022,6 +2022,70 @@ describe('chat-store', () => {
       expect(abort).not.toHaveBeenCalled();
     });
 
+    it('finalizes a fenced turn once the deferred cancellation is acknowledged', async () => {
+      const conv = makeConversation({ id: 'example-stop-deferred', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: 'partial', isFinal: false })];
+      const abort = jest.fn();
+      useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, isStreaming: true,
+        streamingConversations: new Map([[conv.id, { conversationId: conv.id, messageId: 'example-response', client: { abort },
+          streamAdapter: { canRecoverOnRefresh: false, cancelStream: jest.fn().mockResolvedValue(false),
+            requestCancelOnAdmission: jest.fn() } as unknown as StreamAdapter }]]) });
+
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await Promise.resolve();
+      // The server has not admitted the run yet, so the turn stays registered
+      // and stopping instead of being detached.
+      expect(useChatStore.getState().streamingConversations.get(conv.id)).toMatchObject({ stopping: true, messageId: 'example-response' });
+
+      useChatStore.getState().resolveDeferredStop(conv.id, 'example-response', true, 'run-late');
+      expect(abort).toHaveBeenCalled();
+      expect(useChatStore.getState().streamingConversations.get(conv.id)).toBeUndefined();
+      expect(useChatStore.getState().conversations[0].messages[0]).toMatchObject({ isFinal: true, turnStatus: 'interrupted' });
+    });
+
+    it('keeps a rejected deferred stop retryable against the admitted run', async () => {
+      const conv = makeConversation({ id: 'example-stop-retry', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: 'partial', isFinal: false })];
+      const cancel = jest.fn().mockResolvedValue(false);
+      const adapter = { canRecoverOnRefresh: false, cancelStream: cancel, requestCancelOnAdmission: jest.fn() };
+      useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, isStreaming: true,
+        streamingConversations: new Map([[conv.id, { conversationId: conv.id, messageId: 'example-response', client: { abort: jest.fn() },
+          streamAdapter: adapter as unknown as StreamAdapter }]]) });
+
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await Promise.resolve();
+      useChatStore.getState().resolveDeferredStop(conv.id, 'example-response', false, 'run-late');
+
+      // The run is still live, so the turn stays visible with a retryable stop
+      // error instead of being marked interrupted.
+      expect(useChatStore.getState().streamingConversations.get(conv.id)).toMatchObject({
+        stopping: false,
+        stopError: expect.stringContaining('Could not confirm Stop'),
+        runId: 'run-late',
+      });
+      expect(useChatStore.getState().conversations[0].messages[0]).toMatchObject({ isFinal: false });
+
+      // The retry now names the run the server admitted, so it cannot land on a
+      // newer turn that has since become the conversation's run.
+      adapter.canRecoverOnRefresh = true;
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await Promise.resolve();
+      expect(cancel).toHaveBeenLastCalledWith(conv.id, 'example-agent', 'run-late');
+    });
+
+    it('ignores a deferred stop reply for a turn that is no longer current', async () => {
+      const conv = makeConversation({ id: 'example-stop-stale', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: 'partial', isFinal: false })];
+      const abort = jest.fn();
+      useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, isStreaming: true,
+        streamingConversations: new Map([[conv.id, { conversationId: conv.id, messageId: 'newer-response', client: { abort },
+          streamAdapter: { canRecoverOnRefresh: true, cancelStream: jest.fn().mockResolvedValue(true) } as unknown as StreamAdapter }]]) });
+
+      useChatStore.getState().resolveDeferredStop(conv.id, 'example-response', true, 'run-late');
+      expect(abort).not.toHaveBeenCalled();
+      expect(useChatStore.getState().streamingConversations.get(conv.id)).toMatchObject({ messageId: 'newer-response' });
+    });
+
     it('cancels a run the server admits after Stop when the fetch honours abort', async () => {
       const conv = makeConversation({ id: 'late-admission', participants: [{ type: 'agent', id: 'late-agent' }] });
       conv.messages = [makeMessage({ id: 'late-response', role: 'assistant', content: '', isFinal: false })];

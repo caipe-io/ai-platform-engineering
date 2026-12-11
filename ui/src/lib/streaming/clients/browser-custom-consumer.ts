@@ -187,19 +187,26 @@ export class CustomStreamAdapter implements StreamAdapter {
       if (this.cancelOnAdmission) {
         // Stop was pressed while this request was still being admitted, so the
         // earlier cancel found no run to cancel. If the server has admitted a
-        // run now, cancel it; either way the turn is dead, so stop following it.
+        // run now, cancel it and tell the caller whether the server accepted it.
         const scope = this.cancelScope;
         const fenceRunId = this.runId;
         this.cancelOnAdmission = false;
         this.cancelScope = null;
         this.clearAdmissionFence();
-        if (this.persistentRun && scope) {
+        // A stream that was never admitted has no producer to cancel, so the
+        // turn is already dead once this request ends.
+        const confirmed = !this.persistentRun || !scope
+          ? true
           // Target the run this turn was admitted as, so a late fence cannot
           // cancel a newer turn that has since become the conversation's run.
-          await this.cancelStream(scope.conversationId, scope.agentId, fenceRunId ?? undefined);
+          : await this.cancelStream(scope.conversationId, scope.agentId, fenceRunId ?? undefined);
+        callbacks.onDeferredStopResult?.(confirmed, fenceRunId);
+        if (confirmed) {
+          this.abort();
+          return;
         }
-        this.abort();
-        return;
+        // A rejected Stop leaves the run live. Keep following it so the turn
+        // stays visible and Stop can be retried against the admitted run.
       }
 
       if (!response.ok) {

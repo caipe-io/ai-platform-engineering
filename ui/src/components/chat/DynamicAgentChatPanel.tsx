@@ -1296,6 +1296,12 @@ export function ChatPanel({
       loopState.hasError = true;
       loopState.errorMessage = message;
     },
+
+    onDeferredStopResult(confirmed, runId) {
+      // A Stop pressed before admission is answered here. The store decides
+      // whether the reply still belongs to this turn before acting on it.
+      useChatStore.getState().resolveDeferredStop(convId, assistantMsgId, confirmed, runId);
+    },
   }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage]);
 
   /**
