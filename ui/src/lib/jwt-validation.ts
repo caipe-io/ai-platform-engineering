@@ -26,6 +26,8 @@ export interface JWTIdentity {
   email: string;
   name: string;
   groups: string[];
+  /** Signature-verified claims for the strict bearer admission policy. */
+  verifiedClaims?: JWTPayload;
   /** Stable subject identifier from the JWT (`sub` claim). */
   sub?: string;
   /**
@@ -258,7 +260,8 @@ export async function validateBearerJWT(
       }
     }
     jwtDebugLog(`[jwt] Validated via primary JWKS (iss=${issuer})`);
-    return extractIdentity(payload);
+    const identity = extractIdentity(payload);
+    return strict ? { ...identity, verifiedClaims: payload } : identity;
   } catch (primaryError) {
     // Only fall back to additional JWKS on key-not-found errors.
     // Expiry, audience mismatch, etc. should fail immediately.

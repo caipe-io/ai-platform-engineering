@@ -92,7 +92,7 @@ def remove_circular_refs(ob, _seen=None):
 
 
 # assisted-by claude code claude-sonnet-4-6
-def _is_publicly_routable_ip(ip_address: str) -> bool:
+def is_publicly_routable_ip(ip_address: str) -> bool:
   addr = ipaddress.ip_address(ip_address)
   return addr.is_global and not (
     addr.is_loopback
@@ -128,7 +128,7 @@ def is_publicly_routable_host(hostname: str) -> tuple[bool, str]:
 
   for address in addresses:
     try:
-      if not _is_publicly_routable_ip(address):
+      if not is_publicly_routable_ip(address):
         return False, f"{address} is not publicly routable"
     except ValueError:
       return False, f"{address} is not a valid IP address"

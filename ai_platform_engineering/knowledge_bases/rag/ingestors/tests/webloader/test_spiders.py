@@ -569,19 +569,39 @@ class TestWorkerSpiderRedirectHandling:
   def test_scoped_crawl_accepts_descendants_and_its_robots_policy(self):
     from scrapy import Request
     from scrapy.exceptions import IgnoreRequest
-    from unittest.mock import patch
     from ingestors.webloader.loader.scrapy_worker import SSRFProtectionMiddleware
 
     spider = self._make_worker_spider(start_url="https://docs.example.com/docs/", follow_external=True)
     spider.restrict_to_url_scope = True
     middleware = SSRFProtectionMiddleware()
 
-    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url", return_value=(True, "")):
-      assert middleware.process_request(Request("https://docs.example.com/docs/page"), spider) is None
-      with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
-        middleware.process_request(Request("https://docs.example.com/robots.txt"), spider)
-      robots_request = Request("https://docs.example.com/robots.txt", meta={"dont_obey_robotstxt": True})
-      assert middleware.process_request(robots_request, spider) is None
+    assert middleware.process_request(Request("https://docs.example.com/docs/page"), spider) is None
+    with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
+      middleware.process_request(Request("https://docs.example.com/robots.txt"), spider)
+    robots_request = Request("https://docs.example.com/robots.txt", meta={"dont_obey_robotstxt": True})
+    assert middleware.process_request(robots_request, spider) is None
+
+  @pytest.mark.parametrize("include_non_public", [False, True])
+  def test_scoped_resolver_passes_validated_connection_addresses(self, include_non_public: bool) -> None:
+    from twisted.internet.address import IPv4Address, IPv6Address
+    from ingestors.webloader.loader.scrapy_worker import PublicCrawlResolver
+
+    answers = [IPv4Address("TCP", "1.1.1.1", 443), IPv6Address("TCP", "2606:4700:4700::1111", 443)]
+    if include_non_public:
+      answers.append(IPv4Address("TCP", "192.0.2.1", 443))
+    receiver = Mock()
+    delegate = Mock()
+    PublicCrawlResolver(delegate).resolveHostName(receiver, "docs.example.test", 443)
+
+    guarded_receiver, host, port, *_ = delegate.resolveHostName.call_args.args
+    assert (host, port) == ("docs.example.test", 443)
+    for address in answers:
+      guarded_receiver.addressResolved(address)
+    receiver.addressResolved.assert_not_called()
+    guarded_receiver.resolutionComplete()
+
+    assert [call.args[0] for call in receiver.addressResolved.call_args_list] == ([] if include_non_public else answers)
+    receiver.resolutionComplete.assert_called_once_with()
 
   def test_scoped_crawl_limits_scheduled_pages(self):
     from scrapy.http import HtmlResponse
@@ -610,10 +630,37 @@ class TestWorkerSpiderRedirectHandling:
         url="https://docs.example.com",
         datasource_id="test-ds",
         crawl_mode="single",
+        restrict_to_url_scope=True,
       )
     )
 
     assert settings["DOWNLOADER_MIDDLEWARES"]["ingestors.webloader.loader.scrapy_worker.SSRFProtectionMiddleware"] == 543
+    assert settings["HTTPPROXY_ENABLED"] is False
+
+  def test_scoped_crawl_restores_the_resolver_after_crawler_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    from twisted.internet.defer import Deferred
+    from ingestors.webloader.loader import scrapy_worker
+    from ingestors.webloader.loader.worker_types import CrawlRequest
+
+    previous = scrapy_worker.reactor.nameResolver
+    finished = Deferred()
+    runner = Mock(crawl=Mock(return_value=finished))
+    monkeypatch.setattr(scrapy_worker, "CrawlerRunner", Mock(return_value=runner))
+    request = CrawlRequest(job_id="test-job", url="https://docs.example.test", datasource_id="test-ds",
+                           crawl_mode="single", restrict_to_url_scope=True)
+    try:
+      result = scrapy_worker.run_crawl(request, Mock(), {})
+      resolver = scrapy_worker.reactor.nameResolver
+      assert isinstance(resolver, scrapy_worker.PublicCrawlResolver)
+      assert resolver.resolver is previous
+      failure = RuntimeError("Example crawler error")
+      errors = []
+      result.addErrback(lambda error: errors.append(error.value))
+      finished.errback(failure)
+      assert errors == [failure]
+      assert scrapy_worker.reactor.nameResolver is previous
+    finally:
+      scrapy_worker.reactor.installNameResolver(previous)
 
 
 # ============================================================================

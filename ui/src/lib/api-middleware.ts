@@ -677,7 +677,7 @@ export async function getAuthFromBearerOrSession(
     const bearerSession = {
       role: 'user',
       ...(options.strictOidcBearer ? {
-        isAuthorized: identity.isServiceAccount !== true && await hasRequiredBearerGroup(token, identity.sub, identity.groups),
+        isAuthorized: identity.isServiceAccount !== true && await hasRequiredBearerGroup(token, identity.sub, identity.verifiedClaims),
       } : {}),
       accessToken: token,
       sub: identity.sub,

@@ -39,15 +39,23 @@ the changed lines in the conversation. In web chat, select **Apply change** or
 command in the same thread.
 
 In a shared Slack channel or Webex space, the current agent owner can ask the
-bot to propose a prompt or settings change, add a web ingestion source, or
-manage a private knowledge collection. Knowledge Base permissions still apply.
-Slack and Webex show the changed lines inline in the original thread. In Slack,
+bot to propose appending a prompt instruction, changing an ordinary agent
+setting, or adding a public web source. The shared prompt review shows only
+the appended instruction. Use a linked direct message or the Helper for
+prompt replacements and changes to source or collection selections. Private
+knowledge reviews show the selections and whether the change clears the
+agent's search restriction. Knowledge Base permissions still apply.
+Slack and Webex show reviewable changes inline in the original thread. In Slack,
 only the agent owner who requested the change sees **Approve** and **Reject**.
 After the decision, the same message shows the outcome below the diff. In Webex,
 the owner mentions the bot with the confirmation command and gets the outcome
 as a reply in the thread. The platform checks ownership again before applying
 the change. After approval or rejection, the agent resumes the paused turn in
 the original thread and can prepare further changes for review.
+
+Approved public crawls connect directly to validated public addresses and keep
+the original hostname for HTTP and TLS. Redirects and retries stay within the
+approved site and path. The worker checks each new connection's DNS answers.
 
 For reviewed schedule updates, upgrade the Scheduler before the UI. The UI
 sends the schedule version from the reviewed diff so the Scheduler can reject

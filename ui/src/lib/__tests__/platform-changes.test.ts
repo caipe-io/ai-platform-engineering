@@ -13,7 +13,6 @@ import { webUrlSourceId } from "@/lib/ingestion-source-id";
 import { requirePlatformCreateAccess, validatePlatformChangeInput } from "@/lib/platform-changes.server";
 import { issuePlatformBotChatTicket } from "@/lib/platform-mcp/bot-chat.server";
 import { bindPlatformMcpRequestIdentity } from "@/lib/platform-mcp/request-identity.server";
-import { formatBotChangeDiff } from "@/lib/platform-mcp/review";
 import { requireExpectedPlatformRevision, platformResourceRevision, platformResourceView } from "@/lib/platform-resource-state.server";
 import type { Conversation } from "@/types/mongodb";
 
@@ -455,12 +454,62 @@ it("limits Slack buttons to the agent owner and binds decisions to the original 
   expect(mockMutation).toHaveBeenCalledTimes(1);
 });
 
-it("omits unchanged instructions from a shared-channel diff", () => {
-  const diff = formatBotChangeDiff({
-    system_prompt: { before: "Existing instructions", after: "Existing instructions\n\nCite your sources." },
-  }, 0);
-  expect(diff).toContain("+Cite your sources.");
-  expect(diff).not.toContain("Existing instructions");
+it.each(["slack", "webex"] as const)("keeps saved prompts and knowledge selections out of shared %s reviews", async (surface) => {
+  resource.owner_subject = SUBJECT;
+  resource.system_prompt = "Existing private instructions";
+  const scope = { ...sharedScope, surface };
+  const scopedRequest = (changes: Record<string, unknown>, append?: true) => {
+    const scoped = request(ROUTE, { ...update, changes, expected_revision: platformResourceRevision("agent", resource) });
+    bindPlatformMcpRequestIdentity(scoped, { ...botIdentity, botReview: scope, ...(append && { sharedPromptAppend: true }) });
+    return scoped;
+  };
+
+  for (const changes of [{ system_prompt: "Replacement" }, { datasource_ids: null }, { rag_collection_ids: ["example-docs"] }]) {
+    const declined = await propose(scopedRequest(changes));
+    expect(declined.status).toBe(403);
+    expect(await declined.text()).toContain("Use a direct message");
+  }
+  expect(mockInsert).not.toHaveBeenCalled();
+
+  const proposal = await propose(scopedRequest({ system_prompt: `${resource.system_prompt}\n\nCite your sources.` }, true));
+  expect(proposal.status).toBe(201);
+  const { data } = await proposal.json();
+  expect(data.diff).toContain("+Cite your sources.");
+  expect(data.diff).not.toContain(resource.system_prompt);
+  const status = request(`${ROUTE}/${data.change_id}`);
+  bindPlatformMcpRequestIdentity(status, { ...botIdentity, botReview: scope });
+  const result = await read(status, context(data.change_id));
+  expect(result.status).toBe(200);
+  const { data: saved } = await result.json();
+  expect(saved).toMatchObject({ status: "pending", change_id: data.change_id });
+  expect(JSON.stringify(saved)).not.toContain(resource.system_prompt);
+});
+
+it.each(["browser", "direct bot"])("shows effective knowledge scope and exact collection selections in a %s review", async (surface) => {
+  resource.datasource_ids = [];
+  resource.owner_subject = SUBJECT;
+  const scopedRequest = (changes: Record<string, unknown>) => {
+    const scoped = request(ROUTE, { ...update, changes, expected_revision: platformResourceRevision("agent", resource) });
+    if (surface === "direct bot") bindPlatformMcpRequestIdentity(scoped, { ...botIdentity, botReview: botScope });
+    return scoped;
+  };
+  const cleared = await propose(scopedRequest({ datasource_ids: null }));
+  expect(cleared.status).toBe(201);
+  const { data } = await cleared.json();
+  const preview = JSON.stringify(data.review?.diff ?? data.diff);
+  expect(preview).toContain("No indexed sources");
+  expect(preview).toContain("All sources the caller can search (no agent restriction)");
+
+  resource.rag_collection_ids = ["previous-example-docs"];
+  resource.allowed_tools = { "knowledge-base": true };
+  const replaced = await propose(scopedRequest({ rag_collection_ids: ["example-docs"] }));
+  expect(replaced.status).toBe(201);
+  const { data: replacement } = await replaced.json();
+  if (surface === "direct bot") {
+    expect(replacement.diff).toContain('-  "previous-example-docs"\n+  "example-docs"');
+  } else {
+    expect(replacement.review.diff.rag_collection_ids).toEqual({ before: ["previous-example-docs"], after: ["example-docs"] });
+  }
 });
 
 it("only admits the agent owner on a linked shared-channel mention", async () => {

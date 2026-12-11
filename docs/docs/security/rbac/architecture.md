@@ -581,8 +581,10 @@ For a route-by-route breakdown of which BFF `/api/*` endpoints use resource-scop
 
 External clients call `/api/mcp` with a verified human OIDC bearer. The token
 must include the endpoint URL as an audience and the `caipe-mcp-dcr` scope.
-The BFF enforces configured sign-in group requirements and restricts these
-credentials to the MCP endpoint. Discovery follows the caller's resource
+The BFF applies the browser sign-in policy to verified bearer claims and
+subject-matched UserInfo, including `OIDC_GROUP_CLAIM`, `OIDC_GROUP_INCLUDELIST`,
+and `OIDC_GROUP_EXCLUDELIST`. It restricts MCP credentials to the MCP endpoint.
+Discovery follows the caller's resource
 visibility. Proposals use the same resource permissions as the editor, and
 approval rechecks authorization before the canonical write.
 
@@ -591,7 +593,10 @@ user's bearer. The helper also requires a single-use turn ticket. Linked Slack
 and Webex chats use a short-lived admission ticket bound to the bearer, user,
 agent, and conversation. Service-account chats receive no management tools.
 Shared-channel admission and decisions require the current agent owner with
-manage and write permissions. The BFF stores ticket digests to verify admission.
+manage and write permissions. Shared prompt reviews contain only the new
+instruction being appended. Prompt replacements and changes to knowledge
+selections require a private chat. Shared status reads omit the stored diff.
+The BFF stores ticket digests to verify admission.
 See [Platform MCP](../../features/platform-mcp.md) for the review flows.
 
 ### Dynamic Agent Execution Gate
