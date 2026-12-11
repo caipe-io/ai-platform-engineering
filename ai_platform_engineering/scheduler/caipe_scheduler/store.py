@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from pymongo import MongoClient, ReturnDocument
 from pymongo.collection import Collection
 
 from caipe_scheduler.config import Settings
+
+
+class ScheduleMutationConflict(Exception):
+  """The schedule is changing in another request."""
 
 
 class ScheduleStore:
@@ -83,6 +90,31 @@ class ScheduleStore:
     return list(self._col.find(query).sort("created_at", -1))
 
   # - writes -
+  @contextmanager
+  def mutation_lock(self, schedule_id: str) -> Iterator[str]:
+    """Fence concurrent edits to the schedule and its CronJob."""
+    now = datetime.now(UTC)
+    token = uuid4().hex
+    locked = self._col.update_one(
+      {
+        "schedule_id": schedule_id,
+        "$or": [
+          {"mutation_lock_expires_at": {"$exists": False}},
+          {"mutation_lock_expires_at": {"$lte": now}},
+        ],
+      },
+      {"$set": {"mutation_lock_id": token, "mutation_lock_expires_at": now + timedelta(minutes=5)}},
+    )
+    if locked.modified_count != 1:
+      raise ScheduleMutationConflict
+    try:
+      yield token
+    finally:
+      self._col.update_one(
+        {"schedule_id": schedule_id, "mutation_lock_id": token},
+        {"$unset": {"mutation_lock_id": "", "mutation_lock_expires_at": ""}},
+      )
+
   def insert(self, doc: dict[str, Any]) -> None:
     now = datetime.now(timezone.utc)
     doc.setdefault("created_at", now)
@@ -92,7 +124,7 @@ class ScheduleStore:
     doc.setdefault("events", [])
     self._col.insert_one(doc)
 
-  def patch(self, schedule_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+  def patch(self, schedule_id: str, patch: dict[str, Any], *, lock_id: str) -> dict[str, Any] | None:
     if not patch:
       return self.get(schedule_id)
 
@@ -142,7 +174,7 @@ class ScheduleStore:
       }
 
     return self._col.find_one_and_update(
-      {"schedule_id": schedule_id},
+      {"schedule_id": schedule_id, "mutation_lock_id": lock_id},
       update,
       return_document=ReturnDocument.AFTER,
     )

@@ -1,9 +1,10 @@
 "use client";
 
-import { Archive, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { NativeHostConversationActionsProps } from "../../app-sdk";
+import { ArchiveConversationButton } from "@/components/chat/ArchiveConversationButton";
 import { ShareButton } from "@/components/chat/ShareButton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -92,10 +93,7 @@ export default function HostConversationActions({ appId, conversationId, agentId
           isOwner sharing={conversation?.sharing} accessLevel="owner" disabled={disabled || pending}
           onBeforeOpen={() => withOwnedConversation(() => {})} />
       )}
-      {variant === "actions" && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="h-6 w-6"
-        aria-label="Archive conversation" disabled={disabled || pending} onClick={() => void archive()}>
-        <Archive className="h-3 w-3" aria-hidden />
-      </Button></TooltipTrigger><TooltipContent>Archive conversation</TooltipContent></Tooltip>}
+      {variant === "actions" && <ArchiveConversationButton disabled={disabled || pending} onClick={() => void archive()} />}
     </>}
     <Dialog open={renaming} onOpenChange={setRenaming}><DialogContent>
       <DialogHeader><DialogTitle>Rename conversation</DialogTitle></DialogHeader>

@@ -170,6 +170,7 @@ async def preview_url_ingestion(
     wait_for_selector=settings.wait_for_selector,
     page_load_timeout=settings.page_load_timeout,
     follow_external_links=settings.follow_external_links,
+    restrict_to_url_scope=settings.restrict_to_url_scope,
     allowed_url_patterns=settings.allowed_url_patterns,
     denied_url_patterns=settings.denied_url_patterns,
     download_delay=settings.download_delay,

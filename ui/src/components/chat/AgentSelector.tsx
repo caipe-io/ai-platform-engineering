@@ -139,6 +139,8 @@ export function AgentPicker({ selectedAgentId, onSelectAgent, disabled }: AgentP
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-tour="chat-agent-picker"
+              aria-disabled={disabled || undefined}
               aria-label={
                 selectedOption
                   ? `Choose agent. Current agent: ${selectedOption.name}`

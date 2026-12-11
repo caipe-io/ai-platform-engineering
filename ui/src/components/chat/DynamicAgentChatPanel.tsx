@@ -10,6 +10,7 @@ import { ApiConversationIndicator } from "@/components/chat/ApiConversationIndic
 import { AgentHarnessBadge } from "@/components/chat/AgentHarnessBadge";
 import { ConversationRuntimeMigration } from "@/components/chat/ConversationRuntimeMigration";
 import { ConversationViewers } from "@/components/chat/ConversationViewers";
+import { PlatformChangeReview } from "@/components/platform/PlatformChangeReview";
 import type { TaskItem } from "@/components/shared/timeline";
 import { MarkdownRenderer } from "@/components/shared/timeline";
 import { ReportProblemDialog } from "@/components/ticket/ReportProblemDialog";
@@ -23,21 +24,24 @@ import { apiClient,APIClientError } from "@/lib/api-client";
 import { authErrorToastTitle,type AuthError } from "@/lib/auth-error";
 import { getDeterministicAgentThemeId } from "@/lib/agent-theme";
 import { interruptedAuthReason,interruptedTurnFallbackText,isAgentReadinessError } from "@/lib/chat-interrupt";
+import { chatTurnStreamEvents } from "@/lib/chat-turn-stream-events";
 import { getConfig } from "@/lib/config";
 import { captureChatFeedbackContext } from "@/lib/chat-feedback";
 import { fetchEphemeralFileContent } from "@/lib/ephemeral-files";
-import { ACCEPT_ATTRIBUTE,fileToInputFile,type InputFile,validateFiles } from "@/lib/file-attachments";
+import { ACCEPT_ATTRIBUTE,HELPER_IMAGE_LIMITS,fileToInputFile,type InputFile,validateFiles } from "@/lib/file-attachments";
 import { getGradientColors } from "@/lib/gradient-themes";
 import { takePendingFirstMessage } from "@/lib/pending-first-message";
+import { pendingPlatformReviewId, PLATFORM_CHANGE_REVIEW_TOOL, platformChangeReviewEvent, platformReviewTimeline } from "@/lib/platform-mcp/proposal-events";
 import { getStorageMode } from "@/lib/storage-config";
 import { createSubagentResumeSeedEvents } from "@/lib/resume-subagent-context";
 import { createStreamAdapter,StreamError,type StreamCallbacks } from "@/lib/streaming";
-import { createStreamEvent,FILE_TOOL_NAMES,TODO_TOOL_NAME,type StreamEvent } from "@/lib/streaming/types";
+import { createStreamEvent,FILE_TOOL_NAMES,isFileToolName,isTodoToolName,isToolStartData,TODO_TOOL_NAME,type StreamEvent } from "@/lib/streaming/types";
 import { cn,deduplicateByKey,generateId } from "@/lib/utils";
-import { useChatStore } from "@/store/chat-store";
+import { useChatStore, type ChatStore } from "@/store/chat-store";
 import { useFeatureFlagStore } from "@/store/feature-flag-store";
 import { ChatMessage as ChatMessageType,Conversation,type MessageAttachment,TurnStatus } from "@/types/a2a";
 import type { DynamicAgentConfig,ReasoningEffort } from "@/types/dynamic-agent";
+import type { StatusType } from "@/types/dynamic-agent-timeline";
 import { AnimatePresence,motion,useReducedMotion } from "framer-motion";
 import { Activity,ArrowDown,ArrowLeft,Check,Copy,Loader2,Paperclip,Pencil,RotateCcw,Send,ShieldCheck,Sparkles,Square,User,X } from "lucide-react";
 import { resolveUsableChatAgentId } from "@/lib/chat-agent-selection";
@@ -47,7 +51,7 @@ import { NavigationProgressLink } from "@/components/layout/NavigationProgressLi
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { pushWithNavigationProgress } from "@/lib/navigation-progress";
-import React,{ useCallback,useEffect,useMemo,useRef,useState } from "react";
+import React,{ useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import TextareaAutosize from "react-textarea-autosize";
 import { AgentTimeline,type SubagentLookupInfo } from "./DynamicAgentTimeline";
 import { Feedback,FeedbackButton } from "./FeedbackButton";
@@ -62,6 +66,10 @@ import { ToolApprovalCard } from "./ToolApprovalCard";
 import { useSlashCommands } from "./useSlashCommands";
 import { RunFollowUpButton } from "@/components/autonomous/RunFollowUpButton";
 import { useAutonomousFollowUps } from "@/hooks/use-autonomous-follow-ups";
+
+const NO_AGENT_SKILLS: string[] = [];
+const PLATFORM_HELPER_MAX_MESSAGE_LENGTH = 4000;
+const BOTTOM_THRESHOLD = 24;
 
 type ReadOnlyReason = 'admin_audit' | 'shared_readonly' | 'agent_deleted' | 'agent_disabled' | 'agent_unavailable';
 
@@ -121,11 +129,18 @@ interface ChatPanelProps {
   agent?: DynamicAgentConfig | null; // Full agent config object
   isLoadingMessages?: boolean; // Whether messages are still loading (show skeleton)
   /** Bounded, host-validated metadata attached to each app-assistant turn. */
-  clientContext?: Record<string, unknown>;
+  clientContext?: Record<string, unknown> | (() => Record<string, unknown>);
   composerDraft?: AssistantDraft | null;
   onComposerDraftApplied?: (id: string) => void;
   requestOptions?: Record<string, unknown>;
   composerHeader?: React.ReactNode;
+  composerLabel?: string;
+  emptyStateDescription?: string;
+  agentDisplayName?: string;
+  chatStore?: ChatStore;
+  runtime?: "platform-helper";
+  onHelperConversationSaved?: (id: string) => void;
+  renderAssistantFooter?: (events: StreamEvent[]) => React.ReactNode;
   /** App suggestions only fill the composer; sending remains an explicit user action. */
   suggestedPrompts?: string[];
   placeholder?: string;
@@ -150,13 +165,16 @@ export function ChatPanel({
   clientContext: suppliedClientContext,
   composerDraft,
   onComposerDraftApplied,
-  requestOptions, composerHeader, suggestedPrompts, placeholder, emptyStateTitle, showAgentHeader = true, showAuditNotice = true, feedbackPrompt, messageActions,
+  requestOptions, composerHeader, composerLabel = "Message", suggestedPrompts, placeholder, emptyStateTitle, emptyStateDescription,
+  showAgentHeader = true, showAuditNotice = true, feedbackPrompt, messageActions, agentDisplayName,
+  chatStore: usePanelStore = useChatStore, runtime, onHelperConversationSaved, renderAssistantFooter,
 }: ChatPanelProps) {
   // Derive display values from agent object
   const agentGradient = agent?.ui?.gradient_theme ?? null;
   const agentCustomTheme = agent?.ui?.custom_theme_config ?? null;
-  const agentName = agent?.name;
-  const agentSkills = agent?.skills;
+  const isPlatformHelper = runtime === "platform-helper";
+  const agentName = agentDisplayName ?? agent?.name;
+  const agentSkills = isPlatformHelper ? NO_AGENT_SKILLS : agent?.skills;
   const { data: session } = useSession();
   const { toast } = useToast();
   const router = useRouter();
@@ -254,7 +272,7 @@ export function ChatPanel({
   const commandPanelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const timelineContentRef = useRef<HTMLDivElement>(null);
 
   // User input form state (HITL - Human-in-the-Loop)
   const [pendingUserInput, setPendingUserInput] = useState<{
@@ -292,15 +310,18 @@ export function ChatPanel({
   const [checkingInterrupt, setCheckingInterrupt] = useState(false);
 
   // Auto-scroll state
-  const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
-  const isAutoScrollingRef = useRef(false);
-  const loadingOlderRef = useRef(false);
+  const followLatestRef = useRef(true);
+  const initialScrollRef = useRef(true);
+  const revealLatestRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const lastViewportHeightRef = useRef(0);
+  const loadingOlderRef = useRef<string | null>(null);
   const queueFlushInProgressRef = useRef(false);
 
   const {
-    activeConversationId,
-    getActiveConversation,
+    activeConversationId: storeActiveConversationId,
+    getActiveConversation: getStoreActiveConversation,
     createConversation,
     addMessage,
     updateMessage,
@@ -320,7 +341,11 @@ export function ChatPanel({
     messageHistory,
     updateConversationTitle,
     clearConversationInputRequired,
-  } = useChatStore();
+  } = usePanelStore();
+  const activeConversationId = conversationId ?? storeActiveConversationId;
+  const getActiveConversation = useCallback(() => conversationId
+    ? usePanelStore.getState().conversations.find((candidate) => candidate.id === conversationId)
+    : getStoreActiveConversation(), [conversationId, getStoreActiveConversation, usePanelStore]);
 
   useEffect(() => {
     setFeedbackFormOpen(false);
@@ -363,10 +388,13 @@ export function ChatPanel({
   }, [readOnlyReason, availableAgents.length]);
 
   // Slash command registry
-  const slashCommands = useSlashCommands(agentSkills, agent?.allowed_tools, agent?.subagents);
+  const availableSlashCommands = useSlashCommands(agentSkills, agent?.allowed_tools, agent?.subagents);
+  const slashCommands = useMemo(() => isPlatformHelper
+    ? availableSlashCommands.filter((command) => command.id === "clear")
+    : availableSlashCommands, [availableSlashCommands, isPlatformHelper]);
 
   const conversation = getActiveConversation();
-  const conversationTitle = useChatStore((state) => state.conversations
+  const conversationTitle = usePanelStore((state) => state.conversations
     .find((item) => item.id === (conversationId ?? state.activeConversationId))
     ?.title?.trim()) || "New chat";
   const isAutonomousHistory = conversation?.source === "autonomous";
@@ -458,7 +486,7 @@ export function ChatPanel({
       if (getStorageMode() === "mongodb") {
         await apiClient.patchConversationMetadata(convId, { reasoning_effort: effort });
       }
-      useChatStore.setState((state) => ({
+      usePanelStore.setState((state) => ({
         conversations: state.conversations.map((item) =>
           item.id === convId
             ? { ...item, metadata: { ...item.metadata, reasoning_effort: effort } }
@@ -476,7 +504,7 @@ export function ChatPanel({
       }
       return "error";
     }
-  }, [activeConversationId, agentId, createConversation, supportedReasoningEfforts, toast]);
+  }, [activeConversationId, agentId, createConversation, supportedReasoningEfforts, toast, usePanelStore]);
 
   const showEffortStatus = useCallback((
     text: string,
@@ -556,7 +584,7 @@ export function ChatPanel({
 
   // Fetch all available agents once for subagent lookup
   useEffect(() => {
-    if (subagentCacheFetchedRef.current) return;
+    if (isPlatformHelper || subagentCacheFetchedRef.current) return;
     subagentCacheFetchedRef.current = true;
 
     const fetchAgents = async () => {
@@ -584,7 +612,7 @@ export function ChatPanel({
     };
 
     fetchAgents();
-  }, []);
+  }, [isPlatformHelper]);
 
   // Callback to look up subagent info by name
   const getSubagentInfo = useCallback((subagentName: string): SubagentLookupInfo | undefined => {
@@ -596,12 +624,12 @@ export function ChatPanel({
   const isThisConversationStreaming = activeConversationId
     ? isConversationStreaming(activeConversationId)
     : false;
-  const streamingMessageId = useChatStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.messageId : undefined);
-  const readOnlySubscription = useChatStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.readOnly : false);
-  const isStopping = useChatStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.stopping === true : false);
-  const stopError = useChatStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.stopError : undefined);
-  const externalActivity = useChatStore(state => activeConversationId ? state.externalActivity[activeConversationId] : undefined);
-  const migrationActivity = useChatStore(state => conversationId ? state.externalActivity[conversationId] : undefined);
+  const streamingMessageId = usePanelStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.messageId : undefined);
+  const readOnlySubscription = usePanelStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.readOnly : false);
+  const isStopping = usePanelStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.stopping === true : false);
+  const stopError = usePanelStore(state => activeConversationId ? state.streamingConversations.get(activeConversationId)?.stopError : undefined);
+  const externalActivity = usePanelStore(state => activeConversationId ? state.externalActivity[activeConversationId] : undefined);
+  const migrationActivity = usePanelStore(state => conversationId ? state.externalActivity[conversationId] : undefined);
   const isRemoteResponse = !!externalActivity && !isThisConversationStreaming;
   const stageDraftAttachment = useCallback((id: string, file: File) => {
     setAttachments((current) => current.some((item) => item.id === id) ? current : [...current, { id, file }]);
@@ -618,31 +646,23 @@ export function ChatPanel({
     if (isRemoteResponse) setIsRewindConfirmationOpen(false);
   }, [isRemoteResponse]);
   const hasAssistantMessageForInterruptCheck = conversation?.messages?.some((message) => message.role === "assistant") ?? false;
+  const latestMessage = conversation?.messages.at(-1);
+  const platformReviewPending = latestMessage?.role === "assistant" && latestMessage.turnStatus === "waiting_for_input"
+    ? pendingPlatformReviewId(latestMessage.streamEvents)
+    : undefined;
 
-  // Check if user is near the bottom of the scroll area
-  const isNearBottom = useCallback(() => {
+  const scrollToBottom = useCallback(() => {
+    followLatestRef.current = true;
     const viewport = scrollViewportRef.current;
-    if (!viewport) return true;
-
-    // During streaming, use a much larger threshold to prevent false positives
-    // when content updates faster than scroll can complete
-    const threshold = isThisConversationStreaming ? 300 : 100; // pixels from bottom
-    const { scrollTop, scrollHeight, clientHeight } = viewport;
-    return scrollHeight - scrollTop - clientHeight < threshold;
-  }, [isThisConversationStreaming]);
-
-  // Scroll to bottom with smooth animation
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    if (messagesEndRef.current) {
-      isAutoScrollingRef.current = true;
-      messagesEndRef.current.scrollIntoView({ behavior, block: "end" });
-      // Reset auto-scrolling flag after animation
-      setTimeout(() => {
-        isAutoScrollingRef.current = false;
-        setIsUserScrolledUp(false);
-        setShowScrollButton(false);
-      }, behavior === "smooth" ? 300 : 0);
+    if (!viewport?.clientHeight) {
+      revealLatestRef.current = true;
+      return;
     }
+    viewport.scrollTop = viewport.scrollHeight;
+    lastScrollTopRef.current = viewport.scrollTop;
+    lastViewportHeightRef.current = viewport.clientHeight;
+    revealLatestRef.current = false;
+    setShowScrollButton(false);
   }, []);
 
   const loadOlderMessages = useCallback(() => {
@@ -653,104 +673,91 @@ export function ChatPanel({
     const viewport = scrollViewportRef.current;
     if (!viewport) return;
     const previousScrollHeight = viewport.scrollHeight;
-    const previousScrollTop = viewport.scrollTop;
-    loadingOlderRef.current = true;
+    loadingOlderRef.current = activeConversationId;
     void loadOlderMessagesFromServer(activeConversationId).finally(() => {
       requestAnimationFrame(() => {
-        const currentViewport = scrollViewportRef.current;
-        if (currentViewport) {
-          currentViewport.scrollTop =
-            currentViewport.scrollHeight - previousScrollHeight + previousScrollTop;
+        if (loadingOlderRef.current !== activeConversationId) return;
+        loadingOlderRef.current = null;
+        if (viewport === scrollViewportRef.current && viewport.clientHeight && !followLatestRef.current) {
+          // Keep the previously visible messages in place when history is prepended.
+          viewport.scrollTop += viewport.scrollHeight - previousScrollHeight;
+          lastScrollTopRef.current = viewport.scrollTop;
         }
-        loadingOlderRef.current = false;
       });
     });
   }, [activeConversationId, loadOlderMessagesFromServer, messageHistory]);
 
-  // Handle scroll events to detect user scrolling
-  const handleScroll = useCallback(() => {
-    // Ignore scroll events caused by auto-scrolling
-    if (isAutoScrollingRef.current) return;
-
-    const nearBottom = isNearBottom();
-    setIsUserScrolledUp(!nearBottom);
-    setShowScrollButton(!nearBottom);
-    if ((scrollViewportRef.current?.scrollTop ?? Number.POSITIVE_INFINITY) < 80) {
-      loadOlderMessages();
-    }
-  }, [isNearBottom, loadOlderMessages]);
-
-  const handleWheel = useCallback((event: WheelEvent) => {
-    if (event.deltaY < 0 && (scrollViewportRef.current?.scrollTop ?? 0) < 80) {
-      loadOlderMessages();
-    }
-  }, [loadOlderMessages]);
-
-  // Set up scroll listener
   useEffect(() => {
     const viewport = scrollViewportRef.current;
     if (!viewport) return;
-
+    const handleScroll = () => {
+      const { scrollTop, scrollHeight, clientHeight } = viewport;
+      if (!clientHeight || lastScrollTopRef.current === scrollTop) return;
+      if (autoScrollEnabled && followLatestRef.current && lastViewportHeightRef.current !== clientHeight) {
+        // A viewport resize can move the scrollbar before its observer runs.
+        scrollToBottom();
+        return;
+      }
+      lastScrollTopRef.current = scrollTop;
+      lastViewportHeightRef.current = clientHeight;
+      const nearBottom = scrollHeight - scrollTop - clientHeight <= BOTTOM_THRESHOLD;
+      followLatestRef.current = nearBottom;
+      setShowScrollButton(!nearBottom);
+      if (scrollTop < 80) loadOlderMessages();
+    };
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && viewport.scrollTop < 80) loadOlderMessages();
+    };
     viewport.addEventListener("scroll", handleScroll, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: true });
     return () => {
       viewport.removeEventListener("scroll", handleScroll);
       viewport.removeEventListener("wheel", handleWheel);
     };
-  }, [handleScroll, handleWheel]);
+  }, [autoScrollEnabled, loadOlderMessages, scrollToBottom]);
 
-  // Auto-scroll when new messages arrive (only if user hasn't scrolled up)
-  useEffect(() => {
-    if (autoScrollEnabled && !isUserScrolledUp) {
-      scrollToBottom("smooth");
+  useLayoutEffect(() => {
+    followLatestRef.current = true;
+    initialScrollRef.current = true;
+    revealLatestRef.current = false;
+    lastScrollTopRef.current = 0;
+    loadingOlderRef.current = null;
+  }, [activeConversationId]);
+
+  const hasMessages = Boolean(conversation?.messages.length);
+  const updateTimelineScroll = useCallback(() => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport?.clientHeight) return;
+
+    const initialScroll = initialScrollRef.current && hasMessages && !isLoadingMessages;
+    if (initialScroll) initialScrollRef.current = false;
+    if (initialScroll || revealLatestRef.current || (autoScrollEnabled && followLatestRef.current)) {
+      scrollToBottom();
+    } else {
+      const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      setShowScrollButton(distance > BOTTOM_THRESHOLD);
     }
-  }, [conversation?.messages?.length, isUserScrolledUp, scrollToBottom, autoScrollEnabled]);
+  }, [autoScrollEnabled, hasMessages, isLoadingMessages, scrollToBottom]);
 
-  // Auto-scroll during streaming only if user is near the bottom
-  // Depend on both message content AND streamEvents length since timeline renders from SSE events
-  const latestMessageContent = conversation?.messages?.at(-1)?.content;
-  const streamEventCount = conversation?.streamEvents?.length;
-  useEffect(() => {
-    if (autoScrollEnabled && isThisConversationStreaming && !isUserScrolledUp) {
-      scrollToBottom("instant");
-    }
-  }, [latestMessageContent, streamEventCount, isThisConversationStreaming, isUserScrolledUp, scrollToBottom, autoScrollEnabled]);
+  const messageCount = conversation?.messages.length ?? 0;
+  useLayoutEffect(() => {
+    updateTimelineScroll();
+    // The browser can clamp the viewport while the final Markdown replaces the preview.
+    const frame = requestAnimationFrame(updateTimelineScroll);
+    return () => cancelAnimationFrame(frame);
+  }, [activeConversationId, isThisConversationStreaming, messageCount, updateTimelineScroll]);
 
-  // ResizeObserver-based auto-scroll: catches DOM changes from morphdom patches
-  // that happen asynchronously after React renders (marked parses async, then
-  // morphdom patches the DOM directly). Without this, scrollToBottom fires before
-  // the DOM height has actually grown.
+  // Observe both late Markdown rendering and changes to the visible area (such
+  // as reopening the Helper or resizing its composer).
   useEffect(() => {
     const viewport = scrollViewportRef.current;
-    if (!viewport || !autoScrollEnabled) return;
-
-    const observer = new ResizeObserver(() => {
-      if (isThisConversationStreaming && !isUserScrolledUp && messagesEndRef.current) {
-        messagesEndRef.current.scrollIntoView({ behavior: "instant", block: "end" });
-      }
-    });
-
-    // Observe the first child of the viewport (the content wrapper)
-    const content = viewport.firstElementChild;
-    if (content) {
-      observer.observe(content);
-    }
-
+    const content = timelineContentRef.current;
+    if (!viewport || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateTimelineScroll);
+    observer.observe(viewport);
+    observer.observe(content);
     return () => observer.disconnect();
-  }, [isThisConversationStreaming, isUserScrolledUp, autoScrollEnabled]);
-
-  // Reset scroll state when conversation changes.
-  useEffect(() => {
-    setIsUserScrolledUp(false);
-    setShowScrollButton(false);
-    loadingOlderRef.current = false;
-    // Scroll to bottom when switching conversations. Use rAF to wait for
-    // the browser to lay out the newly rendered messages, then scroll.
-    const raf = requestAnimationFrame(() => {
-      scrollToBottom("instant");
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [activeConversationId, scrollToBottom]);
+  }, [updateTimelineScroll]);
 
   const recoveringMessageId = null;
 
@@ -759,7 +766,7 @@ export function ChatPanel({
   // ═══════════════════════════════════════════════════════════════
   useEffect(() => {
     // Skip if no conversationId (new conversation) or agentId
-    if (!conversationId || !agentId || isAutonomousHistory || panelReadOnly) return;
+    if (isPlatformHelper || !conversationId || !agentId || isAutonomousHistory || panelReadOnly) return;
     
     // Wait for messages to be loaded (race condition on page refresh:
     // this effect can fire before ChatContainer finishes loading messages
@@ -777,6 +784,7 @@ export function ChatPanel({
 
     const checkInterruptState = async () => {
       setCheckingInterrupt(true);
+      const checkedMessageId = usePanelStore.getState().conversations.find(c => c.id === conversationId)?.messages.at(-1)?.id;
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 5000);
       try {
@@ -795,11 +803,23 @@ export function ChatPanel({
             const idata = interruptData.interrupt_data;
             
             // Get the last message from the store (already loaded by ChatContainer)
-            const currentConv = useChatStore.getState().conversations.find(c => c.id === conversationId);
+            const currentConv = usePanelStore.getState().conversations.find(c => c.id === conversationId);
             const lastMsg = currentConv?.messages?.[currentConv.messages.length - 1];
             
             if (lastMsg && lastMsg.role === "assistant") {
               if (idata.type === "tool_approval") {
+                if (idata.tool_name === PLATFORM_CHANGE_REVIEW_TOOL) {
+                  const pause = platformChangeReviewEvent(idata.interrupt_id, idata.tool_args);
+                  if (pause && lastMsg.id === checkedMessageId && !usePanelStore.getState().streamingConversations.has(conversationId) &&
+                      (lastMsg.turnStatus !== "waiting_for_input" || pendingPlatformReviewId(lastMsg.streamEvents) !== pause.metadata?.change_id)) {
+                    updateMessage(conversationId, lastMsg.id, {
+                      isFinal: false,
+                      turnStatus: "waiting_for_input",
+                      streamEvents: [...(lastMsg.streamEvents ?? []), pause],
+                    });
+                  }
+                  return;
+                }
                 // Build tools list from tool_approvals if available, else single tool
                 const tools = idata.tool_approvals && idata.tool_approvals.length > 1
                   ? idata.tool_approvals.map((t: { tool_name: string; tool_args: Record<string, unknown>; allowed_decisions?: string[] }) => ({
@@ -860,7 +880,7 @@ export function ChatPanel({
     };
 
     checkInterruptState();
-  }, [conversationId, agentId, isLoadingMessages, isThisConversationStreaming, hasAssistantMessageForInterruptCheck, isAutonomousHistory, isRemoteResponse, panelReadOnly]);
+  }, [conversationId, agentId, isLoadingMessages, isThisConversationStreaming, hasAssistantMessageForInterruptCheck, isAutonomousHistory, isRemoteResponse, panelReadOnly, isPlatformHelper, updateMessage, usePanelStore]);
 
   // ═══════════════════════════════════════════════════════════════
   // FILES & TASKS FETCH (for timeline display in latest message)
@@ -868,7 +888,7 @@ export function ChatPanel({
 
   // Fetch files from API
   useEffect(() => {
-    if (!conversationId || !agentId) {
+    if (isPlatformHelper || !conversationId || !agentId) {
       setTimelineFiles([]);
       filesFetchedForRef.current = null;
       return;
@@ -903,7 +923,7 @@ export function ChatPanel({
     };
 
     fetchFiles();
-  }, [conversationId, agentId, filesFetchKey]);
+  }, [conversationId, agentId, filesFetchKey, isPlatformHelper]);
 
   // Handle file download
   const handleTimelineFileDownload = useCallback(
@@ -997,7 +1017,7 @@ export function ChatPanel({
   const lastMsgEventsLen = conversation?.messages?.[conversation.messages.length - 1]?.streamEvents?.length ?? 0;
 
   useEffect(() => {
-    if (pendingUserInput || isThisConversationStreaming || isAutonomousHistory) return;
+    if (isPlatformHelper || pendingUserInput || isThisConversationStreaming || isAutonomousHistory) return;
     if (!conversation || conversation.messages.length === 0) return;
 
     const messages = conversation.messages;
@@ -1061,7 +1081,7 @@ export function ChatPanel({
     }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConversationId, conversation?.messages?.length, conversation?.streamEvents?.length, lastMsgEventsLen, isThisConversationStreaming, agentId, isAutonomousHistory]);
+  }, [activeConversationId, conversation?.messages?.length, conversation?.streamEvents?.length, lastMsgEventsLen, isThisConversationStreaming, agentId, isAutonomousHistory, isPlatformHelper]);
 
   const handleCopy = async (content: string, id: string) => {
     await navigator.clipboard.writeText(content);
@@ -1080,12 +1100,13 @@ export function ChatPanel({
     errorMessage?: string;
     serverCompleted?: boolean;
     serverCancelled?: boolean;
+    appendParagraph?: boolean;
     /** Epoch ms when the turn was submitted — used to derive latency_ms. */
     startedAt?: number;
   }
 
   // Get the protocol-agnostic adapter config
-  const agentProtocol = getConfig('agentProtocol');
+  const agentProtocol = isPlatformHelper ? "agui" : getConfig("agentProtocol");
 
   /**
    * Build StreamCallbacks that wire adapter events into the Zustand store,
@@ -1119,6 +1140,10 @@ export function ChatPanel({
     return {
     onRuntime(harnessId) { setObservedRuntime({ conversationId: convId, harnessId }); },
     onContent(text, namespace) {
+      if (text && loopState.appendParagraph) {
+        text = "\n\n" + text;
+        loopState.appendParagraph = false;
+      }
       loopState.accumulatedText += text;
       loopState.rawStreamContent += text;
 
@@ -1188,6 +1213,11 @@ export function ChatPanel({
     },
 
     onInputRequired(interruptId, prompt, fields, agent) {
+      if (isPlatformHelper) {
+        loopState.hasError = true;
+        loopState.errorMessage = "The helper cannot resume an interrupted turn. Send a new message to continue.";
+        return;
+      }
       loopState.hitlFormRequested = true;
 
       const streamEvent = createStreamEvent("input_required", {
@@ -1231,6 +1261,22 @@ export function ChatPanel({
     },
 
     onToolApprovalRequired(interruptId, toolName, toolArgs, allowedDecisions, agent, toolApprovals) {
+      if (toolName === PLATFORM_CHANGE_REVIEW_TOOL) {
+        const pause = platformChangeReviewEvent(interruptId, toolArgs);
+        if (!pause) {
+          loopState.hasError = true;
+          loopState.errorMessage = "The platform review could not be opened.";
+          return;
+        }
+        loopState.hitlFormRequested = true;
+        addStreamEvent(pause, convId);
+        return;
+      }
+      if (isPlatformHelper) {
+        loopState.hasError = true;
+        loopState.errorMessage = "Use the proposal controls in this conversation to approve platform changes.";
+        return;
+      }
       loopState.hitlFormRequested = true;
 
       const streamEvent = createStreamEvent("input_required", {
@@ -1296,7 +1342,7 @@ export function ChatPanel({
       loopState.hasError = true;
       loopState.errorMessage = message;
     },
-  }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage]);
+  }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage, isPlatformHelper]);
 
   /**
    * Finalize a stream loop — copies conversation-level streamEvents to the
@@ -1308,7 +1354,7 @@ export function ChatPanel({
     state: StreamLoopState,
   ) => {
     // Check if the message was already finalized (e.g., by cancelConversationRequest)
-    const currentConv = useChatStore.getState().conversations.find((c: Conversation) => c.id === conversationId);
+    const currentConv = usePanelStore.getState().conversations.find((c: Conversation) => c.id === conversationId);
     const currentMsg = currentConv?.messages.find((m: ChatMessageType) => m.id === assistantMsgId);
     const wasAlreadyCancelled = currentMsg?.isFinal && currentMsg?.turnStatus === "interrupted";
 
@@ -1358,7 +1404,7 @@ export function ChatPanel({
     });
     setConversationStreaming(conversationId, null);
     // Store's setConversationStreaming(null) hook auto-saves after 500ms.
-  }, [updateMessage, setConversationStreaming, agentName]);
+  }, [updateMessage, setConversationStreaming, agentName, usePanelStore]);
 
   const recoveredRuns = useRef(new Map<string, string>());
   const discoveredRuns = useRef(new Map<string, string>());
@@ -1368,7 +1414,7 @@ export function ChatPanel({
   const recoveryMessageFinal = conversation?.messages?.at(-1)?.isFinal;
   const recoveryTurnId = conversation?.messages?.at(-1)?.turnId;
   useEffect(() => {
-    if (!activeConversationId || isLoadingMessages || isThisConversationStreaming || isAutonomousHistory) return;
+    if (isPlatformHelper || !activeConversationId || isLoadingMessages || isThisConversationStreaming || isAutonomousHistory) return;
     let disposed = false;
     let polling = false;
     let watchEngine = true;
@@ -1390,15 +1436,15 @@ export function ChatPanel({
             ? current : { conversationId: activeConversationId, harnessId: data.harness_id });
         }
         if (!watchEngine || typeof data.run_id !== "string" || !data.run_id || typeof data.turn_id !== "string" || !data.turn_id) return;
-        if (useChatStore.getState().streamingConversations.has(activeConversationId)) return;
+        if (usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
         // Maintenance runs (handoff/rewind) have no chat turn identity. They must
         // never replace an unfinished answer or confirm that earlier turn.
-        let messages = useChatStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
+        let messages = usePanelStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
         if (!messages?.some(message => message.turnId === data.turn_id)) {
           discoveredRuns.current.set(activeConversationId, data.run_id);
-          await useChatStore.getState().loadMessagesFromServer(activeConversationId, { force: true });
+          await usePanelStore.getState().loadMessagesFromServer(activeConversationId, { force: true });
           if (disposed) return;
-          messages = useChatStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
+          messages = usePanelStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
         }
         const last = messages?.findLast(message => message.turnId === data.turn_id);
         if (!last || data.status === "waiting_for_input") return;
@@ -1409,7 +1455,7 @@ export function ChatPanel({
         if (recoveredRuns.current.get(activeConversationId) === data.run_id) return;
         // A popup and the full chat share this store. Only one subscriber rebuilds
         // the current turn; its command and checkpoints remain server-owned.
-        if (useChatStore.getState().streamingConversations.has(activeConversationId)) return;
+        if (usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
         recoveredRuns.current.set(activeConversationId, data.run_id);
         const observeOnly = panelReadOnly || data.is_run_owner === false || discoveredRuns.current.get(activeConversationId) === data.run_id || last.id !== messages?.at(-1)?.id;
         // Periodic persistence omits an unfinished assistant placeholder. Rebuild
@@ -1461,12 +1507,12 @@ export function ChatPanel({
     };
   }, [activeConversationId, agentId, agentProtocol, isLoadingMessages, isThisConversationStreaming, isRemoteResponse,
     isAutonomousHistory, panelReadOnly, recoveryMessageId, recoveryMessageRole, recoveryMessageFinal, recoveryTurnId, addMessage, clearStreamEvents, updateMessage, setConversationStreaming,
-    buildStreamCallbacks, finalizeStreamLoop]);
+    buildStreamCallbacks, finalizeStreamLoop, isPlatformHelper, usePanelStore]);
 
   // A queued batch renders as separate user bubbles but is sent as one prompt,
   // producing one coherent assistant response for the whole batch.
-  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[]) => {
-    if (isAutonomousHistory) return;
+  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true) => {
+    if (isAutonomousHistory || platformReviewPending) return;
     const validMessages = messagesToSend.filter(
       (message) => message.text.trim() || message.files.length > 0,
     );
@@ -1509,10 +1555,11 @@ export function ChatPanel({
     const conv = getActiveConversation();
     const clientContext: Record<string, unknown> = {
       source: "webui",
-      ...suppliedClientContext,
+      ...(typeof suppliedClientContext === "function" ? suppliedClientContext() : suppliedClientContext),
       ...(conv?.sharing && { chat_sharing: conv.sharing }),
     };
     clearStreamEvents(convId);
+    if (revealLatest) revealLatestRef.current = true;
 
     // Add user message - generate turnId for this request/response pair.
     // Retain the attachments on the rendered turn so the upload shows in the
@@ -1542,6 +1589,7 @@ export function ChatPanel({
     // Create protocol-agnostic adapter
     const adapter = createStreamAdapter({
       protocol: agentProtocol as "custom" | "agui",
+      destination: runtime,
     });
 
     const loopState: StreamLoopState = {
@@ -1562,12 +1610,12 @@ export function ChatPanel({
     });
 
     const admissionIsCurrent = () => {
-      const current = useChatStore.getState().streamingConversations.get(convId);
+      const current = usePanelStore.getState().streamingConversations.get(convId);
       return current?.messageId === assistantMsgId && current.streamAdapter === adapter && !current.stopping;
     };
     const cancelPendingAdmission = () => {
       updateMessage(convId, assistantMsgId, { isFinal: true, turnStatus: "cancelled", isInterrupted: false });
-      const current = useChatStore.getState().streamingConversations.get(convId);
+      const current = usePanelStore.getState().streamingConversations.get(convId);
       if (current?.messageId === assistantMsgId && current.streamAdapter === adapter) {
         setConversationStreaming(convId, null);
       }
@@ -1576,10 +1624,15 @@ export function ChatPanel({
 
     try {
       const callbacks = buildStreamCallbacks(convId, assistantMsgId, loopState, toolCallIdToName);
+      if (isPlatformHelper && onHelperConversationSaved) {
+        // The Helper saves the user turn before admitting the stream.
+        const admittedConversationId = convId;
+        callbacks.onAdmitted = () => onHelperConversationSaved(admittedConversationId);
+      }
 
       // A detached run can outlive this tab. Persist every user bubble before
       // dispatch so reopening can match its turn ID and replay the durable run.
-      await useChatStore.getState().saveMessagesToServer(convId, {
+      await usePanelStore.getState().saveMessagesToServer(convId, {
         skipNonFinal: true,
         requireSuccess: true,
       });
@@ -1614,6 +1667,9 @@ export function ChatPanel({
         return;
       }
       console.error("[DynamicAgent] Stream error:", error);
+      if (isPlatformHelper && error instanceof StreamError) {
+        setInput((current) => current || messageToSend);
+      }
 
       // Both message saves and streams carry structured auth failures. Surface
       // them as a toast (with sign-in CTA when applicable) instead of
@@ -1642,7 +1698,7 @@ export function ChatPanel({
       });
       setConversationStreaming(convId, null);
     }
-  }, [isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse]);
+  }, [isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
 
   const submitMessage = useCallback(
     (messageToSend: string, filesToSend: InputFile[] = []) => submitMessageBatch([{
@@ -1753,7 +1809,7 @@ export function ChatPanel({
     try {
       await saveMessagesToServer(activeConversationId);
       // Activity may have started while the pending message save completed.
-      const current = useChatStore.getState();
+      const current = usePanelStore.getState();
       if (current.externalActivity[activeConversationId] || current.streamingConversations.has(activeConversationId)) {
         setIsRewindConfirmationOpen(false);
         return;
@@ -1795,6 +1851,7 @@ export function ChatPanel({
     submitMessage,
     toast,
     truncateConversationFromMessage,
+    usePanelStore,
   ]);
 
   // The Home page hero composer creates a conversation and navigates here
@@ -1803,13 +1860,13 @@ export function ChatPanel({
   // through the normal pipeline rather than duplicating it there.
   const pendingFirstMessageSentRef = useRef(false);
   useEffect(() => {
-    if (pendingFirstMessageSentRef.current || panelReadOnly) return;
+    if (isPlatformHelper || pendingFirstMessageSentRef.current || panelReadOnly) return;
     const pending = takePendingFirstMessage(conversationId);
     if (pending) {
       pendingFirstMessageSentRef.current = true;
       void submitMessage(pending.text, pending.files);
     }
-  }, [conversationId, panelReadOnly, submitMessage]);
+  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper]);
 
   // Flush the entire queue atomically so it creates one assistant turn.
   useEffect(() => {
@@ -1819,13 +1876,14 @@ export function ChatPanel({
       queuedMessages.length === 0 ||
       queueFlushInProgressRef.current ||
       pendingUserInput ||
-      pendingToolApproval
+      pendingToolApproval ||
+      platformReviewPending
     ) return;
 
-    const batch = queuedMessages;
+    const batch = isPlatformHelper ? queuedMessages.slice(0, 1) : queuedMessages;
     queueFlushInProgressRef.current = true;
-    setQueuedMessages([]);
-    void submitMessageBatch(batch).finally(() => {
+    setQueuedMessages((current) => current.slice(batch.length));
+    void submitMessageBatch(batch, false).finally(() => {
       queueFlushInProgressRef.current = false;
     });
   }, [
@@ -1833,8 +1891,10 @@ export function ChatPanel({
     isRemoteResponse,
     pendingToolApproval,
     pendingUserInput,
+    platformReviewPending,
     queuedMessages,
     submitMessageBatch,
+    isPlatformHelper,
   ]);
 
   // Handle /skills locally so command output stays out of conversation context.
@@ -1955,8 +2015,13 @@ export function ChatPanel({
 
   // Handle /clear command
   const handleClearCommand = useCallback(async () => {
+    if (isPlatformHelper && activeConversationId) {
+      cancelConversationRequest(activeConversationId);
+      setQueuedMessages([]);
+      usePanelStore.getState().clearAllConversations();
+    }
     await createConversation(agentId);
-  }, [createConversation, agentId]);
+  }, [createConversation, agentId, activeConversationId, cancelConversationRequest, isPlatformHelper, usePanelStore]);
 
   const handleStop = useCallback(() => {
     if (activeConversationId) {
@@ -1987,6 +2052,7 @@ export function ChatPanel({
       const { accepted, rejected } = validateFiles(
         prev.map((a) => a.file),
         incoming,
+        isPlatformHelper ? HELPER_IMAGE_LIMITS : undefined,
       );
       if (rejected.length > 0) {
         const detail = rejected.map((r) => `${r.name}: ${r.reason}`).join("\n");
@@ -2003,7 +2069,7 @@ export function ChatPanel({
       }));
       return [...prev, ...staged];
     });
-  }, [toast]);
+  }, [isPlatformHelper, toast]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => prev.filter((a) => a.id !== id));
@@ -2047,14 +2113,14 @@ export function ChatPanel({
 
   // Wrapper for form submission that uses input state
   const handleSubmit = useCallback(async (forceSend = false) => {
-    if (isStopping) return;
+    if (isStopping || platformReviewPending) return;
     // Allow a turn with text OR attachments (a file-only send is valid).
     if (!input.trim() && attachments.length === 0) return;
 
     // Check for slash commands via the registry
     const trimmed = input.trim();
     const effortMatch = trimmed.match(/^\/effort(?:\s+(.*))?$/i);
-    if (effortMatch) {
+    if (effortMatch && !isPlatformHelper) {
       setInput("");
       await handleEffortCommand(effortMatch[1] ?? "");
       return;
@@ -2092,7 +2158,7 @@ export function ChatPanel({
 
     // If streaming and force sending, stop current task first
     if (isThisConversationStreaming && forceSend) {
-      if (activeConversationId && useChatStore.getState().streamingConversations.get(activeConversationId)?.streamAdapter?.canRecoverOnRefresh) {
+      if (activeConversationId && usePanelStore.getState().streamingConversations.get(activeConversationId)?.streamAdapter?.canRecoverOnRefresh) {
         // Keep the replacement prompt queued behind the server's stop/drain
         // fence. A fixed delay cannot prove that a dispatched tool has ended.
         setQueuedMessages([{ id: generateId(), text: input.trim(), files: encodedFiles }]);
@@ -2120,15 +2186,16 @@ export function ChatPanel({
     setAttachments([]);
 
     await submitMessage(message, encodedFiles);
-  }, [input, attachments, submitMessage, isThisConversationStreaming, isStopping, activeConversationId, pendingUserInput, slashCommands, executeSlashCommand, handleEffortCommand, handleStop]);
+  }, [input, attachments, submitMessage, isThisConversationStreaming, isStopping, activeConversationId, pendingUserInput, platformReviewPending, slashCommands, executeSlashCommand, handleEffortCommand, handleStop, isPlatformHelper, usePanelStore]);
 
   // Auto-submit pending message from use case selection
   useEffect(() => {
+    if (isPlatformHelper || activeConversationId !== storeActiveConversationId) return;
     const pendingMessage = consumePendingMessage();
     if (pendingMessage) {
       submitMessage(pendingMessage);
     }
-  }, [activeConversationId, consumePendingMessage, submitMessage]);
+  }, [activeConversationId, consumePendingMessage, submitMessage, isPlatformHelper, storeActiveConversationId]);
 
   // Stable callback for feedback changes
   const handleFeedbackChange = useCallback((messageId: string, feedback: Feedback) => {
@@ -2136,6 +2203,74 @@ export function ChatPanel({
       updateMessageFeedback(activeConversationId, messageId, feedback);
     }
   }, [activeConversationId, updateMessageFeedback]);
+
+  const resumePlatformReview = useCallback(async (messageId: string, changeId: string) => {
+    if (!activeConversationId || panelReadOnly) return;
+    const state = usePanelStore.getState();
+    if (state.activeConversationId !== activeConversationId ||
+        state.streamingConversations.has(activeConversationId) || state.externalActivity[activeConversationId]) return;
+    const message = state.conversations.find(item => item.id === activeConversationId)?.messages.at(-1);
+    if (!message?.turnId || message.id !== messageId || message.turnStatus !== "waiting_for_input" ||
+        pendingPlatformReviewId(message.streamEvents) !== changeId) return;
+
+    const adapter = createStreamAdapter({ protocol: agentProtocol as "custom" | "agui", destination: runtime });
+    const clientContext = {
+      source: "webui",
+      ...(typeof suppliedClientContext === "function" ? suppliedClientContext() : suppliedClientContext),
+    };
+    const setTurnEvents = (events: StreamEvent[]) => usePanelStore.setState(store => ({
+      conversations: store.conversations.map(item => item.id === activeConversationId ? { ...item, streamEvents: events } : item),
+    }));
+    const priorEvents = message.streamEvents ?? [];
+    const pause = priorEvents.findLast(event => event.type === "input_required" && !event.namespace?.length);
+    setTurnEvents(priorEvents.map(event => event === pause
+      ? { ...event, metadata: { type: "platform_change_resumed", change_id: changeId } }
+      : event));
+    const registration = {
+      conversationId: activeConversationId,
+      messageId,
+      client: { abort: () => adapter.abort() },
+      streamAdapter: adapter,
+    };
+    setConversationStreaming(activeConversationId, registration);
+    const isCurrent = () => usePanelStore.getState().streamingConversations.get(activeConversationId)?.streamAdapter === adapter;
+    const loopState: StreamLoopState = {
+      accumulatedText: message.content,
+      rawStreamContent: message.rawStreamContent ?? message.content,
+      appendParagraph: Boolean(message.content.trim()),
+      hitlFormRequested: false,
+      hasError: false,
+      startedAt: Date.now(),
+    };
+    try {
+      await adapter.resumeStream({
+        conversationId: activeConversationId,
+        agentId,
+        turnId: message.turnId,
+        resumeData: JSON.stringify({ type: "platform_change", change_id: changeId }),
+        reasoningEffort: requestReasoningEffort,
+        clientContext,
+        forwardedProps: requestOptions,
+      }, buildStreamCallbacks(activeConversationId, messageId, loopState, new Map()));
+      if (!isCurrent()) return;
+      if (loopState.hasError || (!loopState.serverCompleted && !loopState.hitlFormRequested)) {
+        throw new Error("The platform review continuation did not finish.");
+      }
+      finalizeStreamLoop(activeConversationId, messageId, loopState);
+    } catch (error) {
+      if (isCurrent()) {
+        setTurnEvents(priorEvents);
+        updateMessage(activeConversationId, messageId, {
+          content: message.content,
+          rawStreamContent: message.rawStreamContent,
+        });
+        setConversationStreaming(activeConversationId, null);
+      }
+      throw error;
+    }
+  }, [activeConversationId, panelReadOnly, usePanelStore, agentProtocol, runtime, suppliedClientContext,
+    setConversationStreaming, agentId, requestReasoningEffort, requestOptions,
+    buildStreamCallbacks, finalizeStreamLoop, updateMessage]);
 
   // Handle user input form submission via SSE/Dynamic Agents resume
   const handleUserInputSubmitSSE = useCallback(async (formData: Record<string, string>) => {
@@ -2172,7 +2307,7 @@ export function ChatPanel({
     const conv = getActiveConversation();
     const clientContext: Record<string, unknown> = {
       source: "webui",
-      ...suppliedClientContext,
+      ...(typeof suppliedClientContext === "function" ? suppliedClientContext() : suppliedClientContext),
       ...(conv?.sharing && { chat_sharing: conv.sharing }),
     };
 
@@ -2274,7 +2409,7 @@ export function ChatPanel({
 
     const clientContext: Record<string, unknown> = {
       source: "webui",
-      ...suppliedClientContext,
+      ...(typeof suppliedClientContext === "function" ? suppliedClientContext() : suppliedClientContext),
     };
 
     // Build resume payload using the format expected by the runtime.
@@ -2412,6 +2547,7 @@ export function ChatPanel({
   }, [input, executeSlashCommand, submitMessage, activeConversationId, updateConversationTitle]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (commandPanel) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -2514,18 +2650,27 @@ export function ChatPanel({
           {agent && <AgentHarnessBadge compact harnessId={observedRuntime?.conversationId === activeConversationId ? observedRuntime.harnessId : agent.execution_harness_id} presentation={agent.presentation} className="absolute -bottom-1 -right-1 rounded-sm bg-card ring-2 ring-card" />}
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold" title={conversationTitle}>
-            {conversationTitle}
-          </h1>
+          <div aria-live="polite" aria-atomic="true">
+            <h1
+              key={conversationTitle}
+              className={cn(
+                "truncate text-sm font-semibold",
+                !conversation?.titleManuallySet && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200",
+              )}
+              title={conversationTitle}
+            >
+              {conversationTitle}
+            </h1>
+          </div>
           <p className="truncate text-xs text-muted-foreground" title={agentName || agentId}>
             {agentName || agentId}
           </p>
         </div>
         {headerControls}
       </div>}
-      {!showAgentHeader && <div className="shrink-0 self-end px-3 py-1">{headerControls}</div>}
+      {!showAgentHeader && !isPlatformHelper && <div className="shrink-0 self-end px-3 py-1">{headerControls}</div>}
 
-      {conversationId && !panelReadOnly && !isAutonomousHistory && !isLoadingMessages &&
+      {!isPlatformHelper && conversationId && !panelReadOnly && !isAutonomousHistory && !isLoadingMessages &&
         (!agent?.execution_harness_id || agent.execution_harness_id === "dynamic_agents") &&
         !agent?.presentation?.app && getStorageMode() === "mongodb" && (
           <ConversationRuntimeMigration key={`${agentId}:${conversationId}`} agentId={agentId} conversationId={conversationId}
@@ -2533,9 +2678,9 @@ export function ChatPanel({
         )}
 
       {/* Messages Area */}
-      <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-        <ScrollArea className="flex-1" viewportRef={scrollViewportRef}>
-          <div className="max-w-7xl mx-auto pl-1 pr-1 py-4 space-y-6">
+      <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
+        <ScrollArea className="min-h-0 flex-1" viewportRef={scrollViewportRef} viewportClassName="[overflow-anchor:none]">
+          <div ref={timelineContentRef} className="max-w-7xl mx-auto pl-1 pr-1 py-4 space-y-6">
             {conversation?.source === "autonomous" && (
               <div className="mx-3 rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-foreground">
                 This chat contains automated runs and is read-only. Select
@@ -2545,7 +2690,7 @@ export function ChatPanel({
               </div>
             )}
             {!conversation?.messages.length && (
-              <div className="text-center py-20">
+              <div className={cn("text-center", isPlatformHelper ? "px-3 py-6" : "py-20")}>
                 {isLoadingMessages ? (
                   <>
                     <div className="w-16 h-16 mx-auto mb-6 rounded-2xl gradient-primary-br flex items-center justify-center">
@@ -2570,10 +2715,11 @@ export function ChatPanel({
                     <h2 className="text-2xl font-bold mb-4">{emptyStateTitle ?? `Welcome to ${getConfig('appName')}`}</h2>
                     {!panelReadOnly && !isAutonomousHistory && promptSuggestions.length ? <div role="group" aria-label="Suggested prompts" className="mx-auto mb-4 flex max-w-lg flex-wrap justify-center gap-2">
                       {promptSuggestions.map((prompt, index) => <Button key={index} type="button" variant="outline" size="sm"
-                        disabled={isThisConversationStreaming || isRemoteResponse || Boolean(pendingUserInput || pendingToolApproval)}
+                        disabled={isThisConversationStreaming || isRemoteResponse || Boolean(pendingUserInput || pendingToolApproval || platformReviewPending)}
                         onClick={() => { setInput(prompt); inputRef.current?.focus(); }}
                         className="h-auto whitespace-normal">{prompt}</Button>)}
                     </div> : null}
+                    {emptyStateDescription && <p className="mx-auto max-w-sm text-sm text-muted-foreground">{emptyStateDescription}</p>}
                     {!emptyStateTitle && <>
                     <p className="text-muted-foreground mb-3">
                       Start your conversation with
@@ -2597,7 +2743,7 @@ export function ChatPanel({
               </div>
             )}
 
-            <AnimatePresence mode="popLayout">
+            <AnimatePresence>
               {(() => {
                 const allMessages = deduplicateByKey(conversation?.messages ?? [], (msg) => msg.id);
 
@@ -2622,7 +2768,7 @@ export function ChatPanel({
                         conversation.owner_id === session.user.email;
                       const isLocalCommand = msg.content.trim() === "/skills" ||
                         msg.content.trim() === "/help";
-                      const canEditMessage = msg.role === "user" &&
+                      const canEditMessage = !isPlatformHelper && msg.role === "user" &&
                         isOwnMessage &&
                         isConversationOwner &&
                         !isLocalCommand &&
@@ -2630,6 +2776,7 @@ export function ChatPanel({
                         !isAutonomousHistory &&
                         !isThisConversationStreaming &&
                         !isRemoteResponse &&
+                        !platformReviewPending &&
                         !pendingUserInput &&
                         !pendingToolApproval;
 
@@ -2644,6 +2791,7 @@ export function ChatPanel({
                         !isAutonomousHistory &&
                         !isThisConversationStreaming &&
                         !isRemoteResponse &&
+                        !platformReviewPending &&
                         !pendingUserInput &&
                         !pendingToolApproval;
                       const getRetryMessages = (): ChatMessageType[] => {
@@ -2668,30 +2816,8 @@ export function ChatPanel({
                       const isLastAssistantMessage = msg.role === "assistant" &&
                         index === arr.length - 1;
 
-                      // Get SSE events for this message turn:
-                      // - For completed messages: use msg.streamEvents (persisted with the message)
-                      // - For the subscribed message: use conversation.streamEvents (live buffer)
-                      // - Fall back to timestamp-based filtering if msg.streamEvents is not available
                       const isStreaming = isAssistantStreaming;
-                      let turnEvents: StreamEvent[];
-                      
-                      if (msg.role !== "assistant") {
-                        turnEvents = [];
-                      } else if (isStreaming) {
-                        // Streaming: use live buffer from conversation
-                        turnEvents = conversation?.streamEvents ?? [];
-                      } else if (msg.streamEvents && msg.streamEvents.length > 0) {
-                        // Completed message with persisted events
-                        turnEvents = msg.streamEvents;
-                      } else {
-                        // Fall back when a message has no persisted stream events.
-                        turnEvents = filterEventsForTurn(
-                          conversation?.streamEvents ?? [],
-                          msg,
-                          allMessages,
-                          allMessages.findIndex(m => m.id === msg.id)
-                        );
-                      }
+                      const turnEvents = chatTurnStreamEvents(conversation?.streamEvents ?? [], arr, index, isStreaming);
 
                       return (
                         <ChatMessage
@@ -2711,7 +2837,7 @@ export function ChatPanel({
                           isStreaming={isAssistantStreaming}
                           isLatestAnswer={isLastAssistantMessage}
                           feedback={msg.feedback}
-                          onFeedbackChange={(feedback) => handleFeedbackChange(msg.id, feedback)}
+                          onFeedbackChange={isPlatformHelper ? undefined : (feedback) => handleFeedbackChange(msg.id, feedback)}
                           isRecovering={recoveringMessageId === msg.id}
                           conversationId={conversationId}
                           messageActions={messageActions}
@@ -2733,8 +2859,18 @@ export function ChatPanel({
                            isDeletingFile={isDeletingFile}
                           deletingFilePath={deletingFilePath}
                           getSubagentInfo={getSubagentInfo}
-                          pendingHitl={!!(pendingUserInput || pendingToolApproval)}
-                          autonomousFollowUp={
+                          pendingHitl={!!(pendingUserInput || pendingToolApproval || platformReviewPending)}
+                          renderPlatformReview={!panelReadOnly && !isAutonomousHistory ? (id) => (
+                            <PlatformChangeReview
+                              id={id}
+                              actionsDisabled={isThisConversationStreaming || isRemoteResponse ||
+                                (!!platformReviewPending && (!isLastAssistantMessage || platformReviewPending !== id))}
+                              onContinue={isLastAssistantMessage && platformReviewPending === id
+                                ? () => resumePlatformReview(msg.id, id)
+                                : undefined}
+                            />
+                          ) : undefined}
+                          assistantFooter={
                             isAutonomousHistory && !panelReadOnly &&
                             msg.autonomousRunId && msg.autonomousExecutionContextId &&
                             ["run_response", "run_error"].includes(msg.autonomousMessageKind ?? "")
@@ -2743,7 +2879,7 @@ export function ChatPanel({
                                   conversationId={autonomousFollowUps.links[msg.autonomousRunId]}
                                   openChat={autonomousFollowUps.openChat}
                                 />
-                              : undefined
+                              : msg.role === "assistant" && renderAssistantFooter?.(turnEvents)
                           }
                         />
                       );
@@ -2818,34 +2954,30 @@ export function ChatPanel({
               </div>
             )}
 
-            {/* Invisible marker for scroll-to-bottom */}
-            <div ref={messagesEndRef} className="h-px" />
           </div>
         </ScrollArea>
-      </div>
-
-      {/* Scroll to bottom button */}
-      <AnimatePresence>
-        {showScrollButton && conversation?.messages.length && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.8, y: 10 }}
-            transition={{ duration: 0.2 }}
-            className="absolute bottom-24 left-1/2 -translate-x-1/2 z-10"
-          >
-            <Button
-              onClick={() => scrollToBottom("smooth")}
-              size="sm"
-              variant="secondary"
-              className="rounded-full shadow-lg border border-border/50 gap-1.5 px-4 hover:bg-primary hover:text-primary-foreground transition-colors"
+        <AnimatePresence>
+          {showScrollButton && Boolean(conversation?.messages.length) && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.8, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.8, y: 10 }}
+              transition={{ duration: 0.2 }}
+              className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2"
             >
-              <ArrowDown className="h-4 w-4" />
-              <span className="text-xs font-medium">New messages</span>
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              <Button
+                onClick={scrollToBottom}
+                size="sm"
+                variant="secondary"
+                className="rounded-full shadow-lg border border-border/50 gap-1.5 px-4 hover:bg-primary hover:text-primary-foreground transition-colors"
+              >
+                <ArrowDown className="h-4 w-4" />
+                <span className="text-xs font-medium">New messages</span>
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       {/* Input Area - Fixed bottom, doesn't scroll */}
       {panelReadOnly ? (
@@ -3070,6 +3202,7 @@ export function ChatPanel({
 
             <div
               data-testid="message-composer"
+              data-chat-composer
               className={cn(
                 "relative flex flex-col gap-1 rounded-3xl border bg-card px-3 py-2.5 shadow-sm transition-all duration-200 focus-within:border-foreground/30",
                 isDraggingFiles
@@ -3172,7 +3305,7 @@ export function ChatPanel({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept={ACCEPT_ATTRIBUTE}
+                accept={isPlatformHelper ? HELPER_IMAGE_LIMITS.mimeTypes.join(",") : ACCEPT_ATTRIBUTE}
                 className="hidden"
                 onChange={handleFileInputChange}
               />
@@ -3209,7 +3342,9 @@ export function ChatPanel({
                 </AnimatePresence>
                 <TextareaAutosize
                   ref={inputRef}
-                  aria-label="Message"
+                  aria-label={composerLabel}
+                  data-chat-composer-input
+                  maxLength={isPlatformHelper ? PLATFORM_HELPER_MAX_MESSAGE_LENGTH : undefined}
                   disabled={isRemoteResponse}
                   value={input}
                   onChange={handleInputChange}
@@ -3218,16 +3353,17 @@ export function ChatPanel({
                   placeholder={
                     isStopping ? "Draft your next message while this response stops…" : isRemoteResponse ? "Response is continuing in another view…" : isThisConversationStreaming
                       ? `Type to queue another message${queuedMessages.length > 0 ? ` (${queuedMessages.length} queued)` : ""}, or Cmd+Enter to send now...`
+                      : platformReviewPending ? "Review the proposed change to continue…"
                       : placeholder ?? `Ask anything, or type / to see commands, skills, and agents...`
                   }
-                  className="min-h-10 w-full resize-none bg-transparent px-1.5 py-2 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
+                  className={cn("min-h-10 w-full resize-none bg-transparent px-1.5 py-2 leading-6 text-foreground outline-none placeholder:text-muted-foreground", isPlatformHelper ? "text-base sm:text-sm" : "text-sm")}
                   minRows={1}
-                  maxRows={10}
+                  maxRows={isPlatformHelper ? 4 : 10}
                 />
               </div>
 
               <div className="relative z-20 flex min-h-9 items-center justify-end gap-2">
-                <span
+                {!isPlatformHelper && <span
                   className="flex min-w-0 max-w-56 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground max-sm:max-w-40"
                   title={`${composerModelLabel} · ${reasoningEffort}`}
                   data-testid="composer-model-effort"
@@ -3248,17 +3384,16 @@ export function ChatPanel({
                   >
                     {reasoningEffort}
                   </span>
-                </span>
+                </span>}
 
-                {/* Attach files */}
                 <div className="shrink-0">
                   <Button
                     size="icon"
                     onClick={() => fileInputRef.current?.click()}
                     variant="ghost"
                     className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
-                    title="Attach files"
-                    aria-label="Attach files"
+                    title={isPlatformHelper ? "Attach images" : "Attach files"}
+                    aria-label={isPlatformHelper ? "Attach images" : "Attach files"}
                   >
                     <Paperclip className="h-4 w-4" />
                   </Button>
@@ -3282,7 +3417,7 @@ export function ChatPanel({
                     <Button
                       size="icon"
                       onClick={() => handleSubmit(false)}
-                      disabled={isRemoteResponse || (!input.trim() && attachments.length === 0)}
+                      disabled={isRemoteResponse || !!platformReviewPending || (!input.trim() && attachments.length === 0)}
                       className="h-8 w-8 rounded-full border-0 bg-blue-600 text-white hover:bg-blue-700 disabled:bg-muted disabled:text-muted-foreground"
                       title="Send message"
                       aria-label="Send message"
@@ -3295,7 +3430,7 @@ export function ChatPanel({
             </div>
           </div>
 
-          <div className="relative flex min-h-6 items-center justify-center">
+          {!isPlatformHelper && <div className="relative flex min-h-6 items-center justify-center">
             <p className="px-28 text-center text-xs text-muted-foreground max-sm:px-0 max-sm:pr-24">
               {showFeedbackPrompt && feedbackPrompt ? <>
                 {feedbackPrompt.message && <>{feedbackPrompt.message}{" "}</>}
@@ -3318,7 +3453,7 @@ export function ChatPanel({
                 <ContextUsageIndicator usage={contextUsage} />
               </div>
             )}
-          </div>
+          </div>}
         </div>
       </div>
       )}
@@ -3326,7 +3461,7 @@ export function ChatPanel({
       {showFeedbackPrompt && feedbackFormOpen && (
         <ReportProblemDialog conversationId={conversationId ?? activeConversationId ?? undefined} open={feedbackFormOpen} onOpenChange={setFeedbackFormOpen} chatContext={feedbackChatContext} />
       )}
-      <RewindConfirmationDialog
+      {!isPlatformHelper && <RewindConfirmationDialog
         open={isRewindConfirmationOpen}
         messageCount={rewindMessageCount}
         isConfirming={isSavingEdit}
@@ -3334,48 +3469,9 @@ export function ChatPanel({
         onConfirm={() => {
           void saveEditedMessage();
         }}
-      />
+      />}
     </div>
   );
-}
-
-/**
- * Filter SSE events for a specific message turn based on timestamps.
- * Returns events that occurred between this message and the next user message.
- * 
- * Prefer msg.streamEvents for completed assistant messages because message
- * timestamps can be after all events finished.
- */
-function filterEventsForTurn(
-  streamEvents: StreamEvent[],
-  message: ChatMessageType,
-  allMessages: ChatMessageType[],
-  messageIndex: number
-): StreamEvent[] {
-  if (message.role !== "assistant") return [];
-  
-  const msgTime = new Date(message.timestamp).getTime();
-  
-  // Find next user message timestamp (or use Infinity for latest)
-  let endTime = Infinity;
-  for (let i = messageIndex + 1; i < allMessages.length; i++) {
-    if (allMessages[i].role === "user") {
-      endTime = new Date(allMessages[i].timestamp).getTime();
-      break;
-    }
-  }
-  
-  // Filter events within this turn's time window
-  // Events without timestamps are assumed to be from this turn if it's the latest
-  return streamEvents.filter(e => {
-    if (!e.timestamp) {
-      // For events without timestamps, include only if this is the latest assistant message
-      return messageIndex === allMessages.length - 1 || 
-             (messageIndex === allMessages.length - 2 && allMessages[allMessages.length - 1].role === "assistant");
-    }
-    const eventTime = new Date(e.timestamp).getTime();
-    return eventTime >= msgTime && eventTime < endTime;
-  });
 }
 
 interface ChatMessageProps {
@@ -3418,8 +3514,18 @@ interface ChatMessageProps {
   deletingFilePath?: string;
   getSubagentInfo?: (agentId: string) => SubagentLookupInfo | undefined;
   pendingHitl?: boolean;
-  /** Open an independent manual chat for this autonomous result. */
-  autonomousFollowUp?: React.ReactNode;
+  renderPlatformReview?: (id: string) => React.ReactNode;
+  assistantFooter?: React.ReactNode;
+}
+
+function AgentTimelinePhase({ events, isStreaming, turnStatus, ...props }:
+  Omit<React.ComponentProps<typeof AgentTimeline>, "data"> & {
+    events: StreamEvent[];
+    isStreaming: boolean;
+    turnStatus: StatusType | undefined;
+  }) {
+  const { data } = useAgentTimeline(events, isStreaming, turnStatus);
+  return <AgentTimeline data={data} {...props} />;
 }
 
 const ChatMessage = React.memo(function ChatMessage({
@@ -3461,7 +3567,8 @@ const ChatMessage = React.memo(function ChatMessage({
   deletingFilePath,
   getSubagentInfo,
   pendingHitl = false,
-  autonomousFollowUp,
+  renderPlatformReview,
+  assistantFooter,
 }: ChatMessageProps) {
   const isUser = message.role === "user";
   const configurationBlocked = message.error === "HARNESS_AGENT_NOT_READY";
@@ -3472,11 +3579,13 @@ const ChatMessage = React.memo(function ChatMessage({
   // An explicitly unfinished persisted message is never evidence of completion.
   const effectiveTurnStatus = message.turnStatus ?? (message.isInterrupted ? "interrupted" :
     isLatestAnswer && pendingHitl ? "waiting_for_input" : !isStreaming && message.isFinal === false ? "unknown" : undefined);
-  const { data: timelineData } = useAgentTimeline(
-    turnEvents, 
-    isStreaming, 
-    effectiveTurnStatus
-  );
+  const { phases, standaloneReviewIds } = useMemo(() => platformReviewTimeline(turnEvents), [turnEvents]);
+  const filePhase = phases.length === 1 ? 0 : phases.findLastIndex(phase => phase.events.some(
+    event => event.type === "tool_start" && isToolStartData(event.toolData) && isFileToolName(event.toolData.tool_name),
+  ));
+  const taskPhase = phases.length === 1 ? 0 : phases.findLastIndex(phase => phase.events.some(
+    event => event.type === "tool_start" && isToolStartData(event.toolData) && isTodoToolName(event.toolData.tool_name),
+  ));
   // The server re-checks that the answer is stored; this only hides the control until it has finished.
   const showMessageActions = Boolean(messageActions?.length) && !isStreaming && !isRecovering &&
     message.isFinal !== false && (effectiveTurnStatus === undefined || effectiveTurnStatus === "done");
@@ -3673,7 +3782,7 @@ const ChatMessage = React.memo(function ChatMessage({
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent>
-                        Retry this prompt: send it again and keep the history
+                        Retry this prompt
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -3751,21 +3860,36 @@ const ChatMessage = React.memo(function ChatMessage({
 
             {/* Main content: timeline (streaming or completed with events) or fallback */}
             {isStreaming || turnEvents.length > 0 ? (
-              <AgentTimeline
-                data={timelineData}
-                files={isLatestAnswer ? timelineFiles : []}
-                tasks={isLatestAnswer ? timelineTasks : []}
-                isLatestMessage={isLatestAnswer}
-                onFileDownload={onFileDownload}
-                getFileContent={getFileContent}
-                onFileDelete={onFileDelete}
-                isDownloadingFile={isDownloadingFile}
-                downloadingFilePath={downloadingFilePath}
-                isDeletingFile={isDeletingFile}
-                deletingFilePath={deletingFilePath}
-                getSubagentInfo={getSubagentInfo}
-                pendingHitl={pendingHitl}
-              />
+              phases.map((phase, index) => {
+                const active = index === phases.length - 1;
+                return (
+                  <React.Fragment key={phase.key}>
+                    {(phase.events.length > 0 || (active && isStreaming)) && (
+                      <div className={index > 0 ? "mt-3" : undefined}>
+                        <AgentTimelinePhase
+                          events={phase.events}
+                          isStreaming={active && isStreaming}
+                          turnStatus={active ? effectiveTurnStatus : "done"}
+                          preserveContentOrder={phases.length > 1}
+                          files={isLatestAnswer && filePhase === index ? timelineFiles : []}
+                          tasks={isLatestAnswer && taskPhase === index ? timelineTasks : []}
+                          isLatestMessage={isLatestAnswer}
+                          onFileDownload={onFileDownload}
+                          getFileContent={getFileContent}
+                          onFileDelete={onFileDelete}
+                          isDownloadingFile={isDownloadingFile}
+                          downloadingFilePath={downloadingFilePath}
+                          isDeletingFile={isDeletingFile}
+                          deletingFilePath={deletingFilePath}
+                          getSubagentInfo={getSubagentInfo}
+                          pendingHitl={active && pendingHitl}
+                        />
+                      </div>
+                    )}
+                    {phase.reviewId && renderPlatformReview?.(phase.reviewId)}
+                  </React.Fragment>
+                );
+              })
             ) : displayContent ? (
               // Legacy fallback: completed message with no persisted events
               <div className="rounded-xl bg-card/50 border border-border/50 px-4 py-3">
@@ -3776,6 +3900,11 @@ const ChatMessage = React.memo(function ChatMessage({
                 {interruptedTurnFallbackText(message.error)}
               </div>
             ) : null}
+
+            {!isStreaming && renderPlatformReview && standaloneReviewIds.map(id => (
+              <React.Fragment key={id}>{renderPlatformReview(id)}</React.Fragment>
+            ))}
+            {assistantFooter}
 
             {/* Assistant message actions */}
             {displayContent && (
@@ -3799,7 +3928,7 @@ const ChatMessage = React.memo(function ChatMessage({
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent>
-                        Regenerate response: ask again and keep the history
+                        Regenerate response
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -3826,14 +3955,17 @@ const ChatMessage = React.memo(function ChatMessage({
                   </Tooltip>
                 </TooltipProvider>
 
-                <div className="h-4 w-px bg-border/50" />
-
-                <FeedbackButton
-                  messageId={message.id}
-                  conversationId={conversationId}
-                  feedback={feedback}
-                  onFeedbackChange={onFeedbackChange}
-                />
+                {onFeedbackChange && (
+                  <>
+                    <div className="h-4 w-px bg-border/50" />
+                    <FeedbackButton
+                      messageId={message.id}
+                      conversationId={conversationId}
+                      feedback={feedback}
+                      onFeedbackChange={onFeedbackChange}
+                    />
+                  </>
+                )}
 
                 {showMessageActions && messageActions && conversationId && agentId && (
                   <>
@@ -3849,8 +3981,6 @@ const ChatMessage = React.memo(function ChatMessage({
                 )}
               </motion.div>
             )}
-
-            {autonomousFollowUp}
 
           </>
         )}

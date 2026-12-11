@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 
+import { createHash, createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { checkHarnessMcpReadiness } from "@/lib/harness-mcp-readiness";
 
@@ -12,6 +13,11 @@ import { POST as startPost } from "../stream/start/route";
 import { POST as statusPost } from "../stream/status/route";
 
 const mockAuthenticateRequest = jest.fn();
+const mockGetAuthFromBearerOrSession = jest.fn();
+jest.mock("@/lib/api-middleware", () => ({
+  ...jest.requireActual("@/lib/api-middleware"),
+  getAuthFromBearerOrSession: (...args: unknown[]) => mockGetAuthFromBearerOrSession(...args),
+}));
 const mockGetDynamicAgentsConfig = jest.fn();
 const mockProxySSEStream = jest.fn();
 const mockProxyJSONRequest = jest.fn();
@@ -53,6 +59,7 @@ jest.mock("@/lib/rbac/resource-authz", () => ({
 }));
 
 jest.mock("@/lib/rbac/conversation-implicit-authz", () => ({
+  ...jest.requireActual("@/lib/rbac/conversation-implicit-authz"),
   requireConversationResourcePermission: (...args: unknown[]) =>
     mockRequireConversationResourcePermission(...args),
 }));
@@ -195,6 +202,56 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
     upstream.mockRestore();
   });
 
+  it.each(["direct", "group", "unsigned"])("admits Webex prompt chat only with a signed direct-room proof (%s)", async (kind) => {
+    const secret = "example-webex-secret-".repeat(3);
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, CAIPE_PLATFORM_MCP_ENABLED: "true", NEXTAUTH_URL: "https://example.test",
+      WEBEX_LINK_HMAC_SECRET: secret, KEYCLOAK_WEBEX_BOT_CLIENT_ID: "example-webex",
+    });
+    try {
+      const session = {
+        sub: "linked-user", authMethod: "bearer", principalType: "oidc_user",
+        authorizedParty: "example-webex", isAuthorized: true,
+      };
+      const bearer = "webex-obo";
+      const body = { message: "hello", conversation_id: "conv-1", agent_id: "agent-1" };
+      const thread = { roomId: "example-room", spaceId: "example-space", threadId: "example-thread" };
+      const path = "/api/v1/chat/stream/start";
+      const proof = {
+        version: 1, client: "webex", kind, iat: Math.floor(Date.now() / 1000), method: "POST", path,
+        bodyHash: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
+        tokenHash: createHash("sha256").update(bearer).digest("hex"),
+        conversationId: body.conversation_id, agentId: body.agent_id, ...thread,
+      };
+      const encoded = Buffer.from(JSON.stringify(proof)).toString("base64url");
+      const headers = kind === "unsigned" ? {} : {
+        "x-caipe-webex-context": encoded,
+        "x-caipe-webex-signature": createHmac("sha256", secret).update("caipe.webex.assistant.v1\n" + encoded).digest("hex"),
+      };
+      mockAuthenticateRequest.mockResolvedValue({
+        subject: session.sub, email: "user@example.test", bearerToken: bearer, authenticatedUser: { session },
+      });
+      mockGetAuthFromBearerOrSession.mockResolvedValue({ session });
+      const insertOne = jest.fn();
+      mockGetCollection.mockResolvedValue({
+        findOne: async () => ({
+          _id: body.conversation_id, client_type: "webex", owner_id: "user@example.test", owner_subject: session.sub,
+          participants: [{ type: "agent", id: body.agent_id }],
+          metadata: {
+            webex_room_id: thread.roomId, webex_space_id: thread.spaceId, webex_message_id: thread.threadId,
+            webex_is_direct: kind !== "group",
+          },
+        }), insertOne,
+      });
+      const response = await startPost(jsonRequest(path, body, { Authorization: `Bearer ${bearer}`, ...(headers as Record<string, string>) }));
+      expect(response.status).toBe(200);
+      expect(Boolean(mockProxySSEStream.mock.calls[0][2].platformBotChatTicket)).toBe(kind === "direct");
+      expect(insertOne).toHaveBeenCalledTimes(kind === "direct" ? 1 : 0);
+    } finally {
+      environment.restore();
+    }
+  });
+
   it.each([
     [
       "start",
@@ -242,6 +299,88 @@ describe("Dynamic Agent chat Web UI backend routes", () => {
         traceparent: expect.stringMatching(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/),
       }),
     );
+  });
+
+  it.each([
+    ["true", "session", true, true],
+    ["true", "session", false, false],
+    ["true", "bearer", true, false],
+    ["false", "session", true, false],
+  ])("gates prompt tools on feature=%s auth=%s owner=%s", async (enabled, authMethod, owner, expected) => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, CAIPE_PLATFORM_MCP_ENABLED: enabled, NEXTAUTH_URL: "http://localhost:3000",
+    });
+    try {
+      mockAuthenticateRequest.mockResolvedValue({
+        subject: "test-user",
+        email: "test-user@example.test",
+        bearerToken: "verified-bearer",
+        authenticatedUser: { session: { authMethod } },
+      });
+      mockGetCollection.mockResolvedValue({ findOne: async () => ({
+        _id: "conv-1",
+        client_type: "webui",
+        owner_id: owner ? "test-user@example.test" : "other-user@example.test",
+        owner_subject: owner ? "test-user" : "other-user",
+      }) });
+      const response = await startPost(jsonRequest("/api/v1/chat/stream/start", {
+        message: "hello", conversation_id: "conv-1", agent_id: "agent-1",
+      }, { Origin: "http://localhost:3000", "X-Caipe-Platform-Mcp": "1" }));
+      expect(response.status).toBe(200);
+      expect(mockProxySSEStream.mock.calls[0][2].platformMcpChat ?? false).toBe(expected);
+    } finally {
+      environment.restore();
+    }
+  });
+
+  it.each([
+    { authorized: true, expected: true },
+    { authorized: false },
+    { storedType: "channel" },
+    { requestType: "channel" },
+    { owner: "other-user" },
+    { authorizedParty: "other-client" },
+    { isServiceAccount: true },
+  ])("restricts Slack prompt chat admission to its linked direct conversation owner (%j)", async ({
+    authorized = true, expected = false, storedType = "dm", requestType = "dm", owner = "linked-user",
+    authorizedParty = "example-slack", isServiceAccount = false,
+  }) => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, CAIPE_PLATFORM_MCP_ENABLED: "true", NEXTAUTH_URL: "https://example.test",
+      KEYCLOAK_BOT_CLIENT_ID: "example-slack",
+    });
+    try {
+      const session = { sub: "linked-user", authMethod: "bearer", principalType: "oidc_user", authorizedParty, isServiceAccount, isAuthorized: authorized };
+      mockAuthenticateRequest.mockResolvedValue({
+        subject: session.sub, email: "user@example.test", bearerToken: "example-obo", isServiceAccount,
+        authenticatedUser: { session },
+      });
+      mockGetAuthFromBearerOrSession.mockResolvedValue({ session });
+      const insertOne = jest.fn();
+      mockGetCollection.mockResolvedValue({
+        findOne: async () => ({
+          _id: "conv-1", client_type: "slack", owner_id: "user@example.test", owner_subject: owner,
+          participants: [{ type: "agent", id: "agent-1" }], metadata: { channel_type: storedType },
+        }), insertOne,
+      });
+      const response = await startPost(jsonRequest("/api/v1/chat/stream/start", {
+        message: "hello", conversation_id: "conv-1", agent_id: "agent-1",
+        client_context: { source: "slack", channel_type: requestType },
+      }, { Authorization: "Bearer example-obo", "X-Caipe-Platform-Bot-Chat": "forged" }));
+      expect(response.status).toBe(200);
+      const auth = mockProxySSEStream.mock.calls[0][2];
+      if (expected) {
+        expect(auth.platformBotChatTicket).toMatch(/^[0-9a-f]{64}$/);
+        expect(insertOne).toHaveBeenCalledWith(expect.objectContaining({
+          surface: "slack", subject: "linked-user", conversation_id: "conv-1", agent_id: "agent-1",
+        }));
+      } else {
+        expect(auth.platformBotChatTicket).toBeUndefined();
+        expect(insertOne).not.toHaveBeenCalled();
+      }
+    } finally {
+      environment.restore();
+    }
   });
 
   it.each(["dynamic_agents", "agentcore", "claude_agent_sdk"])("persists %s API invoke turns for history and Insights message counts", async (harnessId) => {

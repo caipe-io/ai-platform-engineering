@@ -540,6 +540,65 @@ class TestWorkerSpiderRedirectHandling:
 
     assert result is None
 
+  @pytest.mark.parametrize(
+    "candidate",
+    [
+      "https://another.example.com/docs/page",
+      "http://docs.example.com/docs/page",
+      "https://docs.example.com:8443/docs/page",
+      "https://docs.example.com/docs-archive/page",
+      "https://docs.example.com/docs/%2e%2e/page",
+      "https://docs.example.com/docs/../page",
+    ],
+  )
+  def test_scoped_crawl_blocks_out_of_scope_redirects(self, candidate):
+    from scrapy import Request
+    from scrapy.exceptions import IgnoreRequest
+    from unittest.mock import patch
+    from ingestors.webloader.loader.scrapy_worker import SSRFProtectionMiddleware
+
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/", follow_external=True)
+    spider.restrict_to_url_scope = True
+    middleware = SSRFProtectionMiddleware()
+
+    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url") as validate_dns:
+      with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
+        middleware.process_request(Request(candidate, meta={"redirect_times": 1}), spider)
+      validate_dns.assert_not_called()
+
+  def test_scoped_crawl_accepts_descendants_and_its_robots_policy(self):
+    from scrapy import Request
+    from scrapy.exceptions import IgnoreRequest
+    from unittest.mock import patch
+    from ingestors.webloader.loader.scrapy_worker import SSRFProtectionMiddleware
+
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/", follow_external=True)
+    spider.restrict_to_url_scope = True
+    middleware = SSRFProtectionMiddleware()
+
+    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url", return_value=(True, "")):
+      assert middleware.process_request(Request("https://docs.example.com/docs/page"), spider) is None
+      with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
+        middleware.process_request(Request("https://docs.example.com/robots.txt"), spider)
+      robots_request = Request("https://docs.example.com/robots.txt", meta={"dont_obey_robotstxt": True})
+      assert middleware.process_request(robots_request, spider) is None
+
+  def test_scoped_crawl_limits_scheduled_pages(self):
+    from scrapy.http import HtmlResponse
+    from unittest.mock import patch
+
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/")
+    spider.restrict_to_url_scope = True
+    spider.max_pages = 2
+    spider._extract_links = Mock(return_value=[
+      "https://docs.example.com/docs/first",
+      "https://docs.example.com/docs/second",
+    ])
+    response = HtmlResponse(spider.start_url, body=b"<html><p>Example documentation.</p></html>")
+
+    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url", return_value=(True, "")):
+      assert [request.url for request in spider.parse_page(response)] == ["https://docs.example.com/docs/first"]
+
   def test_build_spider_settings_registers_ssrf_middleware(self):
     """Scrapy settings should install the SSRF middleware for all downloads."""
     from ingestors.webloader.loader.scrapy_worker import build_spider_settings

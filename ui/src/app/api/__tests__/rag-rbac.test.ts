@@ -178,7 +178,7 @@ describe('RAG RBAC Integration', () => {
       expect(mockRequireRbacPermission).not.toHaveBeenCalled();
       expect(global.fetch).toHaveBeenCalledWith(
         expect.stringContaining('/healthz'),
-        { method: 'GET' },
+        { method: 'GET', signal: expect.any(AbortSignal) },
       );
     });
   });

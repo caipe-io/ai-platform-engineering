@@ -5,6 +5,7 @@ import {
 } from "@/lib/api-middleware";
 import { getServerConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
+import { readPlatformHelperEnabled } from "@/lib/platform-mcp/helper-settings.server";
 import {
   normalizeSetupWizardState,
   SETUP_WIZARD_CONFIG_ID,
@@ -61,6 +62,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     );
 
     return successResponse({
+      helper_enabled: await readPlatformHelperEnabled().catch(() => undefined),
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],

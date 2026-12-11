@@ -16,6 +16,12 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from ai_platform_engineering.integrations.slack_bot.utils.prompt_proposal import (
+    PromptProposalReply,
+    parse_prompt_decision,
+    submit_prompt_decision,
+)
+
 from .a2a_client import (
     AgentAccessDeniedError,
     SSEEventType,
@@ -25,6 +31,7 @@ from .a2a_client import (
 from .app import WebexMessageResult
 from .utils.chat_envelope import augment_webex_client_context
 from .utils.message_limits import WEBEX_MESSAGE_MAX_BYTES, bounded_markdown
+from .utils.native_assistant_context import native_assistant_headers
 from .utils.reasoning_effort import get_default_pending_effort_store
 from .utils.thread_ownership import ThreadOwnerCache, get_default_thread_owner_cache
 from .utils.user_messages import FRIENDLY_REASON_MESSAGES, GENERIC_REQUEST_DENIED_MESSAGE
@@ -423,28 +430,40 @@ class WebexThreadedStreamDispatcher:
         person_id = str(payload.get("person_id") or "")
         obo_token = str(payload.get("obo_token") or "")
         is_direct = bool(payload.get("is_direct") or False)
-        person_id = str(payload.get("person_id") or "")
         if not all((room_id, message_id, parent_id, space_id, agent_id, text, obo_token)):
             raise ValueError("Webex threaded stream dispatch payload is missing required fields")
 
         t0 = time.monotonic()
         delivery = _ReplyDelivery(self._webex_api, room_id, parent_id, self._max_message_edits)
+        explicit_invocation = payload.get("explicit_invocation") is True
+        decision = parse_prompt_decision(text) if is_direct else (
+            _webex_prompt_decision(text, bot_name) if explicit_invocation else None
+        )
+        if decision and not thread_parent_id:
+            delivery.publish("Reply inside the thread where you requested the change.", final=True)
+            return
+        proposal = PromptProposalReply(direct=is_direct)
+        resume = None
         accumulated = ""
         last_sent_len = 0
         agent_name = "Assistant"
         last_update_at = float("-inf")
         preview_frozen = False
 
+        client_context = {
+            "source": "webex",
+            "surface": "webex",
+            **({"interaction_type": "mention"} if explicit_invocation and not is_direct else {}),
+            "webex_space_id": space_id,
+            "webex_room_id": room_id,
+            "webex_is_direct": is_direct,
+            **({"webex_bot_id": bot_id} if bot_id else {}),
+            "webex_message_id": message_id,
+            "webex_thread_parent_id": parent_id,
+        }
         try:
-            agent_message = _message_with_thread_context(
-                self._webex_api,
-                room_id=room_id,
-                parent_id=parent_id,
-                message_id=message_id,
-                text=text,
-            )
             conversation = self._sse_client.create_conversation(
-                title=text[:50].strip() or "Webex Thread",
+                title="Prompt review" if decision else (text[:50].strip() or "Webex Thread"),
                 agent_id=agent_id,
                 idempotency_key=f"webex:{bot_id}:{space_id}:{parent_id}" if bot_id else f"webex:{space_id}:{parent_id}",
                 metadata={
@@ -457,10 +476,50 @@ class WebexThreadedStreamDispatcher:
                     **({"owner_connector_id": person_id} if person_id else {}),
                 },
                 bearer_token=obo_token,
+                **({"existing_only": True} if decision else {}),
             )
             conversation_id = str(
                 conversation.get("conversation_id")
                 or space_message_to_conversation_id(space_id, parent_id)
+            )
+            if decision:
+                review_agent = conversation.get("agent_id")
+                if conversation.get("created") or not conversation.get("conversation_id") or not review_agent:
+                    delivery.publish("No pending prompt change matches that code in this thread.", final=True)
+                    return
+
+                def sign(url: str, body: bytes) -> dict[str, str]:
+                    return native_assistant_headers(
+                        url=url,
+                        payload={"conversation_id": conversation_id, "agent_id": review_agent,
+                                 "client_context": client_context},
+                        body=body,
+                        bearer_token=obo_token,
+                    )
+
+                outcome = submit_prompt_decision(
+                    base_url=self._sse_client.base_url,
+                    surface="webex",
+                    conversation_id=conversation_id,
+                    bearer=obo_token,
+                    command=decision,
+                    sign=sign,
+                    **({"agent_id": review_agent} if decision[0] == "continue" else {}),
+                )
+                if decision[0] != "continue" or outcome.resume is None:
+                    delivery.publish(outcome.label, final=True)
+                resume = outcome.resume
+                if resume is None:
+                    return
+                agent_id = resume.agent_id
+                delivery = _ReplyDelivery(self._webex_api, room_id, parent_id, self._max_message_edits)
+
+            agent_message = "" if resume else _message_with_thread_context(
+                self._webex_api,
+                room_id=room_id,
+                parent_id=parent_id,
+                message_id=message_id,
+                text=text,
             )
 
             # Thread ownership: once an agent has responded in this thread,
@@ -474,7 +533,7 @@ class WebexThreadedStreamDispatcher:
             pending_effort_store = get_default_pending_effort_store()
             staged_effort = (
                 pending_effort_store.consume(person_id, space_id)
-                if is_direct and person_id
+                if not resume and is_direct and person_id
                 else None
             )
             reasoning_effort = staged_effort or conv_metadata.get("reasoning_effort")
@@ -493,7 +552,7 @@ class WebexThreadedStreamDispatcher:
                         exc,
                     )
             thread_key = f"{bot_id}:{space_id}:{parent_id}" if bot_id else f"{space_id}:{parent_id}"
-            if thread_parent_id:
+            if thread_parent_id and not resume:
                 owner_id = self._thread_owner_cache.get(thread_key) or conv_metadata.get(
                     "thread_owner_agent_id"
                 )
@@ -516,10 +575,11 @@ class WebexThreadedStreamDispatcher:
                 logger.warning("Agent display-name lookup failed (type=%s)", type(exc).__name__)
                 agent_name = "Assistant"
 
-            delivery.publish(_bounded_agent_reply(agent_name, "Working on it...", bot_name=bot_name, is_direct=is_direct), final=True)
+            if resume is None:
+                delivery.publish(_bounded_agent_reply(agent_name, "Working on it...", bot_name=bot_name, is_direct=is_direct), final=True)
 
             self._thread_owner_cache.set(thread_key, agent_id)
-            if not conv_metadata.get("thread_owner_agent_id"):
+            if not resume and not conv_metadata.get("thread_owner_agent_id"):
                 try:
                     self._sse_client.update_conversation_metadata(
                         conversation_id,
@@ -529,16 +589,6 @@ class WebexThreadedStreamDispatcher:
                 except Exception:  # noqa: BLE001 - metadata persistence is best-effort
                     logger.warning("Failed to persist Webex thread owner metadata")
 
-            client_context = {
-                "source": "webex",
-                "surface": "webex",
-                "webex_space_id": space_id,
-                "webex_room_id": room_id,
-                "webex_is_direct": is_direct,
-                **({"webex_bot_id": bot_id} if bot_id else {}),
-                "webex_message_id": message_id,
-                "webex_thread_parent_id": parent_id,
-            }
             # Phase 1: propagate originating space context so RAG/PDP can
             # derive team_id from channel_id (spec FR-016/FR-017). 1:1
             # rooms are signalled by absence of a channel_team_mappings row
@@ -551,14 +601,26 @@ class WebexThreadedStreamDispatcher:
                 thread_parent_id=parent_id if thread_parent_id else None,
                 surface_kind="channel",
             )
-            for event in self._sse_client.stream_chat(
-                message=agent_message,
-                conversation_id=conversation_id,
-                agent_id=agent_id,
-                bearer_token=obo_token,
-                client_context=client_context,
-                reasoning_effort=reasoning_effort,
-            ):
+            if resume:
+                events = self._sse_client.resume_stream(
+                    agent_id=agent_id, conversation_id=conversation_id, form_data=resume.data(),
+                    bearer_token=obo_token, client_context=client_context,
+                )
+            else:
+                events = self._sse_client.stream_chat(
+                    message=agent_message, conversation_id=conversation_id, agent_id=agent_id,
+                    bearer_token=obo_token, client_context=client_context, reasoning_effort=reasoning_effort,
+                )
+            for event in events:
+                if event.native_transport:
+                    if event.type == SSEEventType.TOOL_CALL_START:
+                        proposal.begin(event.tool_call_name, event.tool_call_id)
+                    elif event.type == SSEEventType.TOOL_CALL_RESULT:
+                        proposal.receive_result(event.tool_call_id, event.tool_result)
+                if proposal.replaces_reply:
+                    if event.type in {SSEEventType.RUN_FINISHED, SSEEventType.RUN_ERROR}:
+                        break
+                    continue
                 if event.type == SSEEventType.TEXT_MESSAGE_CONTENT and event.delta:
                     accumulated += event.delta
                     now = time.monotonic()
@@ -574,6 +636,8 @@ class WebexThreadedStreamDispatcher:
                         last_update_at = now
                         preview_frozen = _reply_exceeds_limit(agent_name, preview_body, bot_name=bot_name, is_direct=is_direct)
                 elif event.type == SSEEventType.RUN_ERROR:
+                    if resume and event.code == "platform_review_already_resumed":
+                        return
                     message = event.message or "The agent run failed."
                     delivery.publish(_bounded_agent_reply(agent_name, message, bot_name=bot_name, is_direct=is_direct), final=True)
                     return
@@ -605,9 +669,12 @@ class WebexThreadedStreamDispatcher:
             )
             return
 
-        final_markdown = accumulated.strip() or "Done."
+        final_markdown = proposal.message() or accumulated.strip() or "Done."
         webex_markdown = format_webex_markdown(final_markdown)
         oversized = _reply_exceeds_limit(agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct)
+        if oversized and proposal.review is not None:
+            webex_markdown = "The change is too large to review in Webex. No change was applied."
+            oversized = False
         if not oversized:
             delivery.publish(_bounded_agent_reply(agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct), final=True)
         # Save the complete turn before advertising a browser link. Delivery and
@@ -622,8 +689,8 @@ class WebexThreadedStreamDispatcher:
             is_direct=is_direct,
             response_time_ms=int((time.monotonic() - t0) * 1000),
             bearer_token=obo_token,
-            user_content=text,
-            assistant_content=final_markdown,
+            user_content=None if resume else text,
+            assistant_content="Change review sent in this Webex thread." if proposal.review is not None else final_markdown,
         )
         if oversized:
             url = _public_conversation_url(conversation_id) if saved else None
@@ -645,7 +712,7 @@ class WebexThreadedStreamDispatcher:
         is_direct: bool = False,
         response_time_ms: int | None = None,
         bearer_token: str | None = None,
-        user_content: str = "",
+        user_content: str | None = "",
         assistant_content: str = "",
     ) -> bool:
         """Persist full turns for browser viewing, retaining existing IDs and metadata."""
@@ -661,14 +728,15 @@ class WebexThreadedStreamDispatcher:
         base_id = f"webex-{conversation_id}-{message_id}"
 
         try:
-            self._sse_client.add_message(
-                conversation_id=conversation_id,
-                message_id=f"{base_id}-user",
-                role="user",
-                content=user_content,
-                metadata={**link_meta, "turn_id": f"{message_id}-user"},
-                bearer_token=bearer_token,
-            )
+            if user_content is not None:
+                self._sse_client.add_message(
+                    conversation_id=conversation_id,
+                    message_id=f"{base_id}-user",
+                    role="user",
+                    content=user_content,
+                    metadata={**link_meta, "turn_id": f"{message_id}-user"},
+                    bearer_token=bearer_token,
+                )
             self._sse_client.add_message(
                 conversation_id=conversation_id,
                 message_id=f"{base_id}-assistant",
@@ -953,7 +1021,7 @@ def _format_thread_context(messages: list[dict[str, Any]]) -> str:
         if _is_webex_bot_reply(message):
             continue
         text = _message_text(message)
-        if not text:
+        if not text or _webex_prompt_decision(text, _app_name()):
             continue
         author = _message_author(message)
         line = f"- {author}: {text}"
@@ -967,6 +1035,12 @@ def _format_thread_context(messages: list[dict[str, Any]]) -> str:
         if used_chars >= max_chars:
             break
     return "\n".join(lines)
+
+
+def _webex_prompt_decision(text: str, bot_name: str) -> tuple[str, str] | None:
+    name = re.escape(bot_name)
+    candidate = re.sub(rf"^(?:@?{name}|@\S+)\s+", "", text.strip(), count=1, flags=re.IGNORECASE)
+    return parse_prompt_decision(candidate)
 
 
 def _message_text(message: dict[str, Any]) -> str:

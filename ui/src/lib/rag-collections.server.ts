@@ -1,10 +1,11 @@
+import { ApiError } from "@/lib/api-error";
 import { getCollection } from "@/lib/mongodb";
 import { reconcileTupleDiff } from "@/lib/authz";
 import {
   checkOpenFgaTuple,
   type OpenFgaTupleKey,
 } from "@/lib/rbac/openfga";
-import { organizationObjectId } from "@/lib/rbac/organization";
+import { caipeOrgKey, organizationObjectId } from "@/lib/rbac/organization";
 import type {
   RagCollection,
   RagCollectionMembershipLabel,
@@ -15,6 +16,7 @@ import {
 } from "@/types/rag-collection";
 import {
   filterResourcesByPermission,
+  requireResourcePermission,
   type ResourceAuthzSession,
 } from "@/lib/rbac/resource-authz";
 import {
@@ -24,6 +26,184 @@ import {
 } from "@/lib/rbac/unlinked-knowledge-access";
 
 export { RAG_COLLECTIONS_COLLECTION, RAG_COLLECTION_ID_PATTERN };
+
+export function ragCollectionSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 128);
+}
+
+export async function requireRagCollectionCreateAccess(session: ResourceAuthzSession): Promise<string> {
+  if (session.isServiceAccount === true) {
+    throw new ApiError(
+      "Service accounts cannot create knowledge-base collections",
+      403,
+      "SERVICE_ACCOUNT_COLLECTION_MUTATION_FORBIDDEN",
+    );
+  }
+  await requireResourcePermission(session, { type: "organization", id: caipeOrgKey(), action: "use" });
+  const subject = typeof session.sub === "string" ? session.sub.trim() : "";
+  if (!subject) throw new ApiError("A stable user subject is required", 401, "NO_SUBJECT");
+  return subject;
+}
+
+export function isPersonalRagCollection(
+  row: Pick<RagCollection, "owner_subject" | "reader_team_slugs" | "maintainer_team_slugs" | "global_read">,
+): boolean {
+  return Boolean(row.owner_subject) && row.global_read !== true &&
+    !row.reader_team_slugs?.length && !row.maintainer_team_slugs?.length;
+}
+
+export function requirePersonalRagCollection(row: RagCollection): void {
+  if (!isPersonalRagCollection(row)) {
+    throw new ApiError("Edit shared knowledge bases in Knowledge Bases", 403, "PLATFORM_COLLECTION_SHARED");
+  }
+}
+
+const MAX_COLLECTION_SOURCES = 2_000;
+const RAG_SOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~@|*+=,/-]{0,191}$/;
+
+export function normalizeRagCollectionSourceIds(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError("source_ids must be an array", 400, "INVALID_COLLECTION_UPDATE");
+  }
+  const ids = value.map((item) => typeof item === "string" ? item.trim() : "");
+  if (ids.some((id) => !RAG_SOURCE_ID_PATTERN.test(id))) {
+    throw new ApiError("source_ids must contain valid ids", 400, "INVALID_COLLECTION_UPDATE");
+  }
+  const normalized = Array.from(new Set(ids));
+  if (normalized.length > MAX_COLLECTION_SOURCES) {
+    throw new ApiError(
+      `A knowledge base may contain at most ${MAX_COLLECTION_SOURCES} datasources`,
+      400,
+      "TOO_MANY_COLLECTION_SOURCES",
+    );
+  }
+  return normalized;
+}
+
+function getRagServerUrl(): string {
+  return (
+    process.env.RAG_SERVER_URL ||
+    process.env.NEXT_PUBLIC_RAG_URL ||
+    "http://localhost:9446"
+  );
+}
+
+async function requireExistingDatasources(
+  session: { accessToken?: string; org?: string },
+  datasourceIds: readonly string[],
+): Promise<void> {
+  const ids = Array.from(new Set(datasourceIds));
+  if (ids.length === 0) return;
+
+  // A DB-backed source may exist before its first ingestion job completes, so
+  // Mongo is one valid source of existence. Legacy/env sources are discovered
+  // from the RAG registry using the caller's token. The registry list includes
+  // management-only sources but remains RBAC-filtered for non-admin callers.
+  const sourceConfigs = await getCollection<{ source_id: string }>(
+    "rag_ingestion_sources",
+  );
+  const configured = await sourceConfigs
+    .find({ source_id: { $in: ids } } as never)
+    .project({ _id: 0, source_id: 1 })
+    .toArray();
+  const existing = new Set(configured.map((row) => row.source_id));
+  const unresolved = ids.filter((id) => !existing.has(id));
+  if (unresolved.length === 0) return;
+
+  if (!session.accessToken) {
+    throw new ApiError(
+      "A Keycloak access token is required to verify legacy datasources",
+      401,
+      "DATASOURCE_VERIFICATION_TOKEN_REQUIRED",
+    );
+  }
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${session.accessToken}`,
+    "Content-Type": "application/json",
+  };
+  if (session.org) headers["X-Tenant-Id"] = session.org;
+
+  let response: Response;
+  try {
+    response = await fetch(`${getRagServerUrl()}/v1/datasources`, {
+      method: "GET",
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      "The RAG datasource registry is unavailable",
+      503,
+      "DATASOURCE_REGISTRY_UNAVAILABLE",
+    );
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      `The RAG datasource registry could not be read (${response.status})`,
+      response.status === 401 || response.status === 403
+        ? response.status
+        : 502,
+      "DATASOURCE_REGISTRY_FAILED",
+    );
+  }
+  const payload = (await response.json().catch(() => null)) as {
+    datasources?: Array<{ datasource_id?: unknown }>;
+  } | null;
+  if (!payload || !Array.isArray(payload.datasources)) {
+    throw new ApiError(
+      "The RAG datasource registry returned an invalid response",
+      502,
+      "DATASOURCE_REGISTRY_INVALID",
+    );
+  }
+  for (const row of payload.datasources) {
+    if (typeof row?.datasource_id === "string") existing.add(row.datasource_id);
+  }
+  const missing = ids.filter((id) => !existing.has(id));
+  if (missing.length > 0) {
+    throw new ApiError(
+      `These datasources do not exist or are not visible to you: ${missing.join(", ")}`,
+      404,
+      "DATASOURCE_NOT_FOUND",
+    );
+  }
+}
+
+export async function requireSearchableRagCollectionSources(
+  session: ResourceAuthzSession & { accessToken?: string; org?: string },
+  datasourceIds: readonly string[],
+): Promise<void> {
+  if (!datasourceIds.length) return;
+  // Check search access before consulting either registry so callers cannot
+  // distinguish a missing source from an existing source they cannot search.
+  const searchable = await searchableDatasourceIdsForCollectionPublishing(session, datasourceIds);
+  if (datasourceIds.some((id) => !searchable.has(id))) {
+    throw new ApiError(
+      "You must be able to search a datasource before adding it",
+      403,
+      "DATASOURCE_PUBLISH_FORBIDDEN",
+    );
+  }
+  await requireExistingDatasources(session, datasourceIds);
+}
+
+export async function requireVisibleRagCollectionMembers(
+  session: ResourceAuthzSession,
+  datasourceIds: readonly string[],
+): Promise<void> {
+  const readable = await searchableDatasourceIdsForCollectionPublishing(session, datasourceIds);
+  if (datasourceIds.some((sourceId) => !readable.has(sourceId))) {
+    throw new ApiError(
+      "Some datasource memberships are not visible to you. Edit the knowledge base in CAIPE.",
+      403,
+      "PLATFORM_COLLECTION_HIDDEN_MEMBERS",
+    );
+  }
+}
 
 /** Build a Mongo `$set` document without the immutable `_id` field. */
 export function ragCollectionSetFields(
@@ -126,9 +306,14 @@ export async function reconcileCollectionRelationships(
       nextEveryoneAccess,
     },
     {
-      writes: [...nextByKey]
-        .filter(([key]) => !previousByKey.has(key))
-        .map(([, tuple]) => tuple),
+      writes: [
+        ...(!previous && next
+          ? next.source_ids.map((sourceId) => collectionMembershipTuple(next._id, sourceId))
+          : []),
+        ...[...nextByKey]
+          .filter(([key]) => !previousByKey.has(key))
+          .map(([, tuple]) => tuple),
+      ],
       deletes: [...previousByKey]
         .filter(([key]) => !nextByKey.has(key))
         .map(([, tuple]) => tuple),

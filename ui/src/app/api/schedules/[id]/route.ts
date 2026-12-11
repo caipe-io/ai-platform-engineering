@@ -3,6 +3,7 @@
 
 import { NextRequest } from "next/server";
 import { getCollection } from "@/lib/mongodb";
+import { requireExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
 import {
   ApiError,
   successResponse,
@@ -274,7 +275,7 @@ function mapSchedule(doc: RawSchedule, agentName: string) {
 
 async function patchScheduler(
   scheduleId: string,
-  patch: ReturnType<typeof buildSchedulerPatch>,
+  patch: ReturnType<typeof buildSchedulerPatch> & { expected_version?: number },
   accessToken: string,
 ): Promise<RawSchedule> {
   const headers: Record<string, string> = {
@@ -396,7 +397,12 @@ export const PATCH = withErrorHandler(
 
       const body = (await request.json().catch(() => ({}))) as SchedulerPatchBody;
       const patch = buildSchedulerPatch(body);
-      const updated = await patchScheduler(scheduleId, patch, callerToken(session));
+      const hasExpectedRevision = requireExpectedPlatformRevision(request, "schedule", existing);
+      const updated = await patchScheduler(
+        scheduleId,
+        { ...patch, ...(hasExpectedRevision && { expected_version: existing.version ?? 1 }) },
+        callerToken(session),
+      );
 
       const agents = await getCollection<{ _id: string; name?: string }>("dynamic_agents");
       const agent = await agents.findOne(

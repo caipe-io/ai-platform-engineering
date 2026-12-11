@@ -46,6 +46,7 @@ afterEach(() => {
   delete process.env.OIDC_ISSUER;
   delete process.env.OIDC_CLIENT_ID;
   delete process.env.OIDC_ACCEPTED_AUDIENCES;
+  delete process.env.OIDC_ADDITIONAL_JWKS;
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const mod = require('../jwt-validation');
@@ -53,6 +54,90 @@ afterEach(() => {
 });
 
 describe('validateBearerJWT audience handling', () => {
+  it('requires an issuer- and client-bound linked human OBO access token for prompt chat', async () => {
+    process.env.OIDC_ISSUER = 'https://idp.example.test/realms/example';
+    const options = { linkedBot: { audience: 'example-platform', client: 'example-slack' } };
+    const payload = {
+      sub: 'linked-user', typ: 'Bearer', email: 'user@example.test', preferred_username: 'linked-user', azp: 'example-slack',
+    };
+    for (const actor of [{}, { act: { sub: 'bot', preferred_username: 'service-account-example-slack' } }]) {
+      jest.mocked(jwtVerify).mockResolvedValueOnce({ payload: { ...payload, ...actor }, protectedHeader: { alg: 'RS256' } });
+      await expect(validateBearerJWT('example', options)).resolves.toMatchObject({ sub: 'linked-user' });
+      expect(jwtVerify).toHaveBeenLastCalledWith('example', 'mock-jwks', {
+        issuer: process.env.OIDC_ISSUER, audience: 'example-platform', requiredClaims: ['sub', 'exp'],
+      });
+    }
+    for (const claims of [
+      { azp: 'example-webex' },
+      { typ: 'ID' },
+      { preferred_username: 'service-account-example-slack' },
+      { act: { sub: 'delegate', client_id: 'other-bot' } },
+      { act: { client_id: 'example-slack', act: { sub: 'another-actor' } } },
+      { may_act: { sub: 'delegate' } },
+    ]) {
+      jest.mocked(jwtVerify).mockResolvedValueOnce({
+        payload: { ...payload, ...claims }, protectedHeader: { alg: 'RS256' },
+      });
+      await expect(validateBearerJWT('example', options)).rejects.toMatchObject({ statusCode: 401 });
+    }
+  });
+
+  it('validates scoped OAuth access for a direct human MCP client only', async () => {
+    const audience = 'https://app.example.test/api/mcp';
+    const scope = 'caipe-mcp-dcr';
+    const payload = {
+      aud: audience, scope, sub: 'test-user', sid: 'session', azp: 'client', typ: 'Bearer',
+      email: 'user@example.test', preferred_username: 'test-user',
+    };
+    process.env.OIDC_ISSUER = 'https://idp.example.test/realms/example';
+    process.env.OIDC_CLIENT_ID = 'first-party';
+    const options = { resource: { audience, scope } };
+    const mockPayload = (overrides: Record<string, unknown> = {}) => {
+      jest.mocked(jwtVerify).mockResolvedValueOnce({
+        payload: { ...payload, ...overrides }, protectedHeader: { alg: 'RS256' },
+      });
+    };
+
+    mockPayload();
+    await expect(validateBearerJWT('example', options)).resolves.toMatchObject({ sub: 'test-user' });
+    expect(jwtVerify).toHaveBeenLastCalledWith('example', 'mock-jwks', {
+      issuer: process.env.OIDC_ISSUER, audience, requiredClaims: ['sub', 'exp'],
+    });
+    for (const claims of [
+      { aud: ['first-party', audience] },
+      { typ: 'ID' },
+      { cnf: { jkt: 'proof-key' } },
+      { act: { sub: 'delegate' } },
+      { may_act: { sub: 'delegate' } },
+      { preferred_username: 'service-account-example' },
+      { sid: undefined },
+    ]) {
+      mockPayload(claims);
+      await expect(validateBearerJWT('example', options)).rejects.toMatchObject({ statusCode: 401 });
+    }
+    mockPayload({ scope: 'unrelated' });
+    await expect(validateBearerJWT('example', options)).rejects.toMatchObject({ statusCode: 403 });
+    mockPayload();
+    await expect(validateBearerJWT('example')).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('requires the primary issuer, audience, subject and expiry for Platform MCP', async () => {
+    process.env.OIDC_ISSUER = 'https://idp.example.com';
+    process.env.OIDC_CLIENT_ID = 'example-platform';
+    process.env.OIDC_ADDITIONAL_JWKS = 'https://legacy.example.com/jwks';
+    await validateBearerJWT('example-token', { requirePrimaryAudience: true });
+    expect(capturedOptions).toMatchObject({
+      issuer: 'https://idp.example.com', audience: ['example-platform'], requiredClaims: ['sub', 'exp'],
+    });
+    jest.mocked(jwtVerify).mockRejectedValueOnce(new Error('no applicable key found'));
+    await expect(validateBearerJWT('unrelated-token', { requirePrimaryAudience: true })).rejects.toThrow('no applicable key found');
+  });
+
+  it('refuses to validate Platform MCP tokens without a configured audience', async () => {
+    process.env.OIDC_ISSUER = 'https://idp.example.com';
+    await expect(validateBearerJWT('example-token', { requirePrimaryAudience: true })).rejects.toThrow('bearer audience');
+  });
+
   it('passes OIDC_CLIENT_ID as audience when no OIDC_ACCEPTED_AUDIENCES', async () => {
     process.env.OIDC_ISSUER = 'https://idp.example.com';
     process.env.OIDC_CLIENT_ID = 'my-client-id';

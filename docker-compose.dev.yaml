@@ -577,6 +577,8 @@ services:
       # Generate a secret with: openssl rand -base64 32
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-caipe-dev-secret-change-in-production}
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      - CAIPE_PLATFORM_MCP_ENABLED=${CAIPE_PLATFORM_MCP_ENABLED:-false}
+      - CAIPE_PLATFORM_MCP_OAUTH_ENABLED=${MCP_DCR_ENABLED:-false}
       # SSO Configuration - reads from .env file
       # The app reads SSO_ENABLED, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_ISSUER directly
       - SSO_ENABLED=${SSO_ENABLED:-false}
@@ -893,6 +895,8 @@ services:
       - AGENTIC_APP_TOKEN_SECRET=${AGENTIC_APP_TOKEN_SECRET:-local-agentic-app-token-secret-change-me}
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-caipe-dev-secret-change-in-production}
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      - CAIPE_PLATFORM_MCP_ENABLED=${CAIPE_PLATFORM_MCP_ENABLED:-false}
+      - CAIPE_PLATFORM_MCP_OAUTH_ENABLED=${MCP_DCR_ENABLED:-false}
       - SSO_ENABLED=${SSO_ENABLED:-false}
       - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
@@ -1184,6 +1188,7 @@ services:
     volumes:
       # Mount source for hot reload in development
       - ./ai_platform_engineering/dynamic_agents/src:/app/dynamic_agents/src
+      - ./docs/docs:/app/help-docs:ro
       - ${HOME}/.aws:/home/app/.aws:ro
       # Spec 102 — PDP-unavailable fallback (no-op in dev).
       - ${RBAC_FALLBACK_FILE:-/dev/null}:/etc/keycloak/realm-config-extras.json:ro
@@ -2505,6 +2510,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: admin
       KC_HEALTH_ENABLED: "true"
       KC_LOG_LEVEL: info
+      KC_FEATURES: "${KEYCLOAK_FEATURES:-token-exchange,admin-fine-grained-authz:v1}"
       # Persist KC state in Postgres instead of the ephemeral embedded H2 DB.
       # Without this, every container recreate wipes users, roles, role
       # assignments, per-team client scopes, identity links, etc. — and
@@ -2522,7 +2528,7 @@ services:
     # `--import-realm` is still safe with a durable DB: KC only imports on
     # an empty realm, so subsequent boots become idempotent no-ops and your
     # runtime mutations (teams, role assignments, identity links) survive.
-    command: ["start-dev", "--import-realm", "--http-port", "7080", "--https-port", "7443", "--features=token-exchange,admin-fine-grained-authz:v1"]
+    command: ["start-dev", "--import-realm", "--http-port", "7080", "--https-port", "7443"]
     volumes:
       - ./charts/ai-platform-engineering/charts/keycloak/realm-config.json:/opt/keycloak/data/import/realm-config.json:ro
       - ./deploy/keycloak/themes/caipe:/opt/keycloak/themes/caipe:ro
@@ -2598,6 +2604,8 @@ services:
       KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID: ${KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID:-caipe-platform}
       KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET: ${KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET:-caipe-platform-dev-secret}
       KEYCLOAK_ADMIN_API_CLIENTS: '["caipe-platform"]'
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-false}
+      MCP_DCR_RESOURCE_URL: ${MCP_DCR_RESOURCE_URL:-}
       IDP_ALIAS: ${IDP_ALIAS:-}
       IDP_DISPLAY_NAME: ${IDP_DISPLAY_NAME:-}
       IDP_ISSUER: ${IDP_ISSUER:-}
