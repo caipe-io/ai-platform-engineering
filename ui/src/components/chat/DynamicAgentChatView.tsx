@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { useChatCoordination } from "@/hooks/use-chat-coordination";
 import { TeamRoom } from "@/components/chat/team-room/TeamRoom";
+import { useTeamRoomOpen } from "@/components/chat/team-room/use-team-room-open";
 import { Users } from "lucide-react";
 
 interface ChatViewProps {
@@ -67,16 +68,8 @@ export function ChatView({
   const options = app?.assistantOptions;
   const { requestOptions, composerHeader } = useAssistantComposerOptions(options, configuration, app?.appId);
   const assistantLabel = app ? app.assistantLabel?.trim() || "Ask CAIPE" : undefined;
-  // The Team Room opens for a live @team turn unless the owner closed it in this chat.
-  const [room, setRoom] = useState({ conversationId, open: false, closed: false });
-  const roomState = room.conversationId === conversationId ? room : { conversationId, open: false, closed: false };
   const roomAvailable = Boolean(coordination.slimTeamAvailable && coordination.canManage && !readOnly);
-  const liveTeamTurn = Boolean(coordination.slimActivity?.[0]?.live);
-  // Keep an auto-opened room after the turn finishes so its replay stays in view.
-  if (roomAvailable && liveTeamTurn && !roomState.open && !roomState.closed) {
-    setRoom({ conversationId, open: true, closed: false });
-  }
-  const roomOpen = roomAvailable && (roomState.open || (liveTeamTurn && !roomState.closed));
+  const [roomOpen, setRoomOpen] = useTeamRoomOpen(conversationId, roomAvailable, coordination.slimActivity);
 
   const handleCollapse = useCallback((collapsed: boolean) => {
     // Enable transition for programmatic expand/collapse, disable after animation
@@ -94,10 +87,6 @@ export function ChatView({
   useEffect(() => {
     if (roomOpen) contextPanelRef.current?.expand();
   }, [roomOpen, contextPanelRef]);
-  const setRoomOpen = useCallback(
-    (open: boolean) => setRoom({ conversationId, open, closed: !open }),
-    [conversationId],
-  );
 
   const isDisabled = recipientId === selectedAgentId
     ? agentNotFound || agentUnavailable || agent?.enabled === false

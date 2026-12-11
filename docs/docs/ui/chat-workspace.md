@@ -331,10 +331,10 @@ prints. Operator steps: `deploy/agentbridge-slim/README.md`.
 #### Team room
 
 The chat owner sees a **Team Room** tab in the Workspace, between
-**Agent Teams** and **Agent info**. It opens by itself when an `@team` turn
-starts, expanding a collapsed Workspace, unless the owner closed it in this
-chat. Closing the room, or choosing another tab, keeps it from reopening
-by itself in this chat until the owner opens it again.
+**Agent Teams** and **Agent info**. Each `@team` turn switches the
+Workspace to it, expanding a collapsed Workspace. Closing the room, or
+choosing another tab, keeps it closed for that turn only; the next `@team`
+turn switches to it again.
 
 - **Graph:** one node per teammate (waiting, working, done, or sat out). Edges
   are dashed while work is sent and solid once SLIM confirms delivery. Replies
