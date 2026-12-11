@@ -1,6 +1,9 @@
 /** @jest-environment node */
 import { admitTeammates } from "../team-admission.server";
 
+// Placeholder Ed25519 did:key values: valid format, not real identities.
+const exampleDid = (digit: string) => `did:key:z6Mk${digit.repeat(44)}`;
+
 const mockUse = jest.fn();
 const mockParticipants = jest.fn();
 const mockCid = jest.fn();
@@ -12,8 +15,8 @@ jest.mock("@/lib/audit", () => ({ getAuditBackend: () => ({ write: mockAuditWrit
 
 const review = "a2a-remote-review";
 const risk = "a2a-remote-risk";
-const didReview = "did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76";
-const didRisk = "did:key:z6Mkeb6dsrBTX95vPgLiZAcgRr6XJthFm1czoqFEx34DQtRo";
+const didReview = exampleDid("1");
+const didRisk = exampleDid("2");
 const cid = "baeareiexampleexampleexample";
 const roster = [{ agent_id: review, role: "reviewer" }, { agent_id: risk, role: "risk" }];
 const identities = new Map([[review, { did: didReview, cid }], [risk, { did: didRisk, cid }]]);
@@ -112,7 +115,7 @@ describe("revocation and rotation reach the next turn", () => {
   });
 
   it("hands out the rotated DID, never the old one", async () => {
-    const rotated = "did:key:z6Mkef1w29eU7SP9XmbDzTwbiisHZ3uTS5JpNEuu1R6pADkW";
+    const rotated = exampleDid("3");
     const next = await admitTeammates(input({ identities: new Map([[review, { did: didReview, cid }], [risk, { did: rotated, cid }]]) }));
     expect(next.admitted.find(peer => peer.agent_id === risk)?.did).toBe(rotated);
   });

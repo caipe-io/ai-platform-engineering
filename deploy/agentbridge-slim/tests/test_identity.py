@@ -9,7 +9,7 @@ from provision_identity import main as provision_main
 # RFC 8032 test 1 secret key, and its well-known did:key.
 RFC8032_SEED = base64.b64encode(bytes.fromhex(
     "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")).decode()
-RFC8032_DID = "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw"
+RFC8032_DID = "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw"  # gitleaks:allow - RFC 8032 test vector public key, not a secret
 
 
 def test_derives_the_standard_ed25519_did_key() -> None:

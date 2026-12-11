@@ -13,8 +13,15 @@ from team_worker import ActorResult, Member, TeamRequest, run_team
 
 FAKE = Path(__file__).with_name("fake_agentbridge.py")
 GROUP = "0123456789abcdef0123456789abcdef"
-DID = "did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76"
-OTHER_DID = "did:key:z6Mkeb6dsrBTX95vPgLiZAcgRr6XJthFm1czoqFEx34DQtRo"
+
+
+def example_did(digit: str) -> str:
+    """Placeholder Ed25519 did:key: valid format, not a real identity."""
+    return "did:key:z6Mk" + digit * 44
+
+
+DID = example_did("1")
+OTHER_DID = example_did("2")
 
 
 class FakeToken:
@@ -125,7 +132,7 @@ async def test_fails_the_turn_when_every_teammate_is_refused(node) -> None:
 
 
 async def test_fails_when_agentbridge_presents_a_different_identity(node) -> None:
-    node["install_bridge"](reported_did="did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76")
+    node["install_bridge"](reported_did=DID)
     with pytest.raises(HTTPException):
         await run([teammate(node["keys"], "summarizer", 1)])
 

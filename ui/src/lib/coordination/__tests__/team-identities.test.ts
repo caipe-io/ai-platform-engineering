@@ -1,8 +1,11 @@
 /** @jest-environment node */
 import { readTeamIdentities, TEAM_IDENTITY_CONFIG_INVALID } from "../team-identities.server";
 
-const didA = "did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76";
-const didB = "did:key:z6Mkeb6dsrBTX95vPgLiZAcgRr6XJthFm1czoqFEx34DQtRo";
+// Placeholder Ed25519 did:key values: valid format, not real identities.
+const exampleDid = (digit: string) => `did:key:z6Mk${digit.repeat(44)}`;
+
+const didA = exampleDid("1");
+const didB = exampleDid("2");
 const cid = "baeareiexampleexampleexample";
 
 it("reads bindings keyed by chat agent id", () => {

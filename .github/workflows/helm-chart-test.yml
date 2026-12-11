@@ -300,7 +300,7 @@ jobs:
             profiles: {a2a-remote-example-review: reviewer}
             identities:
               a2a-remote-example-review:
-                did: did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76
+                did: did:key:z6Mk11111111111111111111111111111111111111111111
                 cid: baeareiexampleexampleexample
         YAML
         common=(--set tags.caipe-ui=true --set tags.keycloak=true --set tags.rag-stack=false --set keycloak.admin.secretRef=kc-admin)

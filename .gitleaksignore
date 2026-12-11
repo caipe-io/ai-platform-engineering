@@ -10,3 +10,18 @@
 da7ad6adcffe1eeac8cf036d2768de7945429c97:ui/src/lib/server/__tests__/request-header-screening.test.ts:gitlab-pat:33
 da7ad6adcffe1eeac8cf036d2768de7945429c97:ui/src/lib/server/__tests__/request-header-screening.test.ts:gitlab-runner-authentication-token:34
 da7ad6adcffe1eeac8cf036d2768de7945429c97:ui/src/lib/server/__tests__/request-header-screening.test.ts:gitlab-pat:52
+# Public Ed25519 did:key identifiers in Agent Team identity tests and the Helm CI fixture (not secrets).
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/slim-team.test.ts:generic-api-key:280
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/slim-team.test.ts:generic-api-key:41
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/slim-team.test.ts:generic-api-key:42
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/team-admission.test.ts:generic-api-key:115
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/team-admission.test.ts:generic-api-key:15
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/team-admission.test.ts:generic-api-key:16
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/team-identities.test.ts:generic-api-key:4
+095a5443cab01d5c0ab8c74a0e5883eb27fe5687:ui/src/lib/coordination/__tests__/team-identities.test.ts:generic-api-key:5
+33b86f5fd1dabf7e29c4cca3fcbfe0d96e07df9a:deploy/agentbridge-slim/tests/test_identity.py:generic-api-key:12
+33b86f5fd1dabf7e29c4cca3fcbfe0d96e07df9a:deploy/agentbridge-slim/tests/test_team_worker.py:generic-api-key:127
+33b86f5fd1dabf7e29c4cca3fcbfe0d96e07df9a:deploy/agentbridge-slim/tests/test_team_worker.py:generic-api-key:16
+33b86f5fd1dabf7e29c4cca3fcbfe0d96e07df9a:deploy/agentbridge-slim/tests/test_team_worker.py:generic-api-key:17
+746f34666b07ea24f9ec8b18ad8509a22c988582:ui/src/lib/coordination/__tests__/slim-team.test.ts:generic-api-key:307
+c6b5b68ffd2dea88d136ff74695768a67f82ea8e:.github/workflows/helm-chart-test.yml:generic-api-key:303

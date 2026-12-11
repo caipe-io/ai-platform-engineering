@@ -5,6 +5,9 @@ import { createServer } from "node:http";
 import { hasSlimTeammates, prepareSlimTeamTurn } from "../slim-team.server";
 import { listSlimTeamActivity } from "../slim-activity.server";
 
+// Placeholder Ed25519 did:key values: valid format, not real identities.
+const exampleDid = (digit: string) => `did:key:z6Mk${digit.repeat(44)}`;
+
 const mockAccess = jest.fn();
 const mockOwner = jest.fn();
 const mockUse = jest.fn();
@@ -38,8 +41,8 @@ jest.mock("@/lib/mongodb", () => ({ getCollection: async () => ({
 const summary = "a2a-remote-summary";
 const review = "a2a-remote-review";
 const cid = "baeareiexampleexampleexample";
-const summaryDid = "did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76";
-const reviewDid = "did:key:z6Mkeb6dsrBTX95vPgLiZAcgRr6XJthFm1czoqFEx34DQtRo";
+const summaryDid = exampleDid("1");
+const reviewDid = exampleDid("2");
 const auth = { subject: "example-owner", email: "owner@example.test" };
 const fence = { _id: "test-fence", generation: "test-generation" };
 const policy = { _id: "example-chat", mode: "team" as const, owner: auth.subject,
@@ -279,7 +282,7 @@ it("drops a teammate the worker refused for an unrecognised identity", async () 
 
 it("rejects a run whose identities differ from the bound DIDs", async () => {
   const { outcome } = await runWithWorker(members => ({
-    result: teamResult(members, { identities: members.map(({ role }) => ({ role, did: "did:key:z6Mkef1w29eU7SP9XmbDzTwbiisHZ3uTS5JpNEuu1R6pADkW" })) }),
+    result: teamResult(members, { identities: members.map(({ role }) => ({ role, did: exampleDid("3") })) }),
   }), () => prepareSlimTeamTurn(body, auth, fence, policy));
   expect(outcome).toMatchObject({ statusCode: 502 });
 });
@@ -304,7 +307,7 @@ it("withholds a teammate whose access is revoked while the team runs", async () 
 
 describe("reply round", () => {
   const risk = "a2a-remote-risk";
-  const riskDid = "did:key:z6Mkef1w29eU7SP9XmbDzTwbiisHZ3uTS5JpNEuu1R6pADkW";
+  const riskDid = exampleDid("3");
   const turnBody = { ...body, turn_id: "example-turn" };
   const replyFrames = [
     { type: "started", role: "reviewer" }, { type: "started", role: "risk" },
