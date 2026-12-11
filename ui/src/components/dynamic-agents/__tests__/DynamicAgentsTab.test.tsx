@@ -135,6 +135,35 @@ describe("DynamicAgentsTab search + pagination", () => {
     });
   });
 
+  it("uses the selected card grid while agents are loading", async () => {
+    localStorage.removeItem("caipe:agent-catalog-view:test-user");
+    localStorage.setItem("caipe:agent-catalog-card-size:test-user", "comfortable");
+    let resolveFetch!: (response: Response) => void;
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+
+    render(<DynamicAgentsTab />);
+
+    const skeleton = screen.getByTestId("agents-grid-skeleton");
+    const cards = within(skeleton).getAllByRole("article", { hidden: true });
+    const columns = cards[0].parentElement?.style.gridTemplateColumns;
+    expect(columns).toBe("repeat(auto-fill,minmax(min(100%,440px),1fr))");
+    expect(screen.queryByTestId("agents-list-skeleton")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveFetch(jsonResponse({
+        success: true,
+        data: { items: [makeAgent()], total: 1 },
+      }));
+    });
+
+    expect(screen.getByLabelText("Agent catalog").style.gridTemplateColumns).toBe(columns);
+    expect(skeleton).not.toBeInTheDocument();
+  });
+
   it("fetches agents on mount with default page and page_size params", async () => {
     render(<DynamicAgentsTab />);
 

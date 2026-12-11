@@ -37,7 +37,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from dynamic_agents.auth.token_context import current_traceparent, current_user_token
+from dynamic_agents.auth.token_context import (
+    current_traceparent,
+    current_user_token,
+    platform_bot_chat_ticket,
+    platform_chat_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +59,53 @@ DA_REQUIRE_BEARER = os.environ.get("DA_REQUIRE_BEARER", "").strip().lower() in (
 # Probe / observability endpoints must stay reachable without auth so Docker
 # healthchecks and Prometheus scrapes do not flap when bearer enforcement is on.
 PUBLIC_PATHS = frozenset({"/health", "/healthz", "/readyz", "/metrics"})
+PLATFORM_CHAT_PATHS = frozenset({
+    "/api/v1/chat/stream/start",
+    "/api/v1/chat/stream/resume",
+    "/api/v1/chat/platform-helper/stream",
+})
+
+
+def _platform_chat_bearer(request: Request, token: str | None) -> str | None:
+    """Require a verified direct user independently of the BFF feature header."""
+    if (
+        not token
+        or request.method != "POST"
+        or request.url.path not in PLATFORM_CHAT_PATHS
+        or request.headers.get("X-Caipe-Platform-Mcp") != "1"
+    ):
+        return None
+    claims = request.state.verified_bearer_claims
+    subject = claims.get("sub")
+    if (
+        not isinstance(subject, str)
+        or not subject.strip()
+        or "act" in claims
+        or "may_act" in claims
+        or str(claims.get("preferred_username", "")).startswith("service-account-")
+    ):
+        return None
+    return token
+
+
+def _bot_chat_ticket(request: Request, token: str | None) -> str | None:
+    """Forward admission only for verified human bearers on native chat streams."""
+    ticket = request.headers.get("X-Caipe-Platform-Bot-Chat", "")
+    if (
+        not token
+        or request.method != "POST"
+        or request.url.path not in {"/api/v1/chat/stream/start", "/api/v1/chat/stream/resume"}
+        or len(ticket) != 64
+        or any(character not in "0123456789abcdef" for character in ticket)
+    ):
+        return None
+    claims = request.state.verified_bearer_claims
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject.strip() or str(
+        claims.get("preferred_username", "")
+    ).startswith("service-account-"):
+        return None
+    return ticket
 
 
 def _validate_bearer_or_none(token: str) -> dict | None:
@@ -83,7 +135,8 @@ class JwtAuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         request.state.verified_bearer_claims = None
-        if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        if (request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS
+                or (request.method == "GET" and request.url.path == "/api/v1/builtin-tools")):
             return await call_next(request)
 
         authorization = request.headers.get("authorization", "")
@@ -140,8 +193,13 @@ class JwtAuthMiddleware(BaseHTTPMiddleware):
         traceparent = request.headers.get("traceparent")
         trace_ctx_token = current_traceparent.set(traceparent if traceparent else None)
         ctx_token = current_user_token.set(token)
+        bot_ticket = _bot_chat_ticket(request, token)
+        bot_ctx_token = platform_bot_chat_ticket.set(bot_ticket)
+        platform_ctx_token = platform_chat_token.set(token if bot_ticket else _platform_chat_bearer(request, token))
         try:
             return await call_next(request)
         finally:
+            platform_chat_token.reset(platform_ctx_token)
+            platform_bot_chat_ticket.reset(bot_ctx_token)
             current_user_token.reset(ctx_token)
             current_traceparent.reset(trace_ctx_token)

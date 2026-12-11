@@ -884,6 +884,20 @@ pre code.hljs {
   text-shadow: none;
 }
 
+/* The composer border indicates focus even when interface shadows are disabled. */
+textarea[data-chat-composer-input]:focus {
+  --tw-inset-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
+  --tw-ring-shadow: 0 0 #0000;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+[data-chat-composer]:has(textarea[data-chat-composer-input]:focus-visible) {
+  border-color: hsl(var(--foreground) / 65%);
+}
+
 /* Focus-within for form groups */
 .focus-within-ring:focus-within {
   @apply ring-2 ring-ring ring-offset-2 ring-offset-background;

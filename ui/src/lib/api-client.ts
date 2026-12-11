@@ -27,6 +27,9 @@ import type { AuthFailureAction,AuthFailureReason } from "./auth-error";
 import { debugLog } from "./debug-log";
 
 export type ConversationListFilter = 'web' | 'all' | 'autonomous' | 'scheduled' | 'api';
+export type TrashedConversation = Pick<Conversation, '_id' | 'title' | 'deleted_at'> & {
+  kind?: 'platform-helper';
+};
 
 /**
  * Thrown by {@link APIClient.request} for any non-OK response. Carries the
@@ -202,25 +205,27 @@ class APIClient {
     });
   }
 
-  async deleteConversation(id: string): Promise<{ deleted: boolean; permanent: boolean }> {
-    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}`, {
+  async deleteConversation(id: string, kind?: TrashedConversation['kind']): Promise<{ deleted: boolean; permanent: boolean }> {
+    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}${kind ? `?kind=${kind}` : ''}`, {
       method: 'DELETE',
     });
   }
 
-  async permanentDeleteConversation(id: string): Promise<{ deleted: boolean; permanent: boolean }> {
-    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}?permanent=true`, {
+  async permanentDeleteConversation(id: string, kind?: TrashedConversation['kind']): Promise<{ deleted: boolean; permanent: boolean }> {
+    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}?permanent=true${kind ? `&kind=${kind}` : ''}`, {
       method: 'DELETE',
     });
   }
 
-  async restoreConversation(id: string): Promise<Conversation> {
-    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}/restore`, {
+  async restoreConversation(id: string): Promise<Conversation>;
+  async restoreConversation(id: string, kind: TrashedConversation['kind']): Promise<Conversation | TrashedConversation>;
+  async restoreConversation(id: string, kind?: TrashedConversation['kind']): Promise<Conversation | TrashedConversation> {
+    return this.request(`/api/chat/conversations/${encodeURIComponent(id)}/restore${kind ? `?kind=${kind}` : ''}`, {
       method: 'POST',
     });
   }
 
-  async getTrash(params?: { page_size?: number }): Promise<PaginatedResponse<Conversation>> {
+  async getTrash(params?: { page_size?: number }): Promise<PaginatedResponse<TrashedConversation>> {
     const searchParams = new URLSearchParams();
     if (params?.page_size) searchParams.set('page_size', params.page_size.toString());
     const query = searchParams.toString();

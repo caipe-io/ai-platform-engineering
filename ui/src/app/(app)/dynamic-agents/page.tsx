@@ -21,6 +21,7 @@ import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
 import { useAdminTabGates } from "@/hooks/useAdminTabGates";
+import { MCP_SERVERS_TITLE_ID } from "@/lib/product-tour-catalog";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
 import { usePathname,useRouter,useSearchParams } from "next/navigation";
 import React from "react";
@@ -222,6 +223,7 @@ function DynamicAgentsPageContent() {
             actionsClassName={activeTab === "agents" ? "w-full xl:w-auto" : undefined}
             description={activeDescription}
             title={activeNavigationItem.label}
+            titleId={activeTab === "mcp-servers" && !selectedServerId ? MCP_SERVERS_TITLE_ID : undefined}
           />
         )}
         navigation={(

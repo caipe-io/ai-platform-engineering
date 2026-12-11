@@ -28,6 +28,7 @@ class AguiEventKind(Enum):
   TOOL_CALL_START = "tool_call_start"
   TOOL_CALL_ARGS = "tool_call_args"
   TOOL_CALL_END = "tool_call_end"
+  TOOL_CALL_RESULT = "tool_call_result"
   STEP_STARTED = "step_started"
   STEP_FINISHED = "step_finished"
   CUSTOM = "custom"
@@ -44,6 +45,7 @@ _EVENT_KIND_BY_TYPE = {
   SSEEventType.TOOL_CALL_START: AguiEventKind.TOOL_CALL_START,
   SSEEventType.TOOL_CALL_ARGS: AguiEventKind.TOOL_CALL_ARGS,
   SSEEventType.TOOL_CALL_END: AguiEventKind.TOOL_CALL_END,
+  SSEEventType.TOOL_CALL_RESULT: AguiEventKind.TOOL_CALL_RESULT,
   SSEEventType.STEP_STARTED: AguiEventKind.STEP_STARTED,
   SSEEventType.STEP_FINISHED: AguiEventKind.STEP_FINISHED,
   SSEEventType.CUSTOM: AguiEventKind.CUSTOM,

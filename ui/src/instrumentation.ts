@@ -13,6 +13,8 @@
  * See: https://nextjs.org/docs/app/guides/instrumentation
  */
 
+let helperRetentionTimer: ReturnType<typeof setInterval> | undefined;
+
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.AGENTIC_APPS_INSTALL_ENABLED === "true") {
@@ -38,4 +40,19 @@ export async function register() {
   startIdpSyncScheduler();
   const { startNotificationDeliveries } = await import("./lib/notifications/delivery.server");
   startNotificationDeliveries();
+
+  const { isMongoDBConfigured } = await import("./lib/mongodb");
+  if (isMongoDBConfigured && !helperRetentionTimer) {
+    const { HELPER_LIFECYCLE_SWEEP_INTERVAL_MS, sweepHelperConversationLifecycle } = await import(
+      "./lib/platform-helper-lifecycle.server"
+    );
+    const sweepHelperRetention = () => {
+      void sweepHelperConversationLifecycle().catch(error => {
+        console.error("[Helper retention] Cleanup will retry on a later pass", error);
+      });
+    };
+    helperRetentionTimer = setInterval(sweepHelperRetention, HELPER_LIFECYCLE_SWEEP_INTERVAL_MS);
+    helperRetentionTimer.unref?.();
+    sweepHelperRetention();
+  }
 }

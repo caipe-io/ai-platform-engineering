@@ -119,7 +119,8 @@ export async function POST(request: NextRequest) {
   }
 
   // ---- Build prompt + call backend ---------------------------------------
-  const userMessage = task.buildUserMessage(context);
+  const userMessage = task.buildUserMessage(context, auth.bearerToken);
+  if (!userMessage) return jsonError(400, "Enter text to generate a suggestion.");
   const model = await resolveLlmModel(undefined, task.defaultModel(process.env));
 
   // When the task feeds a graded surface, append the live AI Review rubric to
@@ -171,7 +172,7 @@ export async function POST(request: NextRequest) {
           system_prompt: systemPrompt,
           user_message: userMessage,
           model,
-        });
+        }, task.timeoutMs);
 
         if (result.ok !== true) {
           send("error", { message: result.detail });
@@ -179,7 +180,7 @@ export async function POST(request: NextRequest) {
         }
 
         const content = task.postProcess
-          ? task.postProcess(result.content)
+          ? task.postProcess(result.content, auth.bearerToken)
           : result.content;
 
         const CHUNK = 200;

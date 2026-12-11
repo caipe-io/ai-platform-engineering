@@ -70,6 +70,7 @@ import { PlatformAccessSettings } from "@/components/settings/sections/PlatformA
 import { ConnectionGuidanceSettings } from "@/components/agentic-apps/ConnectionGuidanceSettings";
 import { PlatformAnnouncementsSettings } from "@/components/settings/sections/PlatformAnnouncementsSettings";
 import { PlatformDefaultsSettings } from "@/components/settings/sections/PlatformDefaultsSettings";
+import { PlatformHelperSettings } from "@/components/settings/sections/PlatformHelperSettings";
 import { Button } from "@/components/ui/button";
 import {
   BuiltInResourceHint,
@@ -1654,6 +1655,7 @@ function AdminPage() {
 
               {tabGateValues.platform_settings && (
                 <TabsContent value="defaults" className="space-y-4">
+                  <PlatformHelperSettings readOnly={isSimulationActive} />
                   <PlatformDefaultsSettings readOnly={isSimulationActive} />
                   <SeasonalThemeSettings readOnly={isSimulationActive} />
                   <ConnectionGuidanceSettings readOnly={isSimulationActive} />

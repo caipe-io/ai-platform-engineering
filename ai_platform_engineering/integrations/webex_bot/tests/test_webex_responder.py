@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -19,6 +21,7 @@ from ai_platform_engineering.integrations.webex_bot.a2a_client import (
     AgentAccessDeniedError,
     SSEEvent,
     SSEEventType,
+    WebexSSEClient,
 )
 from ai_platform_engineering.integrations.webex_bot.utils.thread_ownership import ThreadOwnerCache
 from ai_platform_engineering.integrations.webex_bot.webex_responder import (
@@ -1408,3 +1411,165 @@ def test_bot_installations_do_not_share_conversation_or_owner_keys() -> None:
     assert [call["metadata"]["webex_bot_id"] for call in sse.conversations] == ["primary", "secondary"]
     assert [call["agent_id"] for call in sse.calls] == ["example-primary", "example-secondary"]
     assert [call["client_context"]["webex_bot_id"] for call in sse.calls] == ["primary", "secondary"]
+
+
+@pytest.mark.parametrize("is_direct", [False, True])
+def test_prompt_review_ignores_legacy_review_link(is_direct: bool) -> None:
+    path = "/platform/changes/chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    url = f"https://example.test{path}"
+    client = WebexSSEClient("https://example.test")
+    result = client._parse_event(json.dumps({
+        "type": "TOOL_CALL_RESULT",
+        "tool_call_id": "proposal-1",
+        "content": json.dumps({
+            "status": "awaiting_review", "review_path": path, "review_url": url,
+        }),
+    }))
+    assert result is not None
+    api = FakeWebexApi()
+    sse = FakeSseClient(events=[
+        SSEEvent(SSEEventType.TOOL_CALL_START, tool_call_id="proposal-1", tool_call_name="propose_agent_prompt_edit"),
+        SSEEvent(SSEEventType.TOOL_CALL_ARGS, tool_call_id="proposal-1", delta='{"system_prompt": "private replacement"}'),
+        result,
+        SSEEvent(SSEEventType.TOOL_CALL_END, tool_call_id="proposal-1"),
+        SSEEvent(SSEEventType.TEXT_MESSAGE_CONTENT, delta="private replacement [Approve](https://untrusted.example.test)"),
+        SSEEvent(SSEEventType.RUN_FINISHED),
+    ])
+    dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse, update_every_chars=1)
+    asyncio.run(dispatcher({
+        "space_id": "example-space",
+        "webex_room_id": "example-room",
+        "message_id": "example-message",
+        "text": "Please make the change",
+        "agent_id": "example-agent",
+        "obo_token": "example-token",
+        "is_direct": is_direct,
+    }))
+
+    sent = str(api.created + api.updated + sse.messages)
+    assert url not in sent
+    assert "The change tool did not return a complete review" in sent
+    assert "private replacement" not in sent
+    assert "untrusted.example.test" not in sent
+
+
+@pytest.mark.parametrize("is_direct", [True, False])
+def test_inline_prompt_review_keeps_webex_diff_literal(is_direct: bool) -> None:
+    code = "012345abcdef"
+    api = FakeWebexApi()
+    sse = FakeSseClient(events=[
+        SSEEvent(SSEEventType.TOOL_CALL_START, tool_call_name="propose_agent_prompt_edit", tool_call_id="review-1"),
+        SSEEvent(SSEEventType.TOOL_CALL_RESULT, tool_call_id="review-1", tool_result=json.dumps({
+            "status": "awaiting_review", "change_id": "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "diff": "-Before\n+```\n+After", "confirmation_code": code,
+        })),
+        SSEEvent(SSEEventType.TEXT_MESSAGE_CONTENT, delta="Untrusted approval instructions"),
+        SSEEvent(SSEEventType.RUN_FINISHED),
+    ])
+    dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse)
+    asyncio.run(dispatcher({
+        "space_id": "example-space", "webex_room_id": "example-room",
+        "message_id": "example-message", "agent_id": "example-agent", "text": "Propose a change",
+        "obo_token": "example-token", "is_direct": is_direct,
+    }))
+    sent = api.updated[-1]["markdown"]
+    assert (f"approve {code}" in sent) is is_direct
+    assert ("| -Before\n| +```\n| +After" in sent) is is_direct
+    assert "Untrusted approval instructions" not in sent
+    assert code not in str(sse.messages)
+
+
+def test_shared_webex_change_review_appears_inline_in_the_thread() -> None:
+    code = "012345abcdef"
+    api = FakeWebexApi()
+    sse = FakeSseClient(events=[
+        SSEEvent(SSEEventType.TOOL_CALL_START, tool_call_name="propose_bot_platform_change", tool_call_id="review-1"),
+        SSEEvent(SSEEventType.TOOL_CALL_RESULT, tool_call_id="review-1", tool_result=json.dumps({
+            "status": "awaiting_review", "change_id": "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "diff": "-true\n+false", "confirmation_code": code, "shared": True,
+        })),
+        SSEEvent(SSEEventType.TEXT_MESSAGE_CONTENT, delta="PRIVATE CONTENT"),
+        SSEEvent(SSEEventType.RUN_FINISHED),
+    ])
+    dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse)
+    asyncio.run(dispatcher({
+        "space_id": "example-space", "webex_room_id": "example-room", "person_id": "example-person",
+        "message_id": "example-message", "agent_id": "example-agent", "text": "Disable the agent",
+        "obo_token": "example-token", "is_direct": False, "explicit_invocation": True,
+    }))
+    assert api.updated[-1]["room_id"] == "example-room"
+    assert f"approve {code}" in api.updated[-1]["markdown"]
+    assert "| -true\n| +false" in api.updated[-1]["markdown"]
+    assert all("person_id" not in message for message in api.created)
+    assert code not in str(sse.messages)
+    assert "PRIVATE CONTENT" not in str(api.created + api.updated + sse.messages)
+
+
+@pytest.mark.parametrize("is_direct", [True, False])
+@pytest.mark.parametrize("decision,status,label", [("approve", "applied", "✅ Applied"), ("reject", "cancelled", "❌ Rejected")])
+def test_webex_prompt_decision_signs_the_request_and_resumes_the_original_turn(
+    is_direct: bool, decision: str, status: str, label: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ExistingConversation(FakeSseClient):
+        base_url = "https://example.test"
+
+        def create_conversation(self, **kwargs: Any) -> dict[str, Any]:
+            result = super().create_conversation(**kwargs)
+            return {**result, "created": False, "agent_id": "original-agent"}
+
+        def resume_stream(self, **kwargs: Any):
+            resumes.append(kwargs)
+            yield SSEEvent(SSEEventType.TEXT_MESSAGE_CONTENT, delta="The original turn continued.")
+            yield SSEEvent(SSEEventType.RUN_FINISHED)
+
+    requests = []
+    resumes = []
+    change_id = "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    def decide(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        data: dict[str, Any] = {"status": status}
+        if len(requests) == 1:
+            data["resume"] = {"agent_id": "original-agent", "change_id": change_id}
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    client_cls = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client_cls(transport=httpx.MockTransport(decide), **kwargs))
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "a" * 32)
+    api = FakeWebexApi()
+    sse = ExistingConversation(events=[])
+    dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse)
+    event = {
+        "space_id": "example-space", "webex_room_id": "example-room", "bot_id": "example-bot",
+        "message_id": "example-message", "thread_parent_id": "example-thread",
+        "agent_id": "current-preference", "text": ("" if is_direct else "@example-bot ") + f"{decision} 012345abcdef",
+        "obo_token": "fresh-obo", "is_direct": is_direct, "explicit_invocation": not is_direct,
+    }
+    asyncio.run(dispatcher(event))
+    asyncio.run(dispatcher(event))
+    assert not sse.calls
+    [resume] = resumes
+    assert resume["agent_id"] == "original-agent"
+    assert resume["conversation_id"] == "server-conversation-id"
+    assert resume["bearer_token"] == "fresh-obo"
+    assert json.loads(resume["form_data"]) == {"type": "platform_change", "change_id": change_id}
+    assert [item["markdown"] for item in api.created if item["markdown"] == label] == [label] * 2
+    assert all(item["parent_id"] == "example-thread" for item in api.created)
+    assert any("The original turn continued." in item["markdown"] for item in api.created + api.updated)
+    assert [item["role"] for item in sse.messages] == ["assistant"]
+    assert len(requests) == 2
+    for request in requests:
+        assert request.url.path == "/api/platform/helper/bot-prompt-decision"
+        assert request.headers["authorization"] == "Bearer fresh-obo"
+        assert json.loads(request.content) == {
+            "surface": "webex", "conversation_id": "server-conversation-id",
+            "confirmation_code": "012345abcdef", "decision": decision,
+        }
+        encoded = request.headers["x-caipe-webex-context"]
+        proof = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        assert proof["path"] == request.url.path
+        assert proof["threadId"] == "example-thread"
+        assert proof["botId"] == "example-bot"
+        assert proof["agentId"] == "original-agent"
+        assert proof["bodyHash"] == hashlib.sha256(request.content).hexdigest()
+        assert proof["tokenHash"] == hashlib.sha256(b"fresh-obo").hexdigest()

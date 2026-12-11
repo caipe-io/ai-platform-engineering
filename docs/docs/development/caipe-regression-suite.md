@@ -44,7 +44,7 @@ test or mocked browser test does not prove a model, tool, workflow or bot works.
 
 Inventory enabled features **before** executing. `core` cases apply to every
 full run. Declare optional profiles: `deepagents`, `sdk-remote`, `sdk-acp`,
-`claude-code`, `agentcore`, `a2a`, `acp`, `app-assistant`, `rag`, `slack` and `webex`. A requested/enabled feature with missing prerequisites is
+`claude-code`, `agentcore`, `a2a`, `acp`, `app-assistant`, `rag`, `slack`, `webex`, and `platform-mcp`. A requested/enabled feature with missing prerequisites is
 BLOCKED, not excluded. Record why a profile is disabled or outside scope and the
 configuration evidence supporting that decision.
 
@@ -144,6 +144,7 @@ platform changes use an isolated deployment with explicit scope.
 | SVC-03 | service-accounts | Scope reduction, key rotation, revoke and delete invalidate old access and cached clients; unrelated machine identities keep their grants; no secret appears in audit or responses |
 | CRED-04 | core | Provider connection start/callback/test/disconnect and failed/expired state follow the deployed OAuth/PAT contract; ownership, CSRF and redaction hold without reconnecting existing users |
 | MCP-05 | core | Catalog discovery, tool schema/pagination, supported transport/auth and connection retry work; schema changes, oversized output and unavailable tools yield bounded actionable errors |
+| MCP-06 | platform-mcp | Connect as an individual, discover authorized resources, propose and approve configuration and Knowledge Bases changes, and verify secret filtering, expiration, revocation, and ownership checks from the helper, supported chat, and external clients |
 | AGT-05 | core | Builder create/validate/run/cancel/save/history/rerun preserve owned definitions and inputs; invalid schemas, inaccessible agent/tool/model references and foreign history cannot execute |
 | WF-05 | core | Workflow configuration, run history, variables and delegation enforce private/team/global policy where supported; snapshots and scheduled runs cannot retain revoked caller access |
 | SKL-03 | core | Configured hubs/templates import only permitted sources; file/version/scan views, scan overrides and update conflicts enforce roles; traversal, flagged archives and scanner failure cannot install partial unsafe state |
@@ -195,7 +196,7 @@ agent's text about its runtime.
 | KB-01 | rag | Ingest a tiny unique marker from an allowed source; final indexed results are searchable; owner/team/outsider policy and source deletion hold |
 | KB-02 | rag | Custom search tool grants follow private/team/global transitions; selected KB and source permissions are enforced on actual calls |
 | KB-03 | rag | Failed ingest request and per-document processing failure preserve retryability; checkpoint/job completion matches indexed documents, not HTTP acceptance alone |
-| KB-04 | rag | Collections and graph query/expand/reset/deep-link honor source/collection permissions; disabled graph, foreign entity, malformed cursor and backend outage reveal no hidden content |
+| KB-04 | rag | Collections and graph query/expand/reset/deep-link honor source/collection permissions; disabled graph, foreign entity, malformed cursor and backend outage reveal no hidden content. An unavailable RAG backend presents a retryable disconnected state |
 | KB-05 | rag | Ingestion source create/update/status/retry/cancel/delete and incremental deduplication work per provider/document type; credential expiry and partial extraction remain visible and retryable; the RAG state migration preserves durable state, gates writes until verification, and reports cutover progress in the admin UI |
 | KB-06 | rag | Retrieval filter/rerank/citation/source opening stay grounded and scoped; empty/no-match queries, deleted sources and publication transitions cannot return revoked content |
 | APP-01 | app-assistant | Launch existing and fresh iframe/native app declarations; sign-in/context, base paths, deep links, frame boundaries and disabled-app denial hold; sidebar app labels open the app, separate chevrons preserve disclosure state, and app-authorized sections follow the current viewer's access |

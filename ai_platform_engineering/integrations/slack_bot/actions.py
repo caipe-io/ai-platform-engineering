@@ -7,10 +7,11 @@ from __future__ import annotations
 from typing import Any
 
 from loguru import logger
+from slack_sdk.errors import SlackApiError
 
-from authorization import _bind_obo_for_handler
+from authorization import _bind_obo_for_handler, linked_review_bearer
 from channel_routing import _resolve_escalation
-from conversation import _call_ai, _resolve_conversation_id
+from conversation import _call_ai, _resolve_conversation_id, resume_platform_review
 from handler_dependencies import ActionDependencies
 from sse_client import SSEClient
 from utils import ai, slack_context, utils
@@ -18,6 +19,13 @@ from utils.config_models import Config
 from utils.escalation import execute_escalation
 from utils.hitl_handler import HITLCallbackHandler
 from utils.platform_settings import resolve_victorops_agent_id
+from utils.prompt_proposal import (
+  SLACK_REVIEW_ACTIONS,
+  SLACK_REVIEW_BLOCK_PREFIX,
+  parse_prompt_decision,
+  slack_review_action,
+  submit_prompt_decision,
+)
 from utils.scoring import regenerate_requested, submit_feedback_score
 from utils.session_manager import SessionManager
 
@@ -76,6 +84,87 @@ def handle_hitl_action(ack: Any, body: dict[str, Any], client: Any) -> None:
       logger.info(f"HITL action processed: {result}")
   except Exception as e:
     logger.exception(f"Error handling HITL action: {e}")
+
+
+def handle_platform_review_action(
+  ack: Any, body: dict[str, Any], client: Any, context: Any, respond: Any,
+) -> None:
+  """Apply the owner's explicit decision and update the original review."""
+  ack()
+  action = slack_review_action(body)
+  if action is None:
+    return
+  user_id = body.get("user", {}).get("id")
+  container = body.get("container", {})
+  channel_id = container.get("channel_id") or body.get("channel", {}).get("id")
+  message = body.get("message", {})
+  message_ts = container.get("message_ts") or message.get("ts")
+  posted_thread = message.get("thread_ts") or container.get("thread_ts")
+  blocks = message.get("blocks", [])
+  block_id = action.get("block_id", "")
+  payload = action.get("value", "")
+  parts = payload.split("|") if isinstance(payload, str) else []
+  if not (
+    user_id and channel_id and message_ts and len(parts) == 3 and isinstance(block_id, str)
+    and block_id.startswith(SLACK_REVIEW_BLOCK_PREFIX)
+    and any(block.get("type") == "actions" and block.get("block_id") == block_id for block in blocks)
+  ):
+    respond(text="The Slack review message could not be verified.", response_type="ephemeral", replace_original=False)
+    return
+
+  conversation_id, thread_ts, code = parts
+  command = parse_prompt_decision(f"{SLACK_REVIEW_ACTIONS[action['action_id']]} {code}")
+  if not command or not conversation_id or not thread_ts or (posted_thread and posted_thread != thread_ts):
+    respond(text="This button belongs to a different review thread.", response_type="ephemeral", replace_original=False)
+    return
+
+  try:
+    bearer = linked_review_bearer(body, user_id, context)
+  except Exception as exc:
+    logger.warning("Could not verify Slack review identity (type={})", type(exc).__name__)
+    respond(text="CAIPE could not verify your linked Slack account.", response_type="ephemeral", replace_original=False)
+    return
+  if not bearer:
+    respond(text="Link your Slack account to CAIPE to decide this change.", response_type="ephemeral", replace_original=False)
+    return
+
+  outcome = submit_prompt_decision(
+    base_url=sse_client.base_url, surface="slack", conversation_id=conversation_id,
+    bearer=bearer, command=command, slack_thread=(channel_id, thread_ts),
+  )
+  if outcome.status is None:
+    respond(text=outcome.message, response_type="ephemeral", replace_original=False)
+    return
+
+  outcome_block = {"type": "context", "elements": [{"type": "plain_text", "text": outcome.label, "emoji": True}]}
+  resolved_blocks = [
+    block for block in blocks if block.get("block_id") != block_id and block.get("block_id") != f"{block_id}:outcome"
+  ]
+  resolved_blocks.append({**outcome_block, "block_id": f"{block_id}:outcome"})
+  try:
+    client.chat_update(
+      channel=channel_id, ts=message_ts, text=outcome.message,
+      blocks=resolved_blocks,
+    )
+  except (SlackApiError, OSError) as exc:
+    logger.warning("Slack could not update review status (type={})", type(exc).__name__)
+    respond(text=f"{outcome.message} Slack could not update the review message.", response_type="ephemeral", replace_original=False)
+  resumed = resume_platform_review(
+    client=client, outcome=outcome, bearer=bearer, conversation_id=conversation_id,
+    channel_id=channel_id, thread_ts=thread_ts, user_id=user_id,
+    team_id=(body.get("team") or {}).get("id") or (context or {}).get("slack_team_id") or "",
+  )
+  if not resumed:
+    try:
+      client.chat_update(
+        channel=channel_id, ts=message_ts, text=outcome.message,
+        blocks=[*resolved_blocks, {"type": "actions", "block_id": block_id, "elements": [{
+          "type": "button", "text": {"type": "plain_text", "text": "Continue conversation"},
+          "action_id": action["action_id"], "value": payload, "visible_to_user_ids": [user_id],
+        }]}],
+      )
+    except (SlackApiError, OSError) as exc:
+      logger.warning("Slack could not offer a review retry (type={})", type(exc).__name__)
 
 
 # =============================================================================

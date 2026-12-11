@@ -55,6 +55,8 @@ let mockTicketProvider: string | null = null;
 jest.mock("@/lib/config", () => ({
   getConfig: (key: string) => {
     switch (key) {
+      case "appName":
+        return "Example";
       case "reportProblemEnabled":
         return mockReportProblemEnabled;
       case "ticketEnabled":
@@ -175,7 +177,7 @@ describe("FeedbackButton", () => {
     );
   });
 
-  it("shows like reasons when liked", () => {
+  it("shows like reasons and names the configured app team", () => {
     render(
       <FeedbackButton
         messageId="msg-1"
@@ -186,6 +188,7 @@ describe("FeedbackButton", () => {
     expect(screen.getByText("Accurate")).toBeInTheDocument();
     expect(screen.getByText("Simplified My Task")).toBeInTheDocument();
     expect(screen.getByText("Other")).toBeInTheDocument();
+    expect(screen.getByText("Feedback is shared with the Example team to help improve the experience.")).toBeInTheDocument();
   });
 
   it("shows dislike reasons when disliked", () => {
