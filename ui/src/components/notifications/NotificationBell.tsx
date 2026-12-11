@@ -74,9 +74,10 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const { hasUnsavedChanges, requestNavigation, requestDeferredAction } = useUnsavedChangesStore();
   const [open, setOpen] = React.useState(false);
   const [page, setPage] = React.useState(1);
-  // Tracks the page currently shown so async callbacks reconcile with it,
-  // not with the page captured when they started.
-  const pageRef = React.useRef(1);
+  // Tracks the most recently requested page, which can differ from the page
+  // shown while its request is pending. Each load gets its own object so
+  // responses from earlier loads can be told apart and ignored.
+  const requestedPage = React.useRef({ page: 1 });
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
@@ -84,6 +85,8 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const [markAllError, setMarkAllError] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (targetPage: number) => {
+    const request = { page: targetPage };
+    requestedPage.current = request;
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
@@ -96,14 +99,14 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       );
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
       const next = unwrapPage(await response.json());
+      if (requestedPage.current !== request) return;
       setData(next);
-      pageRef.current = next.pagination.page;
       setPage(next.pagination.page);
     } catch {
       // Header notifications should never make the rest of the header noisy.
       // A later poll retries automatically.
     } finally {
-      setLoading(false);
+      if (requestedPage.current === request) setLoading(false);
     }
   }, [enabled]);
 
@@ -155,7 +158,8 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
 
   const markAllRead = async () => {
     const previous = data;
-    const previousPage = pageRef.current;
+    // The snapshot belongs to the page shown when the request started.
+    const previousPage = previous.pagination.page;
     setMarkAllError(null);
     setMarkingAll(true);
     setData((current) => ({
@@ -171,9 +175,10 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       if (!response.ok) throw new Error(`Mark all read returned ${response.status}`);
     } catch {
       // Undo the optimistic update, then reconcile with the server inbox.
-      // If the user paged away while the request was pending, the snapshot
-      // belongs to another page, so only the reload applies.
-      const currentPage = pageRef.current;
+      // Reconcile with the page the user last requested, even if its request
+      // is still pending. If that is not the snapshot's page, only the reload
+      // applies.
+      const currentPage = requestedPage.current.page;
       if (currentPage === previousPage) setData(previous);
       setMarkAllError("Could not mark all notifications as read. Try again.");
       await load(currentPage);

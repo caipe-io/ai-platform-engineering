@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mockPush = jest.fn();
 const mockDeferred = jest.fn();
@@ -244,4 +244,58 @@ it("stays on the selected page when mark all read fails after paging", async () 
   expect(screen.getByText("Example page 2")).toBeInTheDocument();
   expect(screen.queryByText("Example page 1")).not.toBeInTheDocument();
   expect(screen.getByText("2 of 2")).toBeInTheDocument();
+});
+
+it("stays on the requested page when mark all read fails while Next is loading", async () => {
+  let failReadAll: () => void = () => undefined;
+  const pageTwoRequests: Array<() => void> = [];
+  const pageResponse = (page: number, title: string) => ({ ok: true, json: async () => ({
+    notifications: [{
+      id: `notification-${title}`, title, message: "Example changed",
+      severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+    }],
+    unread_count: 2,
+    pagination: { page, page_size: 10, total: 11, total_pages: 2 },
+  }) } as Response);
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/notifications/read-all") {
+      return new Promise<Response>((resolve) => {
+        failReadAll = () => resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
+      });
+    }
+    if (new URL(url, "http://localhost").searchParams.get("page") !== "2") {
+      return pageResponse(1, "Example page 1");
+    }
+    const title = `Example page 2 request ${pageTwoRequests.length + 1}`;
+    return new Promise<Response>((resolve) => {
+      pageTwoRequests.push(() => resolve(pageResponse(2, title)));
+    });
+  });
+  global.fetch = fetchMock;
+  render(<NotificationBell enabled />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 unread notifications" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Next/ }));
+  await waitFor(() => expect(pageTwoRequests).toHaveLength(1));
+
+  failReadAll();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not mark all notifications as read. Try again.",
+  );
+  // Recovery reloads the requested page 2, not the page shown when Next was clicked.
+  await waitFor(() => expect(pageTwoRequests).toHaveLength(2));
+
+  // The Next response resolves first, but recovery superseded it.
+  await act(async () => pageTwoRequests[0]());
+  expect(screen.queryByText("Example page 2 request 1")).not.toBeInTheDocument();
+
+  await act(async () => pageTwoRequests[1]());
+  expect(await screen.findByText("Example page 2 request 2")).toBeInTheDocument();
+  expect(screen.queryByText("Example page 2 request 1")).not.toBeInTheDocument();
+  expect(screen.queryByText("Example page 1")).not.toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toBeInTheDocument();
 });
