@@ -7,4 +7,7 @@
 - [x] T005 [US1] `TeamRoom` pane: graph, filters, feed, turn picker, a11y — `ui/src/components/chat/team-room/TeamRoom.tsx`
 - [x] T006 [US1] Mount in `DynamicAgentChatView.tsx`; auto-open on a live turn; toggle in chat header
 - [x] T007 Docs: Team Room section in `docs/docs/ui/chat-workspace.md`
-- [ ] T008 Quality gates; deploy to the validation stack; end-to-end run
+- [x] T008 Quality gates; deploy to the validation stack; end-to-end run
+  - Two `@team` turns: 5 teammates admitted, 1 refused (`DENY_NO_IDENTITY`), 13 SLIM deliveries including the reply round.
+  - Room opened live, stayed open after the turn, replayed older turns; filters and close/reopen worked.
+  - Fixed during the run: OpenSSL 3 libraries in the worker image, token tmpfs ownership in Compose, room closing when the turn ended.
