@@ -77,7 +77,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-035 | `/unauthorized` | SEC-01, RBAC-01 | Stable denial and safe support navigation | No privileged details; denied APIs remain denied |
 | SCR-036 | `/workflows` | WF-01, WF-02, WF-03, WF-05 | Owned definition and sharing lifecycle persist | Viewer/outsider and invalid steps cannot mutate/run |
 | SCR-037 | `/workflows/run/[id]` | WF-01, WF-02, WF-03, WF-05 | Actual inputs, step handoffs, history and cancellation work | Foreign/disabled workflow and stale permissions cannot execute |
-| SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, IDN-01, IDN-02, SVC-01, POL-01, KB-05, OBS-03 | Every registered admin destination and subview deep-links, including the Feedback and Statistics filters | Unknown destinations and privileged direct API requests are denied |
+| SCR-038 | `/admin/[...path]` | RBAC-01, SET-02, SET-03, IDN-01, IDN-02, SVC-01, POL-01, KB-05, OBS-03 | Every registered admin destination and subview deep-links, including the Feedback and Statistics filters | Unknown destinations and privileged direct API requests are denied |
 | SCR-039 | `/agentic-app-routes/[appId]/[...path]` | APP-03, APP-05, APP-06 | Owned host route resolves to installed app with query state | Route collision, disabled app and traversal cannot bypass gateway |
 | SCR-040 | `/apps/[appId]/[[...path]]` | APP-01, APP-02, APP-06 | Each installed app virtual route survives refresh/back; sidebar disclosure follows APP-01.01 | Unauthorized nested route and foreign resource ID fail safely |
 | SCR-041 | `/autonomous` | AUTO-01, AUTO-02, AUTO-03, AUTO-04 | Owned tasks/triggers/runs and direct pause/resume work; concurrent edits preserve the latest pause | Foreign task, invalid webhook and disabled automation cannot run |
@@ -108,7 +108,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-001 | `/api/[...path]` | APP-05, APP-06, SEC-03 |
 | APIF-002 | `/api/_test` | SEC-03, RBAC-01 |
 | APIF-003 | `/api/access` | FGA-01, RBAC-01 |
-| APIF-004 | `/api/admin` | RBAC-01, IDN-01, IDN-02, SET-02, SVC-01, POL-01, OBS-02, KB-05, OBS-03 |
+| APIF-004 | `/api/admin` | RBAC-01, IDN-01, IDN-02, SET-02, SET-03, SVC-01, POL-01, OBS-02, KB-05, OBS-03 |
 | APIF-005 | `/api/agentic-apps` | APP-01, APP-03, APP-05 |
 | APIF-006 | `/api/ai` | AGT-05, MODEL-01 |
 | APIF-007 | `/api/audit` | OBS-02 |
@@ -214,6 +214,7 @@ Do not renumber existing children when inserting a new assertion.
 
 | Assertion ID | Prerequisites and steps | Expected result / required evidence |
 |---|---|---|
+| SET-03.01 | As an admin, open `/admin/configuration/setup-wizard` with an initial `GET /api/admin/setup-wizard` failure. Select Retry, observe the pending request, then return each saved status. Repeat with a second failure before recovery | A pending read shows loading feedback. A second failure offers Retry again. Recovery shows Start setup for not started, Resume setup for in progress or dismissed, and Run setup again for completed. Component coverage: `SetupWizard.test.tsx`; live evidence requires an isolated Admin browser session and real status responses |
 | AUTO-03.01 | With Autonomous enabled, create a paused task, queue an owned one-off, restart before due, edit then restore settings; attempt the same operations as a foreign owner | One-off execution leaves recurring settings unchanged. Restore applies the saved schedule and enabled state as a new version while preserving ownership. Use AUTO-03.08's signed-webhook fixture for credential preservation. Retain browser, native MCP and persistence evidence separately; adapters: `test_scheduling.py`, MCP `test_tools.py`, `TaskDetailsDialog.test.tsx` |
 | AUTO-03.02 | Fail a terminal queue write and interrupted-claim write, restore database access, then poll without restarting | Persist the known outcome or visible interruption without executing again; unit fault adapter: `test_delayed_runs.py::test_outage_terminal_writes_recover_without_reexecution` |
 | AUTO-03.03 | Block one execution, admit another due request on a later tick; overlap polls at the configured execution limit | Free slots are filled without exceeding the shared cap; controlled-event tests in `test_delayed_runs.py` and live persisted run times |
