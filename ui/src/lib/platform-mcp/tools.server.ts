@@ -121,6 +121,7 @@ const knowledgeAccessErrors: Record<string, string> = {
   DATASOURCE_PUBLISH_FORBIDDEN: "You need Search access to the datasources you add to this knowledge base.",
   PLATFORM_DATASOURCE_SCOPE_NOT_REVIEWABLE: "Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in CAIPE.",
   PLATFORM_BOT_REVIEW_LIMIT: "Provide a smaller change so the entire diff fits in this chat.",
+  PLATFORM_PRIVATE_REVIEW_REQUIRED: "Use a direct message or CAIPE chat to review prompt replacements and knowledge selections.",
 };
 
 function toolResult(data: unknown, isError = false) {

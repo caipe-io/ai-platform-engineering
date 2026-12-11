@@ -94,7 +94,7 @@ interface PlatformChangeDocument extends PlatformChangeInput {
   diff: PlatformDiff;
   base_revision: string | null;
   clone_source_revision?: string;
-  bot_review?: PlatformBotReviewScope & { code_hash: string; slack_buttons?: true; resume_turn?: true };
+  bot_review?: PlatformBotReviewScope & { code_hash: string; slack_buttons?: true; resume_turn?: true; prompt_append?: true };
   status: PlatformChangeStatus;
   created_at: Date;
   updated_at: Date;
@@ -765,7 +765,7 @@ async function requireReviewableDatasourceIds(before: unknown, after: unknown) {
   }
 }
 
-export function platformProposalSummary(proposal: PlatformProposal) {
+export function platformProposalSummary(proposal: PlatformProposal, includeReview = true) {
   return {
     change_id: proposal.change_id,
     kind: proposal.kind,
@@ -773,15 +773,31 @@ export function platformProposalSummary(proposal: PlatformProposal) {
     resource_id: proposal.resource_id,
     ...(proposal.clone_from_agent_id && { clone_from_agent_id: proposal.clone_from_agent_id }),
     status: proposal.status,
-    ...(proposal.bot_preview ?? {
+    ...(proposal.bot_preview ?? (includeReview && {
       review: {
         kind: proposal.kind, operation: proposal.operation, reason: proposal.reason,
         diff: proposal.diff, expires_at: proposal.expires_at,
       },
-    }),
+    })),
     expires_at: proposal.expires_at,
     result: proposal.result,
   };
+}
+
+function requireSharedBotReviewableChanges(changes: Record<string, unknown>, promptAppend = false) {
+  if ((Object.hasOwn(changes, "system_prompt") && !promptAppend) ||
+      ["datasource_ids", "rag_collection_ids", "source_ids"].some(field => Object.hasOwn(changes, field))) {
+    throw new ApiError("Use a direct message or CAIPE chat to review prompt replacements and knowledge selections.",
+      403, "PLATFORM_PRIVATE_REVIEW_REQUIRED");
+  }
+}
+
+function describeAgentKnowledgeScope(datasources: unknown, collections: unknown): string {
+  if (datasources == null && collections == null) return "All sources the caller can search (no agent restriction)";
+  if ((Array.isArray(datasources) && datasources.length) || (Array.isArray(collections) && collections.length)) {
+    return "Selected sources and collections, subject to the caller's search permissions";
+  }
+  return "No indexed sources";
 }
 
 export async function createPlatformChange(input: PlatformChangeInput & {
@@ -792,6 +808,10 @@ export async function createPlatformChange(input: PlatformChangeInput & {
 }): Promise<PlatformProposal> {
   const { kind, operation, resourceId, reason, actor, user, session, request, cloneFromAgentId } = input;
   let changes = input.changes;
+  const chatIdentity = request && platformMcpRequestIdentity(request);
+  const botReview = chatIdentity?.botReview;
+  const sharedPromptAppend = botReview?.shared && chatIdentity?.sharedPromptAppend;
+  if (botReview?.shared) requireSharedBotReviewableChanges(changes, sharedPromptAppend);
   let cloneSourceRevision: string | undefined;
   if (cloneFromAgentId) {
     const source = await readDynamicAgentConfig(session, cloneFromAgentId);
@@ -843,7 +863,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
   }
 
   const now = new Date();
-  const diff = Object.fromEntries(Object.entries(changes).map(([field, value]) => {
+  const diff: PlatformDiff = Object.fromEntries(Object.entries(changes).map(([field, value]) => {
     let before = current?.[field] ?? null;
     if (kind === "agent" && current) {
       if (field === "enable_knowledge_base_search") before = agentHasKnowledgeBaseSearch(current);
@@ -857,7 +877,14 @@ export async function createPlatformChange(input: PlatformChangeInput & {
     }
     return [field, { before: reviewable, after: platformSafeView(value) }];
   }));
-  const botReview = request && platformMcpRequestIdentity(request)?.botReview;
+  if (kind === "agent" && current && (diff.datasource_ids || diff.rag_collection_ids)) {
+    const before = describeAgentKnowledgeScope(current.datasource_ids, current.rag_collection_ids);
+    const after = describeAgentKnowledgeScope(
+      diff.datasource_ids ? changes.datasource_ids : current.datasource_ids,
+      diff.rag_collection_ids ? changes.rag_collection_ids : current.rag_collection_ids,
+    );
+    if (before !== after) diff.knowledge_scope = { before, after };
+  }
   let botPreview: PlatformProposal["bot_preview"];
   if (botReview) {
     if (!isPlatformBotCall(botReview, "propose_platform_change", {
@@ -871,11 +898,15 @@ export async function createPlatformChange(input: PlatformChangeInput & {
         { _id: botReview.agent_id }, { projection: { owner_subject: 1, config_driven: 1 } },
       ),
     ));
-    const botDiff = botReview.shared ? Object.fromEntries(Object.entries(diff).map(([field, change]) => [
-      field, ["rag_collection_ids", "source_ids", "datasource_ids"].includes(field)
-        ? { before: `Previous selection (${Array.isArray(change.before) ? change.before.length : 0})`,
-            after: `Proposed selection (${Array.isArray(change.after) ? change.after.length : 0})` } : change,
-    ])) : diff;
+    let botDiff = diff;
+    if (sharedPromptAppend) {
+      const prompt = diff.system_prompt;
+      if (typeof prompt?.before !== "string" || typeof prompt.after !== "string" ||
+          !prompt.after.startsWith(`${prompt.before}\n\n`)) {
+        throw new ApiError("The prompt changed after the instruction was prepared. Try preparing it again.", 409);
+      }
+      botDiff = { ...diff, system_prompt: { before: "", after: prompt.after.slice(prompt.before.length) } };
+    }
     const formatted = formatBotChangeDiff(botDiff, botReview.shared ? 0 : 1);
     if (!formatted) {
       throw new ApiError("Provide a smaller change that can be reviewed in this chat.", 413, "PLATFORM_BOT_REVIEW_LIMIT");
@@ -889,7 +920,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
     ...(cloneFromAgentId && { cloneFromAgentId, clone_source_revision: cloneSourceRevision }),
     ...(botReview && botPreview && {
       bot_review: { ...botReview, code_hash: opaqueSecretDigest(botPreview.confirmation_code), resume_turn: true,
-        ...(botPreview.slack_buttons && { slack_buttons: true }) },
+        ...(botPreview.slack_buttons && { slack_buttons: true }), ...(sharedPromptAppend && { prompt_append: true }) },
     }),
     actor_subject: actor.subject,
     base_revision: revision,
@@ -1109,6 +1140,7 @@ async function applyOwnedPlatformChange(
     throw new ApiError(`Platform change is ${change.status} and cannot be applied`, 409);
   }
 
+  if (botScope?.shared) requireSharedBotReviewableChanges(change.changes, change.bot_review?.prompt_append);
   const current = await requireProposalAccess(change, { user, session, request }, true);
   if (current && platformResourceRevision(change.kind, current) !== change.base_revision) {
     throw new ApiError("The resource changed after this proposal was created. Create a new proposal.", 409);

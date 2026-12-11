@@ -4,6 +4,7 @@ import type { PlatformBotReviewScope } from "@/lib/platform-mcp/bot-chat.server"
 
 export type PlatformMcpRequestIdentity = Awaited<ReturnType<typeof getAuthFromBearerOrSession>> & {
   botReview?: PlatformBotReviewScope;
+  sharedPromptAppend?: true;
 };
 
 // MCP tools invoke selected BFF handlers in-process. Bind identity to the

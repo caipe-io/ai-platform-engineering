@@ -129,6 +129,7 @@ export async function platformMcpPost(request: NextRequest, internal = false) {
       if (botTurn && !isPlatformBotCall(botTurn, params.name, input)) {
         return error(id, -32602, "This chat can only propose changes to its current agent and Knowledge Bases.");
       }
+      let sharedPromptAppend: true | undefined;
       if (botTurn?.shared) {
         try {
           const agent = await requireBotAgentOwner(auth.session, botTurn.agent_id);
@@ -140,6 +141,7 @@ export async function platformMcpPost(request: NextRequest, internal = false) {
             }
             input.changes = { ...changes, system_prompt: `${agent.system_prompt}\n\n${instruction.trim()}` };
             input.expected_revision ??= platformResourceRevision("agent", { ...agent });
+            sharedPromptAppend = true;
           }
         } catch {
           return authenticationError(403);
@@ -155,6 +157,7 @@ export async function platformMcpPost(request: NextRequest, internal = false) {
           session: { ...auth.session, accessToken: firstPartyRead ? auth.session.accessToken : undefined },
           ...(botTurn && { botReview: { surface: botTurn.surface, conversation_id: botTurn.conversation_id,
             agent_id: botTurn.agent_id, ...(botTurn.shared && { shared: true }) } }),
+          ...(sharedPromptAppend && { sharedPromptAppend }),
         },
       });
       return rpc(id, { result });

@@ -375,9 +375,9 @@ const MAX_USERINFO_GROUP_GRANTS = 512;
 export async function hasRequiredBearerGroup(
   accessToken: string,
   subject: string | undefined,
-  groups: string[],
+  verifiedClaims: Record<string, unknown> = {},
 ): Promise<boolean> {
-  if (hasRequiredGroup(groups)) return true;
+  if (!REQUIRED_GROUP || hasRequiredGroup(extractGroups(verifiedClaims))) return true;
   if (!subject || !serverOidcIssuer) return false;
   const lookup = opaqueSecretDigest(JSON.stringify([subject, accessToken]));
   if ((userInfoGroupGrants.get(lookup) ?? 0) > Date.now()) return true;
