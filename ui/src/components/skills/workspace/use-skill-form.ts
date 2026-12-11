@@ -137,7 +137,16 @@ export function useSkillForm({
   onSuccess,
   onClose,
 }: UseSkillFormOptions = {}): UseSkillFormResult {
-  const isEditMode = !!existingConfig;
+  // Keep the server-assigned ID after creation so later saves update the same Skill.
+  const createdSkillIdRef = useRef<string | undefined>(undefined);
+  const [pendingCreationId, setPendingCreationId] = useState<string>();
+  const [pendingUpdateId, setPendingUpdateId] = useState<string>();
+  const onSuccessRef = useRef(onSuccess);
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
+  const isEditMode = !!existingConfig || !!createdSkillIdRef.current;
   const { createSkill, updateSkill } = useAgentSkillsStore();
   const { toast } = useToast();
 
@@ -224,8 +233,6 @@ export function useSkillForm({
   const isDirty = (() => {
     const s = initialSnapshotRef.current;
     return (
-
-
       formData.name.trim() !== s.name.trim() ||
       formData.description.trim() !== s.description.trim() ||
       formData.category !== s.category ||
@@ -278,138 +285,147 @@ export function useSkillForm({
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
-  }, [formData.name, formData.category, skillContent, visibility, selectedTeamIds]);
+  }, [
+    formData.name,
+    formData.category,
+    skillContent,
+    visibility,
+    selectedTeamIds,
+  ]);
 
   // ---- Submit -----------------------------------------------------------
   const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitStatus, setSubmitStatus] = useState<"idle" | "success" | "error">(
-    "idle",
-  );
+  const [submitStatus, setSubmitStatus] = useState<
+    "idle" | "success" | "error"
+  >("idle");
 
-  const handleSubmit = useCallback(async (
-    extras?: Partial<CreateAgentSkillInput>,
-  ): Promise<void> => {
+  const handleSubmit = useCallback(
+    async (extras?: Partial<CreateAgentSkillInput>): Promise<void> => {
+      if (submittingRef.current) return;
+      if (!validateForm()) return;
 
-    if (submittingRef.current) return;
-    if (!validateForm()) return;
+      submittingRef.current = true;
+      const submitResetVersion = formResetVersionRef.current;
 
-    submittingRef.current = true;
-    const submitResetVersion = formResetVersionRef.current;
+      setIsSubmitting(true);
+      setSubmitStatus("idle");
 
-    setIsSubmitting(true);
-    setSubmitStatus("idle");
-
-    try {
-      const parsed = parseSkillMd(skillContent);
-      const configData: CreateAgentSkillInput = {
-        name: formData.name.trim(),
-        description:
-          formData.description.trim() || parsed.description || undefined,
-        category: formData.category,
-        tasks: [
-          {
-            display_text: formData.name.trim(),
-            llm_prompt: parsed.body || skillContent,
-            subagent: "user_input",
+      try {
+        const parsed = parseSkillMd(skillContent);
+        const configData: CreateAgentSkillInput = {
+          name: formData.name.trim(),
+          description:
+            formData.description.trim() || parsed.description || undefined,
+          category: formData.category,
+          tasks: [
+            {
+              display_text: formData.name.trim(),
+              llm_prompt: parsed.body || skillContent,
+              subagent: "user_input",
+            },
+          ],
+          is_quick_start: true,
+          difficulty: formData.difficulty,
+          thumbnail: formData.thumbnail,
+          skill_content: skillContent,
+          metadata: {
+            tags: tags.length > 0 ? tags : undefined,
+            allowed_tools: allowedTools.length > 0 ? allowedTools : undefined,
+            input_variables:
+              inputVariables.length > 0 ? inputVariables : undefined,
           },
-        ],
-        is_quick_start: true,
-        difficulty: formData.difficulty,
-        thumbnail: formData.thumbnail,
-        skill_content: skillContent,
-        metadata: {
-          tags: tags.length > 0 ? tags : undefined,
-          allowed_tools: allowedTools.length > 0 ? allowedTools : undefined,
-          input_variables:
-            inputVariables.length > 0 ? inputVariables : undefined,
-        },
-        visibility,
-        shared_with_teams: visibility === "team" ? selectedTeamIds : undefined,
-        ancillary_files:
-          isEditMode || Object.keys(ancillaryFiles).length > 0
-            ? ancillaryFiles
-            : undefined,
-        ...(extras ?? {}),
-      };
+          visibility,
+          shared_with_teams:
+            visibility === "team" ? selectedTeamIds : undefined,
+          ancillary_files:
+            isEditMode || Object.keys(ancillaryFiles).length > 0
+              ? ancillaryFiles
+              : undefined,
+          ...(extras ?? {}),
+        };
 
-      const submittedSnapshot = {
-        name: configData.name,
-        description: formData.description.trim(),
-        category: formData.category,
-        difficulty: formData.difficulty,
-        thumbnail: formData.thumbnail,
-        tags: [...tags],
-        skillContent,
-        visibility,
-        selectedTeamIds: [...selectedTeamIds],
-        allowedTools: [...allowedTools],
-        inputVariables: inputVariables.map((variable) => ({ ...variable })),
-        ancillaryFiles: { ...ancillaryFiles },
-      };
+        const submittedSnapshot = {
+          name: configData.name,
+          description: formData.description.trim(),
+          category: formData.category,
+          difficulty: formData.difficulty,
+          thumbnail: formData.thumbnail,
+          tags: [...tags],
+          skillContent,
+          visibility,
+          selectedTeamIds: [...selectedTeamIds],
+          allowedTools: [...allowedTools],
+          inputVariables: inputVariables.map((variable) => ({ ...variable })),
+          ancillaryFiles: { ...ancillaryFiles },
+        };
 
-      let savedId: string;
-      let created = false;
-      if (isEditMode && existingConfig) {
-        await updateSkill(existingConfig.id, configData);
-        savedId = existingConfig.id;
-      } else {
-        savedId = await createSkill(configData);
-        created = true;
+        let savedId: string;
+        let created = false;
+        const targetSkillId = existingConfig?.id ?? createdSkillIdRef.current;
+
+        if (targetSkillId) {
+          await updateSkill(targetSkillId, configData);
+          savedId = targetSkillId;
+        } else {
+          savedId = await createSkill(configData);
+          created = true;
+        }
+        if (formResetVersionRef.current !== submitResetVersion) {
+          return;
+        }
+        if (created) {
+          createdSkillIdRef.current = savedId;
+          setPendingCreationId(savedId);
+        }
+
+        initialSnapshotRef.current = submittedSnapshot;
+        setSubmitStatus("success");
+        setSaved(true);
+        toast(isEditMode ? "Skill updated!" : "Skill created!", "success");
+
+        if (!created && !pendingCreationId && onSuccess) {
+          setPendingUpdateId(savedId);
+        }
+      } catch (error: unknown) {
+        if (formResetVersionRef.current !== submitResetVersion) {
+          return;
+        }
+
+        // A failed save must not complete navigation from an earlier save.
+        setPendingUpdateId(undefined);
+
+        const message =
+          error instanceof Error ? error.message : "Failed to save skill";
+        console.error("Error saving skill:", error);
+        setSubmitStatus("error");
+        toast(`Error: ${message}`, "error", 5000);
+      } finally {
+        if (formResetVersionRef.current === submitResetVersion) {
+          submittingRef.current = false;
+          setIsSubmitting(false);
+        }
       }
-
-      if (formResetVersionRef.current !== submitResetVersion) {
-        return;
-      }
-
-      initialSnapshotRef.current = submittedSnapshot;
-      setSubmitStatus("success");
-      setSaved(true);
-      toast(isEditMode ? "Skill updated!" : "Skill created!", "success");
-
-      if (onSuccess) {
-        // Defer slightly so the toast is visible before unmount/nav.
-        setTimeout(() => {
-          if (formResetVersionRef.current === submitResetVersion) {
-            onSuccess({ id: savedId, created });
-          }
-        }, 1200);
-      }
-
-    } catch (error: unknown) {
-      if (formResetVersionRef.current !== submitResetVersion) {
-        return;
-      }
-
-      const message =
-        error instanceof Error ? error.message : "Failed to save skill";
-      console.error("Error saving skill:", error);
-      setSubmitStatus("error");
-      toast(`Error: ${message}`, "error", 5000);
-
-    } finally {
-      if (formResetVersionRef.current === submitResetVersion) {
-        submittingRef.current = false;
-        setIsSubmitting(false);
-      }
-    }
-  }, [
-    validateForm,
-    skillContent,
-    formData,
-    tags,
-    allowedTools,
-    inputVariables,
-    visibility,
-    selectedTeamIds,
-    ancillaryFiles,
-    isEditMode,
-    existingConfig,
-    updateSkill,
-    createSkill,
-    toast,
-    onSuccess,
-  ]);
+    },
+    [
+      validateForm,
+      skillContent,
+      formData,
+      tags,
+      allowedTools,
+      inputVariables,
+      visibility,
+      selectedTeamIds,
+      ancillaryFiles,
+      isEditMode,
+      existingConfig,
+      pendingCreationId,
+      updateSkill,
+      createSkill,
+      toast,
+      onSuccess,
+    ],
+  );
 
   // ---- Reset when `existingConfig` reference changes -------------------
   // The legacy Builder ran an "open + existingConfig changed → re-seed
@@ -417,7 +433,9 @@ export function useSkillForm({
   // hook so the new Workspace gets the same behaviour for free.
   const resetForConfig = useCallback((next?: AgentSkill) => {
     formResetVersionRef.current += 1;
-
+    createdSkillIdRef.current = undefined;
+    setPendingCreationId(undefined);
+    setPendingUpdateId(undefined);
     const md = resolvePersistedSkillMarkdownForEditor(next);
     const allowed = initialAllowedTools(next);
     const tagsNext = next?.metadata?.tags || [];
@@ -478,6 +496,52 @@ export function useSkillForm({
     }
   }, [existingConfig, resetForConfig]);
 
+  // Complete creation only when no unsaved edits remain.
+  useEffect(() => {
+    if (!pendingCreationId || isDirty || isSubmitting) return;
+
+    const resetVersion = formResetVersionRef.current;
+
+    const timer = setTimeout(() => {
+      if (
+        formResetVersionRef.current !== resetVersion ||
+        submittingRef.current
+      ) {
+        return;
+      }
+
+      setPendingCreationId(undefined);
+      onSuccessRef.current?.({
+        id: pendingCreationId,
+        created: true,
+      });
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [pendingCreationId, isDirty, isSubmitting]);
+  // Complete a normal Skill update only when no unsaved edits remain.
+  useEffect(() => {
+    if (!pendingUpdateId || isDirty || isSubmitting) return;
+
+    const resetVersion = formResetVersionRef.current;
+
+    const timer = setTimeout(() => {
+      if (
+        formResetVersionRef.current !== resetVersion ||
+        submittingRef.current
+      ) {
+        return;
+      }
+
+      setPendingUpdateId(undefined);
+      onSuccessRef.current?.({
+        id: pendingUpdateId,
+        created: false,
+      });
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [pendingUpdateId, isDirty, isSubmitting]);
   // Helper for the Builder's tools↔frontmatter sync effect — see Builder use site.
   // Exporting `updateAllowedToolsInFrontmatter` consumers can wire it directly.
   void updateAllowedToolsInFrontmatter;

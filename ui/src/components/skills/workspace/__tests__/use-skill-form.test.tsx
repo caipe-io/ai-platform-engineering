@@ -94,7 +94,9 @@ describe("useSkillForm — initialisation", () => {
     expect(result.current.tags).toEqual(["a", "b"]);
     expect(result.current.visibility).toBe("team");
     expect(result.current.selectedTeamIds).toEqual(["team-1"]);
-    expect(result.current.ancillaryFiles).toEqual({ "examples/foo.json": "{}" });
+    expect(result.current.ancillaryFiles).toEqual({
+      "examples/foo.json": "{}",
+    });
     // allowedTools should fall back to metadata when frontmatter has none.
     expect(result.current.allowedTools).toEqual(["foo"]);
   });
@@ -105,7 +107,6 @@ describe("useSkillForm — initialisation", () => {
 // ---------------------------------------------------------------------------
 
 describe("useSkillForm — dirty tracking", () => {
-
   it("returns to clean when a supporting file is deleted and restored", () => {
     const { result } = renderHook(() =>
       useSkillForm({
@@ -187,7 +188,6 @@ describe("useSkillForm — dirty tracking", () => {
     expect(result.current.isDirty).toBe(true);
   });
 
-
   it("guardedClose opens discard confirm when dirty, otherwise closes", () => {
     const onClose = jest.fn();
     const { result } = renderHook(() =>
@@ -197,9 +197,7 @@ describe("useSkillForm — dirty tracking", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(result.current.showDiscardConfirm).toBe(false);
 
-    act(() =>
-      result.current.setFormData((f) => ({ ...f, name: "Renamed" })),
-    );
+    act(() => result.current.setFormData((f) => ({ ...f, name: "Renamed" })));
     act(() => result.current.guardedClose());
     expect(result.current.showDiscardConfirm).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1); // still only once
@@ -245,7 +243,10 @@ describe("useSkillForm — validation", () => {
   it("requires teams when visibility=team", () => {
     const { result } = renderHook(() =>
       useSkillForm({
-        existingConfig: makeExisting({ visibility: "team", shared_with_teams: [] }),
+        existingConfig: makeExisting({
+          visibility: "team",
+          shared_with_teams: [],
+        }),
       }),
     );
     act(() => {
@@ -325,14 +326,300 @@ describe("useSkillForm — handleSubmit", () => {
     );
   });
 
+  it("does not navigate when files change during Skill creation", async () => {
+    jest.useFakeTimers();
+
+    try {
+      let finishCreate!: (id: string) => void;
+      const pendingCreate = new Promise<string>((resolve) => {
+        finishCreate = resolve;
+      });
+      mockCreateSkill.mockImplementationOnce(() => pendingCreate);
+
+      const onSuccess = jest.fn();
+      const { result, unmount } = renderHook(() => useSkillForm({ onSuccess }));
+
+      act(() => {
+        result.current.setFormData((f) => ({
+          ...f,
+          name: "New Skill",
+        }));
+        result.current.setSkillContent("Skill body");
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      let savePromise!: Promise<void>;
+      act(() => {
+        savePromise = result.current.handleSubmit();
+      });
+
+      expect(mockCreateSkill).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ancillary_files: { "notes.txt": "Version A" },
+        }),
+      );
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      await act(async () => {
+        finishCreate("new-skill-id");
+        await savePromise;
+      });
+
+      expect(result.current.ancillaryFiles).toEqual({
+        "notes.txt": "Version B",
+      });
+      expect(result.current.isDirty).toBe(true);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("updates the newly created Skill when saving pending edits", async () => {
+    const { result } = renderHook(() => useSkillForm());
+
+    act(() => {
+      result.current.setFormData((f) => ({
+        ...f,
+        name: "New Skill",
+      }));
+      result.current.setSkillContent("Skill body");
+      result.current.setAncillaryFiles({
+        "notes.txt": "Version A",
+      });
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    act(() => {
+      result.current.setAncillaryFiles({
+        "notes.txt": "Version B",
+      });
+    });
+    expect(result.current.isDirty).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSkill).toHaveBeenCalledWith(
+      "new-skill-id",
+      expect.objectContaining({
+        ancillary_files: { "notes.txt": "Version B" },
+      }),
+    );
+    expect(result.current.isDirty).toBe(false);
+  });
+  it("completes creation once after pending edits are saved", async () => {
+    jest.useFakeTimers();
+
+    try {
+      let finishCreate!: (id: string) => void;
+      mockCreateSkill.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finishCreate = resolve;
+          }),
+      );
+
+      const onSuccess = jest.fn();
+      const { result, unmount } = renderHook(() => useSkillForm({ onSuccess }));
+
+      act(() => {
+        result.current.setFormData((f) => ({
+          ...f,
+          name: "New Skill",
+        }));
+        result.current.setSkillContent("Skill body");
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      let createPromise!: Promise<void>;
+      act(() => {
+        createPromise = result.current.handleSubmit();
+      });
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      await act(async () => {
+        finishCreate("new-skill-id");
+        await createPromise;
+      });
+
+      expect(result.current.isDirty).toBe(true);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSkill).toHaveBeenCalledWith(
+        "new-skill-id",
+        expect.objectContaining({
+          ancillary_files: { "notes.txt": "Version B" },
+        }),
+      );
+      expect(result.current.isDirty).toBe(false);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledWith({
+        id: "new-skill-id",
+        created: true,
+      });
+
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("does not navigate if an existing Skill changes after saving", async () => {
+    jest.useFakeTimers();
+
+    try {
+      const onSuccess = jest.fn();
+
+      const { result, unmount } = renderHook(() =>
+        useSkillForm({
+          existingConfig: makeExisting(),
+          onSuccess,
+        }),
+      );
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(result.current.isDirty).toBe(false);
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      expect(result.current.isDirty).toBe(true);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it("does not navigate after a later save fails", async () => {
+    jest.useFakeTimers();
+
+    try {
+      const onSuccess = jest.fn();
+
+      const { result, unmount } = renderHook(() =>
+        useSkillForm({
+          existingConfig: makeExisting(),
+          onSuccess,
+        }),
+      );
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version B",
+        });
+      });
+
+      mockUpdateSkill.mockRejectedValueOnce(new Error("Save failed"));
+
+      await act(async () => {
+        await result.current.handleSubmit();
+      });
+
+      expect(result.current.submitStatus).toBe("error");
+      expect(result.current.isDirty).toBe(true);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      // Reverting edits after a failed save must not trigger stale navigation.
+      act(() => {
+        result.current.setAncillaryFiles({
+          "notes.txt": "Version A",
+        });
+      });
+
+      expect(result.current.isDirty).toBe(false);
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
   it("does not call onSuccess after the form unmounts", async () => {
     jest.useFakeTimers();
 
     try {
       const onSuccess = jest.fn();
-      const { result, unmount } = renderHook(() =>
-        useSkillForm({ onSuccess }),
-      );
+      const { result, unmount } = renderHook(() => useSkillForm({ onSuccess }));
 
       act(() => {
         result.current.setFormData((f) => ({
