@@ -1,0 +1,162 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+import team_worker
+from identity import did_for_key, generate_key
+from team_worker import ActorResult, Member, TeamRequest, run_team
+
+FAKE = Path(__file__).with_name("fake_agentbridge.py")
+GROUP = "0123456789abcdef0123456789abcdef"
+DID = "did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76"
+OTHER_DID = "did:key:z6Mkeb6dsrBTX95vPgLiZAcgRr6XJthFm1czoqFEx34DQtRo"
+
+
+class FakeToken:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    async def ensure(self) -> Path:
+        self.path.write_text("header.payload.signature")
+        return self.path
+
+
+@pytest.fixture
+async def node(tmp_path, monkeypatch):
+    """A reachable stand-in for the shared SLIM node, a fake AgentBridge, keys and a fake actor."""
+    server = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    log = tmp_path / "agentbridge.log"
+    log.touch()
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "coordinator.key").write_text(generate_key())
+    ca = tmp_path / "ca.pem"
+    ca.write_text("example CA")
+
+    def install_bridge(reported_did: str = "") -> None:
+        wrapper = tmp_path / "agentbridge"
+        wrapper.write_text(f"#!/bin/sh\nFAKE_AGENTBRIDGE_LOG='{log}' FAKE_AGENTBRIDGE_DID='{reported_did}' "
+                           f"exec '{sys.executable}' '{FAKE}' \"$@\"\n")
+        wrapper.chmod(0o755)
+        monkeypatch.setattr(team_worker, "BRIDGE", str(wrapper))
+
+    async def fake_actor(member: Member, source: str, contributions: dict[str, str]) -> ActorResult:
+        return ActorResult(result=f"{member.role}: {len(contributions)} inputs", actor=f"team-{member.actor_key}",
+                           uid="00000000-0000-4000-8000-000000000001", created=False)
+
+    install_bridge()
+    monkeypatch.setattr(team_worker, "actor", fake_actor)
+    monkeypatch.setattr(team_worker, "_node_token", FakeToken(tmp_path / "node.jwt"))
+    monkeypatch.setenv("SLIM_ENDPOINT", f"127.0.0.1:{port}")
+    monkeypatch.setenv("SLIM_TLS_CA", str(ca))
+    monkeypatch.setenv("CAIPE_SLIM_TEAM_KEYS_DIR", str(keys))
+    yield {"keys": keys, "log": log, "install_bridge": install_bridge, "server": server}
+    server.close()
+    await server.wait_closed()
+
+
+def teammate(keys: Path, role: str, index: int, with_key: bool = True) -> dict[str, str]:
+    agent_id = f"a2a-remote-{role}"
+    key = generate_key()
+    if with_key:
+        (keys / f"{agent_id}.key").write_text(key)
+    return {"role": role, "actor_key": f"{index:032x}", "agent_id": agent_id, "did": did_for_key(key)}
+
+
+def calls(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+async def run(roster: list[dict[str, str]]) -> tuple[dict, list[dict]]:
+    events: list[dict] = []
+    result = await run_team(TeamRequest(group=GROUP, text="Review the release plan.", roster=roster), events.append)
+    return result, events
+
+
+async def test_runs_on_the_shared_node_with_stable_member_keys(node) -> None:
+    roster = [teammate(node["keys"], "summarizer", 1), teammate(node["keys"], "reviewer", 2)]
+    result, events = await run(roster)
+    assert result["refused"] == []
+    assert result["identities"] == [{"role": "summarizer", "did": roster[0]["did"]},
+                                    {"role": "reviewer", "did": roster[1]["did"]}]
+    assert result["deliveries"] == 1
+    assert {"type": "handoff", "role": "summarizer", "recipient": "reviewer"} in events
+
+    logged = calls(node["log"])
+    coordinator_did = did_for_key((node["keys"] / "coordinator.key").read_text())
+    allowed = {coordinator_did, roster[0]["did"], roster[1]["did"]}
+    for call in logged:
+        env = call["env"]
+        assert env["POLIS_AUTH"] == "did" and env["POLIS_HUMAN_SEED"] is None
+        assert env["SLIM_ENDPOINT"].startswith("127.0.0.1:")
+        assert env["SLIM_TLS_CA"] and env["SLIM_AUTH_TOKEN_FILE"]
+        # Keys go through the environment only.
+        assert env["POLIS_AGENT_KEY"] not in " ".join(call["argv"])
+        if call["argv"][1] == "a2a-collaborate":
+            assert set(env["SLIM_MEMBER_DIDS"].split(",")) == allowed
+    assert not any(call["argv"][1] == "start-node" for call in logged)
+
+
+@pytest.mark.parametrize("problem", ["missing key", "different key"])
+async def test_refuses_a_teammate_whose_key_does_not_match_its_bound_did(node, problem) -> None:
+    summarizer = teammate(node["keys"], "summarizer", 1)
+    reviewer = teammate(node["keys"], "reviewer", 2, with_key=problem != "missing key")
+    if problem == "different key":
+        (node["keys"] / "a2a-remote-reviewer.key").write_text(generate_key())
+    result, events = await run([summarizer, reviewer])
+    assert events[0] == {"type": "refused", "role": "reviewer", "reason": "DENY_NO_IDENTITY"}
+    assert result["refused"] == [{"role": "reviewer", "reason": "DENY_NO_IDENTITY"}]
+    assert list(result["contributions"]) == ["summarizer"]
+    member_dids = {did for call in calls(node["log"]) for did in (call["env"]["SLIM_MEMBER_DIDS"] or "").split(",")}
+    assert reviewer["did"] not in member_dids
+
+
+async def test_fails_the_turn_when_every_teammate_is_refused(node) -> None:
+    with pytest.raises(HTTPException):
+        await run([teammate(node["keys"], "summarizer", 1, with_key=False)])
+    assert calls(node["log"]) == []
+
+
+async def test_fails_when_agentbridge_presents_a_different_identity(node) -> None:
+    node["install_bridge"](reported_did="did:key:z6MkeXBLjYiSvqnhFb6D7sHm8yKm4jV45wwBFRaatf1cfZ76")
+    with pytest.raises(HTTPException):
+        await run([teammate(node["keys"], "summarizer", 1)])
+
+
+async def test_fails_fast_when_the_node_is_unreachable(node) -> None:
+    node["server"].close()
+    await node["server"].wait_closed()
+    with pytest.raises(HTTPException):
+        await run([teammate(node["keys"], "summarizer", 1)])
+
+
+async def test_fails_without_a_coordinator_key(node) -> None:
+    (node["keys"] / "coordinator.key").unlink()
+    with pytest.raises(HTTPException):
+        await run([teammate(node["keys"], "summarizer", 1)])
+
+
+@pytest.mark.parametrize("endpoint", ["http://slim.example.test:46357", "slim.example.test", ""])
+def test_requires_an_https_endpoint_with_a_port(monkeypatch, endpoint) -> None:
+    monkeypatch.setenv("SLIM_ENDPOINT", endpoint)
+    monkeypatch.setenv("SLIM_TLS_CA", "/etc/slim/ca.pem")
+    with pytest.raises(RuntimeError):
+        team_worker.node_address()
+
+
+@pytest.mark.parametrize("roster", [
+    [{"role": "risk", "actor_key": "0" * 32}],
+    [{"role": "risk", "actor_key": "1" * 32, "agent_id": "a2a-remote-a", "did": DID},
+     {"role": "actions", "actor_key": "2" * 32, "agent_id": "a2a-remote-b", "did": DID}],
+    [{"role": "risk", "actor_key": "1" * 32, "agent_id": "a2a-remote-a", "did": DID},
+     {"role": "actions", "actor_key": "2" * 32, "agent_id": "a2a-remote-a", "did": OTHER_DID}],
+])
+def test_rejects_v1_requests_and_shared_identities(roster) -> None:
+    response = TestClient(team_worker.app).post("/team", json={"group": GROUP, "text": "x", "roster": roster})
+    assert response.status_code == 400

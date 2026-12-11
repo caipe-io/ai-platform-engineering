@@ -1,4 +1,4 @@
-"""CAIPE preview worker for one roster-scoped AgentBridge collaboration."""
+"""CAIPE worker for one roster-scoped AgentBridge collaboration on the shared SLIM node."""
 
 import asyncio
 import json
@@ -11,6 +11,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Callable, Literal
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -19,9 +20,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from identity import COORDINATOR, IdentityError, did_for_key, load_key
+from node_token import NodeToken, NodeTokenError
 
-BRIDGE = "/opt/slim/agentbridge"
-CERTS = Path("/etc/slim-certs")
+
+BRIDGE = os.environ.get("AGENTBRIDGE_BIN", "/opt/slim/agentbridge")
 SERVICE_SOCKET = Path("/run/slim-team/team.sock")
 ACTOR_BROKER_SOCKET = "/run/actors/actor.sock"
 LOG = logging.getLogger("uvicorn.error")
@@ -36,6 +39,8 @@ class Member(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Role
     actor_key: str = Field(pattern=r"^[a-f0-9]{32}$")
+    agent_id: str = Field(pattern=r"^a2a-remote-[a-z0-9-]{1,120}$")
+    did: str = Field(pattern=r"^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$")
 
 
 class ActorResult(BaseModel):
@@ -54,10 +59,23 @@ class TeamRequest(BaseModel):
     roster: list[Member] = Field(min_length=1, max_length=6)
 
 
-def local_port() -> int:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+_node_token: NodeToken | None = None
+
+
+def node_token() -> NodeToken:
+    global _node_token
+    if _node_token is None:
+        _node_token = NodeToken.from_env()
+    return _node_token
+
+
+def node_address() -> tuple[str, str, int]:
+    """Return the configured SLIM endpoint and its host and port. AgentBridge treats no scheme as HTTPS."""
+    endpoint = os.environ.get("SLIM_ENDPOINT", "")
+    parts = urlsplit(endpoint if "://" in endpoint else f"https://{endpoint}")
+    if parts.scheme != "https" or not parts.hostname or not parts.port or not os.environ.get("SLIM_TLS_CA"):
+        raise RuntimeError("SLIM_ENDPOINT must be an HTTPS host:port and SLIM_TLS_CA must be set")
+    return endpoint, parts.hostname, parts.port
 
 
 async def finish(process: asyncio.subprocess.Process) -> None:
@@ -70,9 +88,10 @@ async def finish(process: asyncio.subprocess.Process) -> None:
             await process.wait()
 
 
-async def command(env: dict[str, str], member: str, *args: str) -> str:
+async def command(env: dict[str, str], member: str, key: str, *args: str) -> str:
+    # The key travels only in this member's environment, never in argv.
     process = await asyncio.create_subprocess_exec(
-        BRIDGE, "slim", *args, env={**env, "POLIS_AGENT_ID": member},
+        BRIDGE, "slim", *args, env={**env, "POLIS_AGENT_ID": member, "POLIS_AGENT_KEY": key},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     try:
@@ -84,62 +103,62 @@ async def command(env: dict[str, str], member: str, *args: str) -> str:
         await finish(process)
 
 
+def resolve_identities(task: "TeamRequest", keys_dir: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """Load each teammate's key and keep only those whose DID matches the one the BFF bound."""
+    keys: dict[str, str] = {}
+    refused: list[dict[str, str]] = []
+    for member in task.roster:
+        try:
+            key = load_key(keys_dir, member.agent_id)
+            if not secrets.compare_digest(did_for_key(key), member.did):
+                raise IdentityError("Key does not match the bound DID")
+        except IdentityError as error:
+            LOG.warning("SLIM teammate refused role=%s reason=DENY_NO_IDENTITY detail=%s", member.role, error)
+            refused.append({"role": member.role, "reason": "DENY_NO_IDENTITY"})
+        else:
+            keys[member.role] = key
+    return keys, refused
+
+
 @asynccontextmanager
-async def slim_group(group: str, roles: list[Role]) -> AsyncIterator[tuple[dict[str, str], dict[str, str]]]:
+async def slim_group(group: str, keys: dict[str, str]) -> AsyncIterator[tuple[dict[str, str], dict[str, str]]]:
+    """Prepare members on the shared node. `keys` maps each member role, coordinator included, to its key."""
+    endpoint, host, port = node_address()
+    token_file = await node_token().ensure()
     with tempfile.TemporaryDirectory(prefix="team-") as directory:
-        (Path(directory) / "agentbridge-slim-mtls").symlink_to(CERTS, target_is_directory=True)
-        members = {role: f"{role}-{group}" for role in ("coordinator", *roles)}
-        port = local_port()
+        members = {role: f"{role}-{group}" for role in keys}
         env = {
             "PATH": "/usr/bin:/bin",
             "POLIS_AUTH": "did",
-            "POLIS_HUMAN_SEED": secrets.token_hex(32),
             "AGENTBRIDGE_TMP_DIR": directory,
-            "SLIM_ENDPOINT": f"127.0.0.1:{port}",
-            "SLIM_TLS_CERT": str(CERTS / "client-avatar.crt"),
-            "SLIM_TLS_KEY": str(CERTS / "client-avatar.key"),
+            "SLIM_ENDPOINT": endpoint,
+            "SLIM_TLS_CA": os.environ["SLIM_TLS_CA"],
+            "SLIM_AUTH_TOKEN_FILE": str(token_file),
         }
-        identities = await asyncio.gather(*(command(env, member, "whoami") for member in members.values()))
-        dids = set()
-        for identity in identities:
-            match = re.search(r"^\s*did:\s+(?:did:key:)?(z[a-zA-Z0-9]+)\s*$", identity, re.MULTILINE)
-            if not match:
-                raise RuntimeError("SLIM member identity unavailable")
-            dids.add(f"did:key:{match[1]}")
-        if len(dids) != len(members):
-            raise RuntimeError("Expected a unique identity per approved member")
-        env["SLIM_MEMBER_DIDS"] = ",".join(sorted(dids))
-
-        node = await asyncio.create_subprocess_exec(
-            BRIDGE, "slim", "start-node", env={**env, "POLIS_AGENT_ID": members["coordinator"]},
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
+        dids = {role: did_for_key(key) for role, key in keys.items()}
+        if len(set(dids.values())) != len(dids):
+            raise RuntimeError("Expected a unique identity per member")
+        reported = await asyncio.gather(*(command(env, members[role], keys[role], "whoami") for role in keys))
+        for role, output in zip(keys, reported, strict=True):
+            match = re.search(r"^\s*did:\s+(?:did:key:)?(z[a-zA-Z0-9]+)\s*$", output, re.MULTILINE)
+            if not match or f"did:key:{match[1]}" != dids[role]:
+                raise RuntimeError("AgentBridge identity did not match its key")
+        # Only the coordinator and admitted teammates may join this group.
+        env["SLIM_MEMBER_DIDS"] = ",".join(sorted(dids.values()))
         try:
-            async with asyncio.timeout(8):
-                while True:
-                    if node.returncode is not None:
-                        raise RuntimeError("SLIM node stopped before binding")
-                    try:
-                        _, writer = await asyncio.open_connection("127.0.0.1", port)
-                    except OSError:
-                        await asyncio.sleep(0.1)
-                    else:
-                        writer.close()
-                        await writer.wait_closed()
-                        break
-        except TimeoutError as error:
-            raise RuntimeError("SLIM node startup timed out") from error
-        else:
-            yield env, members
-        finally:
-            await finish(node)
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 3)
+        except (OSError, TimeoutError) as error:
+            raise RuntimeError("SLIM node is unreachable") from error
+        writer.close()
+        await writer.wait_closed()
+        yield env, members
 
 
 async def actor(member: Member, source: str, contributions: dict[str, str]) -> ActorResult:
     transport = httpx.AsyncHTTPTransport(uds=ACTOR_BROKER_SOCKET)
     async with httpx.AsyncClient(transport=transport, timeout=58, trust_env=False) as client:
         async with client.stream("POST", "http://actor/invoke", json={
-            **member.model_dump(), "source": source, "contributions": contributions,
+            **member.model_dump(include={"role", "actor_key"}), "source": source, "contributions": contributions,
         }) as response:
             response.raise_for_status()
             data = bytearray()
@@ -154,7 +173,8 @@ async def actor(member: Member, source: str, contributions: dict[str, str]) -> A
 
 
 async def exchange(
-    env: dict[str, str], members: dict[str, str], messages: dict[str, str], recipients: list[str],
+    env: dict[str, str], members: dict[str, str], keys: dict[str, str],
+    messages: dict[str, str], recipients: list[str],
 ) -> dict[str, dict[str, str]]:
     # Encrypt draft text before passing it to the CLI, whose arguments are
     # otherwise visible in the process list. Decode only verified deliveries.
@@ -165,7 +185,7 @@ async def exchange(
         member = members[role]
         peers = ",".join(peer for peer in members.values() if peer != member)
         message = f"data-{role}:{tokens[role]}" if role in tokens else f"ready:{role}"
-        return await command(env, member, "a2a-collaborate", "--agent-id", member,
+        return await command(env, member, keys[role], "a2a-collaborate", "--agent-id", member,
                              "--peer-agent-ids", peers, "--message", message,
                              "--timeout-seconds", "5")
 
@@ -195,8 +215,10 @@ async def read_task(request: Request) -> TeamRequest:
     try:
         task = TeamRequest.model_validate_json(raw)
         roles = [member.role for member in task.roster]
+        unique = ({member.actor_key for member in task.roster}, {member.agent_id for member in task.roster},
+                  {member.did for member in task.roster})
         if (not task.text.strip() or len(set(roles)) != len(roles) or
-                len({member.actor_key for member in task.roster}) != len(roles)):
+                any(len(values) != len(roles) for values in unique)):
             raise ValueError("blank task")
     except (ValidationError, ValueError):
         raise HTTPException(400, "Invalid team task") from None
@@ -205,12 +227,20 @@ async def read_task(request: Request) -> TeamRequest:
 
 
 async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
-    roles = [member.role for member in task.roster]
+    keys_dir = Path(os.environ.get("CAIPE_SLIM_TEAM_KEYS_DIR", "/etc/slim-team/keys"))
+    # Keys are read per turn so a rotated Secret applies without a restart.
+    keys, refused = resolve_identities(task, keys_dir)
+    for refusal in refused:
+        emit({"type": "refused", **refusal})
+    if not keys:
+        LOG.warning("SLIM team refused every teammate group=%s", task.group)
+        raise HTTPException(502, "SLIM team execution failed")
     phase = "start"
     results: dict[str, ActorResult] = {}
     deliveries = 0
     source = task.text
-    roster = {member.role: member for member in task.roster}
+    roster = {member.role: member for member in task.roster if member.role in keys}
+    roles = list(roster)
 
     async def run_actor(role: Role, inputs: dict[str, str]) -> ActorResult:
         emit({"type": "started", "role": role})
@@ -225,7 +255,7 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
         for recipient in recipients:
             for sender in contributions:
                 emit({"type": "sending", "role": sender, "recipient": recipient})
-        inputs = await exchange(env, members, contributions, recipients)
+        inputs = await exchange(env, members, keys, contributions, recipients)
         for recipient, received in inputs.items():
             for sender in received:
                 emit({"type": "handoff", "role": sender, "recipient": recipient})
@@ -233,7 +263,8 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
         return inputs
 
     try:
-        async with asyncio.timeout(118), capacity, slim_group(task.group, roles) as (env, members):
+        keys[COORDINATOR] = load_key(keys_dir, COORDINATOR)
+        async with asyncio.timeout(118), capacity, slim_group(task.group, keys) as (env, members):
             analysts = [role for role in roles if role not in {"summarizer", "editor"}]
             peer_inputs: dict[str, dict[str, str]] = {}
             if "summarizer" in roster:
@@ -254,7 +285,8 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
                 editor_inputs = await share(env, members, contributions, ["editor"]) if contributions else {"editor": {}}
                 phase = "edit"
                 results["editor"] = await run_actor("editor", editor_inputs["editor"])
-    except (ExceptionGroup, OSError, RuntimeError, ValueError, httpx.HTTPError, TimeoutError) as error:
+    except (ExceptionGroup, OSError, RuntimeError, ValueError, httpx.HTTPError, TimeoutError,
+            IdentityError, NodeTokenError) as error:
         LOG.warning("SLIM team execution failed group=%s phase=%s error=%s", task.group, phase, type(error).__name__)
         raise HTTPException(502, "SLIM team execution failed") from None
     LOG.info("SLIM group completed group=%s actors=%d deliveries=%d created=%d", task.group,
@@ -264,11 +296,14 @@ async def run_team(task: TeamRequest, emit: Callable[[dict], None]) -> dict:
         "contributions": {role: result.result for role, result in results.items()},
         "actors": [{"role": role, **result.model_dump(exclude={"result"})} for role, result in results.items()],
         "deliveries": deliveries,
+        "refused": refused,
+        "identities": [{"role": role, "did": roster[role].did} for role in results],
     }
 
 
 async def stream_team(task: TeamRequest, include_outputs: bool) -> AsyncIterator[bytes]:
     # Six starts, six completions, nine sends, nine deliveries and one terminal frame.
+    # Each refusal replaces at least one start and one completion.
     frames: asyncio.Queue[dict] = asyncio.Queue(maxsize=31)
 
     def emit(event: dict) -> None:
@@ -310,6 +345,8 @@ async def team(request: Request) -> dict | StreamingResponse:
 
 
 if __name__ == "__main__":
+    node_address()
+    node_token()
     os.umask(0o077)
     SERVICE_SOCKET.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as interface:

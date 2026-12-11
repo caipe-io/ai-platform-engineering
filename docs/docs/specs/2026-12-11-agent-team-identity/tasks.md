@@ -44,20 +44,20 @@
 **Goal**: the same DID across turns; keys never leave the worker.
 **Independent test**: two turns present the same DID; a mismatched key is refused.
 
-- [ ] T015 [P] [US1] [C] `identity.py`: load `<keysDir>/<agentId>.key` (base64, 32 bytes), derive `did:key` (multicodec `0xed01`, base58btc), reject bad files — `deploy/agentbridge-slim/identity.py`
-- [ ] T016 [P] [US1] [C] Tests with known test vectors, bad files, path traversal in agent ids — `deploy/agentbridge-slim/tests/test_identity.py`
-- [ ] T017 [US1] [C] Operator CLI `provision_identity.py <agentId>`: writes the key file with mode 0600 and prints the DID and a binding JSON snippet — `deploy/agentbridge-slim/provision_identity.py` (+ test)
-- [ ] T018 [US1] [C] Worker v2: validate roster, per-member `POLIS_AGENT_KEY` from key files (no seed), coordinator key, DID check against the request, `refused` frames, `identities` in the result — `deploy/agentbridge-slim/team_worker.py`
-- [ ] T019 [US1] [C] Worker tests with a fake `agentbridge` script (identity mismatch, missing key, all refused, happy path, no key in argv) — `deploy/agentbridge-slim/tests/test_team_worker.py`
+- [x] T015 [P] [US1] [C] `identity.py`: load `<keysDir>/<agentId>.key` (base64, 32 bytes), derive `did:key` (multicodec `0xed01`, base58btc), reject bad files — `deploy/agentbridge-slim/identity.py`
+- [x] T016 [P] [US1] [C] Tests with known test vectors, bad files, path traversal in agent ids — `deploy/agentbridge-slim/tests/test_identity.py`
+- [x] T017 [US1] [C] Operator CLI `provision_identity.py <agentId>`: writes the key file with mode 0600 and prints the DID and a binding JSON snippet — `deploy/agentbridge-slim/provision_identity.py` (+ test)
+- [x] T018 [US1] [C] Worker v2: validate roster, per-member `POLIS_AGENT_KEY` from key files (no seed), coordinator key, DID check against the request, `refused` frames, `identities` in the result — `deploy/agentbridge-slim/team_worker.py`
+- [x] T019 [US1] [C] Worker tests with a fake `agentbridge` script (identity mismatch, missing key, all refused, happy path, no key in argv) — `deploy/agentbridge-slim/tests/test_team_worker.py`
 
 ## Phase 5: US4 — Shared authenticated messaging node (P2)
 
 **Goal**: one node per deployment; unauthenticated connections refused.
 **Independent test**: a connection without a token is refused; a team turn uses the shared node.
 
-- [ ] T020 [P] [US4] [C] `node_token.py`: client-credentials fetch with cache until 60 s before expiry, token written to a 0600 tmpfs file, never logged — `deploy/agentbridge-slim/node_token.py` (+ tests)
-- [ ] T021 [US4] [C] Replace `slim start-node` with the shared `SLIM_ENDPOINT` + `SLIM_TLS_CA` + `SLIM_AUTH_TOKEN_FILE`; fail fast with a retryable error when the node is unreachable — `deploy/agentbridge-slim/team_worker.py`
-- [ ] T022 [US4] [C] Pinned `pyproject.toml` + `uv.lock`, `Dockerfile` (non-root 65532, AgentBridge release downloaded by version with SHA-256 verification), `README.md` — `deploy/agentbridge-slim/`
+- [x] T020 [P] [US4] [C] `node_token.py`: client-credentials fetch with cache until 60 s before expiry, token written to a 0600 tmpfs file, never logged — `deploy/agentbridge-slim/node_token.py` (+ tests)
+- [x] T021 [US4] [C] Replace `slim start-node` with the shared `SLIM_ENDPOINT` + `SLIM_TLS_CA` + `SLIM_AUTH_TOKEN_FILE`; fail fast with a retryable error when the node is unreachable — `deploy/agentbridge-slim/team_worker.py`
+- [x] T022 [US4] [C] Pinned `pyproject.toml` + `uv.lock`, `Dockerfile` (non-root 65532, AgentBridge release downloaded by version with SHA-256 verification), `README.md` — `deploy/agentbridge-slim/`
 - [ ] T023 [US4] [D] SLIM node config + Deployment + Service + PDB + NetworkPolicy (only caipe-ui pods), pinned image, TLS Secret, JWT auth against the Keycloak JWKS with `aud=caipe-slim-node` — `charts/ai-platform-engineering/templates/slim-node.yaml`, `slim-node-network.yaml`, `_slim.tpl`, `values.yaml` (`slimTeam:`)
 - [ ] T024 [US4] [D] Generic `extraContainers`, `extraVolumes`, `extraVolumeMounts` in `charts/ai-platform-engineering/charts/caipe-ui/templates/deployment.yaml` + values; umbrella wiring for the worker and broker sidecars when `slimTeam.enabled`
 - [ ] T025 [US4] [D] Keycloak `caipe-slim-team` confidential client (client credentials, audience mapper `caipe-slim-node`), secret via chart Secret / ExternalSecret / `secretRef` — `charts/ai-platform-engineering/charts/keycloak/scripts/init-token-exchange.sh`, keycloak chart templates
