@@ -26,23 +26,80 @@ const CANCEL_URL = `${STREAM_BASE}/cancel`;
 // CustomStreamAdapter
 // ═══════════════════════════════════════════════════════════════
 
+/** How long a Stop waits for the server to admit a run before the client gives up. */
+const ADMISSION_FENCE_TIMEOUT_MS = 30_000;
+/** How long a cancel request may take before the Stop is reported unconfirmed. */
+const CANCEL_REQUEST_TIMEOUT_MS = 10_000;
+
 export class CustomStreamAdapter implements StreamAdapter {
   private abortController: AbortController | null = null;
   private persistentRun = false;
+  private cancelOnAdmission = false;
+  private cancelScope: { conversationId: string; agentId: string } | null = null;
+  private admissionFenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private admissionResolved = false;
+  private runId: string | null = null;
+  /** Run whose Stop the server accepted but whose producer has not released it. */
+  private deferredStopRunId: string | null = null;
+  /** Callbacks of the turn a Stop is fencing, so a timeout can report it. */
+  private deferredStopCallbacks: StreamCallbacks | null = null;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
   }
 
   abort(): void {
+    this.clearAdmissionFence();
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
     }
   }
 
-  async cancelStream(conversationId: string, agentId: string): Promise<boolean> {
-    if (!this.persistentRun) this.abort();
+  requestCancelOnAdmission(scope: { conversationId: string; agentId: string }): boolean {
+    // A stream whose headers already arrived without a run id has nothing to
+    // fence and no run id coming, so close it now instead of leaving it open.
+    if (this.admissionResolved && !this.persistentRun) {
+      this.abort();
+      return false;
+    }
+    this.cancelOnAdmission = true;
+    this.cancelScope = scope;
+    this.clearAdmissionFence();
+    // A server that never answers the start request would otherwise hold the
+    // connection open for good. Bound the wait, then close the stream.
+    this.admissionFenceTimer = setTimeout(() => {
+      this.admissionFenceTimer = null;
+      this.cancelOnAdmission = false;
+      this.cancelScope = null;
+      // The server never admitted the run, so nothing was cancelled and the
+      // Stop is unconfirmed. Report that instead of ending the turn as a
+      // dropped connection with no outcome.
+      this.deferredStopCallbacks?.onDeferredStopResult?.(false, null);
+      this.abort();
+    }, ADMISSION_FENCE_TIMEOUT_MS);
+    return true;
+  }
+
+  private clearAdmissionFence(): void {
+    if (this.admissionFenceTimer) {
+      clearTimeout(this.admissionFenceTimer);
+      this.admissionFenceTimer = null;
+    }
+  }
+
+  async cancelStream(conversationId: string, agentId: string, runId?: string): Promise<boolean> {
+    // A Stop pressed before the server admitted the run must not close the
+    // request that is still waiting for the run id: the fence in _stream
+    // cancels the producer as soon as the server admits it, and closing the
+    // fetch here would reject it before the run id ever arrives.
+    if (!this.persistentRun && !this.cancelOnAdmission) this.abort();
+
+    // A cancel request that never answers would leave the turn unfinishable:
+    // the stream loop never starts and the store refuses another Stop while
+    // the turn is stopping. Bound the request and report it unconfirmed.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), CANCEL_REQUEST_TIMEOUT_MS);
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -51,9 +108,11 @@ export class CustomStreamAdapter implements StreamAdapter {
         method: "POST",
         credentials: "same-origin",
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           conversation_id: conversationId,
           agent_id: agentId,
+          ...(runId ? { run_id: runId } : {}),
         }),
       });
 
@@ -67,6 +126,8 @@ export class CustomStreamAdapter implements StreamAdapter {
     } catch (error) {
       console.error("[CustomAdapter] Cancel error:", error);
       return false;
+    } finally {
+      clearTimeout(deadline);
     }
   }
 
@@ -113,6 +174,12 @@ export class CustomStreamAdapter implements StreamAdapter {
 
   private async _stream(url: string, body: string | undefined, callbacks: StreamCallbacks): Promise<void> {
     this.persistentRun = false;
+    this.admissionResolved = false;
+    this.runId = null;
+    this.deferredStopRunId = null;
+    this.deferredStopCallbacks = callbacks;
+    // A fence armed before this stream started belongs to this turn: Stop was
+    // pressed while the request was still being set up, so keep it.
     if (this.abortController) {
       this.abortController.abort();
     }
@@ -132,14 +199,72 @@ export class CustomStreamAdapter implements StreamAdapter {
         signal: this.abortController.signal,
       });
 
+      // The server can admit a run and still answer with an error status (a 503
+      // when the event subscription fails, for example), so read admission
+      // before deciding the response is a failure.
+      this.admissionResolved = true;
+      const admittedRunId = response.headers.get("X-Harness-Run-ID");
+      this.persistentRun = Boolean(admittedRunId);
+      this.runId = admittedRunId;
+      if (this.cancelOnAdmission) {
+        // Stop was pressed while this request was still being admitted, so the
+        // earlier cancel found no run to cancel.
+        const scope = this.cancelScope;
+        const fenceRunId = this.runId;
+        this.cancelOnAdmission = false;
+        this.cancelScope = null;
+        this.clearAdmissionFence();
+        if (!this.persistentRun || !scope || !fenceRunId) {
+          // Nothing was admitted, so no producer is running and the turn is
+          // dead as soon as this request closes.
+          callbacks.onDeferredStopResult?.(true, null);
+          this.abort();
+          return;
+        }
+        // Target the run this turn was admitted as, so a late fence cannot
+        // cancel a newer turn that has since become the conversation's run.
+        const accepted = await this.cancelStream(scope.conversationId, scope.agentId, fenceRunId);
+        if (!accepted) {
+          // The server did not accept the Stop. Report that and keep following
+          // the admitted run so the turn stays visible and Stop stays usable.
+          callbacks.onDeferredStopResult?.(false, fenceRunId);
+          if (!response.ok) {
+            // The start request admitted the run and then failed, so its body
+            // cannot be followed. Recover the run instead of dropping it.
+            await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
+            return;
+          }
+        } else {
+          // The Stop was accepted, but the producer may still be draining its
+          // session. Keep the stream open and report the release only when the
+          // run ends, so a new turn cannot start on top of it.
+          this.deferredStopRunId = fenceRunId;
+          if (!response.ok) {
+            // The start response admitted the run and then failed, so its body
+            // cannot be followed. Watch the run through recovery instead of
+            // dropping a run that is still releasing its session. If recovery
+            // fails the release is unknown, so report it unconfirmed rather than
+            // throwing the Stop away.
+            this.deferredStopRunId = null;
+            let released = false;
+            try {
+              await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
+              released = true;
+            } catch (error) {
+              console.error(`[CustomAdapter] Run recovery failed after an accepted Stop:`, error);
+            }
+            callbacks.onDeferredStopResult?.(released, fenceRunId);
+            return;
+          }
+        }
+      }
+
       if (!response.ok) {
         // Build a structured StreamError so the chat panel can distinguish
         // auth failures (toast + sign-in CTA) from generic backend errors
         // (inline error in the assistant turn). See lib/streaming/stream-error.ts.
         throw await buildStreamErrorFromResponse(response);
       }
-
-      this.persistentRun = Boolean(response.headers.get("X-Harness-Run-ID"));
       const harnessId = response.headers.get("X-Harness-ID");
       if (this.persistentRun && harnessId) callbacks.onRuntime?.(harnessId);
       for await (const raw of recoverableStream(response, "custom", this.abortController.signal)) {
@@ -147,7 +272,10 @@ export class CustomStreamAdapter implements StreamAdapter {
         const terminal = this._dispatchEvent(raw, callbacks);
         if (terminal) break;
       }
+      this.reportDeferredStopRelease(callbacks);
     } catch (error) {
+      this.admissionResolved = true;
+      this.reportDeferredStopRelease(callbacks);
       if ((error as Error).name === "AbortError") {
         // Client-side abort — not an error
         return;
@@ -156,6 +284,17 @@ export class CustomStreamAdapter implements StreamAdapter {
     } finally {
       this.abortController = null;
     }
+  }
+
+  /**
+   * Report the release of a run whose Stop the server accepted, once its stream
+   * ends. The turn stays in its stopping state until this fires.
+   */
+  private reportDeferredStopRelease(callbacks: StreamCallbacks): void {
+    const runId = this.deferredStopRunId;
+    if (!runId) return;
+    this.deferredStopRunId = null;
+    callbacks.onDeferredStopResult?.(true, runId);
   }
 
   // ── Private: event dispatch ────────────────────────────────

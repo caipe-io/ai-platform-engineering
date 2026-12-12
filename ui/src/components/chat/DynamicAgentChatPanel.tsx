@@ -1296,6 +1296,12 @@ export function ChatPanel({
       loopState.hasError = true;
       loopState.errorMessage = message;
     },
+
+    onDeferredStopResult(confirmed, runId) {
+      // A Stop pressed before admission is answered here. The store decides
+      // whether the reply still belongs to this turn before acting on it.
+      useChatStore.getState().resolveDeferredStop(convId, assistantMsgId, confirmed, runId);
+    },
   }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage]);
 
   /**
@@ -1322,7 +1328,12 @@ export function ChatPanel({
 
     if (!state.hitlFormRequested && !state.serverCompleted && !state.hasError) {
       state.hasError = true;
-      state.errorMessage = "The connection ended before the server confirmed completion.";
+      // A Stop the server never confirmed leaves its own error on the turn, so
+      // the message names the unconfirmed Stop instead of a dropped connection.
+      const pendingStopError = useChatStore.getState().streamingConversations.get(conversationId)?.messageId === assistantMsgId
+        ? useChatStore.getState().streamingConversations.get(conversationId)?.stopError
+        : undefined;
+      state.errorMessage = pendingStopError ?? "The connection ended before the server confirmed completion.";
     }
     const isFinal = !state.hitlFormRequested;
     const turnStatus: TurnStatus = state.serverCancelled ? "cancelled" : state.hitlFormRequested
