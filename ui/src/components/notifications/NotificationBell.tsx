@@ -78,6 +78,10 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   // shown while its request is pending. Each load gets its own object so
   // responses from earlier loads can be told apart and ignored.
   const requestedPage = React.useRef({ page: 1 });
+  // Every load gets an increasing number. Polls can share a request, so a
+  // response is only applied if no newer load has been applied already.
+  const loadSeq = React.useRef(0);
+  const lastAppliedSeq = React.useRef(0);
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
@@ -90,6 +94,7 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const load = React.useCallback(async (targetPage: number, background = false) => {
     const request = background ? requestedPage.current : { page: targetPage };
     if (!background) requestedPage.current = request;
+    const seq = ++loadSeq.current;
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
@@ -102,7 +107,8 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       );
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
       const next = unwrapPage(await response.json());
-      if (requestedPage.current !== request) return;
+      if (requestedPage.current !== request || seq <= lastAppliedSeq.current) return;
+      lastAppliedSeq.current = seq;
       // The server clamps out-of-range pages, so later polls must follow the
       // page it returned. Mutate in place to keep the request identity.
       request.page = next.pagination.page;

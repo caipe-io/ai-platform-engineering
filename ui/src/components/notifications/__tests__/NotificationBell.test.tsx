@@ -466,3 +466,61 @@ it("keeps polling the page the server returned after clamping", async () => {
     setIntervalSpy.mockRestore();
   }
 });
+
+it("ignores an older poll that resolves after a newer poll was clamped", async () => {
+  let poll: () => void = () => undefined;
+  const setIntervalSpy = jest.spyOn(window, "setInterval").mockImplementation(((
+    handler: () => void,
+    timeout?: number,
+  ) => {
+    if (timeout === 30_000) poll = handler;
+    return 1;
+  }) as typeof window.setInterval);
+  const pageRequests: Array<{ url: string; resolve: (page: number, total: number) => void }> = [];
+  const fetchMock = jest.fn((input: RequestInfo | URL) => new Promise<Response>((resolve) => {
+    pageRequests.push({ url: String(input), resolve: (page, total) => resolve({ ok: true, json: async () => ({
+      notifications: [{
+        id: `notification-page-${page}`, title: `Example page ${page}`, message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+      }],
+      unread_count: 1,
+      pagination: { page, page_size: 10, total, total_pages: Math.ceil(total / 10) },
+    }) } as Response) });
+  }));
+  global.fetch = fetchMock as typeof fetch;
+
+  try {
+    render(<NotificationBell enabled />);
+    await act(async () => pageRequests[0].resolve(1, 11));
+    fireEvent.click(await screen.findByRole("button", { name: "1 unread notifications" }));
+    await act(async () => pageRequests[1].resolve(1, 11));
+    const next = await screen.findByRole("button", { name: /Next/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await act(async () => pageRequests[2].resolve(2, 11));
+    expect(await screen.findByText("Example page 2")).toBeInTheDocument();
+
+    // Two page-2 polls overlap. The newer one sees page 2 gone and is
+    // clamped to page 1; the older one then returns stale page-2 data.
+    act(() => poll());
+    act(() => poll());
+    expect(pageRequests).toHaveLength(5);
+    expect(pageRequests[3].url).toBe("/api/notifications?page=2&page_size=10");
+    expect(pageRequests[4].url).toBe("/api/notifications?page=2&page_size=10");
+    await act(async () => pageRequests[4].resolve(1, 10));
+    expect(await screen.findByText("Example page 1")).toBeInTheDocument();
+    await act(async () => pageRequests[3].resolve(2, 11));
+    expect(screen.getByText("Example page 1")).toBeInTheDocument();
+    expect(screen.queryByText("Example page 2")).not.toBeInTheDocument();
+
+    // Page 2 comes back, but the next poll stays on the clamped page.
+    act(() => poll());
+    expect(pageRequests).toHaveLength(6);
+    expect(pageRequests[5].url).toBe("/api/notifications?page=1&page_size=10");
+    await act(async () => pageRequests[5].resolve(1, 11));
+    expect(await screen.findByText("1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("Example page 1")).toBeInTheDocument();
+  } finally {
+    setIntervalSpy.mockRestore();
+  }
+});
