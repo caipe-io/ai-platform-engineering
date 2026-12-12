@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { AgenticAppsHub } from "../AgenticAppsHub";
 import type { PublicAgenticApp } from "@/types/agentic-app";
 
@@ -152,6 +153,54 @@ it("shows catalog failures without rendering launch links", async () => {
   expect(await screen.findByText("Could not load Apps")).toBeInTheDocument();
   expect(screen.getByText("Apps catalog returned HTTP 503")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Example workspace" })).not.toBeInTheDocument();
+});
+
+it.each(["HTTP error", "network error"])(
+  "loads apps after retrying a catalog %s with the keyboard",
+  async (failure) => {
+    const user = userEvent.setup();
+    const fetchCatalog = jest.mocked(global.fetch);
+    if (failure === "HTTP error") {
+      fetchCatalog.mockResolvedValueOnce({ ok: false, status: 503 } as Response);
+    } else {
+      fetchCatalog.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    }
+    let resolveRetry!: (response: Response) => void;
+    fetchCatalog.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
+
+    render(<AgenticAppsHub />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await user.tab();
+    await user.tab();
+    expect(retry).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("status", { name: "Loading Apps" })).toBeInTheDocument();
+    expect(screen.queryByText("Could not load Apps")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(fetchCatalog).toHaveBeenCalledTimes(2);
+    expect(fetchCatalog).toHaveBeenLastCalledWith("/api/agentic-apps", { cache: "no-store" });
+
+    resolveRetry({ ok: true, json: async () => ({ items: apps }) } as Response);
+    expect(await screen.findByRole("link", { name: "Example workspace" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading Apps" })).not.toBeInTheDocument();
+    expect(mockGetSettings).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("allows another retry after a second failure and redirects if sign-in has expired", async () => {
+  window.history.replaceState(null, "", "/apps?q=example#catalog");
+  jest.mocked(global.fetch)
+    .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+    .mockResolvedValueOnce({ ok: false, status: 502 } as Response)
+    .mockResolvedValueOnce({ ok: false, status: 401 } as Response);
+  render(<AgenticAppsHub />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Apps catalog returned HTTP 502")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/login?callbackUrl=%2Fapps%3Fq%3Dexample%23catalog"));
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 });
 
 it("redirects expired sessions to login without launching an app", async () => {
