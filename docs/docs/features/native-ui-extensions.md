@@ -44,7 +44,9 @@ export default {
 ```
 
 The package must expose these entries in `package.json`. Each target must
-point to a file in the built package.
+point to a file in the built package. When adapting the reference manifest,
+update its top-level `version` and native profile `package` to match the
+`version` and `name` in your `package.json`.
 
 ```json
 {
