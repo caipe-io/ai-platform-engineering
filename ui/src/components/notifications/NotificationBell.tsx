@@ -103,6 +103,9 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
       const next = unwrapPage(await response.json());
       if (requestedPage.current !== request) return;
+      // The server clamps out-of-range pages, so later polls must follow the
+      // page it returned. Mutate in place to keep the request identity.
+      request.page = next.pagination.page;
       setData(next);
       setPage(next.pagination.page);
       setLoading(false);

@@ -407,3 +407,62 @@ it("restores unread state when reconciliation also fails while Next is loading",
   await waitFor(() => expect(screen.getByRole("button", { name: "Mark all read" })).toBeEnabled());
   expect(screen.getByText("Example page 1")).toBeInTheDocument();
 });
+
+it("keeps polling the page the server returned after clamping", async () => {
+  let poll: () => void = () => undefined;
+  const setIntervalSpy = jest.spyOn(window, "setInterval").mockImplementation(((
+    handler: () => void,
+    timeout?: number,
+  ) => {
+    if (timeout === 30_000) poll = handler;
+    return 1;
+  }) as typeof window.setInterval);
+  let total = 11;
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const requested = Number(new URL(url, "http://localhost").searchParams.get("page"));
+    const totalPages = Math.ceil(total / 10);
+    const page = Math.min(requested, totalPages);
+    return { ok: true, json: async () => ({
+      notifications: [{
+        id: `notification-page-${page}`, title: `Example page ${page}`, message: "Example changed",
+        severity: "info", created_at: "2026-01-01T00:00:00Z", read: false,
+      }],
+      unread_count: 1,
+      pagination: { page, page_size: 10, total, total_pages: totalPages },
+    }) } as Response;
+  });
+  global.fetch = fetchMock;
+
+  try {
+    render(<NotificationBell enabled />);
+    fireEvent.click(await screen.findByRole("button", { name: "1 unread notifications" }));
+    const next = await screen.findByRole("button", { name: /Next/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    expect(await screen.findByText("Example page 2")).toBeInTheDocument();
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+
+    // Page 2 disappears, so the server clamps the poll to page 1.
+    total = 10;
+    await act(async () => poll());
+    expect(await screen.findByText("Example page 1")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/notifications?page=2&page_size=10",
+      expect.anything(),
+    );
+
+    // A new notification brings page 2 back; the poll stays on page 1.
+    total = 11;
+    await act(async () => poll());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/notifications?page=1&page_size=10",
+      expect.anything(),
+    );
+    expect(await screen.findByText("1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("Example page 1")).toBeInTheDocument();
+    expect(screen.queryByText("Example page 2")).not.toBeInTheDocument();
+  } finally {
+    setIntervalSpy.mockRestore();
+  }
+});
