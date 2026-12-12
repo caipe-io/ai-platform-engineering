@@ -41,6 +41,8 @@ export class CustomStreamAdapter implements StreamAdapter {
   private runId: string | null = null;
   /** Run whose Stop the server accepted but whose producer has not released it. */
   private deferredStopRunId: string | null = null;
+  /** Callbacks of the turn a Stop is fencing, so a timeout can report it. */
+  private deferredStopCallbacks: StreamCallbacks | null = null;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
@@ -70,6 +72,10 @@ export class CustomStreamAdapter implements StreamAdapter {
       this.admissionFenceTimer = null;
       this.cancelOnAdmission = false;
       this.cancelScope = null;
+      // The server never admitted the run, so nothing was cancelled and the
+      // Stop is unconfirmed. Report that instead of ending the turn as a
+      // dropped connection with no outcome.
+      this.deferredStopCallbacks?.onDeferredStopResult?.(false, null);
       this.abort();
     }, ADMISSION_FENCE_TIMEOUT_MS);
     return true;
@@ -171,6 +177,7 @@ export class CustomStreamAdapter implements StreamAdapter {
     this.admissionResolved = false;
     this.runId = null;
     this.deferredStopRunId = null;
+    this.deferredStopCallbacks = callbacks;
     // A fence armed before this stream started belongs to this turn: Stop was
     // pressed while the request was still being set up, so keep it.
     if (this.abortController) {
@@ -235,9 +242,18 @@ export class CustomStreamAdapter implements StreamAdapter {
           if (!response.ok) {
             // The start response admitted the run and then failed, so its body
             // cannot be followed. Watch the run through recovery instead of
-            // dropping a run that is still releasing its session.
-            await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
-            callbacks.onDeferredStopResult?.(true, fenceRunId);
+            // dropping a run that is still releasing its session. If recovery
+            // fails the release is unknown, so report it unconfirmed rather than
+            // throwing the Stop away.
+            this.deferredStopRunId = null;
+            let released = false;
+            try {
+              await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
+              released = true;
+            } catch (error) {
+              console.error(`[CustomAdapter] Run recovery failed after an accepted Stop:`, error);
+            }
+            callbacks.onDeferredStopResult?.(released, fenceRunId);
             return;
           }
         }

@@ -99,6 +99,7 @@ describe.each([
   it('closes a fenced stream the server never admits', async () => {
     jest.useFakeTimers();
     const adapter = new Adapter();
+    const onDeferredStopResult = jest.fn();
     const cancelCalls: string[] = [];
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation((url, init) => {
       if (String(url).endsWith('/cancel')) {
@@ -113,13 +114,14 @@ describe.each([
       });
     });
     try {
-      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, {});
+      const stream = adapter.streamMessage({ conversationId: 'example-chat', agentId: 'example-agent', message: 'Example' }, { onDeferredStopResult });
       adapter.requestCancelOnAdmission({ conversationId: 'example-chat', agentId: 'example-agent' });
       jest.advanceTimersByTime(30_000);
       await stream;
       // Nothing was admitted, so there is nothing to cancel, but the connection
-      // must not stay open for good.
+      // must not stay open for good and the Stop must not end without an outcome.
       expect(cancelCalls).toHaveLength(0);
+      expect(onDeferredStopResult).toHaveBeenCalledWith(false, null);
     } finally {
       fetchMock.mockRestore();
       jest.useRealTimers();

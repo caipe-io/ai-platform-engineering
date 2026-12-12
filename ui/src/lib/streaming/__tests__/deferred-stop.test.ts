@@ -152,6 +152,40 @@ describe.each([
     }
   });
 
+  it("reports an unknown release when recovery fails after an accepted Stop", async () => {
+    const onDeferredStopResult = jest.fn();
+    const adapter = new (Adapter as unknown as new () => StreamAdapter)();
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).endsWith("/cancel")) {
+        return { ok: true, json: async () => ({ cancelled: true }) };
+      }
+      if (String(url).includes("/events/stream")) {
+        // Recovery itself fails, so the release cannot be observed.
+        throw new TypeError("network down");
+      }
+      return new Response(JSON.stringify({ error: "event subscription failed" }), {
+        status: 503,
+        headers: { "X-Harness-Run-ID": "run-late" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const stream = adapter.streamMessage(
+        { conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" },
+        { onDeferredStopResult },
+      );
+      adapter.requestCancelOnAdmission?.(SCOPE);
+      await stream;
+
+      // The Stop was accepted, but nothing confirmed the run released its
+      // session: the turn keeps a retryable unconfirmed outcome instead of
+      // being dropped as a failed connection.
+      expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("reports a stalled cancel request as unconfirmed instead of hanging", async () => {
     jest.useFakeTimers();
     try {
