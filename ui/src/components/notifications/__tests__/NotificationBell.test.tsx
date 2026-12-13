@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mockPush = jest.fn();
 const mockDeferred = jest.fn();
@@ -23,8 +23,92 @@ jest.mock("@/store/unsaved-changes-store", () => {
 import { NotificationBell } from "../NotificationBell";
 
 afterEach(() => {
+  jest.useRealTimers();
   mockHasUnsavedChanges = false;
   mockRequestNavigation.mockClear();
+});
+
+function notificationPage(page: number, unread: number, title = `Page ${page} update`) {
+  return {
+    ok: true,
+    json: async () => ({
+      notifications: [{
+        id: `notification-${page}`,
+        title,
+        message: "Example update",
+        severity: "info",
+        created_at: "2026-01-01T00:00:00Z",
+        read: true,
+      }],
+      unread_count: unread,
+      pagination: { page, page_size: 10, total: 11, total_pages: 2 },
+    }),
+  };
+}
+
+async function openSecondPage() {
+  fireEvent.click(await screen.findByRole("button", { name: "1 unread notifications" }));
+  const next = screen.getByRole("button", { name: "Next" });
+  await waitFor(() => expect(next).toBeEnabled());
+  fireEvent.click(next);
+  await screen.findByText("2 of 2");
+}
+
+function dispatchRefresh() {
+  window.dispatchEvent(new Event("in-app-notifications:refresh"));
+}
+
+const refreshTriggers = [
+  ["refresh event", dispatchRefresh],
+  ["poll", () => jest.advanceTimersByTime(30_000)],
+] as const;
+
+it.each(refreshTriggers)("updates unread count on page 2 after a %s", async (_trigger, refresh) => {
+  jest.useFakeTimers();
+  let unread = 1;
+  global.fetch = jest.fn(async (url) =>
+    notificationPage(String(url).includes("?page=2&") ? 2 : 1, unread)) as jest.Mock;
+  render(<NotificationBell enabled />);
+  await openSecondPage();
+
+  unread = 3;
+  await act(async () => { refresh(); });
+
+  expect(screen.getByRole("button", { name: "3 unread notifications" })).toBeInTheDocument();
+  expect(screen.getByText("3 unread")).toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("Page 2 update")).toBeInTheDocument();
+});
+
+it.each(refreshTriggers)("ignores a stale %s after selecting another page", async (_trigger, refresh) => {
+  jest.useFakeTimers();
+  const background = Promise.withResolvers<ReturnType<typeof notificationPage>>();
+  const selection = Promise.withResolvers<ReturnType<typeof notificationPage>>();
+  const fetchMock = jest.fn(async (url) =>
+    notificationPage(String(url).includes("?page=2&") ? 2 : 1, 1));
+  global.fetch = fetchMock as jest.Mock;
+  render(<NotificationBell enabled />);
+  await openSecondPage();
+
+  fetchMock.mockImplementationOnce(() => background.promise);
+  act(() => { refresh(); });
+  const previous = screen.getByRole("button", { name: "Previous" });
+  expect(previous).toBeEnabled();
+  fetchMock.mockImplementationOnce(() => selection.promise);
+  fireEvent.click(previous);
+
+  const requests = fetchMock.mock.calls.length;
+  act(() => { refresh(); });
+  expect(fetchMock).toHaveBeenCalledTimes(requests);
+
+  await act(async () => { selection.resolve(notificationPage(1, 2)); });
+  await screen.findByText("1 of 2");
+
+  await act(async () => { background.resolve(notificationPage(2, 1, "Stale update")); });
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("Page 1 update")).toBeInTheDocument();
+  expect(screen.getByText("2 unread")).toBeInTheDocument();
+  expect(screen.queryByText("Stale update")).not.toBeInTheDocument();
 });
 
 it("shows a friendly empty state",async () => {

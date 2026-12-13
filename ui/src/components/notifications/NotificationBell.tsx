@@ -73,33 +73,43 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const router = useRouter();
   const { hasUnsavedChanges, requestNavigation, requestDeferredAction } = useUnsavedChangesStore();
   const [open, setOpen] = React.useState(false);
-  const [page, setPage] = React.useState(1);
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
+  const pending = React.useRef<{ controller: AbortController; background: boolean } | null>(null);
 
-  const load = React.useCallback(async (targetPage: number) => {
+  const load = React.useCallback(async (targetPage: number, background = false) => {
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
     }
-    setLoading(true);
+    if (background && pending.current?.background === false) return;
+    pending.current?.controller.abort();
+    const controller = new AbortController();
+    pending.current = { controller, background };
+    if (!background) setLoading(true);
     try {
       const response = await fetch(
         `/api/notifications?page=${targetPage}&page_size=10`,
-        { cache: "no-store" },
+        { cache: "no-store", signal: controller.signal },
       );
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
       const next = unwrapPage(await response.json());
-      setData(next);
-      setPage(next.pagination.page);
+      if (!controller.signal.aborted) setData(next);
     } catch {
       // Header notifications should never make the rest of the header noisy.
       // A later poll retries automatically.
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        pending.current = null;
+        if (!background) setLoading(false);
+      }
     }
   }, [enabled]);
+
+  const refreshInbox = React.useEffectEvent(() => {
+    void load(open ? data.pagination.page : 1, true);
+  });
 
   React.useEffect(() => {
     if (!enabled) {
@@ -107,10 +117,11 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       return;
     }
     void load(1);
-    const interval = window.setInterval(() => void load(1), 30_000);
-    const refresh = () => void load(1);
+    const refresh = () => refreshInbox();
+    const interval = window.setInterval(refresh, 30_000);
     window.addEventListener("in-app-notifications:refresh", refresh);
     return () => {
+      pending.current?.controller.abort();
       window.clearInterval(interval);
       window.removeEventListener("in-app-notifications:refresh", refresh);
     };
@@ -167,7 +178,7 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) void load(page);
+        if (next) void load(data.pagination.page);
       }}
     >
       <PopoverTrigger asChild>
