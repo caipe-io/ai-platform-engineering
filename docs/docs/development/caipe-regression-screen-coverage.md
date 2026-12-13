@@ -62,7 +62,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-016 | `/insights` | OBS-03 | Permitted aggregates and ranges match fixture events | Raw foreign activity and privileged aggregates remain private |
 | SCR-017 | `/knowledge-bases` | KB-01, KB-04 | Redirect to the first permitted enabled knowledge view | No-access and disabled features do not leak gated navigation |
 | SCR-018 | `/knowledge-bases/graph` | KB-04 | Query, expand, reset and deep-link allowed entities | Disabled graph, foreign entities and malformed IDs fail safely |
-| SCR-019 | `/knowledge-bases/ingest` | KB-01, KB-03, KB-05 | Create, monitor, retry and delete a marker source | Search-only users, invalid credentials and duplicates cannot bypass policy |
+| SCR-019 | `/knowledge-bases/ingest` | KB-01, KB-03, KB-05 | Create, monitor, retry and delete a marker source and recover from a failed team lookup in bulk edit | Search-only users, invalid credentials and duplicates cannot bypass policy |
 | SCR-020 | `/knowledge-bases/mcp-tools` | KB-02 | Create and actually call an allowed search tool | Revoked or foreign tool calls are denied |
 | SCR-021 | `/knowledge-bases/search` | KB-06 | Scoped search, citations and source opening work | Revoked/deleted sources and malformed filters reveal no content |
 | SCR-022 | `/login` | SEC-01, SEC-03 | Real SSO and safe callback return to requested route | External callback, stale state and forged identity cannot authenticate |
@@ -120,7 +120,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-013 | `/api/chat` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, RUN-01, RUN-02, RUN-03, RUN-04 |
 | APIF-014 | `/api/config` | SET-01, SET-02 |
 | APIF-015 | `/api/credentials` | CRED-01, CRED-02, CRED-03, CRED-04 |
-| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01 |
+| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01, KB-05 |
 | APIF-017 | `/api/feedback` | OBS-03 |
 | APIF-018 | `/api/files` | SEC-04, CHAT-06 |
 | APIF-019 | `/api/harness-engine` | RUN-01, RUN-02, RUN-03, RUN-04, RUN-05, RUN-06, ROUTE-01 |
@@ -277,6 +277,7 @@ Do not renumber existing children when inserting a new assertion.
 | WF-02.04 | After workflow run: clean only manifest IDs | No owned definition/run/job residue or stale grants; automatic failures remain visible |
 | KB-05.01 | Migrate a disposable legacy RAG store with queued commands and completed and failed jobs. Interrupt and retry the import, verify the snapshot, then restart Mongo-backed consumers | Before verification, startup with writes enabled and reverse export both fail. After verification, datasource metadata, job counts/errors, and queued work agree with the snapshot. Expired claims cannot resume their jobs. Record MongoDB and DocumentDB evidence separately |
 | KB-05.02 | With legacy Redis retained and RAG writes paused, open the Migrations tab as an organization admin and start the RAG cutover after confirming quiescence and backup. Reload while it runs, repeat the click from a second session, and try as a non-admin | One migration runs, displays progress and persists verification. Non-admin and unpaused requests are denied. The result guides resuming writes and later disabling legacy Redis while retaining its PVC |
+| KB-05.03 | On the Ingest page, select manageable datasources and open bulk edit while the teams request fails. Set an individual Owner and Search Access, then restore the request and retry. Exercise a successful empty list separately | The dialog shows the team lookup error and a retry action only on failure. Retry loads the current team options and preserves the selected Owner, Search Access subjects and apply mode. A successful empty list shows no team lookup error |
 | RUN-05.01 | Each enabled runtime with a safe owned marker skill: attach and execute it | Output and runtime trace demonstrate skill instructions actually applied |
 | RUN-05.02 | Saved baseline skill and agent: restart/reload within approved isolated scope and run again | Saved attachment, instructions and tool scope survive upgrade/reconnect without widened access |
 | SLACK-01.01 | Approved test identity/destination: send labelled DM, then same-thread follow-up | Real replies and host history preserve marker/context with one admitted run per turn |
