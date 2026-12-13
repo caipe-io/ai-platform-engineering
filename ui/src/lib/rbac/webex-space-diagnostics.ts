@@ -53,14 +53,6 @@ function webexDiagnosticsAdapter(botId: string): ConnectorDiagnosticsAdapter {
       users: route.users ? { listen: route.users.listen } : undefined,
     }));
   },
-  shouldSurfaceLastRuntimeError: (lastError, openfgaError) => {
-    // The Webex bot logs OPENFGA_READ_FAILED through audit-service when
-    // tuple reads fail. Once OpenFGA is reachable again, the stored
-    // error is stale — suppress it so the diagnostics panel doesn't
-    // light up red after the underlying issue cleared.
-    if (!openfgaError && lastError.reason_code === "OPENFGA_READ_FAILED") return false;
-    return true;
-  },
   };
 }
 

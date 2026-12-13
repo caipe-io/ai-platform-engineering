@@ -83,13 +83,6 @@ export interface ConnectorDiagnosticsAdapter {
   // Returns Mongo route metadata rows for this item. Each row needs
   // an agent_id, optional priority, optional users.listen.
   listRouteMetadata: (workspaceId: string, itemId: string) => Promise<ConnectorRouteMetadata[]>;
-  // Optional: Webex suppresses last_runtime_error when OpenFGA is
-  // currently reachable but the stored error reason was
-  // OPENFGA_READ_FAILED. Slack does not.
-  shouldSurfaceLastRuntimeError?: (
-    lastError: ConnectorLastRuntimeError,
-    openfgaError: string | undefined,
-  ) => boolean;
   // Optional: Webex's per-route warnings include explicit
   // mention-only / message-only callouts that Slack does not surface
   // at the per-route level (Slack folds those into the ambiguous-route
@@ -215,7 +208,7 @@ export async function computeConnectorDiagnostics(
   try {
     openfgaAgentIds = await adapter.listOpenFgaAgentIds(workspaceId, itemId);
   } catch (error) {
-    openfgaError = error instanceof Error ? error.message : "OpenFGA tuple read failed";
+    openfgaError = (error instanceof Error && error.message) || "OpenFGA tuple read failed";
     warnings.push(openFgaReadFailureMessage(adapter.botLabel, openfgaError));
   }
 
@@ -258,10 +251,6 @@ export async function computeConnectorDiagnostics(
   const lastError = Object.prototype.hasOwnProperty.call(options, "lastRuntimeError")
     ? options.lastRuntimeError ?? null
     : await latestRuntimeError(adapter, workspaceId, itemId);
-  const surfacedLastError =
-    lastError && (adapter.shouldSurfaceLastRuntimeError?.(lastError, openfgaError) ?? true)
-      ? lastError
-      : null;
 
   return {
     workspace_id: workspaceId,
@@ -273,7 +262,7 @@ export async function computeConnectorDiagnostics(
     },
     routes,
     warnings: Array.from(new Set(warnings)),
-    last_runtime_error: surfacedLastError,
+    last_runtime_error: !openfgaError && lastError?.reason_code === "OPENFGA_READ_FAILED" ? null : lastError,
   };
 }
 
