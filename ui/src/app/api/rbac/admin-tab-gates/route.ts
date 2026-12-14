@@ -7,11 +7,12 @@ import {
 adminSurfaceObject,
 BASELINE_ADMIN_SURFACES,
 baselineBootstrapTuples,
-baselineMemberTuples,
+type BaselineFgaProfile,
 getBaselineFgaProfile,
 } from "@/lib/rbac/baseline-access";
 import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
-import { batchCheckOpenFgaTuples,checkOpenFgaTuple,listOpenFgaObjects,writeOpenFgaTuples } from "@/lib/rbac/openfga";
+import { repairMemberBaseline } from "@/lib/rbac/grant-repair";
+import { batchCheckOpenFgaTuples,checkOpenFgaTuple,listOpenFgaObjects } from "@/lib/rbac/openfga";
 import type { OpenFgaTupleKey } from "@/lib/rbac/openfga";
 import { openFgaResourceObject } from "@/lib/rbac/openfga-resource-ids";
 import { organizationObjectId } from "@/lib/rbac/organization";
@@ -195,33 +196,6 @@ interface WebexSpaceMapping {
   active?: boolean;
 }
 
-// Skip the baseline-repair write RPC for users seen within the last 60 s.
-// The Map is per-process (Next.js server instance); in multi-replica K8s each
-// replica maintains its own cache, which is fine — the repair is idempotent.
-const _baselineRepairSeen = new Map<string, number>();
-const BASELINE_REPAIR_TTL_MS = 60_000;
-
-async function repairCurrentUserBaseline(subject: string): Promise<void> {
-  if (process.env.NODE_ENV !== "test") {
-    const now = Date.now();
-    const last = _baselineRepairSeen.get(subject);
-    if (last !== undefined && now - last < BASELINE_REPAIR_TTL_MS) return;
-    _baselineRepairSeen.set(subject, now);
-  }
-  try {
-    const profile = await getBaselineFgaProfile();
-    await writeOpenFgaTuples({
-      // Effective/cached admin status is not an explicit independent grant.
-      // Only login reconciliation may repair privileged login baselines.
-      writes: baselineMemberTuples(subject, profile),
-      deletes: [],
-    });
-  } catch {
-    // Evict the cache entry so the next request retries.
-    _baselineRepairSeen.delete(subject);
-  }
-}
-
 async function hasAccessibleSlackChannel(openfgaUser: string, onFailure: () => void): Promise<boolean> {
   try {
     const mappings = await getCollection<SlackChannelMapping>("channel_team_mappings");
@@ -294,7 +268,6 @@ async function isMemberOfAnyTeam(openfgaUser: string, onFailure: () => void): Pr
 async function hasResourceScopedIntegrationAccess(openfgaUser: string, tab: AdminTabKey, onFailure: () => void): Promise<boolean> {
   if (tab === "slack") return hasAccessibleSlackChannel(openfgaUser, onFailure);
   if (tab === "webex") return hasAccessibleWebexSpace(openfgaUser, onFailure);
-  if (tab === "service_accounts") return isMemberOfAnyTeam(openfgaUser, onFailure);
   return false;
 }
 
@@ -349,14 +322,41 @@ export async function GET(request?: NextRequest) {
         object: organizationObjectId(),
       }, markDegraded)
     : false;
-  const scope = { currentSubject, isAdmin, bootstrapAdmin, simulation, simulatedOrganizationAdmin };
+  const freshMs = !request || !currentSubject || isUnsafeRbacBypassEnabled() ||
+    request.nextUrl.searchParams.get("refresh") === "true"
+    ? 0
+    : envTtlMs("ADMIN_TAB_GATES_CACHE_TTL_MS", 10_000);
+  const actor = simulatedUser ?? (currentSubject ? `user:${currentSubject}` : undefined);
+  const actorAdmin = simulatedUser ? simulatedOrganizationAdmin : isAdmin;
+  const [profile, serviceAccounts] = await Promise.all([
+    getBaselineFgaProfile(),
+    actorAdmin || (actor ? isMemberOfAnyTeam(actor, markDegraded) : false),
+  ]);
+  if (currentSubject && !simulatedUser) {
+    try {
+      await repairMemberBaseline(currentSubject, profile, freshMs ? 60_000 : 0);
+    } catch (error) {
+      markDegraded();
+      console.warn("[AdminTabGates] Failed to reconcile member grants:", error);
+    }
+  }
+  const featureFlags = Object.fromEntries(
+    Object.entries(TAB_FEATURE_FLAGS).map(([tab, key]) => [tab, !!getConfig(key as Parameters<typeof getConfig>[0])]),
+  );
+  const scope = {
+    currentSubject, isAdmin, bootstrapAdmin, simulation, simulatedOrganizationAdmin,
+    serviceAccounts, profile, featureFlags,
+  };
   const compute = () => getAdminTabGates(scope, markDegraded);
-  if (!request || !currentSubject || degraded || isUnsafeRbacBypassEnabled()) return compute();
+  if (!freshMs || degraded) return compute();
   return withRouteResponseCache(request, {
     namespace: "rbac.admin-tab-gates",
-    freshMs: envTtlMs("ADMIN_TAB_GATES_CACHE_TTL_MS", 10_000),
+    freshMs,
     maxEntries: 512,
-  }, scope, compute, {
+  }, {
+    ...scope,
+    organization: organizationObjectId(),
+  }, compute, {
     cacheableResponse: () => !degraded,
   });
 }
@@ -367,6 +367,9 @@ interface AdminTabScope {
   bootstrapAdmin: boolean;
   simulation: AdminSimulationContext;
   simulatedOrganizationAdmin: boolean;
+  serviceAccounts: boolean;
+  profile: BaselineFgaProfile;
+  featureFlags: Partial<Record<AdminTabKey, boolean>>;
 }
 
 async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) {
@@ -379,19 +382,16 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
   let simulatedBaselineObjects = new Set<string>();
   if (simulation.subject?.type === "user") {
     const simulatedSubject = simulation.subject;
-    const [profile, realmUser] = await Promise.all([
-      getBaselineFgaProfile(),
-      getRealmUserByIdOrNull(simulatedSubject.id).catch((error) => {
-        markDegraded();
-        console.warn("[AdminTabGates] Failed to resolve simulated user identity", {
-          userId: simulatedSubject.id,
-          error,
-        });
-        return null;
-      }),
-    ]);
+    const realmUser = await getRealmUserByIdOrNull(simulatedSubject.id).catch((error) => {
+      markDegraded();
+      console.warn("[AdminTabGates] Failed to resolve simulated user identity", {
+        userId: simulatedSubject.id,
+        error,
+      });
+      return null;
+    });
     simulatedBaselineObjects = new Set(
-      baselineBootstrapTuples(simulatedSubject.id, false, profile)
+      baselineBootstrapTuples(simulatedSubject.id, false, scope.profile)
         .filter((tuple) => tuple.relation === "reader")
         .map((tuple) => tuple.object),
     );
@@ -430,9 +430,7 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
   // Simulated-user path falls through to the per-check evaluateTab() below.
   if (!simulatedUser && currentUser) {
     // Build the batch: one entry per tab that issues a single /check call.
-    // Tabs without an FGA primary check (credentials → isAdmin,
-    // service_accounts → listOpenFgaObjects) are excluded from the batch and
-    // resolved separately below.
+    // Credentials and service accounts already have their decisions in scope.
     type BatchEntry = {
       tab: AdminTabKey;
       purpose: "primary" | "integration_manage";
@@ -488,11 +486,7 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
       }
     }
 
-    // Single HTTP round-trip for all primary checks + baseline repair in parallel.
-    const [batchResults] = await Promise.all([
-      batchCheckOpenFgaTuples(batchEntries.map((e) => e.tuple)),
-      repairCurrentUserBaseline(currentSubject!),
-    ]);
+    const batchResults = await batchCheckOpenFgaTuples(batchEntries.map((e) => e.tuple));
 
     const primaryAllowed = new Map<AdminTabKey, boolean>();
     const integrationSurfaceManage = new Map<(typeof INTEGRATION_PANEL_TABS)[number], boolean>();
@@ -511,18 +505,11 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
 
     for (const tab of ALL_TABS) {
       if (tab === "credentials") {
-        gates[tab] = isAdmin && !!getConfig("credentialsEnabled");
+        gates[tab] = isAdmin && scope.featureFlags.credentials;
         continue;
       }
       if (tab === "service_accounts") {
-        gates[tab] = isAdmin;
-        if (!gates[tab]) {
-          secondaryChecks.push(
-            isMemberOfAnyTeam(currentUser, markDegraded).then((allowed) => {
-              gates[tab] = allowed;
-            }),
-          );
-        }
+        gates[tab] = scope.serviceAccounts;
         continue;
       }
       if (tab === "approvals") {
@@ -536,7 +523,7 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
 
       const allowed = bootstrapAdmin || (primaryAllowed.get(tab) ?? false);
 
-      // Resource-scoped fallback for slack / webex / service_accounts.
+      // Resource-scoped fallback for Slack and Webex.
       if (!allowed) {
         const t = tab;
         secondaryChecks.push(
@@ -544,8 +531,7 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
         );
       }
 
-      const flagKey = TAB_FEATURE_FLAGS[tab];
-      gates[tab] = flagKey && allowed ? !!getConfig(flagKey as Parameters<typeof getConfig>[0]) : allowed;
+      gates[tab] = allowed && scope.featureFlags[tab] !== false;
     }
 
     await Promise.all(secondaryChecks);
@@ -570,8 +556,8 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
       }
     } else if (tab === "approvals") {
       allowed = Boolean(actor);
-    } else if (tab === "service_accounts" && simulatedUser) {
-      allowed = simulatedOrganizationAdmin || await isMemberOfAnyTeam(simulatedUser, markDegraded);
+    } else if (tab === "service_accounts") {
+      allowed = scope.serviceAccounts;
     } else {
       allowed =
         tab === "credentials"
@@ -592,20 +578,10 @@ async function getAdminTabGates(scope: AdminTabScope, markDegraded: () => void) 
       allowed = await hasResourceScopedIntegrationAccess(actor, tab, markDegraded);
     }
 
-    const flagKey = TAB_FEATURE_FLAGS[tab];
-    if (flagKey && allowed) {
-      allowed = !!getConfig(flagKey as Parameters<typeof getConfig>[0]);
-    }
-
-    return allowed;
+    return allowed && scope.featureFlags[tab] !== false;
   }
 
-  const [tabResults] = await Promise.all([
-    Promise.all(ALL_TABS.map(evaluateTab)),
-    currentSubject && !simulatedUser
-      ? repairCurrentUserBaseline(currentSubject)
-      : Promise.resolve(),
-  ]);
+  const tabResults = await Promise.all(ALL_TABS.map(evaluateTab));
 
   const gates: AdminTabGatesMap = {} as AdminTabGatesMap;
   ALL_TABS.forEach((tab, i) => { gates[tab] = tabResults[i]; });

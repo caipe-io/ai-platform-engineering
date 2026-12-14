@@ -57,12 +57,9 @@ export async function withCachedJsonResponse(
     return response;
   } catch (error) {
     if (error instanceof UncacheableResponse) {
-      if (error.response.headers.has("set-cookie")) {
-        if (error.owner === owner) return error.response;
-        return (await getOrLoad({ ...policy, freshMs: 0, staleMs: 0 }, key, compute)).value;
-      }
-      const clone = error.response.clone();
-      return new NextResponse(clone.body, { status: clone.status, statusText: clone.statusText, headers: clone.headers });
+      if (error.owner === owner) return error.response;
+      // A bypass can include caller-specific data even without a Set-Cookie header.
+      return (await getOrLoad({ ...policy, freshMs: 0, staleMs: 0 }, key, compute)).value;
     }
     throw error;
   }

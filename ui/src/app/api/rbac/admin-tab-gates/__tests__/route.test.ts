@@ -97,6 +97,11 @@ describe("GET /api/rbac/admin-tab-gates", () => {
       expect((await (await GET(current)).json()).gates.credentials).toBe(true);
       expect((await GET(current)).headers.get("x-caipe-cache")).toBe("hit");
 
+      expect(mockWriteOpenFgaTuples).toHaveBeenCalledTimes(1);
+      mockGetConfig.mockImplementation((key: string) => key !== "credentialsEnabled");
+      expect((await (await GET(current)).json()).gates.credentials).toBe(false);
+      mockGetConfig.mockReturnValue(true);
+
       mockGetServerSession.mockResolvedValueOnce({ sub: "secondary", user: { email: "secondary@example.test" } });
       const other = await GET(current);
       expect(other.headers.get("x-caipe-cache")).toBe("miss");
@@ -106,10 +111,45 @@ describe("GET /api/rbac/admin-tab-gates", () => {
       expect(simulation.headers.get("x-caipe-cache")).toBe("miss");
       expect((await simulation.json()).simulation.subject.id).toBe("example");
       expect((await GET(simulated)).headers.get("x-caipe-cache")).toBe("hit");
+      mockListOpenFgaObjects.mockResolvedValueOnce({ objects: ["team:example"] });
+      expect((await (await GET(simulated)).json()).gates.service_accounts).toBe(true);
+      expect((await (await GET(simulated)).json()).gates.service_accounts).toBe(false);
 
       primaryAdmin = false;
       expect((await GET(simulated)).status).toBe(403);
       expect((await (await GET(current)).json()).gates.credentials).toBe(false);
+    } finally {
+      environment.restore();
+    }
+  });
+
+  it("retries failed member repair and keys repairs and gates by the active baseline", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env, ADMIN_TAB_GATES_CACHE_TTL_MS: "10000",
+    });
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    let grants = ["organization-member"];
+    mockGetServerSession.mockResolvedValue({ sub: "example", user: { email: "example@example.test" } });
+    mockGetCollection.mockResolvedValue({
+      findOne: async () => ({
+        global_member_profile_id: "example",
+        profiles: [{ id: "example", role: "member", grants }],
+      }),
+    });
+    mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
+    mockWriteOpenFgaTuples.mockRejectedValueOnce(new Error("temporary failure"));
+    const read = () => GET(request("/api/rbac/admin-tab-gates"));
+    try {
+      expect((await read()).headers.has("x-caipe-cache")).toBe(false);
+      expect((await read()).headers.get("x-caipe-cache")).toBe("miss");
+      expect((await read()).headers.get("x-caipe-cache")).toBe("hit");
+      expect(mockWriteOpenFgaTuples).toHaveBeenCalledTimes(2);
+      grants = ["platform-settings-read"];
+      expect((await read()).headers.get("x-caipe-cache")).toBe("miss");
+      expect(mockWriteOpenFgaTuples).toHaveBeenLastCalledWith({
+        writes: [{ user: "user:example", relation: "reader", object: "system_config:platform_settings" }],
+        deletes: [],
+      });
     } finally {
       environment.restore();
     }

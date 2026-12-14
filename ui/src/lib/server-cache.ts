@@ -10,6 +10,8 @@ export type CachePolicy = {
   staleMs: number;
   maxEntries?: number;
   forceRefresh?: boolean;
+  /** Keep this data and all refresh coordination in the current process. */
+  localOnly?: boolean;
   loadPool?: "routes";
   allowLocalOnContention?: boolean;
 };
@@ -110,7 +112,7 @@ function canonicalize(value: unknown): unknown {
 
 function cacheKey(policy: CachePolicy, key: unknown): string {
   const digest = createHash("sha256").update(JSON.stringify(canonicalize(key))).digest("hex");
-  return `caipe:cache:v1:${policy.namespace}:${digest}`;
+  return `${policy.localOnly ? "local" : "caipe"}:cache:v1:${policy.namespace}:${digest}`;
 }
 
 function validatePolicy(policy: CachePolicy): boolean {
@@ -226,8 +228,9 @@ async function readRedisEnvelope(key: string): Promise<CacheEnvelope | undefined
   return readEnvelope(typeof raw === "string" ? raw : null);
 }
 
-async function readRedis(key: string, policy: CachePolicy, previous?: CacheEnvelope): Promise<CacheResult<unknown> | undefined> {
-  const envelope = await readRedisEnvelope(key);
+function redisSnapshot(
+  key: string, policy: CachePolicy, envelope: CacheEnvelope | undefined, previous?: CacheEnvelope,
+): CacheResult<unknown> | undefined {
   if (!envelope) return undefined;
   if (previous && envelope.revision === previous.revision && envelope.computedAt === previous.computedAt) {
     return undefined;
@@ -322,12 +325,23 @@ async function renewLease(leaseKey: string, token: string): Promise<void> {
   );
 }
 
-async function waitForPublishedValue(key: string, policy: CachePolicy, previous?: CacheEnvelope): Promise<CacheResult<unknown> | undefined> {
-  const deadline = Date.now() + positiveNumberFromEnv("CAIPE_CACHE_REFRESH_WAIT_DEADLINE_MS", DEFAULT_REFRESH_WAIT_DEADLINE_MS);
+async function waitForPublishedValue(
+  key: string, leaseKey: string, policy: CachePolicy, previous?: CacheEnvelope,
+): Promise<CacheResult<unknown> | undefined> {
+  const waitMs = positiveNumberFromEnv("CAIPE_CACHE_REFRESH_WAIT_DEADLINE_MS", DEFAULT_REFRESH_WAIT_DEADLINE_MS);
+  // A short-lived route can load locally after one fresh window, even if
+  // the remote worker exits without releasing its lease.
+  const deadline = Date.now() + (policy.allowLocalOnContention ? Math.min(policy.freshMs, waitMs) : waitMs);
   while (Date.now() < deadline && Date.now() >= circuitOpenUntil) {
-    await new Promise((resolve) => setTimeout(resolve, REDIS_POLL_MS));
-    const entry = await readRedis(key, policy, previous);
+    await new Promise((resolve) => setTimeout(resolve, Math.min(REDIS_POLL_MS, deadline - Date.now())));
+    // Publication deletes the lease atomically. A released lease without a
+    // snapshot means the route owner failed or produced an uncacheable response.
+    const pair = await redisOperation((client) => client.mGet([key, leaseKey]));
+    if (!pair) return undefined;
+    const [raw, owner] = pair;
+    const entry = redisSnapshot(key, policy, readEnvelope(typeof raw === "string" ? raw : null), previous);
     if (entry?.state === "hit") return entry;
+    if (policy.allowLocalOnContention && owner === null) return undefined;
   }
   return undefined;
 }
@@ -338,7 +352,7 @@ async function refresh<T>(key: string, policy: CachePolicy, loader: () => Promis
   const previous = useLease && policy.forceRefresh ? await readRedisEnvelope(key) : undefined;
   const lease = useLease ? await acquireLease(leaseKey, token) : undefined;
   if (lease === false) {
-    const published = await waitForPublishedValue(key, policy, previous);
+    const published = await waitForPublishedValue(key, leaseKey, policy, previous);
     if (published) return published as CacheResult<T>;
     if (Date.now() >= circuitOpenUntil && !policy.allowLocalOnContention) {
       throw new Error("Cache refresh is still in progress");
@@ -381,10 +395,12 @@ export async function getOrLoad<T>(policy: CachePolicy, key: unknown, loader: ()
   const operation = (async (): Promise<CacheResult<T>> => {
     const local = policy.forceRefresh ? undefined : readLocal(keyName, policy);
     if (local?.state === "hit") return local as CacheResult<T>;
-    const remote = policy.forceRefresh ? undefined : await readRedis(keyName, policy);
+    const remote = policy.localOnly || policy.forceRefresh
+      ? undefined
+      : redisSnapshot(keyName, policy, await readRedisEnvelope(keyName));
     if (remote?.state === "hit") return remote as CacheResult<T>;
     const stale = local?.state === "stale" ? local : remote?.state === "stale" ? remote : undefined;
-    const redisAvailable = Boolean(await getRedis());
+    const redisAvailable = !policy.localOnly && Boolean(await getRedis());
     if (stale) {
       if (!backgroundRefreshes.has(keyName)) {
         const refreshPromise = refresh(keyName, policy, loader, redisAvailable).finally(() => backgroundRefreshes.delete(keyName));

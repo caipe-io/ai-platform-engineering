@@ -8,13 +8,14 @@ jest.mock("redis", () => ({ createClient: jest.fn() }));
 
 const policy = { namespace: "insights:test", freshMs: 100, staleMs: 500 };
 
-function mockRedisCommands(commands: { get?: jest.Mock; set?: jest.Mock; eval?: jest.Mock }) {
+function mockRedisCommands(commands: { get?: jest.Mock; mGet?: jest.Mock; set?: jest.Mock; eval?: jest.Mock }) {
   process.env.CAIPE_CACHE_REDIS_URL = "redis://example.test:6379";
   jest.mocked(createClient).mockReturnValue({
     isOpen: true,
     on: jest.fn(),
     connect: jest.fn().mockResolvedValue(undefined),
     get: jest.fn().mockResolvedValue(null),
+    mGet: jest.fn().mockResolvedValue([null, "owner"]),
     set: jest.fn().mockResolvedValue("OK"),
     eval: jest.fn().mockResolvedValue(1),
     close: jest.fn().mockResolvedValue(undefined),
@@ -42,6 +43,26 @@ describe("server cache", () => {
     expect(result.state).toBe("hit");
   });
 
+  it("keeps local-only loads, forced refreshes and in-flight work separate from Redis", async () => {
+    mockRedisCommands({});
+    jest.mocked(createClient).mockClear();
+    const privatePolicy = { ...policy, localOnly: true };
+    const loader = jest.fn().mockResolvedValue("private");
+    await getOrLoad(privatePolicy, "same", loader);
+    expect((await getOrLoad(privatePolicy, "same", loader)).state).toBe("hit");
+    await getOrLoad({ ...privatePolicy, forceRefresh: true }, "same", loader);
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(createClient).not.toHaveBeenCalled();
+
+    const [local, shared] = await Promise.all([
+      getOrLoad(privatePolicy, "same", loader),
+      getOrLoad(policy, "same", async () => "shared"),
+    ]);
+    expect(local.value).toBe("private");
+    expect(shared.value).toBe("shared");
+    expect(createClient).toHaveBeenCalledTimes(1);
+  });
+
   it("bounds each namespace independently", async () => {
     const loader = jest.fn().mockResolvedValue({ answer: 42 });
     await getOrLoad({ ...policy, maxEntries: 2 }, "first", loader);
@@ -67,24 +88,38 @@ describe("server cache", () => {
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it("coalesces a bounded route fallback when a Redis lease owner cannot publish", async () => {
-    const environment = jest.replaceProperty(process, "env", {
-      ...process.env, CAIPE_CACHE_REFRESH_WAIT_DEADLINE_MS: "20",
-    });
+  it("coalesces a route fallback after one fresh window if the lease is still held", async () => {
+    jest.useFakeTimers();
     mockRedisCommands({ set: jest.fn().mockResolvedValue(null) });
     const routePolicy = { ...policy, loadPool: "routes", allowLocalOnContention: true } as const;
     const loader = jest.fn().mockResolvedValue({ answer: 42 });
     try {
-      const [first, second] = await Promise.all([
+      const pending = Promise.all([
         getOrLoad(routePolicy, "contended", loader),
         getOrLoad(routePolicy, "contended", loader),
       ]);
+      await jest.advanceTimersByTimeAsync(policy.freshMs);
+      expect(loader).toHaveBeenCalledTimes(1);
+      const [first, second] = await pending;
       expect(first).toMatchObject({ value: { answer: 42 }, state: "miss" });
       expect(second).toMatchObject({ value: { answer: 42 }, state: "shared" });
-      expect(loader).toHaveBeenCalledTimes(1);
     } finally {
-      environment.restore();
+      jest.useRealTimers();
     }
+  });
+
+  it("stops waiting when a route owner releases without publishing and honors a later publication", async () => {
+    const mGet = jest.fn()
+      .mockResolvedValueOnce([null, null])
+      .mockImplementation(async () => [JSON.stringify({ computedAt: Date.now(), value: "published" }), null]);
+    mockRedisCommands({ set: jest.fn().mockResolvedValue(null), mGet });
+    const routePolicy = { ...policy, freshMs: 5_000, staleMs: 5_000, loadPool: "routes", allowLocalOnContention: true } as const;
+    const loader = jest.fn().mockResolvedValue("fallback");
+
+    await expect(getOrLoad(routePolicy, "contended", loader)).resolves.toMatchObject({ value: "fallback" });
+    await expect(getOrLoad(routePolicy, "contended", loader)).resolves.toMatchObject({ value: "published" });
+    expect(mGet).toHaveBeenCalledTimes(2);
+    expect(loader).toHaveBeenCalledTimes(1);
   });
 
   it("forces a load when an ordinary in-flight read returns a cached value", async () => {
@@ -193,7 +228,7 @@ describe("server cache", () => {
   it("loads locally when Redis fails while another worker holds the lease", async () => {
     mockRedisCommands({
       set: jest.fn().mockResolvedValue(null),
-      get: jest.fn().mockResolvedValueOnce(null).mockRejectedValue(new Error("Redis unavailable")),
+      mGet: jest.fn().mockRejectedValue(new Error("Redis unavailable")),
     });
     const loader = jest.fn().mockResolvedValue({ answer: 42 });
 
@@ -209,7 +244,8 @@ describe("server cache", () => {
     const replacement = JSON.stringify({ computedAt, revision: "replacement", value: { answer: 2 } });
     mockRedisCommands({
       set: jest.fn().mockResolvedValue(null),
-      get: jest.fn().mockResolvedValueOnce(previous).mockResolvedValueOnce(previous).mockResolvedValue(replacement),
+      get: jest.fn().mockResolvedValue(previous),
+      mGet: jest.fn().mockResolvedValueOnce([previous, "owner"]).mockResolvedValue([replacement, null]),
     });
     const loader = jest.fn();
 

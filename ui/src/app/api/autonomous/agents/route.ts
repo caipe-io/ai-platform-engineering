@@ -77,13 +77,14 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     return successResponse({ schedulable: [], eligible: false });
   }
 
+  // A navigation hint can be briefly stale. Listing agents always rechecks entitlement.
   if (request.nextUrl.searchParams.get("summary") === "true") {
     try {
       return await withRouteResponseCache(request, {
         namespace: "autonomous.eligibility",
         freshMs: isUnsafeRbacBypassEnabled() ? 0 : envTtlMs("AUTONOMOUS_CAPABILITY_CACHE_TTL_MS", 10_000),
         maxEntries: 512,
-      }, { openFgaUser }, async () =>
+      }, { openFgaUser, organization: organizationObjectId() }, async () =>
         successResponse({ schedulable: [], eligible: await isAutonomousEligible(openFgaUser) }));
     } catch (error) {
       console.warn("[autonomous/agents] authorization lookup failed:", error);

@@ -11,25 +11,24 @@
  */
 
 import {
-getAuthFromBearerOrSession,
-successResponse,
-withErrorHandler,
+  getAuthFromBearerOrSession,
+  successResponse,
+  withErrorHandler,
 } from "@/lib/api-middleware";
-import { agenticAppUserContextFromSession } from "@/lib/agentic-apps/access";
 import { projectAgentAppIdentity } from "@/lib/agentic-apps/agent-catalog";
 import { getCollection } from "@/lib/mongodb";
 import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
-import { baselineMemberTuples,getBaselineFgaProfile } from "@/lib/rbac/baseline-access";
+import { getBaselineFgaProfile } from "@/lib/rbac/baseline-access";
 import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
-import { writeOpenFgaTuples } from "@/lib/rbac/openfga";
-import { filterResourcesByPermission, subjectFromSession } from "@/lib/rbac/resource-authz";
-import { envTtlMs, withRouteResponseCache } from "@/lib/server-response-cache";
+import { repairMemberBaseline, repairReadGrants } from "@/lib/rbac/grant-repair";
+import { filterResourcesByPermission } from "@/lib/rbac/resource-authz";
+import type { CacheState } from "@/lib/server-cache";
+import { envTtlMs } from "@/lib/server-response-cache";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { NextRequest } from "next/server";
 
 const COLLECTION_NAME = "dynamic_agents";
 const OPENFGA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~@|*+=,/-]{0,191}$/;
-type AgentSession = Awaited<ReturnType<typeof getAuthFromBearerOrSession>>["session"];
 
 function normalizeDefaultAgentId(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -37,68 +36,25 @@ function normalizeDefaultAgentId(value: unknown): string | null {
   return trimmed && OPENFGA_ID_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-async function ensureBaselineAccess(session: { sub?: unknown }): Promise<void> {
-  if (typeof session.sub !== "string" || !session.sub.trim()) return;
-  try {
-    const profile = await getBaselineFgaProfile();
-    await writeOpenFgaTuples({
-      // Privileged baseline ownership belongs to login reconciliation. A read
-      // repair must never manufacture an independent administrator grant.
-      writes: baselineMemberTuples(session.sub.trim(), profile),
-      deletes: [],
-    });
-  } catch (error) {
-    console.warn(
-      "[DynamicAgentsAvailable] Failed to reconcile baseline OpenFGA grants:",
-      error instanceof Error ? error.message : String(error)
-    );
-  }
+async function resolveDefaultAgent() {
+  const config = await getCollection<{ default_agent_id?: unknown; bff_cache_revision?: string }>("platform_config");
+  const doc = await config.findOne({ _id: "platform_settings" } as never, {
+    projection: { default_agent_id: 1, bff_cache_revision: 1 },
+    readPreference: "primary",
+  });
+  return {
+    id: normalizeDefaultAgentId(doc?.default_agent_id) ?? normalizeDefaultAgentId(process.env.DEFAULT_AGENT_ID),
+    revision: doc?.bff_cache_revision,
+  };
 }
 
-async function resolveConfiguredDefaultAgentId(): Promise<string | null> {
-  const config = await getCollection<{ default_agent_id?: unknown }>("platform_config");
-  const doc = await config.findOne({ _id: "platform_settings" } as never);
-  return (
-    normalizeDefaultAgentId(doc?.default_agent_id) ??
-    normalizeDefaultAgentId(process.env.DEFAULT_AGENT_ID)
-  );
-}
-
-async function ensureConfiguredDefaultAgentGrant(defaultAgentId: string | null): Promise<void> {
-  if (!defaultAgentId) return;
-  try {
-    await writeOpenFgaTuples({
-      writes: [{ user: "user:*", relation: "user", object: `agent:${defaultAgentId}` }],
-      deletes: [],
-    });
-  } catch (error) {
-    console.warn(
-      "[DynamicAgentsAvailable] Failed to reconcile default-agent OpenFGA grant:",
-      error instanceof Error ? error.message : String(error)
-    );
-  }
-}
-
-/**
- * Keep the wildcard `user:* user agent:<id>` "everyone can use" grant in
- * sync with each agent's visibility at list time. Global agents get the
- * grant written; non-global agents get it *revoked* — except the platform
- * default agent, which legitimately keeps the wildcard regardless of its
- * own visibility (that is what "default for new chats" means).
- *
- * Self-healing by design: deletes for agents that never had the wildcard
- * are dropped by `filterTupleDiff` (it only emits a delete when the tuple
- * actually resolves), so this is safe to run on every request and cleans
- * up agents that were demoted from `global → team` before the POST/PUT
- * reconcile started carrying the global-access flags.
- */
-async function ensureAllUsersAgentGrants(
-  agents: DynamicAgentConfig[],
-  defaultAgentId: string | null,
-): Promise<void> {
+function wildcardGrants(agents: DynamicAgentConfig[], defaultAgentId: string | null) {
   const writes = new Map<string, { user: string; relation: "user"; object: string }>();
   const deletes = new Map<string, { user: string; relation: "user"; object: string }>();
 
+  if (defaultAgentId) {
+    writes.set(defaultAgentId, { user: "user:*", relation: "user", object: `agent:${defaultAgentId}` });
+  }
   for (const agent of agents) {
     const agentId = normalizeDefaultAgentId(String(agent._id));
     if (!agentId) continue;
@@ -111,72 +67,42 @@ async function ensureAllUsersAgentGrants(
     }
   }
 
-  if (writes.size === 0 && deletes.size === 0) return;
-
-  try {
-    await writeOpenFgaTuples({
-      writes: Array.from(writes.values()),
-      deletes: Array.from(deletes.values()),
-    });
-  } catch (error) {
-    console.warn(
-      "[DynamicAgentsAvailable] Failed to reconcile global-agent OpenFGA grants:",
-      error instanceof Error ? error.message : String(error)
-    );
-  }
+  return { writes: Array.from(writes.values()), deletes: Array.from(deletes.values()) };
 }
 
-/**
- * GET /api/dynamic-agents/available
- * List dynamic agents available for the current user to chat with.
- */
+/** Authorization depends on live ownership, OpenFGA and application policy. */
 export const GET = withErrorHandler(async (request: NextRequest) => {
   const { session } = await getAuthFromBearerOrSession(request);
-  const freshMs = envTtlMs("DYNAMIC_AGENTS_AVAILABLE_CACHE_TTL_MS", 10_000);
-  let cacheable = true;
-  const compute = () => getAvailableAgents(session, () => { cacheable = false; });
-  if (freshMs === 0 || isUnsafeRbacBypassEnabled()) return compute();
-  const subject = subjectFromSession(session);
-  if (!subject) return compute();
-  const { role, roles } = agenticAppUserContextFromSession(session);
-  return withRouteResponseCache(request, {
-    namespace: "dynamic-agents.available",
-    freshMs,
-    maxEntries: 512,
-  }, {
-    subject,
-    role,
-    roles: [...roles].sort(),
-    org: session.org,
-    principalType: session.principalType,
-    authMethod: session.authMethod,
-    authorizedParty: session.authorizedParty,
-    serviceAccountClientId: session.serviceAccountClientId,
-    scopes: [...(session.authScopes ?? [])].sort(),
-  }, compute, { cacheableResponse: () => cacheable });
-});
-
-async function getAvailableAgents(session: AgentSession, markUncacheable: () => void) {
-  await ensureBaselineAccess(session);
-
+  const freshMs = isUnsafeRbacBypassEnabled() || request.nextUrl.searchParams.get("refresh") === "true"
+    ? 0
+    : envTtlMs("DYNAMIC_AGENTS_AVAILABLE_CACHE_TTL_MS", 10_000);
   const collection = await getCollection<DynamicAgentConfig>(COLLECTION_NAME);
+  const agents = await collection.find({ enabled: true }).sort({ name: 1 }).toArray();
+  const subject = !session.isServiceAccount && typeof session.sub === "string" ? session.sub.trim() : "";
+  let memberState: CacheState | undefined = "hit";
+  if (subject) {
+    try {
+      memberState = await repairMemberBaseline(subject, await getBaselineFgaProfile(), freshMs);
+    } catch (error) {
+      memberState = undefined;
+      console.warn("[DynamicAgentsAvailable] Failed to reconcile member grants:", error);
+    }
+  }
+  let wildcardState: CacheState | undefined;
   let defaultAgentId: string | null = null;
   try {
-    defaultAgentId = await resolveConfiguredDefaultAgentId();
-  } catch (error) {
-    markUncacheable();
-    console.warn(
-      "[DynamicAgentsAvailable] Failed to resolve configured default agent:",
-      error instanceof Error ? error.message : String(error),
+    const configured = await resolveDefaultAgent();
+    defaultAgentId = configured.id;
+    wildcardState = await repairReadGrants(
+      "dynamic-agents.wildcard-repair",
+      wildcardGrants(agents, defaultAgentId),
+      freshMs,
+      { configured, agents: agents.map(({ _id, updated_at }) => [_id, updated_at]) },
     );
+  } catch (error) {
+    // The default agent must retain its wildcard if the settings lookup fails.
+    console.warn("[DynamicAgentsAvailable] Failed to reconcile public agent grants:", error);
   }
-  await ensureConfiguredDefaultAgentGrant(defaultAgentId);
-
-  const agents = await collection
-    .find({ enabled: true })
-    .sort({ name: 1 })
-    .toArray();
-  await ensureAllUsersAgentGrants(agents, defaultAgentId);
 
   const scopedAgents = await filterAgentsByOwnershipScopeForSession(
     session,
@@ -189,8 +115,6 @@ async function getAvailableAgents(session: AgentSession, markUncacheable: () => 
     action: "use",
     id: (agent) => String(agent._id),
   });
-  // Authorization adapters can fail closed with an empty set.
-  if (scopedAgents.length > 0 && visibleAgents.length === 0) markUncacheable();
 
   // Normalize legacy model_id/model_provider → model
   const normalizedAgents = projectAgentAppIdentity(visibleAgents, session, { availableOnly: true }).map((agent) => {
@@ -203,5 +127,9 @@ async function getAvailableAgents(session: AgentSession, markUncacheable: () => 
     return doc;
   });
 
-  return successResponse(normalizedAgents);
-}
+  const response = successResponse(normalizedAgents);
+  if (freshMs && memberState && wildcardState) {
+    response.headers.set("x-caipe-cache", memberState === "hit" ? wildcardState : memberState);
+  }
+  return response;
+});

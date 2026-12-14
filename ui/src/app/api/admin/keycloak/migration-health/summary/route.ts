@@ -1,27 +1,16 @@
+import { createHash } from "node:crypto";
+
 import { NextRequest } from "next/server";
 
-import { successResponse,withErrorHandler } from "@/lib/api-middleware";
+import { successResponse, withErrorHandler } from "@/lib/api-middleware";
+import { getKeycloakRealm } from "@/lib/rbac/keycloak-admin";
 import { getKeycloakMigrationHealth } from "@/lib/rbac/keycloak-migration-health";
+import { getOrLoad } from "@/lib/server-cache";
 
 import { requireMigrationAdmin } from "../../../rebac/migrations/_lib";
 
-/**
- * Lightweight summary of Keycloak reconciliation health for the admin
- * alert chip in `AppHeader`. Returns only the booleans/counts an admin
- * needs to decide whether to navigate into the full panel, NOT the full
- * Keycloak inspector payload exposed by the parent route. We keep this
- * gated by the same `requireMigrationAdmin` predicate so a non-admin
- * session never triggers a Keycloak Admin API round-trip.
- *
- * The header polls every admin page load, so we memoize the full health
- * fetch for `SUMMARY_TTL_MS` to avoid pinning Keycloak whenever an admin
- * clicks around the app. Cache invalidation: ttl-only — admins reload
- * the full panel to force a fresh read, and write paths (Reconcile all /
- * Fix) already POST to the migration apply endpoint which doesn't share
- * this cache, so a successful reconcile is naturally observed by the next
- * post-TTL poll.
- */
-
+// The header shares only realm health and aggregate counts. The full panel
+// reads live inspector details and actor-specific migration overrides.
 interface KeycloakHealthSummary {
   configured: boolean;
   reachable: boolean;
@@ -46,17 +35,12 @@ interface KeycloakHealthSummary {
    * server-side so the client chip stays trivial.
    */
   has_issues: boolean;
-  cached: boolean;
-  fetched_at: string;
 }
 
 const SUMMARY_TTL_MS = 60_000;
 
-let cached: { value: KeycloakHealthSummary; expiresAt: number } | null = null;
-
 function buildSummary(
   health: Awaited<ReturnType<typeof getKeycloakMigrationHealth>>,
-  now: Date,
 ): KeycloakHealthSummary {
   const invariants = health.keycloak_invariants
     ? {
@@ -81,25 +65,30 @@ function buildSummary(
     realm: health.keycloak.realm,
     invariants,
     has_issues,
-    cached: false,
-    fetched_at: now.toISOString(),
   };
-}
-
-export function __resetKeycloakHealthSummaryCacheForTests(): void {
-  cached = null;
 }
 
 export const GET = withErrorHandler(async (request: NextRequest) => {
   const { user } = await requireMigrationAdmin(request);
 
-  const now = Date.now();
-  if (cached && cached.expiresAt > now) {
-    return successResponse({ ...cached.value, cached: true });
-  }
-
-  const health = await getKeycloakMigrationHealth({ actor: user.email });
-  const summary = buildSummary(health, new Date(now));
-  cached = { value: summary, expiresAt: now + SUMMARY_TTL_MS };
-  return successResponse(summary);
+  const { value, state, computedAt } = await getOrLoad({
+    namespace: "keycloak.migration-health-summary",
+    freshMs: SUMMARY_TTL_MS,
+    staleMs: SUMMARY_TTL_MS,
+    maxEntries: 1,
+    loadPool: "routes",
+    allowLocalOnContention: true,
+  }, {
+    url: process.env.KEYCLOAK_URL,
+    realm: getKeycloakRealm(),
+    database: process.env.MONGODB_DATABASE,
+    adminClient: process.env.KEYCLOAK_ADMIN_CLIENT_ID,
+    // During credential rotation one replica's successful probe can mask another's failure.
+    credential: createHash("sha256").update(process.env.KEYCLOAK_ADMIN_CLIENT_SECRET ?? "").digest("hex"),
+    passwordFallback: process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK,
+    slackClient: process.env.KEYCLOAK_BOT_CLIENT_ID,
+    webexClient: process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID,
+    audience: process.env.CAIPE_PLATFORM_AUDIENCE,
+  }, async () => buildSummary(await getKeycloakMigrationHealth({ actor: user.email })));
+  return successResponse({ ...value, cached: state !== "miss", fetched_at: new Date(computedAt).toISOString() });
 });

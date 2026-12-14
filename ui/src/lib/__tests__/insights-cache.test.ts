@@ -106,6 +106,19 @@ describe("Insights cache boundaries", () => {
     expect(second.headers.has("x-caipe-cache")).toBe(false);
   });
 
+  it("keeps a bypassed response private to its caller during a shared load", async () => {
+    const request = new NextRequest("https://example.test/api/example");
+    const policy = { namespace: "bypass-test", freshMs: 60_000 };
+    const [first, second] = await Promise.all([
+      withRouteResponseCache(request, policy, "sample", async () =>
+        NextResponse.json({ value: "primary" }, { headers: { "x-caipe-cache-bypass": "degraded" } })),
+      withRouteResponseCache(request, policy, "sample", async () => NextResponse.json({ value: "secondary" })),
+    ]);
+    expect(await first.json()).toEqual({ value: "primary" });
+    expect(await second.json()).toEqual({ value: "secondary" });
+    expect(second.headers.has("x-caipe-cache-bypass")).toBe(false);
+  });
+
   it("keeps operational routes available while the Insights pool is busy", async () => {
     const environment = jest.replaceProperty(process, "env", {
       ...process.env, CAIPE_CACHE_LOAD_CONCURRENCY: "1", CAIPE_CACHE_LOAD_DEADLINE_MS: "20",

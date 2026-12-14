@@ -134,6 +134,11 @@ it("isolates summary eligibility and never serves an expired allow on provider e
     expect((await summary()).headers.get("x-caipe-cache")).toBe("hit");
     expect(mockGetAuth).toHaveBeenCalledTimes(2);
 
+    mockCheckTuple.mockResolvedValueOnce({ allowed: false });
+    const full = await GET(request());
+    expect((await full.json()).data).toEqual({ schedulable: [], eligible: false });
+    expect(mockListObjects).not.toHaveBeenCalled();
+
     mockGetAuth.mockResolvedValueOnce({ session: { sub: "secondary" } });
     expect((await (await summary()).json()).data.eligible).toBe(false);
 

@@ -2612,6 +2612,23 @@ describe('GET /api/admin/stats — shared authorized cache', () => {
     await resetServerCacheForTests();
   });
 
+  it('shares the bot-owner lookup across statistics sections with one Insights slot', async () => {
+    const { convCol } = setupAdminWithCollections();
+    const concurrency = process.env.CAIPE_CACHE_LOAD_CONCURRENCY;
+    process.env.CAIPE_CACHE_LOAD_CONCURRENCY = '1';
+    try {
+      for (const section of ['top_users', 'top_agents']) {
+        const response = await GET(makeRequest(`/api/admin/stats?section=${section}`));
+        expect(response.status).toBe(200);
+        expect(response.headers.get('x-caipe-cache')).toBe('miss');
+      }
+      expect(convCol.distinct).toHaveBeenCalledTimes(1);
+    } finally {
+      if (concurrency === undefined) delete process.env.CAIPE_CACHE_LOAD_CONCURRENCY;
+      else process.env.CAIPE_CACHE_LOAD_CONCURRENCY = concurrency;
+    }
+  });
+
   it('shares equivalent admin results and rechecks authentication before hits', async () => {
     const { convCol } = setupAdminWithCollections();
     mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
