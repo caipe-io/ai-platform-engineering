@@ -752,7 +752,7 @@ export function requireAdminView(session: { role?: string; canViewAdmin?: boolea
 
 
 // ============================================================================
-// Enterprise RBAC (098) — Keycloak Authorization Services
+// Route permissions and OpenFGA relations
 // ============================================================================
 
 import { logAuthzDecision } from '@/lib/rbac/audit';
