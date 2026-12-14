@@ -41,7 +41,8 @@ def render(
 def container(result: subprocess.CompletedProcess[str], workload: str) -> dict[str, Any]:
     assert result.returncode == 0, result.stderr
     for doc in yaml.safe_load_all(result.stdout):
-        if doc and doc.get("kind") == "Deployment" and doc["metadata"]["name"].endswith(workload):
+        # --dependency-update prints progress lines before the manifests.
+        if isinstance(doc, dict) and doc.get("kind") == "Deployment" and doc["metadata"]["name"].endswith(workload):
             return doc["spec"]["template"]["spec"]["containers"][0]
     raise AssertionError(f"no {workload} Deployment rendered")
 
