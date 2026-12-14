@@ -185,6 +185,24 @@ describe("GET /api/admin/keycloak/migration-health/summary", () => {
     expect(mockGetKeycloakMigrationHealth).toHaveBeenCalledTimes(2);
   });
 
+  it("shares summaries only when the effective admin password fallback policy matches", async () => {
+    jest.replaceProperty(process, "env", { ...process.env, NODE_ENV: "production" });
+    delete process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK;
+    mockGetKeycloakMigrationHealth
+      .mockResolvedValueOnce(buildHealth({ status: "admin_authorization_error" }))
+      .mockResolvedValueOnce(buildHealth());
+    const read = async () => (await (await GET(request())).json()).data;
+
+    expect(await read()).toMatchObject({ cached: false, has_issues: true });
+    process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK = "false";
+    expect(await read()).toMatchObject({ cached: true, has_issues: true });
+    process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK = "1";
+    expect(await read()).toMatchObject({ cached: false, has_issues: false });
+    process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK = " TRUE ";
+    expect(await read()).toMatchObject({ cached: true, has_issues: false });
+    expect(mockGetKeycloakMigrationHealth).toHaveBeenCalledTimes(2);
+  });
+
   it("does not hide a failed admin client behind another replica's successful probe", async () => {
     const environment = jest.replaceProperty(process, "env", { ...process.env, KEYCLOAK_ADMIN_CLIENT_SECRET: "primary" });
     mockGetKeycloakMigrationHealth

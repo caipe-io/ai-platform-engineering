@@ -144,7 +144,7 @@ async function requestTokenFromKeycloak(
  * production install fails loudly with a configuration error instead of
  * silently calling /realms/master with `admin/admin`.
  */
-function adminPasswordFallbackAllowed(): boolean {
+export function adminPasswordFallbackAllowed(): boolean {
   const explicit = process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK?.trim().toLowerCase();
   if (explicit === "true" || explicit === "1") return true;
   if (explicit === "false" || explicit === "0") return false;

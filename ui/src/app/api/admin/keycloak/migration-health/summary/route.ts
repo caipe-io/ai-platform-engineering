@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 
 import { successResponse, withErrorHandler } from "@/lib/api-middleware";
-import { getKeycloakRealm } from "@/lib/rbac/keycloak-admin";
+import { adminPasswordFallbackAllowed, getKeycloakRealm } from "@/lib/rbac/keycloak-admin";
 import { getKeycloakMigrationHealth } from "@/lib/rbac/keycloak-migration-health";
 import { getOrLoad } from "@/lib/server-cache";
 
@@ -85,7 +85,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     adminClient: process.env.KEYCLOAK_ADMIN_CLIENT_ID,
     // During credential rotation one replica's successful probe can mask another's failure.
     credential: createHash("sha256").update(process.env.KEYCLOAK_ADMIN_CLIENT_SECRET ?? "").digest("hex"),
-    passwordFallback: process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK,
+    adminAuthMode: adminPasswordFallbackAllowed() ? "client-with-fallback" : "client-only",
     slackClient: process.env.KEYCLOAK_BOT_CLIENT_ID,
     webexClient: process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID,
     audience: process.env.CAIPE_PLATFORM_AUDIENCE,
