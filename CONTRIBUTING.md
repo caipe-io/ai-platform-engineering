@@ -33,6 +33,9 @@ organization membership.
 If automatic assignment fails, comment that you'd like to work on the issue so
 a maintainer can assign you.
 
+For help with your first PR, including community introductions, security review,
+and coding agents, see the [first-time contributor guide](docs/docs/contributing/first-time-contributors.md).
+
 ## Prerequisites
 
 | Tool | Purpose | Install |
