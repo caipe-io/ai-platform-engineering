@@ -1,0 +1,43 @@
+# Codex CLI for a sandbox teammate. Model calls go only to the deployment's
+# model gateway; every tool that runs commands, edits files, browses or reaches
+# other services is off, so the teammate answers from its task alone.
+# start-teammate.sh fills in @MODEL@ and @MODEL_GATEWAY_URL@.
+model = "@MODEL@"
+model_provider = "gateway"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+check_for_update_on_startup = false
+
+[model_providers.gateway]
+name = "Model gateway"
+base_url = "@MODEL_GATEWAY_URL@"
+env_key = "MODEL_GATEWAY_API_KEY"
+wire_api = "responses"
+
+[analytics]
+enabled = false
+
+[agents]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+shell_snapshot = false
+apps = false
+plugins = false
+remote_plugin = false
+hooks = false
+browser_use = false
+browser_use_external = false
+in_app_browser = false
+computer_use = false
+image_generation = false
+view_image = false
+memories = false
+goals = false
+tool_suggest = false
+daemon_auto_start = false
+daemon_updates = false
+in_app_updates = false
