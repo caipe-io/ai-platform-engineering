@@ -1,0 +1,23 @@
+---
+title: First-time contributor guide
+description: How to claim a first issue, join the community, and submit a reviewable pull request with or without a coding agent.
+---
+
+## Claim an issue
+
+1. Pick an open, unlocked, unassigned ticket labeled `good first issue`. Read the issue and its comments to see what has already been discussed. [Browse good first issues](https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20is%3Aopen%20is%3Aunlocked%20label%3A%22good%20first%20issue%22%20no%3Aassignee)
+2. Post a new comment containing only `/assign`. Once you appear under **Assignees**, add a short note explaining what you plan to change and any questions you have. If you need help claiming the issue, ask a maintainer in the issue thread.
+3. Keep the first PR focused on the issue. Open a draft when you want early feedback on your approach. [Contributing and DCO requirements](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md)
+
+## Build trust with your first PR
+
+- Introduce yourself briefly in the community and share the issue or PR link. Tell us what your PR changes, why it helps, and what feedback would help you. [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S)
+- Join a community meeting when you can. Bring a question, share your approach, or listen to how other contributors work. [Meeting calendar and Slack signup](https://caipe.io/community/)
+- In your PR description, link the issue, explain why you chose the approach, and list what you tested and what remains unverified. Reply to review questions with what you changed or learned. [Code review guide](../repo-ops/code-review.md)
+
+## Use coding agents responsibly
+
+- Give the agent the issue, the relevant repository instructions, and a clear scope. Ask it to find the existing implementation and identify the focused checks before editing.
+- Read the full diff yourself. Be ready to explain every change, including generated tests, configuration, and dependencies. Test the behavior the issue asks for and report the results in the PR.
+- Do a security review before requesting feedback. Trace external inputs, check who can trigger privileged actions, and look for added permissions, dependencies, or exposed secrets. Use public or synthetic examples with coding agents. Report any vulnerability you discover through the project's private reporting process. [Security review checklist](../repo-ops/code-review.md) · [Security reporting policy](https://github.com/caipe-io/ai-platform-engineering/blob/main/SECURITY.md)
+- Disclose how you used AI in the PR description. Sign off your own commits with your human DCO. [AI-assisted contribution policy](../repo-ops/code-review.md#ai-assisted-contributions)

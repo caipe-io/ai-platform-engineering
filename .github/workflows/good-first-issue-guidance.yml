@@ -1,0 +1,74 @@
+name: "[Community] Post first-time contributor guidance"
+
+on:
+  issues:
+    types: [opened, labeled, reopened, unlocked]
+  push:
+    branches: [main]
+    paths: [.github/workflows/good-first-issue-guidance.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  welcome:
+    if: >-
+      github.ref_name == github.event.repository.default_branch &&
+      (github.event_name != 'issues' ||
+        (github.event.issue.state == 'open' && !github.event.issue.locked &&
+         contains(github.event.issue.labels.*.name, 'good first issue') &&
+         (github.event.action != 'labeled' || github.event.label.name == 'good first issue')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    concurrency:
+      group: good-first-issue-guidance
+      queue: max
+    steps:
+      - name: Post the welcome comment once per issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { setTimeout: delay } = require('node:timers/promises');
+            const issues = github.rest.issues;
+            const label = 'good first issue';
+            const marker = '<!-- good-first-issue-guidance -->';
+            const { html_url, default_branch } = context.payload.repository;
+            const guide = `${html_url}/blob/${encodeURIComponent(default_branch)}/docs/docs/contributing/first-time-contributors.md`;
+            const body = [
+              marker,
+              '**New here? Welcome!**',
+              '',
+              '- If the issue is unassigned, comment `/assign` to claim it. Then share a short note about your approach.',
+              '- Introduce yourself in Slack and share what your PR will do. Join a community meeting when you can.',
+              '- Review the full diff for security risks, test your change, and disclose any AI assistance in your PR.',
+              '',
+              `[First-time contributor guide](${guide})`,
+            ].join('\n');
+
+            const isOpenGoodFirstIssue = issue =>
+              issue.state === 'open' && !issue.locked && !issue.pull_request &&
+              issue.labels.some(entry => entry.name === label);
+
+            const backfill = context.eventName !== 'issues';
+            const candidates = backfill
+              ? await github.paginate(issues.listForRepo, { ...context.repo, state: 'open', labels: label, per_page: 100 })
+              : [context.payload.issue];
+
+            for (const candidate of candidates.filter(isOpenGoodFirstIssue)) {
+              const target = { ...context.repo, issue_number: candidate.number };
+              let alreadyPosted = false;
+              for await (const { data } of github.paginate.iterator(issues.listComments, { ...target, per_page: 100 })) {
+                alreadyPosted = data.some(comment => comment.user?.login === 'github-actions[bot]' &&
+                  comment.body?.startsWith(marker));
+                if (alreadyPosted) break;
+              }
+              if (alreadyPosted) continue;
+
+              const { data: issue } = await issues.get(target);
+              if (!isOpenGoodFirstIssue(issue)) continue;
+
+              await issues.createComment({ ...target, body });
+              if (backfill) await delay(1000);
+            }
