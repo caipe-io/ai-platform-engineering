@@ -13,10 +13,12 @@
 
 import { buildStreamErrorFromResponse } from "../stream-error";
 import type { StreamAdapter } from "../adapter";
+import { EXECUTION_UNCONFIRMED_CODE } from "../callbacks";
 import type { RawStreamEvent,StreamCallbacks,StreamParams } from "../callbacks";
 import { type RawSSEEvent } from "../parse-sse";
 import { recoverableStream } from "./recoverable-stream";
 import {
+AGUI,
 createAGUIProtocolState,
 processAGUIEvent,
 resetProtocolState,
@@ -49,6 +51,13 @@ export class AGUIStreamAdapter implements StreamAdapter {
   private deferredStopRunId: string | null = null;
   /** Callbacks of the turn a Stop is fencing, so a timeout can report it. */
   private deferredStopCallbacks: StreamCallbacks | null = null;
+  /**
+   * Whether the last run this client followed was seen to end and release its
+   * session. A run that ends releases it; a run that fails without a confirmed
+   * execution keeps it reserved, and a stream that just drops releases nothing
+   * we can see, so the Stop stays unconfirmed in both of those.
+   */
+  private lastRunReleased = false;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
@@ -188,6 +197,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
     this.runId = null;
     this.deferredStopRunId = null;
     this.deferredStopCallbacks = callbacks;
+    this.lastRunReleased = false;
     resetProtocolState(this.protocolState);
 
     if (this.abortController) {
@@ -259,7 +269,9 @@ export class AGUIStreamAdapter implements StreamAdapter {
             let released = false;
             try {
               await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
-              released = true;
+              // The recovered stream reports what it saw: a run it could not
+              // confirm keeps its session reserved, so the Stop stays unknown.
+              released = this.lastRunReleased;
             } catch (error) {
               console.error(`[AGUIAdapter] Run recovery failed after an accepted Stop:`, error);
             }
@@ -286,6 +298,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
           continue;
         }
 
+        this.noteRunTerminal(raw.event, parsed);
         const terminal = processAGUIEvent(raw.event, parsed, this.protocolState, callbacks);
         if (terminal) break;
       }
@@ -303,14 +316,33 @@ export class AGUIStreamAdapter implements StreamAdapter {
   }
 
   /**
-   * Report the release of a run whose Stop the server accepted, once its stream
-   * ends. The turn stays in its stopping state until this fires.
+   * Records whether a terminal event leaves the run's session released. The
+   * harness keeps the session reserved only when it could not confirm the remote
+   * execution, and that is the one terminal outcome a deferred Stop must not
+   * report as done.
+   */
+  private noteRunTerminal(eventType: string, parsed: Record<string, unknown>): void {
+    if (eventType === AGUI.RUN_FINISHED) {
+      this.lastRunReleased = true;
+      return;
+    }
+    if (eventType === AGUI.RUN_ERROR) {
+      this.lastRunReleased = parsed.code !== EXECUTION_UNCONFIRMED_CODE;
+    }
+  }
+
+  /**
+   * Report the outcome of a run whose Stop the server accepted, once its stream
+   * ends. The turn stays in its stopping state until this fires. A run we could
+   * not see release its session reports unconfirmed, with the run id, so the turn
+   * keeps its Stop and its warning instead of claiming a cancellation that may
+   * not have happened.
    */
   private reportDeferredStopRelease(callbacks: StreamCallbacks): void {
     const runId = this.deferredStopRunId;
     if (!runId) return;
     this.deferredStopRunId = null;
-    callbacks.onDeferredStopResult?.(true, runId);
+    callbacks.onDeferredStopResult?.(this.lastRunReleased, runId);
   }
 
   /**

@@ -15,6 +15,13 @@ import type { ContextUsageEventData,InputFieldDefinition } from "@/lib/streaming
 // ═══════════════════════════════════════════════════════════════
 
 /**
+ * Error code the harness reports when it could not confirm the remote execution.
+ * The run keeps its session reserved because the worker may still be running, so
+ * a Stop reported against it is unconfirmed even though the stream has ended.
+ */
+export const EXECUTION_UNCONFIRMED_CODE = "execution_unconfirmed";
+
+/**
  * Minimal wire event record for storage and replay.
  * Adapters emit one of these via onRawEvent for every wire-level event.
  * The UI stores these in the turns collection for timeline reconstruction.
@@ -132,8 +139,12 @@ export interface StreamCallbacks {
 
   /**
    * The deferred Stop reached the server after it admitted the run. `confirmed`
-   * is false when the server did not accept the cancellation, so the turn is
-   * still live and Stop has to stay available for the same run.
+   * is true only when the run was seen to end and release its session: an
+   * explicit cancellation, or a run that finished. It is false when the server
+   * did not accept the cancellation, and also when the run ended without a
+   * confirmed release (an execution the harness could not confirm, a dropped
+   * stream, a failed reconnect). Either way the turn is still live, so Stop has
+   * to stay available for the same run and the warning has to reach the turn.
    */
   onDeferredStopResult?(confirmed: boolean, runId: string | null): void;
 

@@ -13,6 +13,7 @@
 
 import { parseContextUsageData,type InputFieldDefinition } from "@/lib/streaming/types";
 import type { StreamAdapter } from "../adapter";
+import { EXECUTION_UNCONFIRMED_CODE } from "../callbacks";
 import type { RawStreamEvent,StreamCallbacks,StreamParams } from "../callbacks";
 import { type RawSSEEvent } from "../parse-sse";
 import { recoverableStream } from "./recoverable-stream";
@@ -43,6 +44,13 @@ export class CustomStreamAdapter implements StreamAdapter {
   private deferredStopRunId: string | null = null;
   /** Callbacks of the turn a Stop is fencing, so a timeout can report it. */
   private deferredStopCallbacks: StreamCallbacks | null = null;
+  /**
+   * Whether the last run this client followed was seen to end and release its
+   * session. A run that ends releases it; a run that fails without a confirmed
+   * execution keeps it reserved, and a stream that just drops releases nothing
+   * we can see, so the Stop stays unconfirmed in both of those.
+   */
+  private lastRunReleased = false;
 
   get canRecoverOnRefresh(): boolean {
     return this.persistentRun;
@@ -178,6 +186,7 @@ export class CustomStreamAdapter implements StreamAdapter {
     this.runId = null;
     this.deferredStopRunId = null;
     this.deferredStopCallbacks = callbacks;
+    this.lastRunReleased = false;
     // A fence armed before this stream started belongs to this turn: Stop was
     // pressed while the request was still being set up, so keep it.
     if (this.abortController) {
@@ -249,7 +258,9 @@ export class CustomStreamAdapter implements StreamAdapter {
             let released = false;
             try {
               await this.recoverRun(fenceRunId, callbacks, scope.conversationId);
-              released = true;
+              // The recovered stream reports what it saw: a run it could not
+              // confirm keeps its session reserved, so the Stop stays unknown.
+              released = this.lastRunReleased;
             } catch (error) {
               console.error(`[CustomAdapter] Run recovery failed after an accepted Stop:`, error);
             }
@@ -287,14 +298,17 @@ export class CustomStreamAdapter implements StreamAdapter {
   }
 
   /**
-   * Report the release of a run whose Stop the server accepted, once its stream
-   * ends. The turn stays in its stopping state until this fires.
+   * Report the outcome of a run whose Stop the server accepted, once its stream
+   * ends. The turn stays in its stopping state until this fires. A run we could
+   * not see release its session reports unconfirmed, with the run id, so the turn
+   * keeps its Stop and its warning instead of claiming a cancellation that may
+   * not have happened.
    */
   private reportDeferredStopRelease(callbacks: StreamCallbacks): void {
     const runId = this.deferredStopRunId;
     if (!runId) return;
     this.deferredStopRunId = null;
-    callbacks.onDeferredStopResult?.(true, runId);
+    callbacks.onDeferredStopResult?.(this.lastRunReleased, runId);
   }
 
   // ── Private: event dispatch ────────────────────────────────
@@ -386,6 +400,8 @@ export class CustomStreamAdapter implements StreamAdapter {
 
         case "done": {
           const parsed = JSON.parse(data);
+          // The run reached its terminal event, so the session it held is gone.
+          this.lastRunReleased = true;
           if (parsed.outcome === "cancelled") {
             if (callbacks.onCancelled) callbacks.onCancelled();
             else callbacks.onError?.("The run was stopped before completion.");
@@ -395,6 +411,10 @@ export class CustomStreamAdapter implements StreamAdapter {
 
         case "error": {
           const parsed = JSON.parse(data);
+          // A run that fails without a confirmed execution keeps its session
+          // reserved, so a Stop reported against it is unconfirmed; any other
+          // failure ends the run and releases the session.
+          this.lastRunReleased = parsed.code !== EXECUTION_UNCONFIRMED_CODE;
           callbacks.onError?.(parsed.error || "Unknown error");
           return true;
         }

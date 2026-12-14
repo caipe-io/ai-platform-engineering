@@ -29,6 +29,7 @@ function startFencedStream(
   cancelled: boolean,
   terminalEvent: string,
   callbacks: StreamCallbacks,
+  terminalData: Record<string, unknown> = { outcome: "cancelled" },
 ): Harness {
   const adapter = new Adapter();
   const cancelBodies: Array<Record<string, unknown>> = [];
@@ -62,16 +63,16 @@ function startFencedStream(
     .streamMessage({ conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" }, callbacks)
     .finally(() => { global.fetch = originalFetch; });
   const finish = () => {
-    controller?.enqueue(new TextEncoder().encode(`event: ${terminalEvent}\ndata: {"outcome":"cancelled"}\n\n`));
+    controller?.enqueue(new TextEncoder().encode(`event: ${terminalEvent}\ndata: ${JSON.stringify(terminalData)}\n\n`));
     controller?.close();
   };
   return { adapter, stream, aborted: () => aborted, admit, finish, cancelBodies };
 }
 
 describe.each([
-  ["agui", AGUIStreamAdapter, "RUN_FINISHED"],
-  ["custom", CustomStreamAdapter, "done"],
-])("%s adapter deferred Stop", (_label, Adapter, terminalEvent) => {
+  ["agui", AGUIStreamAdapter, "RUN_FINISHED", "RUN_ERROR"],
+  ["custom", CustomStreamAdapter, "done", "error"],
+])("%s adapter deferred Stop", (_label, Adapter, terminalEvent, errorEvent) => {
   it("reports a rejected cancellation and keeps following the run", async () => {
     const onDeferredStopResult = jest.fn();
     const harness = startFencedStream(Adapter as unknown as new () => StreamAdapter, false, terminalEvent, { onDeferredStopResult });
@@ -180,6 +181,88 @@ describe.each([
       // The Stop was accepted, but nothing confirmed the run released its
       // session: the turn keeps a retryable unconfirmed outcome instead of
       // being dropped as a failed connection.
+      expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it("reports the Stop confirmed when the server cancels the run", async () => {
+    const onDeferredStopResult = jest.fn();
+    const onCancelled = jest.fn();
+    const onError = jest.fn();
+    const harness = startFencedStream(
+      Adapter as unknown as new () => StreamAdapter, true, terminalEvent,
+      { onDeferredStopResult, onCancelled, onError },
+      { outcome: "cancelled" },
+    );
+
+    harness.adapter.requestCancelOnAdmission?.(SCOPE);
+    harness.admit();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    harness.finish();
+    await harness.stream.catch(() => {});
+
+    // The run ended cancelled, so the release is confirmed, the turn is marked
+    // cancelled, and it carries no unconfirmed-Stop warning.
+    expect(onDeferredStopResult).toHaveBeenCalledWith(true, "run-late");
+    expect(onCancelled).toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports the Stop unconfirmed when the run ends without a confirmed execution", async () => {
+    const onDeferredStopResult = jest.fn();
+    const onError = jest.fn();
+    const warning = "The remote worker may still be running; its session remains reserved";
+    const harness = startFencedStream(
+      Adapter as unknown as new () => StreamAdapter, true, errorEvent, { onDeferredStopResult, onError },
+      _label === "agui" ? { message: warning, code: "execution_unconfirmed" } : { error: warning, code: "execution_unconfirmed" },
+    );
+
+    harness.adapter.requestCancelOnAdmission?.(SCOPE);
+    harness.admit();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    harness.finish();
+    await harness.stream.catch(() => {});
+
+    // The harness keeps the session reserved because the worker may still be
+    // running, so the accepted Stop is not a confirmed cancellation: the turn
+    // keeps the run and the server's warning for a retry.
+    expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
+    expect(onError).toHaveBeenCalledWith(warning);
+  });
+
+  it("reports the Stop unconfirmed when reconnecting to the admitted run fails", async () => {
+    const onDeferredStopResult = jest.fn();
+    const adapter = new (Adapter as unknown as new () => StreamAdapter)();
+    let admit: () => void = () => {};
+    const admitted = new Promise<void>((resolve) => { admit = resolve; });
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).endsWith("/cancel")) {
+        return { ok: true, json: async () => ({ cancelled: true }) };
+      }
+      if (String(url).includes("/events/stream")) {
+        // The reconnect after the drop is refused, so the release is unobservable.
+        return new Response(JSON.stringify({ error: "conversation is active in another runtime" }), { status: 409 });
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          void admitted.then(() => c.error(new Error("connection lost")));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "X-Harness-Run-ID": "run-late" } });
+    }) as unknown as typeof fetch;
+    try {
+      const stream = adapter
+        .streamMessage({ conversationId: SCOPE.conversationId, agentId: SCOPE.agentId, message: "Example" }, { onDeferredStopResult })
+        .catch(() => {});
+      adapter.requestCancelOnAdmission?.(SCOPE);
+      admit();
+      await stream;
+
+      // The 200 start admitted the run and the Stop was accepted, but nothing
+      // confirmed the run released its session.
       expect(onDeferredStopResult).toHaveBeenCalledWith(false, "run-late");
     } finally {
       global.fetch = originalFetch;
