@@ -5,7 +5,7 @@ description: How to claim a first issue, join the community, and submit a review
 
 ## Claim an issue
 
-1. Pick an open, unassigned ticket labeled `good first issue`. Read the issue and its comments to see what has already been discussed. [Browse good first issues](https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20no%3Aassignee)
+1. Pick an open, unlocked, unassigned ticket labeled `good first issue`. Read the issue and its comments to see what has already been discussed. [Browse good first issues](https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20is%3Aopen%20is%3Aunlocked%20label%3A%22good%20first%20issue%22%20no%3Aassignee)
 2. Post a new comment containing only `/assign`. Once you appear under **Assignees**, add a short note explaining what you plan to change and any questions you have. If you need help claiming the issue, ask a maintainer in the issue thread.
 3. Keep the first PR focused on the issue. Open a draft when you want early feedback on your approach. [Contributing and DCO requirements](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md)
 
