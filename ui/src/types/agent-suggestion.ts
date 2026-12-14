@@ -6,7 +6,8 @@ export interface AgentSuggestion {
   id: string;
   agentId: string;
   agentName: string;
-  channelId: string;
+  source?: "slack" | "web" | "webex";
+  channelId?: string;
   createdAt: string;
   correction: string;
   instruction: string;

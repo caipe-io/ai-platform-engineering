@@ -1,13 +1,26 @@
 ---
 title: Report feedback
-description: Report bugs and improvements from CAIPE or an installed app.
+description: Correct an agent answer or report a product issue from CAIPE or an installed app.
 ---
 
 # Report feedback
 
-Since 1.3.5, CAIPE and installed apps can use the same **Provide Feedback** form. Signed-in users can report a bug or request an improvement when a destination is configured.
+## Correct an answer
 
-1. Open **Provide Feedback** from the application header or use thumbs down on a response when issue reporting is enabled.
+Select **thumbs down** on a completed answer. Choose a reason, write a correction, or do both. Select **Submit Feedback** once. This works with product reporting disabled and never creates a ticket.
+
+- A reason alone records a rating. Written corrections on eligible saved chats automatically go to the individual agent owner for private review. Avoid sharing sensitive information.
+- CAIPE drafts a suggested instruction from the screened correction without sending the transcript to the drafting model. If a draft is unavailable, the owner can write one or dismiss the correction. Suggestions expire after 30 days.
+- Owners receive a CAIPE notification by default. Other configured delivery channels are opt-in under notification settings. Open the notice or **Agents → Prompt suggestions** to review.
+- With [Platform MCP](./platform-mcp.md) enabled, **Propose global change** opens a prompt diff for separate approval. Otherwise the owner can copy the instruction into Agent Builder. A correction alone never changes a prompt.
+
+[Slack channels](../integrations/slack-bot.md#turn-channel-corrections-into-prompt-suggestions) and [Webex spaces](../integrations/webex-bot.md#feedback-on-replies) can also enable suggestions and apply approved guidance only to that channel or space.
+
+## Report a product issue
+
+Product reports are off by default. To enable them, configure a destination and set `REPORT_PROBLEM_ENABLED=true`. This explicit opt-in is required on upgrade, including for installed apps with their own handlers. The optional header shortcut also requires `PROVIDE_FEEDBACK_ENABLED=true`.
+
+1. Open **Report a Problem** in the user menu or **Provide Feedback** in the header.
 2. Choose the **Component** and **Feature**. Review the destination shown on the form.
 3. Describe what happened or what you want to accomplish. Add an editable chat excerpt or a screenshot only if you want to share it and the destination accepts it.
 4. Submit the report and open the issue link if the destination returns one.

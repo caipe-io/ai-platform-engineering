@@ -10,6 +10,7 @@ const mockCheckOpenFgaTuple = jest.fn();
 const mockReadOpenFgaTuples = jest.fn();
 const mockWriteOpenFgaTuples = jest.fn();
 const mockRequireAvailableWebexBotPolicy = jest.fn();
+const mockReloadWebexSuggestionRoute = jest.fn();
 const mockCollections: Record<string, ReturnType<typeof createMockCollection>> = {};
 
 jest.mock("@/lib/rbac/keycloak-authz", () => ({
@@ -28,6 +29,9 @@ jest.mock("@/lib/rbac/resource-authz", () => ({
 jest.mock("@/lib/webex-bot-policy", () => ({
   requireAvailableWebexBotPolicy: (...args: unknown[]) =>
     mockRequireAvailableWebexBotPolicy(...args),
+}));
+jest.mock("@/lib/webex-suggestion-route.server", () => ({
+  reloadWebexSuggestionRoute: (...args: unknown[]) => mockReloadWebexSuggestionRoute(...args),
 }));
 
 jest.mock("@/lib/jwt-validation", () => ({
@@ -149,5 +153,6 @@ describe("DELETE /api/admin/webex/spaces/.../routes", () => {
       ],
     });
     expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].deleteMany).toHaveBeenCalled();
+    expect(mockReloadWebexSuggestionRoute).toHaveBeenCalledWith(workspaceId, spaceId, "primary");
   });
 });

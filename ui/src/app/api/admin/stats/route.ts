@@ -960,7 +960,7 @@ async function getAdminStats(request: NextRequest) {
     const fbFilter: Document = { created_at: rangeDateMatch };
 
     if (includeFeedbackSection) {
-      if (sourceFilter === 'web') fbFilter.source = 'web';
+      if (sourceFilter === 'web' || sourceFilter === 'webex') fbFilter.source = sourceFilter;
       else if (sourceFilter === 'slack') {
         fbFilter.source = 'slack';
         if (channelNames.length === 1) {
@@ -973,10 +973,10 @@ async function getAdminStats(request: NextRequest) {
         fbFilter.user_email = userEmails.length === 1 ? userEmails[0] : { $in: userEmails };
       }
 
-      // Non-admin: feedback is keyed by channel_name (slack) / user_email (web),
+      // Feedback is scoped by Slack channel name or authenticated user email,
       // so scope it directly rather than via the conversation-shaped scope filter.
       // Owned agents add a third clause: feedback rows have no agent field, so we
-      // match by the conversation_ids routed to those agents (both surfaces).
+      // match by the conversation_ids routed to those agents.
       if (nonAdminScope) {
         const fbScope: Record<string, unknown>[] = [];
         if (nonAdminChannelNames.length > 0) {

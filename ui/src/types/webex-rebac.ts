@@ -27,6 +27,8 @@ export interface WebexSpaceResourceGrant {
 
 export type WebexRouteListenMode = "message" | "mention" | "all";
 
+export const WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH = 12_000;
+
 export interface WebexRouteSideConfig {
   enabled?: boolean;
   listen?: WebexRouteListenMode;
@@ -60,6 +62,9 @@ export interface WebexSpaceAgentRoute {
   users?: WebexRouteSideConfig;
   bots?: WebexRouteSideConfig;
   escalation?: WebexRouteEscalationConfig;
+  feedback_suggestions?: boolean;
+  channel_instructions?: string;
+  suggestion_revision?: string;
   source_type: "manual" | "yaml_import" | "bootstrap";
   status: "active" | "disabled" | "revoked";
   created_by?: string;

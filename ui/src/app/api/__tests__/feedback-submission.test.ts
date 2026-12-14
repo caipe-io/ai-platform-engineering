@@ -20,10 +20,14 @@ import { ApiError } from '@/lib/api-middleware';
 // ============================================================================
 
 const mockResolveCorrection = jest.fn();
+const mockResolveWeb = jest.fn();
+const mockResolveWebex = jest.fn();
 const mockQueueSuggestion = jest.fn();
-jest.mock('@/lib/slack-feedback-suggestions.server', () => ({
-  resolveSlackCorrection: (...args: unknown[]) => mockResolveCorrection(...args),
-  queueSlackSuggestion: (...args: unknown[]) => mockQueueSuggestion(...args),
+jest.mock('@/lib/feedback-suggestions.server', () => ({
+  resolveWebCorrection: (...args: unknown[]) => mockResolveWeb(...args),
+  resolveWebexFeedback: (...args: unknown[]) => mockResolveWebex(...args),
+  resolveSlackFeedback: (...args: unknown[]) => mockResolveCorrection(...args),
+  queueFeedbackSuggestion: (...args: unknown[]) => mockQueueSuggestion(...args),
 }));
 const mockAuthenticate = jest.fn();
 const mockRequirePermission = jest.fn();
@@ -114,6 +118,8 @@ function slackSession(clientId = 'caipe-slack-bot') {
 
 function resetMocks() {
   mockResolveCorrection.mockReset();
+  mockResolveWeb.mockReset();
+  mockResolveWebex.mockReset();
   mockQueueSuggestion.mockReset();
   mockAuthenticate.mockReset();
   mockRequirePermission.mockReset();
@@ -199,13 +205,61 @@ describe('feedback authentication', () => {
     const identity = slackSession();
     mockAuthenticate.mockResolvedValue(identity);
     const resolved = { conversationId: 'existing-thread' };
-    mockResolveCorrection.mockResolvedValue(resolved);
+    mockResolveCorrection.mockResolvedValue({ ...resolved, suggestion: resolved });
     mockQueueSuggestion.mockResolvedValue(true);
     const result = await POST(makePostRequest(correction, { authorization: 'Bearer example' }));
     expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
     expect(mockQueueSuggestion).toHaveBeenCalledWith(resolved, identity);
     expect(mockUpdateOne.mock.calls[0][1].$set.conversation_id).toBe('existing-thread');
     expect(mockQueueSuggestion.mock.invocationCallOrder[0]).toBeGreaterThan(mockUpdateOne.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps a rating tied to its real Slack session without suggesting an edit', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+    mockResolveCorrection.mockResolvedValueOnce({ conversationId: 'thread', suggestion: null });
+    const rating = { ...correction, value: 'thumbs_down', reason: '' };
+    await POST(makePostRequest(rating));
+    expect(mockUpdateOne.mock.calls[0][1].$set.conversation_id).toBe('thread');
+    expect(mockScore.mock.calls[0][0].sessionId).toBe('thread');
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+    await POST(makePostRequest(rating));
+    expect(mockUpdateOne.mock.calls[1][1].$set).not.toHaveProperty('conversation_id');
+  });
+
+  it('queues the browser correction automatically after a successful rating write', async () => {
+    const caller = webSession();
+    mockAuthenticate.mockResolvedValue(caller);
+    const row = { agentId: 'example' };
+    mockResolveWeb.mockResolvedValue(row);
+    mockQueueSuggestion.mockResolvedValue(true);
+    const body = { conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', additionalFeedback: 'Add units.' };
+    await POST(makePostRequest(body));
+    expect(mockResolveWeb).not.toHaveBeenCalled();
+    const result = await POST(makePostRequest({ ...body, correctionText: 'Add units.' }));
+    expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockQueueSuggestion).toHaveBeenCalledWith(row, caller);
+    expect(mockQueueSuggestion).toHaveBeenCalledTimes(1);
+    expect(mockInsertOne).toHaveBeenCalledWith(expect.objectContaining({ comment: 'Add units.', source: 'web' }));
+  });
+
+  it('denies browser impersonation and scores Webex against the verified thread and linked user', async () => {
+    const body = { messageId: 'event', source: 'webex', threadTs: 'root', channelId: 'space', feedbackType: 'dislike',
+      value: 'thread_correction', reason: 'Add units.', conversationId: 'untrusted', userId: 'untrusted' };
+    mockAuthenticate.mockResolvedValueOnce(webSession());
+    expect((await POST(makePostRequest(body))).status).toBe(403);
+    expect(mockResolveWebex).not.toHaveBeenCalled();
+    const caller = { subject: 'linked-user', email: 'user@example.test', authenticatedUser: { session: {
+      authMethod: 'bearer', isAuthorized: true, authorizedParty: process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID || 'caipe-webex-bot',
+    } } };
+    mockAuthenticate.mockResolvedValue(caller);
+    mockResolveWebex.mockResolvedValue({ conversationId: 'verified-thread', suggestion: null });
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: false });
+    expect(mockUpdateOne.mock.calls[0][0]).toEqual({
+      source: 'webex', conversation_id: 'verified-thread', message_id: 'event', user_id: 'linked-user',
+    });
+    expect(mockScore).toHaveBeenCalledTimes(2);
+    expect(mockScore).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'verified-thread', name: 'all webex' }));
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
   });
 
   it('keeps legacy unauthenticated Slack feedback out of the owner workflow', async () => {
@@ -217,7 +271,7 @@ describe('feedback authentication', () => {
 
   it('does not acknowledge a queue write when feedback persistence fails', async () => {
     mockAuthenticate.mockResolvedValue(slackSession());
-    mockResolveCorrection.mockResolvedValue({ conversationId: 'existing-thread' });
+    mockResolveCorrection.mockResolvedValue({ conversationId: 'existing-thread', suggestion: {} });
     mockUpdateOne.mockRejectedValueOnce(new Error('storage unavailable'));
     mockFlushAsync.mockRejectedValueOnce(new Error('telemetry unavailable'));
     expect((await POST(makePostRequest(correction))).status).toBe(503);

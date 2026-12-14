@@ -12,8 +12,12 @@ import { SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH } from "@/types/slack-rebac";
 
 const mockFindOne = jest.fn();
 const mockUpdateOne = jest.fn();
+const mockFindSuggestions = jest.fn();
 jest.mock("@/lib/rbac/mongo-collections", () => ({
   getRbacCollection: () => ({ findOne: mockFindOne, updateOne: mockUpdateOne }),
+}));
+jest.mock("@/lib/mongodb", () => ({
+  getCollection: async () => ({ find: mockFindSuggestions }),
 }));
 jest.mock("@/lib/rbac/openfga", () => ({ readOpenFgaTuples: jest.fn() }));
 jest.mock("@/lib/service-accounts", () => ({ getBySub: jest.fn() }));
@@ -97,12 +101,22 @@ it("rejects routes without an active service account or a channel grant", async 
   await expect(resolveSlackSuggestionRoute(key.workspace_id, key.channel_id, key.agent_id)).resolves.toBeNull();
 });
 
-it("appends an instruction and a bounded receipt atomically, then reloads Slack's route cache", async () => {
-  mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(route);
+it("keeps an old pending receipt after 100 approvals and prunes finalized or expired receipts", async () => {
+  const pending = "example-pending-suggestion";
+  const approvedIds = [pending, ...Array.from({ length: 99 }, (_, index) => `example-suggestion-${index}`)];
+  mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    ...route,
+    applied_suggestion_ids: approvedIds,
+  });
+  mockFindSuggestions.mockReturnValue({ toArray: async () => [{ _id: pending }] });
   mockUpdateOne.mockResolvedValue({ modifiedCount: 1 });
 
   await expect(appendSlackSuggestionRouteInstruction(snapshot, "  Cite supporting material.  ", actor, suggestion)).resolves.toBe(true);
 
+  expect(mockFindSuggestions).toHaveBeenCalledWith(
+    { _id: { $in: approvedIds }, status: "pending", expiresAt: { $gt: expect.any(Date) } },
+    { projection: { _id: 1 }, readPreference: "primary" },
+  );
   expect(mockUpdateOne).toHaveBeenCalledWith(
     expect.objectContaining({
       ...key,
@@ -119,8 +133,8 @@ it("appends an instruction and a bounded receipt atomically, then reloads Slack'
         channel_instructions: "Use short headings.\n\nCite supporting material.",
         updated_by: actor,
         suggestion_revision: expect.any(String),
+        applied_suggestion_ids: [pending, suggestion],
       }),
-      $push: { applied_suggestion_ids: { $each: [suggestion], $slice: -100 } },
     }),
   );
   expect(mockUpdateOne.mock.calls[0][1].$set.suggestion_revision).not.toBe(revision);
@@ -128,6 +142,15 @@ it("appends an instruction and a bounded receipt atomically, then reloads Slack'
     method: "POST",
     body: { workspace_id: key.workspace_id, channel_id: key.channel_id },
   }));
+
+  const persisted = mockUpdateOne.mock.calls[0][1].$set;
+  mockFindOne.mockImplementation(async ({ applied_suggestion_ids }) =>
+    persisted.applied_suggestion_ids.includes(applied_suggestion_ids) ? { _id: "example-route" } : null,
+  );
+  await expect(appendSlackSuggestionRouteInstruction(
+    { ...snapshot, revision: persisted.suggestion_revision }, "Use short headings.", actor, pending,
+  )).resolves.toBe(true);
+  expect(mockUpdateOne).toHaveBeenCalledTimes(1);
 });
 
 it("does not overwrite a concurrent route edit or apply the same suggestion again", async () => {

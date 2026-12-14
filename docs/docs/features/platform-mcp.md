@@ -56,9 +56,10 @@ the change. In a shared thread, other participants can keep asking questions
 while the owner reviews the proposal. In direct messages, approval or rejection
 resumes the paused turn.
 
-For service-account channels, use [Slack feedback suggestions](../integrations/slack-bot.md#turn-channel-corrections-into-prompt-suggestions).
-An agent owner can review corrections privately and choose whether to propose a
-global prompt change.
+[Written corrections](./report-feedback.md#correct-an-answer) from CAIPE,
+Slack and Webex reach the agent owner for private review. The owner can edit
+a suggestion and propose a global prompt change for separate approval.
+An opted-in Slack channel or Webex space also supports scoped guidance.
 
 Approved public crawls connect directly to validated public addresses.
 HTTPS connections verify the server certificate against the original hostname.

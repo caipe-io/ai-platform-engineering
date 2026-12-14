@@ -1576,8 +1576,8 @@ describe('GET /api/admin/stats — Source & User Filters', () => {
     expect(body.data.slack).not.toHaveProperty('configured_channels_daily');
   });
 
-  it('applies source=webex filter to conversation and message queries', async () => {
-    const { convCol, msgCol } = setupAdminWithCollections();
+  it('applies source=webex to conversation, message and feedback queries', async () => {
+    const { convCol, msgCol, feedbackCol } = setupAdminWithCollections();
 
     await GET(makeRequest('/api/admin/stats?source=webex'));
 
@@ -1592,6 +1592,10 @@ describe('GET /api/admin/stats — Source & User Filters', () => {
       (call: unknown[]) => (call[0] as { 'metadata.source'?: string })?.['metadata.source'] === 'webex',
     );
     expect(hasWebexMsgFilter).toBe(true);
+    expect(feedbackCol.aggregate).toHaveBeenCalledTimes(4);
+    for (const [pipeline] of feedbackCol.aggregate.mock.calls) {
+      expect(pipeline[0].$match.source).toBe('webex');
+    }
   });
 
   it('source=web excludes Slack, Webex, API, and autonomous conversations', async () => {

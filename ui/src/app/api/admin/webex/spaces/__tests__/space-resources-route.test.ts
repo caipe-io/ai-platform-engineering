@@ -159,6 +159,27 @@ function matchesFilter(row: Record<string, unknown>, filter: Record<string, unkn
   });
 }
 
+function evaluateUpdate(value: unknown, row: Record<string, unknown>): unknown {
+  if (value === "$$REMOVE") return undefined;
+  if (typeof value === "string" && value.startsWith("$")) return row[value.slice(1)];
+  if (!value || typeof value !== "object") return value;
+  if ("$literal" in value) return value.$literal;
+  if ("$and" in value) return (value.$and as unknown[]).every((argument) => evaluateUpdate(argument, row));
+  if ("$eq" in value) {
+    const [left, right] = value.$eq as unknown[];
+    return evaluateUpdate(left, row) === evaluateUpdate(right, row);
+  }
+  if ("$cond" in value) {
+    const [condition, matched, unmatched] = value.$cond as unknown[];
+    return evaluateUpdate(evaluateUpdate(condition, row) ? matched : unmatched, row);
+  }
+  if ("$ifNull" in value) {
+    const [existing, fallback] = value.$ifNull as unknown[];
+    return evaluateUpdate(existing, row) ?? evaluateUpdate(fallback, row);
+  }
+  return value;
+}
+
 function createMockCollection(rows: Record<string, unknown>[]) {
   return {
     rows,
@@ -166,8 +187,12 @@ function createMockCollection(rows: Record<string, unknown>[]) {
       rows.push(row);
       return { acknowledged: true };
     }),
-    find: jest.fn((filter: Record<string, unknown> = {}) => {
-      const matching = rows.filter((row) => matchesFilter(row, filter));
+    find: jest.fn((filter: Record<string, unknown> = {}, options?: { projection?: Record<string, 0> }) => {
+      const matching = rows.filter((row) => matchesFilter(row, filter)).map((row) => {
+        const projected = { ...row };
+        for (const field of Object.keys(options?.projection ?? {})) delete projected[field];
+        return projected;
+      });
       return {
         sort: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
@@ -180,15 +205,24 @@ function createMockCollection(rows: Record<string, unknown>[]) {
     updateOne: jest.fn(
       async (
         filter: Record<string, unknown>,
-        update: { $set?: Record<string, unknown>; $setOnInsert?: Record<string, unknown> },
+        update: { $set?: Record<string, unknown>; $setOnInsert?: Record<string, unknown>; $unset?: Record<string, unknown> }
+          | { $set: Record<string, unknown> }[],
         options?: { upsert?: boolean }
       ) => {
         const row = rows.find((candidate) => matchesFilter(candidate, filter));
-        if (row && update.$set) Object.assign(row, update.$set);
-        if (!row && options?.upsert) {
-          rows.push({ ...filter, ...(update.$setOnInsert ?? {}), ...(update.$set ?? {}) });
+        const target = row ?? { ...filter };
+        if (Array.isArray(update)) {
+          const patch = Object.entries(update[0].$set).map(([field, value]) => [field, evaluateUpdate(value, target)] as const);
+          for (const [field, value] of patch) {
+            if (value === undefined) delete target[field];
+            else target[field] = value;
+          }
+        } else {
+          Object.assign(target, row ? {} : update.$setOnInsert, update.$set);
+          for (const field of Object.keys(update.$unset ?? {})) delete target[field];
         }
-        return { matchedCount: row ? 1 : 0, modifiedCount: row ? 1 : 0, upsertedCount: row ? 0 : 1 };
+        if (!row && options?.upsert) rows.push(target);
+        return { matchedCount: row ? 1 : 0, modifiedCount: row ? 1 : 0, upsertedCount: !row && options?.upsert ? 1 : 0 };
       }
     ),
     updateMany: jest.fn(async (filter: Record<string, unknown>, update: { $set?: Record<string, unknown> }) => {
@@ -706,21 +740,17 @@ describe("Webex space ReBAC resource APIs", () => {
       }),
       { upsert: true }
     );
-    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].updateOne).toHaveBeenCalledWith(
-      { _id: `["primary","${workspaceAlias}","${rawRoomId}"]` },
-      expect.objectContaining({
-        $set: expect.objectContaining({
-          bot_id: "primary",
-          workspace_id: workspaceAlias,
-          space_id: rawRoomId,
-          agent_id: "agent-sri-demo-agent",
-          users: { enabled: true, listen: "mention" },
-          source_type: "manual",
-          status: "active",
-        }),
-      }),
-      { upsert: true }
-    );
+    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].rows).toContainEqual(expect.objectContaining({
+      _id: `["primary","${workspaceAlias}","${rawRoomId}"]`,
+      bot_id: "primary",
+      workspace_id: workspaceAlias,
+      space_id: rawRoomId,
+      agent_id: "agent-sri-demo-agent",
+      users: { enabled: true, listen: "mention" },
+      source_type: "manual",
+      status: "active",
+      feedback_suggestions: false,
+    }));
     expect(mockWriteOpenFgaTuples).toHaveBeenCalledWith({
       writes: expect.arrayContaining([
         {
@@ -929,30 +959,15 @@ describe("Webex space ReBAC resource APIs", () => {
       }),
       { upsert: true }
     );
-    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].updateOne).toHaveBeenCalledWith(
-      { _id: `["primary","${workspaceAlias}","space-config-managed"]` },
-      expect.objectContaining({
-        $set: expect.objectContaining({
-          agent_id: "incident-agent",
-          priority: 100,
-          users: { enabled: true, listen: "mention" },
-          source_type: "manual",
-        }),
-      }),
-      { upsert: true }
-    );
-    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].updateOne).toHaveBeenCalledWith(
-      { _id: `["primary","${workspaceAlias}","space-new-manual"]` },
-      expect.objectContaining({
-        $set: expect.objectContaining({
-          agent_id: "incident-agent",
-          priority: 100,
-          users: { enabled: true, listen: "mention" },
-          source_type: "manual",
-        }),
-      }),
-      { upsert: true }
-    );
+    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].rows).toEqual(expect.arrayContaining(
+      ["space-config-managed", "space-new-manual"].map((id) => expect.objectContaining({
+        _id: `["primary","${workspaceAlias}","${id}"]`,
+        agent_id: "incident-agent",
+        priority: 100,
+        users: { enabled: true, listen: "mention" },
+        source_type: "manual",
+      })),
+    ));
     expect(mockWriteOpenFgaTuples).toHaveBeenCalledWith({
       writes: expect.arrayContaining([
         {
@@ -974,6 +989,117 @@ describe("Webex space ReBAC resource APIs", () => {
         { user: "team:platform-engineering#member", relation: "user", object: "agent:incident-agent" },
       ]),
       deletes: [],
+    });
+  });
+
+  describe("route feedback settings", () => {
+    const url = `/api/admin/webex/spaces/${workspaceId}/${spaceId}/routes?bot_id=primary`;
+    const initialRoute = {
+      _id: `["primary","${workspaceAlias}","${spaceId}"]`,
+      workspace_id: workspaceAlias,
+      space_id: spaceId,
+      bot_id: "primary",
+      agent_id: "example-agent",
+      status: "active",
+      enabled: true,
+      feedback_suggestions: true,
+      channel_instructions: "Use short headings.",
+      suggestion_revision: "example-revision",
+      applied_suggestion_ids: ["example-suggestion"],
+    };
+    const context = () => ({ params: Promise.resolve({ workspaceId, spaceId }) });
+    let collection: ReturnType<typeof createMockCollection>;
+
+    beforeEach(() => {
+      collection = createMockCollection([{ ...initialRoute }]);
+      mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes] = collection;
+      mockCallWebexBotAdmin.mockResolvedValue({ reloaded: "space" });
+    });
+
+    it("changes the opt-in and accepts instructions only from the approval flow", async () => {
+      const { PUT } = await import("../[workspaceId]/[spaceId]/routes/route");
+      const response = await PUT(request(url, {
+        method: "PUT",
+        body: JSON.stringify({ routes: [{
+          agent_id: initialRoute.agent_id,
+          feedback_suggestions: false,
+          channel_instructions: "Overwrite the approved instructions.",
+        }] }),
+      }), context());
+
+      expect(response.status).toBe(200);
+      const savedRoute = (await response.json()).data.routes[0];
+      expect(savedRoute).toMatchObject({ feedback_suggestions: false, channel_instructions: initialRoute.channel_instructions });
+      expect(savedRoute).not.toHaveProperty("applied_suggestion_ids");
+      expect(savedRoute.suggestion_revision).not.toBe(initialRoute.suggestion_revision);
+      expect(mockCallWebexBotAdmin).toHaveBeenCalledWith("/admin/webex/routes/reload", expect.objectContaining({
+        body: { workspace_id: workspaceAlias, space_id: spaceId, bot_id: initialRoute.bot_id },
+      }));
+    });
+
+    it("validates the opt-in as a boolean", async () => {
+      const { PUT } = await import("../[workspaceId]/[spaceId]/routes/route");
+      const response = await PUT(request(url, {
+        method: "PUT",
+        body: JSON.stringify({ routes: [{ agent_id: initialRoute.agent_id, feedback_suggestions: "true" }] }),
+      }), context());
+
+      expect(response.status).toBe(400);
+      expect(collection.updateOne).not.toHaveBeenCalled();
+    });
+
+    it("drops the former agent's opt-in, instructions and receipts when rebinding", async () => {
+      const { PUT } = await import("../[workspaceId]/[spaceId]/routes/route");
+      const response = await PUT(request(url, {
+        method: "PUT",
+        body: JSON.stringify({ routes: [{ agent_id: "secondary-agent" }] }),
+      }), context());
+
+      expect(response.status).toBe(200);
+      expect(collection.rows[0]).toMatchObject({ agent_id: "secondary-agent", feedback_suggestions: false });
+      expect(collection.rows[0]).not.toHaveProperty("channel_instructions");
+      expect(collection.rows[0]).not.toHaveProperty("applied_suggestion_ids");
+      expect(mockCallWebexBotAdmin).toHaveBeenCalledWith("/admin/webex/routes/reload", expect.objectContaining({
+        body: { workspace_id: workspaceAlias, space_id: spaceId, bot_id: initialRoute.bot_id },
+      }));
+    });
+
+    it("restores the previous binding's feedback state after a grant write failure", async () => {
+      mockWriteOpenFgaTuples.mockRejectedValueOnce(new Error("OpenFGA unavailable"));
+      const { PUT } = await import("../[workspaceId]/[spaceId]/routes/route");
+      const response = await PUT(request(url, {
+        method: "PUT",
+        body: JSON.stringify({ routes: [{ agent_id: "secondary-agent" }] }),
+      }), context());
+
+      expect(response.status).toBe(502);
+      expect(collection.rows[0]).toMatchObject({
+        agent_id: initialRoute.agent_id,
+        feedback_suggestions: true,
+        channel_instructions: initialRoute.channel_instructions,
+        applied_suggestion_ids: initialRoute.applied_suggestion_ids,
+      });
+    });
+
+    it("clears instructions only once for a given revision and retains approval receipts", async () => {
+      const { PATCH } = await import("../[workspaceId]/[spaceId]/routes/route");
+      const clearRequest = () => request(url, {
+        method: "PATCH",
+        body: JSON.stringify({
+          agent_id: initialRoute.agent_id,
+          suggestion_revision: initialRoute.suggestion_revision,
+          clear_channel_instructions: true,
+        }),
+      });
+
+      await expect(PATCH(clearRequest(), context())).resolves.toMatchObject({ status: 200 });
+      await expect(PATCH(clearRequest(), context())).resolves.toMatchObject({ status: 409 });
+      expect(collection.rows[0]).not.toHaveProperty("channel_instructions");
+      expect(collection.rows[0]).toMatchObject({
+        feedback_suggestions: true,
+        applied_suggestion_ids: initialRoute.applied_suggestion_ids,
+      });
+      expect(mockCallWebexBotAdmin).toHaveBeenCalledTimes(1);
     });
   });
 

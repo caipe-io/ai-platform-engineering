@@ -35,6 +35,23 @@ export function supportsAssistantClient(
 export async function verifyWebexAssistantContext(
   request: Request, auth: AuthResult, conversation: Conversation,
 ): Promise<AssistantClientContext> {
+  return verifyWebexContext(request, auth, conversation, conversation._id);
+}
+
+// A responder can correct a shared reply without looking up or acquiring access
+// to the original user's conversation. The bot signs the canonical thread key.
+export async function verifyWebexFeedbackContext(
+  request: Request, auth: AuthResult, conversation: Conversation,
+): Promise<AssistantClientContext> {
+  if (!conversation.idempotency_key || new URL(request.url).pathname !== "/api/feedback") {
+    throw new ApiError("A stored Webex thread is required", 403);
+  }
+  return verifyWebexContext(request, auth, conversation, conversation.idempotency_key);
+}
+
+async function verifyWebexContext(
+  request: Request, auth: AuthResult, conversation: Conversation, signedConversationId: string,
+): Promise<AssistantClientContext> {
   const session = auth.authenticatedUser?.session;
   const expectedClient = process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID?.trim() || "caipe-webex-bot";
   if (!auth.subject || auth.isServiceAccount || !auth.bearerToken ||
@@ -63,7 +80,7 @@ export async function verifyWebexAssistantContext(
       context.method !== request.method || context.path !== new URL(request.url).pathname ||
       context.bodyHash !== createHash("sha256").update(Buffer.from(body)).digest("hex") ||
       context.tokenHash !== createHash("sha256").update(auth.bearerToken).digest("hex") ||
-      context.conversationId !== conversation._id || context.agentId !== agent ||
+      context.conversationId !== signedConversationId || context.agentId !== agent ||
       !validId(context.roomId) || !validId(context.spaceId) || !validId(context.threadId) ||
       context.roomId !== metadata.webex_room_id || context.spaceId !== metadata.webex_space_id ||
       context.threadId !== metadata.webex_message_id || typeof metadata.webex_is_direct !== "boolean" ||

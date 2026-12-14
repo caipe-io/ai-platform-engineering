@@ -47,14 +47,15 @@ async function responseErrorMessage(res: Response, fallback: string): Promise<st
 
 interface WebexRouteDraft {
   agentId: string;
+  feedbackSuggestions: boolean;
 }
 
 function emptyRouteDraft(): WebexRouteDraft {
-  return { agentId: "" };
+  return { agentId: "", feedbackSuggestions: false };
 }
 
 function routeToDraft(route: ItemAgentRoute): WebexRouteDraft {
-  return { agentId: route.agent_id };
+  return { agentId: route.agent_id, feedbackSuggestions: route.feedback_suggestions === true };
 }
 
 function draftErrors(draft: WebexRouteDraft): Record<string, string> {
@@ -80,7 +81,7 @@ function WebexRouteEditorDialog({
   onOpenChange: (open: boolean) => void;
   selected: ItemSummary;
   dynamicAgents: DynamicAgentOption[];
-  onSaved: (routes: ItemAgentRoute[]) => Promise<void> | void;
+  onSaved: (routes?: ItemAgentRoute[]) => Promise<void> | void;
   disabled: boolean;
   loading: boolean;
   setLoading: (loading: boolean) => void;
@@ -91,10 +92,12 @@ function WebexRouteEditorDialog({
   const { toast } = useToast();
   const [draft, setDraft] = useState<WebexRouteDraft>(emptyRouteDraft());
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [confirmClearInstructions, setConfirmClearInstructions] = useState(false);
   const validationErrors = draftErrors(draft);
   const visibleErrors = submitAttempted ? validationErrors : {};
   const hasErrors = Object.keys(validationErrors).length > 0;
   const formDisabled = disabled || !selectedCanManage;
+  const savedInstructions = editingRoute?.agent_id === draft.agentId ? editingRoute.channel_instructions : undefined;
   const agentOptions = dynamicAgents.map<AgentPickerOption>((agent) => ({
     value: agent._id,
     label: agent.name || agent._id,
@@ -104,6 +107,7 @@ function WebexRouteEditorDialog({
     if (open) {
       setDraft(editingRoute ? routeToDraft(editingRoute) : emptyRouteDraft());
       setSubmitAttempted(false);
+      setConfirmClearInstructions(false);
     }
   }, [editingRoute, open]);
 
@@ -117,6 +121,7 @@ function WebexRouteEditorDialog({
         enabled: true,
         priority: FIXED_PRIORITY,
         users: { enabled: true, listen: FIXED_LISTEN },
+        feedback_suggestions: draft.feedbackSuggestions,
       };
       const res = await fetch(routesFor(selected.workspace_id, selected.item_id, selected.bot_id), {
         method: "PUT",
@@ -136,6 +141,31 @@ function WebexRouteEditorDialog({
     }
   };
 
+  const clearInstructions = async () => {
+    if (!editingRoute?.suggestion_revision || !savedInstructions) return;
+    setLoading(true);
+    try {
+      const res = await fetch(routesFor(selected.workspace_id, selected.item_id, selected.bot_id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agent_id: editingRoute.agent_id,
+          suggestion_revision: editingRoute.suggestion_revision,
+          clear_channel_instructions: true,
+        }),
+      });
+      if (!res.ok) throw new Error(await responseErrorMessage(res, "Failed to remove space instructions"));
+      setConfirmClearInstructions(false);
+      onOpenChange(false);
+      await onSaved();
+      toast("Space instructions removed.", "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Failed to remove space instructions", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
@@ -150,14 +180,50 @@ function WebexRouteEditorDialog({
               id="webex-route-agent-id"
               ariaLabel="Dynamic Agent"
               value={draft.agentId}
-              onChange={(value) => setDraft((prev) => ({ ...prev, agentId: value }))}
-              disabled={formDisabled || agentOptions.length === 0}
+              onChange={(value) => {
+                setDraft({
+                  agentId: value,
+                  feedbackSuggestions: value === editingRoute?.agent_id && editingRoute.feedback_suggestions === true,
+                });
+                setConfirmClearInstructions(false);
+              }}
+              disabled={formDisabled || loading || agentOptions.length === 0}
               placeholder={dynamicAgents.length === 0 ? "No enabled Dynamic Agents found" : "Select Dynamic Agent"}
               options={agentOptions}
               triggerClassName={cn("h-10", visibleErrors.agentId && "border-destructive focus:ring-destructive")}
             />
             {visibleErrors.agentId && <p className="text-xs text-destructive">{visibleErrors.agentId}</p>}
           </div>
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                aria-describedby="webex-feedback-suggestions-description"
+                checked={draft.feedbackSuggestions}
+                disabled={formDisabled || loading || !draft.agentId}
+                onChange={(event) => setDraft((prev) => ({ ...prev, feedbackSuggestions: event.target.checked }))}
+              />
+              Draft suggestions from written Webex corrections
+            </label>
+            <p id="webex-feedback-suggestions-description" className="text-xs text-muted-foreground">
+              Written corrections draft changes for the agent&apos;s owners to review. An owner can approve an instruction for this Webex space and agent.
+            </p>
+          </div>
+          {savedInstructions && (
+            <div className="space-y-2">
+              <h4 className="text-sm font-medium">Approved space instructions</h4>
+              <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">{savedInstructions}</p>
+              {confirmClearInstructions ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-muted-foreground">Remove all approved instructions for this route?</p>
+                  <Button type="button" variant="destructive" size="sm" disabled={formDisabled || loading} onClick={() => void clearInstructions()}>Remove all</Button>
+                  <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => setConfirmClearInstructions(false)}>Cancel</Button>
+                </div>
+              ) : (
+                <Button type="button" variant="outline" size="sm" disabled={formDisabled || loading || !editingRoute?.suggestion_revision} onClick={() => setConfirmClearInstructions(true)}>Remove space instructions</Button>
+              )}
+            </div>
+          )}
         </div>
         <DialogFooter className="border-t pt-4">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>Cancel</Button>
@@ -377,6 +443,7 @@ export function WebexConfiguredSpaceDetail({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">agent:{route.agent_id}</span>
+                {route.feedback_suggestions && <Badge variant="outline">Feedback suggestions</Badge>}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">

@@ -501,6 +501,15 @@ describe('GET /api/admin/feedback', () => {
   // Unified feedback collection — source/channel/user/search/date filters
   // ════════════════════════════════════════════════════════════════════════
 
+  it('filters Webex feedback independently of the Slack channel picker', async () => {
+    mockGetServerSession.mockResolvedValue(adminSession());
+    const collection = setupFeedbackCollection([], 0);
+    await GET(makeRequest('/api/admin/feedback?source=webex&channel=example'));
+    const filter = collection.find.mock.calls[0][0];
+    expect(filter.source).toBe('webex');
+    expect(filter.channel_name).toBeUndefined();
+  });
+
   it('filters by source=slack and channel name', async () => {
     mockGetServerSession.mockResolvedValue(adminSession());
     const feedbackCol = setupFeedbackCollection([], 0);

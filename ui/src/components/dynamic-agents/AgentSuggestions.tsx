@@ -27,11 +27,12 @@ import {
   type AgentSuggestionAction,
 } from "@/types/agent-suggestion";
 import { SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH } from "@/types/slack-rebac";
+import { WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH } from "@/types/webex-rebac";
 import { useEffect, useState } from "react";
 
 const statusLabels: Record<AgentSuggestion["status"], string> = {
   pending: "Pending review",
-  applied: "Applied to channel",
+  applied: "Applied",
   dismissed: "Dismissed",
   proposed: "Global proposal created",
 };
@@ -41,6 +42,17 @@ const actionStatuses: Record<AgentSuggestionAction, AgentSuggestion["status"]> =
   dismiss: "dismissed",
   propose_global: "proposed",
 };
+
+function sourceLabel(item: AgentSuggestion) {
+  if (item.source === "web") return "CAIPE chat";
+  if (item.source === "webex") return item.channelId ? "Webex space" : "Webex direct message";
+  return "Slack channel";
+}
+
+function SuggestionSource({ item }: { item: AgentSuggestion }) {
+  return <>{sourceLabel(item)} {item.channelId && <code>{item.channelId}</code>} ·{" "}
+    <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></>;
+}
 
 function SuggestionReview({
   suggestion,
@@ -61,7 +73,10 @@ function SuggestionReview({
   const disableChanges = disableActions || !trimmedInstruction ||
     trimmedInstruction.length > AGENT_SUGGESTION_INSTRUCTION_MAX_LENGTH;
   const channelInstruction = [suggestion.channelInstructions.trim(), trimmedInstruction].filter(Boolean).join("\n\n");
-  const channelInstructionsFull = channelInstruction.length > SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH;
+  const label = sourceLabel(suggestion);
+  const scope = suggestion.source === "webex" ? "space" : "channel";
+  const maxLength = suggestion.source === "webex" ? WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH : SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH;
+  const channelInstructionsFull = channelInstruction.length > maxLength;
 
   async function submit(action: AgentSuggestionAction) {
     setBusy(action);
@@ -80,7 +95,7 @@ function SuggestionReview({
       if ([401, 403, 404, 409].includes(response.status)) {
         setNeedsRefresh(true);
         setError(response.status === 409
-          ? "This suggestion or its Slack route changed. Reload it and review the current instructions."
+          ? "This suggestion or its target changed. Reload it and review the current instructions."
           : "This suggestion is no longer available. Reload to check access.");
         return;
       }
@@ -109,8 +124,7 @@ function SuggestionReview({
           <Badge variant="secondary">{statusLabels[suggestion.status]}</Badge>
         </div>
         <p className="text-sm text-muted-foreground">
-          Slack channel <code>{suggestion.channelId}</code> ·{" "}
-          <time dateTime={suggestion.createdAt}>{new Date(suggestion.createdAt).toLocaleString()}</time>
+          <SuggestionSource item={suggestion} />
         </p>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -121,12 +135,14 @@ function SuggestionReview({
 
         {suggestion.status === "pending" && (
           <>
-            <section className="space-y-1">
-              <h2 className="text-sm font-semibold">Current instructions for this Slack channel</h2>
-              <p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
-                {suggestion.channelInstructions || "No channel-specific instructions yet."}
-              </p>
-            </section>
+            {suggestion.channelId && (
+              <section className="space-y-1">
+                <h2 className="text-sm font-semibold">Current instructions for this {label}</h2>
+                <p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
+                  {suggestion.channelInstructions || "No additional instructions yet."}
+                </p>
+              </section>
+            )}
             <div className="space-y-2">
               <label htmlFor="suggested-instruction" className="text-sm font-semibold">Instruction to append</label>
               <Textarea
@@ -140,37 +156,39 @@ function SuggestionReview({
               />
               <p id="suggested-instruction-help" className="text-sm text-muted-foreground">
                 {suggestion.instruction
-                  ? "Check the draft for accuracy and unsafe instructions. Edit it before applying it to this channel."
+                  ? "Check the draft for accuracy and unsafe instructions before applying it."
                   : "No draft is available. You can write an instruction or dismiss the feedback."}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button type="button" disabled={disableChanges || channelInstructionsFull}>
-                    Apply to Slack channel
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Append to this Slack channel?</DialogTitle>
-                    <DialogDescription>
-                      This instruction will apply when {suggestion.agentName} runs in Slack channel {suggestion.channelId}.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
-                    {trimmedInstruction}
-                  </p>
-                  <DialogFooter>
-                    <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
-                    <DialogClose asChild>
-                      <Button type="button" onClick={() => void submit("apply_channel")}>Confirm channel change</Button>
-                    </DialogClose>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
+              {suggestion.channelId && (
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <Button type="button" disabled={disableChanges || channelInstructionsFull}>
+                      Apply to {label}
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Append to this {label}?</DialogTitle>
+                      <DialogDescription>
+                        This instruction will apply when {suggestion.agentName} runs in {label} {suggestion.channelId}.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
+                      {trimmedInstruction}
+                    </p>
+                    <DialogFooter>
+                      <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+                      <DialogClose asChild>
+                        <Button type="button" onClick={() => void submit("apply_channel")}>Confirm {scope} change</Button>
+                      </DialogClose>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              )}
               {suggestion.globalAvailable && (
-                <Button type="button" variant="outline" disabled={disableChanges} onClick={() => void submit("propose_global")}>
+                <Button type="button" variant={suggestion.channelId ? "outline" : "default"} disabled={disableChanges} onClick={() => void submit("propose_global")}>
                   Propose global change
                 </Button>
               )}
@@ -178,9 +196,17 @@ function SuggestionReview({
                 Dismiss suggestion
               </Button>
             </div>
-            {channelInstructionsFull && (
+            {!suggestion.channelId && !suggestion.globalAvailable && (
               <p className="text-sm text-muted-foreground">
-                Appending this instruction would exceed the {SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH.toLocaleString()} character limit for this channel.
+                Global proposals are disabled. Copy the instruction into{" "}
+                <NavigationProgressLink className="underline" href={`/dynamic-agents?agent=${encodeURIComponent(suggestion.agentId)}`}>
+                  Agent Builder
+                </NavigationProgressLink>{" "}to review and save it there.
+              </p>
+            )}
+            {suggestion.channelId && channelInstructionsFull && (
+              <p className="text-sm text-muted-foreground">
+                Appending this instruction would exceed the {maxLength.toLocaleString()} character limit for this {scope}.
               </p>
             )}
             {suggestion.globalAvailable && (
@@ -193,7 +219,7 @@ function SuggestionReview({
         )}
 
         {suggestion.status === "applied" && (
-          <p role="status" className="text-sm">The instruction was appended to this Slack channel’s instructions.</p>
+          <p role="status" className="text-sm">The instruction was appended to this {label}’s instructions.</p>
         )}
         {suggestion.status === "dismissed" && (
           <p role="status" className="text-sm">The suggestion was dismissed.</p>
@@ -259,7 +285,7 @@ export function AgentSuggestions({ agentId, id }: { agentId?: string; id?: strin
       header={(
         <WorkspacePageHeader
           title="Prompt suggestions"
-          description="Review written Slack feedback for agents you own."
+          description="Review written feedback from CAIPE, Slack and Webex chats for agents you own."
           breadcrumbs={[
             { label: "Home", href: "/" },
             { label: "Agents", href: "/dynamic-agents" },
@@ -309,8 +335,7 @@ export function AgentSuggestions({ agentId, id }: { agentId?: string; id?: strin
                   <span className="max-w-full space-y-1">
                     <span className="block break-words font-medium">{item.agentName}</span>
                     <span className="block text-muted-foreground">
-                      Slack channel <code>{item.channelId}</code> ·{" "}
-                      <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+                      <SuggestionSource item={item} />
                     </span>
                   </span>
                   <span className="font-medium text-primary">

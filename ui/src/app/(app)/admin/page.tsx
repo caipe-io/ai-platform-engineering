@@ -127,7 +127,7 @@ interface FeedbackEntry {
   message_id: string;
   conversation_id?: string;
   conversation_title?: string;
-  source?: 'web' | 'slack';
+  source?: 'web' | 'slack' | 'webex';
   channel_name?: string | null;
   content_snippet?: string;
   role?: string;
@@ -724,7 +724,7 @@ function AdminPage() {
     : presetToRange(datePresetFromUrl);
 
   const [sourceFilter, setSourceFilter] = useState(sourceFromUrl);
-  const feedbackSource = sourceFilter === 'web' || sourceFilter === 'slack' ? sourceFilter : 'all';
+  const feedbackSource = sourceFilter === 'api' ? 'all' : sourceFilter;
   const [userFilter, setUserFilter] = useState<string[]>(usersFromUrl);
   const [datePreset, setDatePreset] = useState<DateRangePreset>(datePresetFromUrl);
   const [dateRange, setDateRange] = useState<DateRange>(dateRangeFromUrl);
@@ -2041,7 +2041,7 @@ function AdminPage() {
                   <InsightsSourcePicker
                     value={feedbackSource}
                     onChange={handleFeedbackSourceChange}
-                    options={['all', 'web', 'slack']}
+                    options={webexEnabled ? ['all', 'web', 'slack', 'webex'] : ['all', 'web', 'slack']}
                   />
                   {feedbackSource === 'slack' && feedbackChannels.length > 0 && (
                     <MultiSelect
@@ -2135,7 +2135,7 @@ function AdminPage() {
                               ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
                               : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
                           }`}>
-                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : 'Web'}
+                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : entry.source === 'webex' ? 'Webex' : 'Web'}
                           </span>
                         </div>
                         <div>

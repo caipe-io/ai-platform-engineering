@@ -23,7 +23,7 @@ jest.mock("@/lib/agent-mutation-lock", () => ({ withAgentMutationLock: (_id: str
 jest.mock("@/lib/platform-mcp/bot-chat.server", () => ({ requireBotAgentOwner: (...args: unknown[]) => mockOwner(...args) }));
 jest.mock("@/lib/platform-changes.server", () => ({
   ...jest.requireActual("@/lib/platform-changes.server"),
-  createPlatformChange: (args: unknown) => mockPropose(args),
+  createPlatformChange: (...args: unknown[]) => mockPropose(...args),
   readPlatformChange: (id: string) => mockReadProposal(id),
 }));
 jest.mock("@/lib/slack-suggestion-route.server", () => ({
@@ -31,7 +31,7 @@ jest.mock("@/lib/slack-suggestion-route.server", () => ({
   appendSlackSuggestionRouteInstruction: (...args: unknown[]) => mockAppend(...args),
   slackSuggestionRouteInstructionApplied: (...args: unknown[]) => mockReceipt(...args),
 }));
-jest.mock("@/lib/slack-feedback-suggestions.server", () => ({
+jest.mock("@/lib/feedback-suggestions.server", () => ({
   suggestionCollection: async () => ({
     find: mockFind, findOne: mockFindOne, updateOne: mockUpdate,
   }),
@@ -55,7 +55,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   process.env = { ...env, NEXTAUTH_URL: origin, CAIPE_PLATFORM_MCP_ENABLED: "true" };
   mockAuth.mockResolvedValue({ session: { sub: "owner", authMethod: "session" }, user: { email: "owner@example.test" } });
-  mockFind.mockReturnValue({ sort: () => ({ limit: () => ({ toArray: async () => [row] }) }) });
+  mockFind.mockReturnValue({ sort: () => ({ batchSize: () => [row] }) });
   mockFindOne.mockResolvedValue(row);
   mockUpdate.mockResolvedValue({ matchedCount: 1 });
   mockOwner.mockResolvedValue(agent);
@@ -113,7 +113,7 @@ it("applies exactly the owner's channel edit even with MCP off, and reconciles a
 
 it("keeps an undecided global diff discoverable without exposing correction text in list results", async () => {
   const proposed = { ...row, status: "proposed", changeId: "change" };
-  mockFind.mockReturnValue({ sort: () => ({ limit: () => ({ toArray: async () => [proposed] }) }) });
+  mockFind.mockReturnValue({ sort: () => ({ batchSize: () => [proposed] }) });
   mockReadProposal.mockResolvedValueOnce({ status: "pending" }).mockResolvedValueOnce({ status: "applied" });
   expect((await (await list()).json()).data).toEqual([expect.objectContaining({
     status: "proposed", correction: "", channelInstructions: "", instruction: "",
@@ -123,12 +123,50 @@ it("keeps an undecided global diff discoverable without exposing correction text
 
 it("stages a revision-bound global change and leaves the channel alone", async () => {
   const input = await decision("propose_global");
-  expect((await (await post(input)).json()).data.changeId).toBe("change");
+  const response = await (await post(input)).json();
+  const changeId = mockUpdate.mock.calls[0][1].$set.changeId;
+  expect(changeId).toMatch(/^chg_/);
+  expect(response.data.changeId).toBe(changeId);
   expect(mockPropose).toHaveBeenCalledWith(expect.objectContaining({
     actor: { subject: "owner" }, resourceId: row.agentId, expectedRevision: expect.any(String),
     changes: { system_prompt: agent.system_prompt + "\n\n" + input.instruction },
-  }));
+  }), changeId);
   expect(mockAppend).not.toHaveBeenCalled();
+});
+
+it("pages past resolved proposals and returns at most fifty visible suggestions", async () => {
+  const rows = Array.from({ length: 110 }, (_, index) => index < 50
+    ? { ...row, status: "proposed", changeId: "change" + index }
+    : { ...row, _id: String(index) });
+  mockFind.mockReturnValue({ sort: () => ({ batchSize: () => rows }) });
+  mockReadProposal.mockResolvedValue({ status: "applied" });
+  const { data } = await (await list()).json();
+  expect(data).toHaveLength(50);
+  expect(data[0].id).toBe("50");
+  expect(data[49].id).toBe("99");
+});
+
+it("recovers a committed proposal if the suggestion status update fails", async () => {
+  const input = await decision("propose_global");
+  mockUpdate.mockResolvedValueOnce({ matchedCount: 1 }).mockRejectedValueOnce(new ApiError("Write unavailable", 503));
+  expect((await post(input)).status).toBe(503);
+  const reserved = mockUpdate.mock.calls[0][1].$set;
+  mockFindOne.mockResolvedValue({ ...row, ...reserved });
+  mockReadProposal.mockResolvedValue({ kind: "agent", resource_id: row.agentId, status: "pending" });
+  expect((await (await post(input)).json()).data.changeId).toBe(reserved.changeId);
+  expect(mockPropose).toHaveBeenCalledTimes(1);
+  expect(mockUpdate.mock.calls[2][1].$set.status).toBe("proposed");
+});
+
+it("reuses a reservation if proposal creation fails before the insert", async () => {
+  const input = await decision("propose_global");
+  mockPropose.mockRejectedValueOnce(new ApiError("Write unavailable", 503));
+  expect((await post(input)).status).toBe(503);
+  const reserved = mockUpdate.mock.calls[0][1].$set;
+  mockFindOne.mockResolvedValue({ ...row, ...reserved });
+  mockReadProposal.mockRejectedValueOnce(new ApiError("Missing", 404));
+  expect((await (await post(input)).json()).data.changeId).toBe(reserved.changeId);
+  expect(mockPropose.mock.calls[1][1]).toBe(mockPropose.mock.calls[0][1]);
 });
 
 it("dismisses without a write to either target", async () => {

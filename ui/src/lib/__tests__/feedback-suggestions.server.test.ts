@@ -1,22 +1,27 @@
 /** @jest-environment node */
 
-import { queueSlackSuggestion, resolveSlackCorrection } from "@/lib/slack-feedback-suggestions.server";
+import type { AuthResult } from "@/lib/da-proxy";
+import { queueFeedbackSuggestion, resolveSlackFeedback, resolveWebCorrection } from "@/lib/feedback-suggestions.server";
 
+const mockAccess = jest.fn();
+const mockPermission = jest.fn();
 const mockAfter = jest.fn();
 const mockAgent = jest.fn();
 const mockConversation = jest.fn();
 const mockRoute = jest.fn();
 const mockSuggest = jest.fn();
-const mockNotify = jest.fn();
 const mockUpdate = jest.fn();
 const mockFind = jest.fn();
 
+jest.mock("@/lib/api-middleware", () => ({ requireConversationAccess: (...args: unknown[]) => mockAccess(...args) }));
+jest.mock("@/lib/rbac/conversation-implicit-authz", () => ({
+  requireConversationResourcePermission: (...args: unknown[]) => mockPermission(...args),
+}));
 jest.mock("next/server", () => ({ ...jest.requireActual("next/server"), after: (callback: unknown) => mockAfter(callback) }));
 jest.mock("@/lib/rbac/bypass", () => ({ isUnsafeRbacBypassEnabled: () => false }));
 jest.mock("@/lib/slack-suggestion-route.server", () => ({ resolveSlackSuggestionRoute: (...args: unknown[]) => mockRoute(...args) }));
 jest.mock("@/lib/server/assistant-suggest-da", () => ({ fetchAssistantSuggest: (...args: unknown[]) => mockSuggest(...args) }));
 jest.mock("@/lib/server/platform-llm.server", () => ({ resolveLlmModel: async () => ({ id: "example", provider: "example" }) }));
-jest.mock("@/lib/notifications/agent-suggestions.server", () => ({ notifyAgentSuggestion: (input: unknown) => mockNotify(input) }));
 jest.mock("@/lib/da-proxy", () => ({ buildBackendHeaders: () => ({ Authorization: "Bearer example" }) }));
 jest.mock("@/lib/mongodb", () => ({
   getCollection: async (name: string) => {
@@ -30,6 +35,8 @@ const input = {
   agentId: "example", channelId: "CEXAMPLE", workspaceId: "primary", threadTs: "100.100", messageId: "100.101",
   userId: "USECOND", feedbackType: "dislike", value: "wrong_answer", reason: "Check units. Authorization: Bearer private-value",
 };
+const resolveSlackCorrection = async (body: Parameters<typeof resolveSlackFeedback>[0]) =>
+  (await resolveSlackFeedback(body))?.suggestion ?? null;
 const auth = { userContextHeader: "context", bearerToken: "example-token" };
 
 beforeEach(() => {
@@ -41,12 +48,43 @@ beforeEach(() => {
   mockSuggest.mockResolvedValue({ ok: true, content: "Check the units before answering." });
 });
 
+const browser = { subject: "reader", authenticatedUser: {
+  session: { sub: "reader", authMethod: "session" }, user: { email: "reader@example.test" },
+} } as AuthResult;
+const web = { feedbackType: "dislike", conversationId: "chat", messageId: "reply", agentId: "other", correctionText: "Add units." };
+const conversation = { client_type: "webui", participants: [{ type: "agent", id: "example" }] };
+
+it("checks a shared reader's access and derives the agent from the conversation", async () => {
+  mockAccess.mockResolvedValue({ conversation, access_level: "shared_readonly" });
+  mockFind.mockResolvedValue({ _id: "reply" });
+  expect(await resolveWebCorrection(web, browser)).toMatchObject({ source: "web", agentId: "example", correction: "Add units." });
+  expect(mockPermission).toHaveBeenCalledWith(browser.authenticatedUser?.session, "reader@example.test", conversation, "read");
+  expect(mockFind.mock.calls[0][0]).toMatchObject({ role: "assistant", conversation_id: "chat", $or: [{ message_id: "reply" }] });
+  mockPermission.mockRejectedValueOnce(new Error("Access denied"));
+  await expect(resolveWebCorrection(web, browser)).rejects.toThrow("Access denied");
+});
+
+it.each([
+  ["admin_audit", {}], ["owner", { client_type: "slack" }], ["owner", { client_type: "webex" }],
+  ["owner", { source: "autonomous" }], ["owner", { deleted_at: new Date() }], ["owner", { participants: [] }],
+])("skips feedback from ineligible browser views (%s, %j)", async (access, overrides) => {
+  mockAccess.mockResolvedValue({ conversation: { ...conversation, ...overrides }, access_level: access });
+  expect(await resolveWebCorrection(web, browser)).toBeNull();
+  expect(mockAgent).not.toHaveBeenCalled();
+});
+
 it.each([
   { value: "thumbs_down" }, { value: "retry" }, { value: "message_deleted" }, { feedbackType: "like" },
   { channelId: "DEXAMPLE" }, { reason: " " }, { userId: "" }, { threadTs: "invalid" }, { messageId: null },
 ])("does not draft for nonspecific or unscoped feedback %j", async overrides => {
   expect(await resolveSlackCorrection({ ...input, ...overrides } as typeof input)).toBeNull();
-  expect(mockRoute).not.toHaveBeenCalled();
+  expect(mockAgent).not.toHaveBeenCalled();
+});
+
+it("resolves rating-only attribution independently from suggestion eligibility", async () => {
+  expect(await resolveSlackFeedback({ ...input, reason: "", value: "thumbs_down" }))
+    .toEqual({ conversationId: "thread", suggestion: null });
+  expect(mockAgent).not.toHaveBeenCalled();
 });
 
 it("requires a current route, scoped service conversation, and an individual owner", async () => {
@@ -70,15 +108,21 @@ it("deduplicates Slack retries, separates reporters and drafts from redacted tex
   expect((await resolveSlackCorrection({ ...input, userId: "UOTHER" }))?._id).not.toBe(row._id);
   expect((await resolveSlackCorrection(input))?._id).toBe(row._id);
   mockUpdate.mockResolvedValueOnce({ upsertedCount: 1 });
-  expect(await queueSlackSuggestion(row, auth)).toBe(true);
+  expect(await queueFeedbackSuggestion(row, auth)).toBe(true);
+  const scheduled = mockUpdate.mock.calls[0][1].$setOnInsert.notificationAvailableAt;
+  expect(scheduled.getTime()).toBe(row.createdAt.getTime() + 60_000);
   expect(mockSuggest).not.toHaveBeenCalled();
   await mockAfter.mock.calls[0][0]();
   expect(JSON.parse(mockSuggest.mock.calls[0][1].user_message)).toEqual({ correction: row.correction });
   expect(mockUpdate.mock.calls[1][1].$set.instruction).toBe("Check the units before answering.");
-  expect(mockNotify).toHaveBeenCalledWith({ ownerSubject: "owner", agentId: "example", suggestionId: row._id });
+  expect(mockUpdate.mock.calls[1][0]).toMatchObject({ changeId: { $exists: false } });
+  expect(mockUpdate.mock.calls[2]).toEqual([
+    expect.objectContaining({ _id: row._id, notificationAvailableAt: scheduled }),
+    { $min: { notificationAvailableAt: expect.any(Date) } },
+  ]);
   mockUpdate.mockResolvedValueOnce({ upsertedCount: 0 }).mockResolvedValueOnce({ matchedCount: 0 });
   mockFind.mockResolvedValue(row);
-  expect(await queueSlackSuggestion(row, auth)).toBe(true);
+  expect(await queueFeedbackSuggestion(row, auth)).toBe(true);
   expect(mockAfter).toHaveBeenCalledTimes(1);
 });
 
@@ -87,9 +131,9 @@ it.each(["SKIP", "Authorization: Bearer private-value", "example-token", "x".rep
     const row = (await resolveSlackCorrection({ ...input, value: "thread_correction" }))!;
     mockSuggest.mockResolvedValue({ ok: true, content });
     mockUpdate.mockResolvedValueOnce({ upsertedCount: 1 });
-    await queueSlackSuggestion(row, auth);
+    await queueFeedbackSuggestion(row, auth);
     await mockAfter.mock.calls[0][0]();
     expect(mockUpdate.mock.calls[1][1].$set.instruction).toBe("");
-    expect(mockNotify).toHaveBeenCalledTimes(1);
+    expect(mockUpdate.mock.calls[2][1]).toEqual({ $min: { notificationAvailableAt: expect.any(Date) } });
   },
 );

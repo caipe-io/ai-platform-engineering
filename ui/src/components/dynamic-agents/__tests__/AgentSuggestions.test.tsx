@@ -70,9 +70,35 @@ it("shows the current instructions and requires confirmation before appending an
   expect(fetchSpy).toHaveBeenCalledTimes(1);
   fireEvent.click(within(dialog).getByRole("button", { name: "Confirm channel change" }));
 
-  expect(await screen.findByText("Applied to channel")).toBeInTheDocument();
+  expect(await screen.findByText("Applied")).toBeInTheDocument();
   expectAction("apply_channel", { instruction: "Use the date supplied in the request." });
   expect(screen.queryByRole("button", { name: "Apply to Slack channel" })).not.toBeInTheDocument();
+});
+
+it.each([["web", "CAIPE chat"], ["webex", "Webex direct message"]] as const)(
+  "shows %s feedback without a channel action", async (source, label) => {
+    fetchSpy.mockResolvedValueOnce(loaded({ ...pendingSuggestion, source, channelId: undefined, channelInstructions: "" }));
+    render(<AgentSuggestions agentId="example-agent" id="suggestion-1" />);
+    expect(await screen.findByText(new RegExp(label))).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Apply to/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Propose global change" })).toBeEnabled();
+  },
+);
+
+it("links to the editor when global proposals are disabled", async () => {
+  fetchSpy.mockResolvedValueOnce(loaded({ ...pendingSuggestion, source: "web", channelId: undefined, globalAvailable: false }));
+  render(<AgentSuggestions agentId="example-agent" id="suggestion-1" />);
+  expect(await screen.findByRole("link", { name: "Agent Builder" })).toHaveAttribute("href", "/dynamic-agents?agent=example-agent");
+  expect(screen.queryByRole("button", { name: "Propose global change" })).not.toBeInTheDocument();
+});
+
+it("confirms the exact Webex space for an owner edit", async () => {
+  fetchSpy.mockResolvedValueOnce(loaded({ ...pendingSuggestion, source: "webex", channelId: "example-space" }));
+  render(<AgentSuggestions agentId="example-agent" id="suggestion-1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Apply to Webex space" }));
+  const dialog = screen.getByRole("dialog", { name: "Append to this Webex space?" });
+  expect(dialog).toHaveTextContent("example-space");
+  expect(within(dialog).getByRole("button", { name: "Confirm space change" })).toBeEnabled();
 });
 
 it("renders a global proposal for a separate approval", async () => {
@@ -137,7 +163,7 @@ it("reloads a stale suggestion before allowing another update", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Apply to Slack channel" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm channel change" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("This suggestion or its Slack route changed.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("This suggestion or its target changed.");
   expect(screen.getByRole("button", { name: "Dismiss suggestion" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Reload suggestion" }));
 

@@ -12,17 +12,20 @@ import {
   webexBotInstallationIdentityTuples,
 } from "@/lib/rbac/webex-bot-openfga";
 import {
-deleteWebexSpaceAgentRoute,
-listWebexSpaceAgentRoutes,
-replaceWebexSpaceAgentRoutes,
-type WebexSpaceAgentRouteInput,
+  clearWebexSpaceRouteInstructions,
+  deleteWebexSpaceAgentRoute,
+  listWebexSpaceAgentRoutes,
+  replaceWebexSpaceAgentRoutes,
+  type WebexSpaceAgentRouteDocument,
+  type WebexSpaceAgentRouteInput,
 } from "@/lib/rbac/webex-space-route-store";
-import type {
-WebexRouteEscalationConfig,
-WebexRouteSideConfig,
-WebexSpaceAgentRoute,
-} from "@/types/webex-rebac";
 import { requireAvailableWebexBotPolicy } from "@/lib/webex-bot-policy";
+import { reloadWebexSuggestionRoute } from "@/lib/webex-suggestion-route.server";
+import type {
+  WebexRouteEscalationConfig,
+  WebexRouteSideConfig,
+  WebexSpaceAgentRoute,
+} from "@/types/webex-rebac";
 
 import { withWebexSpaceRebacManageAuth, withWebexSpaceRebacViewAuth } from "../../../_lib";
 
@@ -121,6 +124,10 @@ function parseRoute(
   }
   const priority =
     typeof input.priority === "number" && Number.isFinite(input.priority) ? input.priority : index;
+  const feedbackSuggestions = input.feedback_suggestions;
+  if (feedbackSuggestions !== undefined && typeof feedbackSuggestions !== "boolean") {
+    throw new ApiError(`routes[${index}].feedback_suggestions must be a boolean`, 400);
+  }
   return {
     workspace_id: workspaceId,
     space_id: spaceId,
@@ -130,11 +137,12 @@ function parseRoute(
     users: parseSideConfig(input.users, "users"),
     bots: parseSideConfig(input.bots, "bots"),
     escalation: parseEscalation(input.escalation),
+    ...(typeof feedbackSuggestions === "boolean" ? { feedback_suggestions: feedbackSuggestions } : {}),
     created_by: "api",
   };
 }
 
-function toRouteInputs(routes: WebexSpaceAgentRoute[]): WebexSpaceAgentRouteInput[] {
+function toRouteInputs(routes: WebexSpaceAgentRouteDocument[]): WebexSpaceAgentRouteInput[] {
   return routes.map((route) => ({
     workspace_id: route.workspace_id,
     space_id: route.space_id,
@@ -145,7 +153,12 @@ function toRouteInputs(routes: WebexSpaceAgentRoute[]): WebexSpaceAgentRouteInpu
     users: route.users,
     bots: route.bots,
     escalation: route.escalation,
+    feedback_suggestions: route.feedback_suggestions ?? false,
     created_by: route.created_by,
+    restore_feedback: {
+      channel_instructions: route.channel_instructions,
+      applied_suggestion_ids: route.applied_suggestion_ids,
+    },
   }));
 }
 
@@ -182,7 +195,7 @@ export const PUT = withErrorHandler(async (request: NextRequest, context: RouteC
     if (routes.length > 1) {
       throw new ApiError("A Webex bot can have only one agent route per space", 400);
     }
-    const previousRoutes = toRouteInputs(await listWebexSpaceAgentRoutes(workspaceId, spaceId, botId));
+    const previousRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId, botId, true);
     const existingAgentIds = await listOpenFgaWebexBotAgentIds(botId, workspaceId, spaceId);
     const saved = await replaceWebexSpaceAgentRoutes(workspaceId, spaceId, botId, routes, actor);
     const allRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId);
@@ -204,19 +217,20 @@ export const PUT = withErrorHandler(async (request: NextRequest, context: RouteC
         webexBotInstallationAgentTuple(botId, workspaceId, spaceId, agentId),
       );
 
-    await ensureRouteOwnedAgentGrants(
-      workspaceId,
-      spaceId,
-      Array.from(new Set(
-        allRoutes.filter((route) => route.enabled !== false).map((route) => route.agent_id),
-      )),
-      actor,
-    );
     try {
+      await ensureRouteOwnedAgentGrants(
+        workspaceId,
+        spaceId,
+        Array.from(new Set(
+          allRoutes.filter((route) => route.enabled !== false).map((route) => route.agent_id),
+        )),
+        actor,
+      );
       const openfga = await writeRequiredOpenFgaTuples(writes, deletes);
+      await reloadWebexSuggestionRoute(workspaceId, spaceId, botId);
       return successResponse({ routes: saved, openfga });
     } catch (error) {
-      await replaceWebexSpaceAgentRoutes(workspaceId, spaceId, botId, previousRoutes, actor);
+      await replaceWebexSpaceAgentRoutes(workspaceId, spaceId, botId, toRouteInputs(previousRoutes), actor);
       const restoredRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId);
       await ensureRouteOwnedAgentGrants(
         workspaceId,
@@ -234,6 +248,26 @@ export const PUT = withErrorHandler(async (request: NextRequest, context: RouteC
   }, { workspaceId, spaceId });
 });
 
+export const PATCH = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
+  const raw = await context.params;
+  const { workspaceId, spaceId } = parseWebexSpaceRouteParams(raw.workspaceId, raw.spaceId);
+  return withWebexSpaceRebacManageAuth(request, async () => {
+    const botId = (
+      await requireAvailableWebexBotPolicy(request.nextUrl.searchParams.get("bot_id"))
+    ).id;
+    const body = (await request.json()) as Record<string, unknown>;
+    const agentId = typeof body.agent_id === "string" ? body.agent_id.trim() : "";
+    const revision = typeof body.suggestion_revision === "string" ? body.suggestion_revision.trim() : "";
+    if (!agentId || !revision || body.clear_channel_instructions !== true) {
+      throw new ApiError("Agent, route revision, and instruction removal are required", 400);
+    }
+    const cleared = await clearWebexSpaceRouteInstructions(workspaceId, spaceId, botId, agentId, revision, "api");
+    if (!cleared) throw new ApiError("Webex route changed. Reload the space and try again.", 409);
+    await reloadWebexSuggestionRoute(workspaceId, spaceId, botId);
+    return successResponse({ cleared });
+  }, { workspaceId, spaceId });
+});
+
 export const DELETE = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
   const raw = await context.params;
   const { workspaceId, spaceId } = parseWebexSpaceRouteParams(raw.workspaceId, raw.spaceId);
@@ -247,7 +281,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
       throw new ApiError("agent_id is required", 400);
     }
 
-    const previousRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId, botId);
+    const previousRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId, botId, true);
     const restoreRoute = previousRoutes.find((route) => route.agent_id === agentId);
     const routeMetadataDeleted = await deleteWebexSpaceAgentRoute(workspaceId, spaceId, botId, agentId);
     try {
@@ -260,6 +294,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
         [],
         [webexBotInstallationAgentTuple(botId, workspaceId, spaceId, agentId)],
       );
+      if (routeMetadataDeleted) await reloadWebexSuggestionRoute(workspaceId, spaceId, botId);
       return successResponse({
         deleted: {
           agent_id: agentId,
@@ -273,7 +308,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
           workspaceId,
           spaceId,
           botId,
-          [toRouteInputs([restoreRoute])[0]],
+          toRouteInputs([restoreRoute]),
           "api"
         );
         const restoredRoutes = await listWebexSpaceAgentRoutes(workspaceId, spaceId);
