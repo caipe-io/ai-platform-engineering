@@ -1403,7 +1403,6 @@ export function ChatPanel({
       ...(latencyMs != null && { latencyMs }),
     });
     setConversationStreaming(conversationId, null);
-    // Store's setConversationStreaming(null) hook auto-saves after 500ms.
   }, [updateMessage, setConversationStreaming, agentName, usePanelStore]);
 
   const recoveredRuns = useRef(new Map<string, string>());
@@ -2840,7 +2839,7 @@ export function ChatPanel({
                           feedback={msg.feedback}
                           onFeedbackChange={isPlatformHelper ? undefined : (feedback) => handleFeedbackChange(msg.id, feedback)}
                           isRecovering={recoveringMessageId === msg.id}
-                          conversationId={conversationId}
+                          conversationId={activeConversationId ?? undefined}
                           messageActions={messageActions}
                           userDisplayName={userDisplayName}
                           showTimestamp={showTimestamps}
@@ -3960,10 +3959,12 @@ const ChatMessage = React.memo(function ChatMessage({
                   <>
                     <div className="h-4 w-px bg-border/50" />
                     <FeedbackButton
+                      key={conversationId}
                       messageId={message.id}
                       conversationId={conversationId}
                       feedback={feedback}
                       onFeedbackChange={onFeedbackChange}
+                      disabled={isStreaming || isRecovering}
                     />
                   </>
                 )}

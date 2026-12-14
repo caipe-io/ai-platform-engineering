@@ -245,12 +245,28 @@ const MESSAGE_LOAD_COOLDOWN_MS = 5000; // 5 second cooldown between automatic sy
 const eventCountSinceLastSave = new Map<string, number>();
 const PERIODIC_SAVE_EVENT_THRESHOLD = 20; // Save every 20 events during streaming (reduced from 50 for better crash recovery)
 
-// Track conversations that have a pending save (streaming just completed, save
-// is scheduled but not yet flushed to MongoDB). During this window, MongoDB
-// contains stale intermediate content — loadMessagesFromServer must NOT
-// overwrite the correct in-memory state with that stale data.
-const pendingSaveTimestamps = new Map<string, number>();
+// Keep transcript reloads from replacing a completed answer while MongoDB is saving it.
+const pendingTurnSaves = new Map<string, { startedAt: number; count: number }>();
 const PENDING_SAVE_GRACE_MS = 5000; // 5 second grace period after streaming ends
+
+function saveCompletedTurn(state: ChatState, conversationId: string): void {
+  const pending = pendingTurnSaves.get(conversationId) ?? { startedAt: Date.now(), count: 0 };
+  pending.startedAt = Date.now();
+  pending.count += 1;
+  pendingTurnSaves.set(conversationId, pending);
+
+  // Start saving while the completed turn is still current. A queued prompt can
+  // append its own assistant message as soon as streaming stops.
+  void state.saveMessagesToServer(conversationId)
+    .then(() => debugLog(`[ChatStore] Completed turn save for: ${conversationId.substring(0, 8)}`))
+    .catch((error) => console.error('[ChatStore] Completed turn save failed:', error))
+    .finally(() => {
+      pending.count -= 1;
+      if (pending.count === 0 && pendingTurnSaves.get(conversationId) === pending) {
+        pendingTurnSaves.delete(conversationId);
+      }
+    });
+}
 
 // Serialize stream event for MongoDB storage (strip raw data, preserve structured fields)
 function serializeStreamEvent(event: StreamEvent): StoredStreamEvent {
@@ -656,30 +672,8 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             debugLog(`[Store] Marked conversation as unviewed: ${conversationId.substring(0, 8)}`);
           }
 
-          // Reset periodic save counter for this conversation
           eventCountSinceLastSave.delete(conversationId);
-          if (wasReadOnly) return;
-          // Mark save as pending — prevents loadMessagesFromServer from
-          // overwriting the correct in-memory state with stale MongoDB data
-          // before this save completes.
-          pendingSaveTimestamps.set(conversationId, Date.now());
-          const persistCompletedTurn = () => {
-            get().saveMessagesToServer(conversationId)
-              .then(() => {
-                pendingSaveTimestamps.delete(conversationId);
-                debugLog(`[ChatStore] Post-stream save completed for: ${conversationId.substring(0, 8)}`);
-              })
-              .catch((error) => {
-                pendingSaveTimestamps.delete(conversationId);
-                console.error('[ChatStore] Background save failed:', error);
-              });
-          };
-          const lastResponse = get().conversations.find(conv => conv.id === conversationId)?.messages.findLast(msg => msg.role === "assistant");
-          const hasPlatformReview = lastResponse?.streamEvents?.some(event =>
-            event.metadata?.type === "platform_change_review" || event.metadata?.type === "platform_change_resumed");
-          // Save an admission denial or review state before a queued prompt can replace the active turn.
-          if (lastResponse?.error === "HARNESS_AGENT_NOT_READY" || hasPlatformReview) persistCompletedTurn();
-          else setTimeout(persistCompletedTurn, 500);
+          if (!wasReadOnly) saveCompletedTurn(get(), conversationId);
         }
       },
 
@@ -760,21 +754,8 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
 
           if (ephemeral) return;
 
-          // Reset periodic save counter and save to MongoDB after cancel —
-          // previously skipped because cancel bypassed setConversationStreaming(null).
           eventCountSinceLastSave.delete(conversationId);
-          pendingSaveTimestamps.set(conversationId, Date.now());
-          setTimeout(() => {
-            get().saveMessagesToServer(conversationId)
-              .then(() => {
-                pendingSaveTimestamps.delete(conversationId);
-                debugLog(`[ChatStore] Post-cancel save completed for: ${conversationId.substring(0, 8)}`);
-              })
-              .catch((error) => {
-                pendingSaveTimestamps.delete(conversationId);
-                console.error('[ChatStore] Save after cancel failed:', error);
-              });
-          }, 500);
+          saveCompletedTurn(get(), conversationId);
         }
       },
 
@@ -1423,7 +1404,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
         // overwrite the correct in-memory state with stale intermediate content.
         // Only force=true (manual reload) can bypass this guard.
         if (!force) {
-          const savePendingSince = pendingSaveTimestamps.get(conversationId);
+          const savePendingSince = pendingTurnSaves.get(conversationId)?.startedAt;
           if (savePendingSince) {
             const elapsed = Date.now() - savePendingSince;
             if (elapsed < PENDING_SAVE_GRACE_MS) {
@@ -1431,7 +1412,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
               return;
             }
             // Grace period expired but flag wasn't cleared (save may have failed silently)
-            pendingSaveTimestamps.delete(conversationId);
+            pendingTurnSaves.delete(conversationId);
           }
         }
 

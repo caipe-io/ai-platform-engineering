@@ -17,6 +17,7 @@ export interface FeedbackRequest {
   feedbackType: "like" | "dislike";
   reason?: string;
   additionalFeedback?: string;
+  correctionText?: string;
   conversationId?: string;
 }
 
@@ -25,6 +26,7 @@ export interface FeedbackResponse {
   success: boolean;
   message: string;
   langfuseEnabled?: boolean;
+  suggestionQueued?: boolean;
 }
 
 // Feedback status response

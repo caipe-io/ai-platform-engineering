@@ -1,528 +1,214 @@
-/**
- * Unit tests for FeedbackButton component
- *
- * Tests:
- * - Renders thumbs up/down
- * - onFeedbackChange with type like/dislike
- * - Same thumb deselects (type=null)
- * - Like/dislike reasons, Other textarea
- * - Submit disabled without reason
- * - submitFeedback, onFeedbackSubmit
- * - traceId fallback, conversationId
- * - disabled prop
- * - Liked/disliked styling
- * - Dialog closes after submit
- */
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
+import { FeedbackButton } from "../FeedbackButton";
 
-import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-
-// ============================================================================
-// Mocks — must be before imports
-// ============================================================================
-
-const mockSubmitFeedback = jest.fn().mockResolvedValue({ success: true });
+const mockSubmitFeedback = jest.fn();
+let mockStorageMode: "mongodb" | "localStorage";
 
 jest.mock("@/lib/langfuse", () => ({
-  submitFeedback: (data: unknown) => mockSubmitFeedback(data),
+  submitFeedback: (...args: unknown[]) => mockSubmitFeedback(...args),
 }));
-
-jest.mock("framer-motion", () => ({
-  motion: {
-    // eslint-disable-next-line react/display-name
-    div: React.forwardRef(
-      ({ children, ...props }: { children?: React.ReactNode } & Record<string, unknown>, ref: React.Ref<HTMLDivElement>) => (
-        <div ref={ref} {...props}>
-          {children}
-        </div>
-      )
-    ),
-  },
-  AnimatePresence: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-}));
-
-jest.mock("lucide-react", () => ({
-  ThumbsUp: (props: { className?: string }) => <span data-testid="icon-thumbs-up" {...props} />,
-  ThumbsDown: (props: { className?: string }) => <span data-testid="icon-thumbs-down" {...props} />,
-  Loader2: () => <span data-testid="icon-loader" />,
-  AlertTriangle: () => <span data-testid="icon-alert-triangle" />,
-}));
-
-let mockReportProblemEnabled = false;
-let mockTicketEnabled = false;
-let mockTicketProvider: string | null = null;
 
 jest.mock("@/lib/config", () => ({
   getConfig: (key: string) => {
-    switch (key) {
-      case "appName":
-        return "Example";
-      case "reportProblemEnabled":
-        return mockReportProblemEnabled;
-      case "ticketEnabled":
-        return mockTicketEnabled;
-      case "ticketProvider":
-        return mockTicketProvider;
-      default:
-        return null;
-    }
+    if (key === "appName") return "Example";
+    if (key === "storageMode") return mockStorageMode;
+    return key === "reportProblemEnabled";
   },
 }));
 
-jest.mock("@/components/ticket/ReportProblemDialog", () => ({
-  ReportProblemDialog: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="report-problem-dialog">ReportProblemDialog</div> : null,
-}));
+type Props = ComponentProps<typeof FeedbackButton>;
 
-jest.mock("@/components/ui/button", () => ({
-  // eslint-disable-next-line react/display-name
-  Button: React.forwardRef(
-    (
-      { children, onClick, disabled, ...props }: { children?: React.ReactNode; onClick?: () => void; disabled?: boolean } & Record<string, unknown>,
-      ref: React.Ref<HTMLButtonElement>
-    ) => (
-      <button ref={ref} onClick={onClick} disabled={disabled} {...props}>
-        {children}
-      </button>
-    )
-  ),
-}));
+function ChatFeedback(props: Partial<Props>) {
+  const [feedback, setFeedback] = useState<Props["feedback"]>(props.feedback);
+  return (
+    <FeedbackButton
+      messageId="message-1"
+      conversationId="conversation-1"
+      {...props}
+      feedback={feedback}
+      onFeedbackChange={(value) => {
+        setFeedback(value);
+        props.onFeedbackChange?.(value);
+      }}
+    />
+  );
+}
 
-jest.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children?: React.ReactNode }) => (
-    <div data-testid="dialog">{children}</div>
-  ),
-  DialogTrigger: ({ children, asChild }: { children?: React.ReactNode; asChild?: boolean }) => (
-    <div data-testid="dialog-trigger">
-      {asChild && React.isValidElement(children) ? children : <div>{children}</div>}
-    </div>
-  ),
-  DialogContent: ({ children }: { children?: React.ReactNode }) => (
-    <div data-testid="dialog-content">{children}</div>
-  ),
-  DialogTitle: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
-    <span data-testid="dialog-title" className={className}>{children}</span>
-  ),
-}));
+const openNegative = () => fireEvent.click(screen.getByRole("button", { name: "Not helpful" }));
+const openPositive = () => fireEvent.click(screen.getByRole("button", { name: "Helpful" }));
+const sendFeedback = () => fireEvent.click(screen.getByRole("button", { name: "Submit Feedback" }));
+const correctionInput = () => screen.getByRole("textbox", { name: /What should be corrected/ });
 
-jest.mock("@/lib/utils", () => ({
-  cn: (...args: unknown[]) => args.filter(Boolean).join(" "),
-}));
+beforeEach(() => {
+  mockStorageMode = "mongodb";
+  mockSubmitFeedback.mockReset().mockResolvedValue({ success: true });
+});
 
-// ============================================================================
-// Imports — after mocks
-// ============================================================================
+it("shows response rating actions and prevents feedback when disabled", () => {
+  render(<ChatFeedback disabled />);
+  expect(screen.getByRole("button", { name: "Helpful" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Not helpful" })).toBeDisabled();
+  openNegative();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
 
-import { FeedbackButton } from "../FeedbackButton";
+it("keeps positive feedback categories and records the selected reason with its trace ID", async () => {
+  const onFeedbackChange = jest.fn();
+  const onFeedbackSubmit = jest.fn();
+  render(<ChatFeedback onFeedbackChange={onFeedbackChange} onFeedbackSubmit={onFeedbackSubmit} traceId="trace-1" />);
+  openPositive();
+  expect(screen.getByRole("dialog", { name: "Positive Feedback" })).toBeInTheDocument();
+  expect(screen.getByText("Feedback is shared with the Example team to help improve the experience.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Very Helpful" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Simplified My Task" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Submit Feedback" })).toBeDisabled();
+  expect(onFeedbackChange).toHaveBeenCalledWith(expect.objectContaining({ type: "like", showFeedbackOptions: true }));
 
-// ============================================================================
-// Tests
-// ============================================================================
+  fireEvent.click(screen.getByRole("button", { name: "Accurate" }));
+  sendFeedback();
 
-describe("FeedbackButton", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+  await waitFor(() => expect(onFeedbackSubmit).toHaveBeenCalledWith(expect.objectContaining({
+    type: "like",
+    reason: "Accurate",
+    submitted: true,
+    showFeedbackOptions: false,
+  })));
+  expect(mockSubmitFeedback).toHaveBeenCalledWith({
+    feedbackType: "like",
+    messageId: "message-1",
+    traceId: "trace-1",
+    reason: "Accurate",
+    conversationId: "conversation-1",
+    additionalFeedback: undefined,
   });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const thumb = screen.getByRole("button", { name: "Helpful" });
+  expect(thumb).toHaveAttribute("aria-pressed", "true");
+  expect(thumb).toHaveClass("text-green-500");
+  fireEvent.click(thumb);
+  expect(thumb).toHaveAttribute("aria-pressed", "false");
+});
 
-  it("renders thumbs up and down buttons", () => {
-    render(<FeedbackButton messageId="msg-1" />);
-    expect(screen.getByTestId("icon-thumbs-up")).toBeInTheDocument();
-    expect(screen.getByTestId("icon-thumbs-down")).toBeInTheDocument();
+it("keeps positive comments on Other and sends them with the rating", async () => {
+  render(<ChatFeedback />);
+  openPositive();
+  fireEvent.click(screen.getByRole("button", { name: "Other" }));
+  fireEvent.change(screen.getByPlaceholderText("Provide additional feedback"), { target: { value: "Clear next steps" } });
+  sendFeedback();
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mockSubmitFeedback).toHaveBeenCalledWith(expect.objectContaining({
+    feedbackType: "like",
+    reason: "Other",
+    additionalFeedback: "Clear next steps",
+  }));
+  expect(mockSubmitFeedback.mock.calls[0][0]).not.toHaveProperty("correctionText");
+});
+
+it("uses the lightweight response form even when problem reporting is enabled", async () => {
+  render(<ChatFeedback />);
+  openNegative();
+  expect(screen.getByRole("dialog", { name: "What went wrong?" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Poorly Formatted" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Off-topic" })).toBeInTheDocument();
+  expect(correctionInput()).toHaveAccessibleDescription("A written correction goes to the agent owner for private review.");
+  expect(screen.getByRole("button", { name: "Submit Feedback" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Report a problem" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Provide Feedback" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Incomplete" }));
+  sendFeedback();
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved.");
+  expect(mockSubmitFeedback).toHaveBeenCalledWith({
+    feedbackType: "dislike",
+    messageId: "message-1",
+    traceId: "message-1",
+    reason: "Incomplete",
+    conversationId: "conversation-1",
+    additionalFeedback: undefined,
   });
+  const thumb = screen.getByRole("button", { name: "Not helpful" });
+  expect(thumb).toHaveAttribute("aria-pressed", "true");
+  expect(thumb).toHaveClass("text-red-500");
+  fireEvent.click(thumb);
+  expect(thumb).toHaveAttribute("aria-pressed", "false");
+});
 
-  it("clicking thumbs up calls onFeedbackChange with type=like", () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton messageId="msg-1" onFeedbackChange={onFeedbackChange} />
-    );
-    fireEvent.click(screen.getByTestId("icon-thumbs-up").closest("button")!);
-    expect(onFeedbackChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "like",
-        showFeedbackOptions: true,
-      })
-    );
+it("queues a written correction without requiring a reason", async () => {
+  mockSubmitFeedback.mockResolvedValueOnce({ success: true, suggestionQueued: true });
+  render(<ChatFeedback />);
+  openNegative();
+  fireEvent.change(correctionInput(), { target: { value: "  Use the default region.  " } });
+  sendFeedback();
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback sent. We’ll draft a suggestion for the agent owner.");
+  expect(mockSubmitFeedback).toHaveBeenCalledWith({
+    traceId: "message-1",
+    messageId: "message-1",
+    feedbackType: "dislike",
+    reason: "Other",
+    conversationId: "conversation-1",
+    additionalFeedback: "Use the default region.",
+    correctionText: "Use the default region.",
   });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
 
-  it("clicking thumbs down calls onFeedbackChange with type=dislike", () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton messageId="msg-1" onFeedbackChange={onFeedbackChange} />
-    );
-    fireEvent.click(screen.getByTestId("icon-thumbs-down").closest("button")!);
-    expect(onFeedbackChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "dislike",
-        showFeedbackOptions: true,
-      })
-    );
-  });
+it("uses ordinary written feedback for a locally stored conversation", async () => {
+  mockStorageMode = "localStorage";
+  render(<ChatFeedback />);
+  openNegative();
+  expect(correctionInput()).toHaveAccessibleDescription("Written feedback is shared with the Example team.");
+  fireEvent.change(correctionInput(), { target: { value: "Use the default region." } });
+  sendFeedback();
 
-  it("clicking same thumb deselects (type=null)", () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: false }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-    fireEvent.click(screen.getByTestId("icon-thumbs-up").closest("button")!);
-    expect(onFeedbackChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: null,
-        showFeedbackOptions: false,
-        submitted: false,
-      })
-    );
-  });
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved.");
+  expect(mockSubmitFeedback).toHaveBeenCalledWith(expect.objectContaining({
+    reason: "Other",
+    additionalFeedback: "Use the default region.",
+  }));
+  expect(mockSubmitFeedback.mock.calls[0][0]).not.toHaveProperty("correctionText");
+});
 
-  it("shows like reasons and names the configured app team", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-      />
-    );
-    expect(screen.getByText("Very Helpful")).toBeInTheDocument();
-    expect(screen.getByText("Accurate")).toBeInTheDocument();
-    expect(screen.getByText("Simplified My Task")).toBeInTheDocument();
-    expect(screen.getByText("Other")).toBeInTheDocument();
-    expect(screen.getByText("Feedback is shared with the Example team to help improve the experience.")).toBeInTheDocument();
-  });
+it("keeps the correction when changing categories and reports a saved rating with an unqueued correction", async () => {
+  mockSubmitFeedback.mockResolvedValueOnce({ success: true, suggestionQueued: false });
+  render(<ChatFeedback />);
+  openNegative();
+  fireEvent.change(correctionInput(), { target: { value: "Add the missing step." } });
+  fireEvent.click(screen.getByRole("button", { name: "Inaccurate" }));
+  fireEvent.click(screen.getByRole("button", { name: "Incomplete" }));
+  sendFeedback();
 
-  it("shows dislike reasons when disliked", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike", showFeedbackOptions: true }}
-      />
-    );
-    expect(screen.getByText("Inaccurate")).toBeInTheDocument();
-    expect(screen.getByText("Poorly Formatted")).toBeInTheDocument();
-    expect(screen.getByText("Incomplete")).toBeInTheDocument();
-    expect(screen.getByText("Off-topic")).toBeInTheDocument();
-    expect(screen.getByText("Other")).toBeInTheDocument();
-  });
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved. The correction couldn’t be queued for review.");
+  expect(mockSubmitFeedback).toHaveBeenCalledWith(expect.objectContaining({
+    reason: "Incomplete",
+    additionalFeedback: "Add the missing step.",
+    correctionText: "Add the missing step.",
+  }));
+});
 
-  it("selecting reason calls onFeedbackChange with reason", () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-    fireEvent.click(screen.getByText("Very Helpful"));
-    expect(onFeedbackChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "like",
-        reason: "Very Helpful",
-      })
-    );
-  });
+it("preserves a correction for retry when saving fails", async () => {
+  mockSubmitFeedback.mockResolvedValueOnce({ success: false, message: "Rating unavailable" });
+  render(<ChatFeedback />);
+  openNegative();
+  fireEvent.change(correctionInput(), { target: { value: "Use the default region." } });
+  sendFeedback();
 
-  it("'Other' shows textarea", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", reason: "Other", showFeedbackOptions: true }}
-      />
-    );
-    expect(screen.getByPlaceholderText("Provide additional feedback")).toBeInTheDocument();
-  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Rating unavailable");
+  expect(correctionInput()).toHaveValue("Use the default region.");
+  expect(screen.queryByRole("status")).toBeNull();
+  sendFeedback();
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved.");
+  expect(mockSubmitFeedback).toHaveBeenCalledTimes(2);
+});
 
-  it("submit button disabled without reason", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-      />
-    );
-    const submitBtn = screen.getByText("Submit Feedback").closest("button");
-    expect(submitBtn).toBeDisabled();
-  });
-
-  it("submit calls submitFeedback with correct data", async () => {
-    const onFeedbackSubmit = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        traceId="trace-123"
-        conversationId="conv-456"
-        feedback={{ type: "like", reason: "Accurate", showFeedbackOptions: true }}
-        onFeedbackSubmit={onFeedbackSubmit}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-    await waitFor(() => {
-      expect(mockSubmitFeedback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          traceId: "trace-123",
-          messageId: "msg-1",
-          feedbackType: "like",
-          reason: "Accurate",
-          conversationId: "conv-456",
-        })
-      );
-    });
-  });
-
-  it("submit calls onFeedbackSubmit", async () => {
-    const onFeedbackSubmit = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike", reason: "Inaccurate", showFeedbackOptions: true }}
-        onFeedbackSubmit={onFeedbackSubmit}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-    await waitFor(() => {
-      expect(onFeedbackSubmit).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "dislike",
-          reason: "Inaccurate",
-          submitted: true,
-        })
-      );
-    });
-  });
-
-  it("includes traceId (falls back to messageId)", async () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", reason: "Very Helpful", showFeedbackOptions: true }}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-    await waitFor(() => {
-      expect(mockSubmitFeedback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          traceId: "msg-1",
-          messageId: "msg-1",
-        })
-      );
-    });
-  });
-
-  it("includes conversationId", async () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        conversationId="conv-789"
-        feedback={{ type: "like", reason: "Accurate", showFeedbackOptions: true }}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-    await waitFor(() => {
-      expect(mockSubmitFeedback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          conversationId: "conv-789",
-        })
-      );
-    });
-  });
-
-  it("disabled prop prevents clicks", () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton messageId="msg-1" disabled onFeedbackChange={onFeedbackChange} />
-    );
-    fireEvent.click(screen.getByTestId("icon-thumbs-up").closest("button")!);
-    expect(onFeedbackChange).not.toHaveBeenCalled();
-  });
-
-  it("liked state shows green styling", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like" }}
-      />
-    );
-    const thumbsUpBtn = screen.getByTestId("icon-thumbs-up").closest("button");
-    expect(thumbsUpBtn?.className).toMatch(/green/);
-  });
-
-  it("disliked state shows red styling", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike" }}
-      />
-    );
-    const thumbsDownBtn = screen.getByTestId("icon-thumbs-down").closest("button");
-    expect(thumbsDownBtn?.className).toMatch(/red/);
-  });
-
-  it("dialog closes after submit", async () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", reason: "Accurate", showFeedbackOptions: true }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-    await waitFor(() => {
-      expect(onFeedbackChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          showFeedbackOptions: false,
-          submitted: true,
-        })
-      );
-    });
-  });
-
-  it("renders using Dialog component (not Popover)", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-      />
-    );
-    expect(screen.getByTestId("dialog")).toBeInTheDocument();
-    expect(screen.getByTestId("dialog-content")).toBeInTheDocument();
-  });
-
-  it("renders accessible DialogTitle", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-      />
-    );
-    const title = screen.getByTestId("dialog-title");
-    expect(title).toBeInTheDocument();
-    expect(title).toHaveClass("sr-only");
-    expect(title).toHaveTextContent("Positive Feedback");
-  });
-
-  it("renders 'Negative Feedback' DialogTitle when disliked", () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike", showFeedbackOptions: true }}
-      />
-    );
-    const title = screen.getByTestId("dialog-title");
-    expect(title).toHaveTextContent("Negative Feedback");
-  });
-
-  it("includes 'Other' additional feedback in submit", async () => {
-    const onFeedbackChange = jest.fn();
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike", reason: "Other", showFeedbackOptions: true }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-
-    const textarea = screen.getByPlaceholderText("Provide additional feedback");
-    fireEvent.change(textarea, { target: { value: "Response was incorrect" } });
-    fireEvent.click(screen.getByText("Submit Feedback"));
-
-    await waitFor(() => {
-      expect(mockSubmitFeedback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          feedbackType: "dislike",
-          reason: "Other",
-          additionalFeedback: "Response was incorrect",
-        })
-      );
-    });
-  });
-
-  it("does not include additional feedback for non-Other reasons", async () => {
-    render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", reason: "Very Helpful", showFeedbackOptions: true }}
-      />
-    );
-    fireEvent.click(screen.getByText("Submit Feedback"));
-
-    await waitFor(() => {
-      expect(mockSubmitFeedback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          reason: "Very Helpful",
-          additionalFeedback: undefined,
-        })
-      );
-    });
-  });
-
-  it("switching from like to dislike changes reason options", () => {
-    const onFeedbackChange = jest.fn();
-    const { rerender } = render(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "like", showFeedbackOptions: true }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-    expect(screen.getByText("Very Helpful")).toBeInTheDocument();
-
-    rerender(
-      <FeedbackButton
-        messageId="msg-1"
-        feedback={{ type: "dislike", showFeedbackOptions: true }}
-        onFeedbackChange={onFeedbackChange}
-      />
-    );
-    expect(screen.getByText("Inaccurate")).toBeInTheDocument();
-    expect(screen.queryByText("Very Helpful")).not.toBeInTheDocument();
-  });
-
-  // ==========================================================================
-  // Ticket integration tests
-  // ==========================================================================
-
-  describe("direct negative reporting", () => {
-    beforeEach(() => { mockReportProblemEnabled = true; });
-    afterEach(() => { mockReportProblemEnabled = false; });
-    it("opens the report on a negative click without a global ticket provider", () => {
-      render(<FeedbackButton messageId="msg-1" />);
-      fireEvent.click(screen.getByTitle("Not helpful"));
-      expect(screen.getByTestId("report-problem-dialog")).toBeInTheDocument();
-      expect(mockSubmitFeedback).not.toHaveBeenCalled();
-    });
-    it("keeps positive feedback in its reason dialog", () => {
-      render(<FeedbackButton messageId="msg-1" />);
-      fireEvent.click(screen.getByTitle("Helpful"));
-      expect(screen.queryByTestId("report-problem-dialog")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("when reportProblemEnabled is false", () => {
-    beforeEach(() => {
-      mockReportProblemEnabled = false;
-      mockTicketEnabled = false;
-      mockTicketProvider = null;
-    });
-
-    it("does not show combo button", () => {
-      render(
-        <FeedbackButton
-          messageId="msg-1"
-          feedback={{ type: "dislike", reason: "Inaccurate", showFeedbackOptions: true }}
-        />
-      );
-      expect(screen.queryByText(/Submit & Report/)).not.toBeInTheDocument();
-    });
-
-    it("does not show 'Provide Feedback' link", () => {
-      render(
-        <FeedbackButton
-          messageId="msg-1"
-          feedback={{ type: "dislike", reason: "Inaccurate", showFeedbackOptions: true }}
-        />
-      );
-      expect(screen.queryByText("Provide Feedback")).not.toBeInTheDocument();
-    });
-  });
+it("dismisses a draft without saving when Escape is pressed", () => {
+  render(<ChatFeedback />);
+  openNegative();
+  fireEvent.change(correctionInput(), { target: { value: "Use the default region." } });
+  fireEvent.keyDown(correctionInput(), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mockSubmitFeedback).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Not helpful" })).toHaveFocus();
 });
