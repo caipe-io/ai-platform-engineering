@@ -10,7 +10,7 @@ jest.mock("@/lib/mongodb", () => ({
   getCollection: (...args: unknown[]) => mockGetCollection(...args),
 }));
 
-jest.mock("@/lib/notifications/delivery.server", () => ({
+jest.mock("@/lib/notifications/jobs.server", () => ({
   enqueueNotification: (...args: unknown[]) => mockEnqueueNotification(...args),
 }));
 

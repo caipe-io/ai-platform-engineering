@@ -14,6 +14,7 @@ import { notificationKey } from "@/lib/notifications/subscriptions.server";
 import { closeConnection, getCollection } from "@/lib/mongodb";
 import { publishNotificationEvent as originalPublish } from "@/lib/notifications/consumer.server";
 import { updateNotificationPreferences } from "@/lib/notifications/preferences.server";
+import { agentSuggestionsHref } from "@/types/agent-suggestion";
 import type { InAppNotificationDocument } from "@/types/in-app-notification";
 import type { UserSettings } from "@/types/mongodb";
 
@@ -24,6 +25,21 @@ jest.setTimeout(60_000);
 const EMAIL = "test-verify-user@example.com";
 const SUBJECT = "test-verify-subject";
 const PREFIX = "test-verify:";
+const AMBIGUOUS_EMAIL = "test-verify-duplicate@example.test";
+type TestSuggestion = { _id: string; agentId: string; ownerSubject: string; status: string; expiresAt: Date;
+  notificationAvailableAt?: Date; notificationAttempts?: number; notifiedAt?: Date };
+type TestAgent = { _id: string; owner_subject: string };
+
+async function seedSuggestion(suffix: string, scheduled = false) {
+  const suggestionId = `${PREFIX}suggestion-${suffix}`;
+  const agentId = `${PREFIX}agent-${suffix}`;
+  await (await getCollection<TestAgent>("dynamic_agents")).insertOne({ _id: agentId, owner_subject: SUBJECT });
+  await (await getCollection<TestSuggestion>("agent_suggestions")).insertOne({
+    _id: suggestionId, agentId, ownerSubject: SUBJECT, status: "pending", expiresAt: new Date(Date.now() + 60_000),
+    ...(scheduled && { notificationAvailableAt: new Date(0) }),
+  });
+  return { ownerSubject: SUBJECT, agentId, suggestionId };
+}
 
 function envelope(attempt: string): NotificationEnvelope {
   return {
@@ -68,6 +84,9 @@ async function cleanup(): Promise<void> {
     ).deleteMany({ "recipient.subject": SUBJECT });
   const settings = await getCollection<UserSettings>("user_settings");
   await settings.deleteMany({ user_id: EMAIL });
+  await (await getCollection<TestSuggestion>("agent_suggestions")).deleteMany({ _id: /^test-verify:suggestion-/ });
+  await (await getCollection<TestAgent>("dynamic_agents")).deleteMany({ _id: /^test-verify:agent-/ });
+  await (await getCollection("users")).deleteMany({ keycloak_sub: SUBJECT, email: AMBIGUOUS_EMAIL });
 }
 
 describeIfMongo("notification persistence against MongoDB", () => {
@@ -88,7 +107,7 @@ describeIfMongo("notification persistence against MongoDB", () => {
   });
 
   it("delivers one owner-only inbox link for a repeated Slack suggestion", async () => {
-    const target = { ownerSubject: SUBJECT, agentId: "example", suggestionId: "a".repeat(64) };
+    const target = await seedSuggestion("repeated");
     await notifyAgentSuggestion(target);
     await runNotificationDeliveriesOnce();
     await notifyAgentSuggestion(target);
@@ -100,9 +119,86 @@ describeIfMongo("notification persistence against MongoDB", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       recipient_user_subjects: [SUBJECT], read_by_subjects: [],
-      href: `/dynamic-agents/suggestions?agentId=example&id=${target.suggestionId}`,
+      href: agentSuggestionsHref(target.agentId, target.suggestionId),
       callback_marker: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
+  });
+
+  it("retries a rejected audience and dispatcher failure without another correction", async () => {
+    const target = await seedSuggestion("retry", true);
+    const suggestions = await getCollection<TestSuggestion>("agent_suggestions");
+    const filter = { _id: target.suggestionId };
+    const jobs = await getCollection("notification_jobs");
+    const inbox = await getCollection<InAppNotificationDocument>("in_app_notifications");
+    const users = await getCollection("users");
+    await users.insertOne({ keycloak_sub: SUBJECT, email: AMBIGUOUS_EMAIL });
+
+    await runNotificationDeliveriesOnce();
+    const deferred = await suggestions.findOne(filter);
+    expect(deferred).not.toHaveProperty("notifiedAt");
+    expect(deferred?.notificationAttempts).toBe(1);
+    expect(deferred!.notificationAvailableAt!.getTime()).toBeGreaterThan(Date.now());
+    expect(await jobs.countDocuments({ agentSuggestionId: target.suggestionId })).toBe(0);
+    await runNotificationDeliveriesOnce();
+    expect((await suggestions.findOne(filter))?.notificationAttempts).toBe(1);
+
+    await users.deleteOne({ keycloak_sub: SUBJECT, email: AMBIGUOUS_EMAIL });
+    await suggestions.updateOne(filter, { $set: { notificationAvailableAt: new Date(0) } });
+    const transport = process.env.NOTIFICATIONS_TRANSPORT;
+    try {
+      process.env.NOTIFICATIONS_TRANSPORT = "jetstream";
+      await runNotificationDeliveriesOnce();
+    } finally {
+      if (transport === undefined) delete process.env.NOTIFICATIONS_TRANSPORT;
+      else process.env.NOTIFICATIONS_TRANSPORT = transport;
+    }
+    expect(await suggestions.findOne(filter)).toMatchObject({
+      notificationAttempts: 2, notificationAvailableAt: expect.any(Date),
+    });
+    expect(await jobs.countDocuments({ agentSuggestionId: target.suggestionId })).toBe(0);
+
+    await suggestions.updateOne(filter, { $set: { notificationAvailableAt: new Date(0) } });
+    await Promise.all([runNotificationDeliveriesOnce(), runNotificationDeliveriesOnce()]);
+    const dispatched = await suggestions.findOne(filter);
+    expect(dispatched?.notifiedAt).toBeInstanceOf(Date);
+    expect(dispatched).not.toHaveProperty("notificationAvailableAt");
+    expect(await jobs.countDocuments({ agentSuggestionId: target.suggestionId })).toBe(1);
+    expect(await inbox.countDocuments({ href: agentSuggestionsHref(target.agentId, target.suggestionId) })).toBe(1);
+  });
+
+  it("ends the retry schedule when the owner opts out", async () => {
+    const target = await seedSuggestion("opt-out", true);
+    const settings = await getCollection<UserSettings>("user_settings");
+    await updateNotificationPreferences(EMAIL, { events: { "agent.suggestion_ready": false } });
+    try {
+      await runNotificationDeliveriesOnce();
+      const row = await (await getCollection<TestSuggestion>("agent_suggestions")).findOne({ _id: target.suggestionId });
+      expect(row).not.toHaveProperty("notificationAvailableAt");
+      expect(row).not.toHaveProperty("notifiedAt");
+    } finally {
+      await settings.deleteOne({ user_id: EMAIL });
+    }
+    await runNotificationDeliveriesOnce();
+    expect(await (await getCollection("notification_jobs")).countDocuments({ agentSuggestionId: target.suggestionId })).toBe(0);
+  });
+
+  it.each(["transfer", "expiry"])("skips an enqueued owner alert after %s", async reason => {
+    const target = await seedSuggestion(reason);
+    expect(await notifyAgentSuggestion(target)).toBe("queued");
+    if (reason === "transfer") {
+      await (await getCollection<TestAgent>("dynamic_agents")).updateOne(
+        { _id: target.agentId }, { $set: { owner_subject: "test-verify-new-owner" } },
+      );
+    } else {
+      await (await getCollection<TestSuggestion>("agent_suggestions")).updateOne(
+        { _id: target.suggestionId }, { $set: { expiresAt: new Date(0) } },
+      );
+    }
+    await runNotificationDeliveriesOnce();
+    const deliveries = await getCollection("notification_deliveries");
+    expect(await deliveries.countDocuments({ agentSuggestionId: target.suggestionId, status: "skipped" })).toBeGreaterThan(0);
+    const inbox = await getCollection<InAppNotificationDocument>("in_app_notifications");
+    expect(await inbox.countDocuments({ href: agentSuggestionsHref(target.agentId, target.suggestionId) })).toBe(0);
   });
 
   it("stores one inbox entry with catalog severity and the server-side key", async () => {

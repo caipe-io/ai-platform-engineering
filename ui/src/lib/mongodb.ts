@@ -371,6 +371,7 @@ async function createIndexes(db: Db): Promise<void> {
     // Feedback collection (unified feedback from web + Slack)
     defineIndex('agent_suggestions', { ownerSubject: 1, status: 1, createdAt: -1 }),
     defineIndex('agent_suggestions', { expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    defineIndex('agent_suggestions', { notificationAvailableAt: 1 }, { sparse: true }),
     defineIndex('feedback', { created_at: -1 }),
     defineIndex('feedback', { source: 1, created_at: -1 }),
     defineIndex('feedback', { rating: 1, created_at: -1 }),

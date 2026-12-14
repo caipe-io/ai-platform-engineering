@@ -50,7 +50,7 @@ export const NOTIFICATION_EVENT_COPY: Record<
   },
   "agent.suggestion_ready": {
     label: "Agent prompt suggestion ready",
-    description: "Slack feedback is ready to review for an agent you own.",
+    description: "A chat correction is ready to review for an agent you own.",
   },
   "service.degraded": {
     label: "Service degraded",

@@ -15,7 +15,7 @@ jest.mock("@/lib/mongodb", () => ({
 jest.mock("@/lib/rbac/openfga", () => ({
   readOpenFgaTuples: (...args: unknown[]) => mockReadOpenFgaTuples(...args),
 }));
-jest.mock("@/lib/notifications/delivery.server", () => ({
+jest.mock("@/lib/notifications/jobs.server", () => ({
   enqueueNotification: (...args: unknown[]) => mockEnqueueNotification(...args),
 }));
 
@@ -57,6 +57,7 @@ it("queues generic copy for the owner only with an authenticated deep link and s
     severity: "info",
     retentionDays: expect.any(Number),
     correlationKey: undefined,
+    agentSuggestionId: "suggestion-1",
   });
 
   expect(channelEnabled("in_app", null, null, null)).toBe(true);
@@ -68,11 +69,23 @@ it("queues generic copy for the owner only with an authenticated deep link and s
 it("respects the owner's opt-out from this event", async () => {
   mockReadSettings.mockResolvedValue({ notification_preferences: { events: { "agent.suggestion_ready": false } } });
 
-  await notifyAgentSuggestion(input);
+  await expect(notifyAgentSuggestion(input)).resolves.toBe("disabled");
 
   expect(mockReadSettings).toHaveBeenCalledWith(
     { user_id: "owner@example.com" },
     { projection: { notification_preferences: 1 } },
   );
+  expect(mockEnqueueNotification).not.toHaveBeenCalled();
+});
+
+it("leaves an ambiguous owner retryable without enqueueing a notice", async () => {
+  mockQueryUsers.mockReturnValue({
+    toArray: async () => [
+      { keycloak_sub: "test-owner", email: "owner@example.com" },
+      { keycloak_sub: "test-owner", email: "changed@example.com" },
+    ],
+  });
+
+  await expect(notifyAgentSuggestion(input)).rejects.toThrow("Could not queue the suggestion notification");
   expect(mockEnqueueNotification).not.toHaveBeenCalled();
 });
