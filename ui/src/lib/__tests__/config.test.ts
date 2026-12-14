@@ -161,7 +161,7 @@ describe('getServerConfig', () => {
 
     it('should return default ticket integration values', () => {
       const cfg = getServerConfig();
-      expect(cfg.reportProblemEnabled).toBe(true);
+      expect(cfg.reportProblemEnabled).toBe(false);
       expect(cfg.provideFeedbackEnabled).toBe(false);
       expect(cfg.jiraTicketEnabled).toBe(false);
       expect(cfg.jiraTicketProject).toBeNull();
@@ -411,10 +411,17 @@ describe('getServerConfig', () => {
       expect(cfg.reportProblemEnabled).toBe(false);
     });
 
-    it('should keep the header feedback shortcut opt-in', () => {
-      expect(getServerConfig().provideFeedbackEnabled).toBe(false);
+    it('requires explicit reporting opt-in even with a configured handler or header shortcut', () => {
+      process.env.GITHUB_TICKET_ENABLED = 'true';
       process.env.PROVIDE_FEEDBACK_ENABLED = 'true';
-      expect(getServerConfig().provideFeedbackEnabled).toBe(true);
+      expect(getServerConfig()).toMatchObject({ reportProblemEnabled: false, provideFeedbackEnabled: false });
+      process.env.REPORT_PROBLEM_ENABLED = 'true';
+      expect(getServerConfig()).toMatchObject({ reportProblemEnabled: true, provideFeedbackEnabled: true });
+    });
+
+    it('keeps the header shortcut opt-in when reports are enabled', () => {
+      process.env.REPORT_PROBLEM_ENABLED = 'true';
+      expect(getServerConfig()).toMatchObject({ reportProblemEnabled: true, provideFeedbackEnabled: false });
     });
   });
 
