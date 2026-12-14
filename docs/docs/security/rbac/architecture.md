@@ -1449,7 +1449,7 @@ rather than CEL policy authoring.
 On MCP `tools/call`, when `CAIPE_AGENT_CONTEXT_HMAC_SECRET` is configured, the
 bridge also requires a signed `X-CAIPE-Agent-Context` header so it can enforce
 per-agent tool allowlists (`agent:<id> can_call tool:<server>/<tool>`). See
-[Agent context HMAC](./agent-context-hmac.md).
+[Agent context HMAC](../agent-context-hmac.md).
 
 For observability and compliance, the bridge also writes best-effort
 `openfga_rebac` events to audit-service for terminal authorization results:
@@ -1898,7 +1898,7 @@ user:<sub> can_use agent:<agent_id>
 agent:<agent_id> can_call tool:<server_id>/<tool_name>
 ```
 
-See [Agent context HMAC](./agent-context-hmac.md) for what the secret does, which
+See [Agent context HMAC](../agent-context-hmac.md) for what the secret does, which
 components must share it, and Helm/Compose wiring (including G1/G2 from PR #1967).
 
 The Web UI backend reconciles the second tuple family from each agent's
@@ -2062,7 +2062,7 @@ The grants are seeded for every bot service account by the keycloak chart's
 `KEYCLOAK_ADMIN_*` credentials to reach Keycloak — so realm-management
 privilege lives only in the BFF, never in a bot. This removed the bot's former
 `KEYCLOAK_SLACK_BOT_ADMIN_*` direct-Admin path (spec
-[2026-06-09-slack-bot-remove-direct-keycloak-admin](../../specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
+[2026-06-09-slack-bot-remove-direct-keycloak-admin](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
 JIT create moved first in #1781).
 
 The `resolve` endpoint whitelists the attribute names a bot may query
@@ -2102,7 +2102,7 @@ In Helm and GitOps installs, `charts/ai-platform-engineering/charts/slack-bot/te
 > client no longer has any `team-*` default scope, and Keycloak no longer
 > participates in team-identity negotiation.
 >
-> See [spec 2026-05-24-derive-team-from-channel](../../specs/2026-05-24-derive-team-from-channel/spec.md)
+> See [spec 2026-05-24-derive-team-from-channel](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-05-24-derive-team-from-channel/spec.md)
 > for the full demolition rationale. The `active_team` mechanism never
 > shipped to production, so no realm has legacy `team-*` scopes to
 > clean up — Phase 3 is a pure code/Helm/UI deletion.

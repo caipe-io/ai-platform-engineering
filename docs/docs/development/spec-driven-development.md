@@ -45,7 +45,7 @@ Spec-kit is actively maintained by GitHub, has a published [spec-driven methodol
         ├── implement.md
         └── constitution.md
 
-docs/docs/specs/                    # All specs (auto-published via Docusaurus)
+docs/docs/specs/                    # Implementation specs in the repository
 ├── <###-feature-name>/
 │   ├── spec.md                     # Feature specification (PRD)
 │   ├── plan.md                     # Implementation plan
@@ -56,9 +56,9 @@ docs/docs/specs/                    # All specs (auto-published via Docusaurus)
 └── index.md                        # Overview page
 ```
 
-### Specs are auto-published
+### Implementation specs in Git
 
-All specs live under `docs/docs/specs/` — not in a hidden directory. This means every spec, plan, and ADR is automatically published to the [CAIPE documentation site](https://caipe.io/). External contributors and users see the same design documents that agents and engineers work from.
+Read specs, plans, and ADRs in the [repository’s implementation specs directory](https://github.com/caipe-io/ai-platform-engineering/tree/main/docs/docs/specs). For current product behavior, start with the maintained feature and operations guides. For historical behavior, use the docs for the relevant release.
 
 ### Skills for AI tools
 

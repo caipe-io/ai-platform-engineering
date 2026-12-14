@@ -54,7 +54,7 @@ checked when people discover, use, or manage resources.
 
 - **For an evaluation:** use [Quick Start](../getting-started/quick-start.md),
   then try the [Agent Builder demo](./agent-builder.md).
-- **For a team rollout:** start with [Helm deployment](../installation/helm.md),
+- **For a team rollout:** start with [Helm deployment](../getting-started/helm/setup.md),
   then configure [Security](../security/index.md) and [Settings and Admin](./admin-settings.md).
 - **For a data-backed assistant:** configure [Knowledge Bases](../knowledge_bases/index.md)
   and attach a collection or source in Agent Builder.

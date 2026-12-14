@@ -2,6 +2,27 @@
 
 Thank you for considering contributing to this project! We welcome contributions from the community and are excited to collaborate with you.
 
+> [!IMPORTANT]
+> **Sign off every commit with `git commit -s`.** The `DCO` check blocks a PR
+> that has any commit without a `Signed-off-by` line.
+>
+> If your PR has one commit, you are its only author, and it failed the check,
+> add your sign-off and force-push:
+>
+> ```bash
+> git commit --amend -s --no-edit
+> git push --force-with-lease
+> ```
+>
+> Amending does not fix a commit with a co-author, such as one created by
+> GitHub's "Commit suggestion" button, because every co-author must sign off
+> too. Ask the co-author to add their sign-off, or replace the commit. If it is
+> the last commit, `git reset --soft HEAD~1` removes it and keeps its changes;
+> then commit again with `git commit -s` and force-push.
+>
+> For a branch with several commits, see
+> [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco).
+
 ## Prerequisites
 
 | Tool | Purpose | Install |
@@ -59,7 +80,9 @@ git rebase --signoff main                # every commit on the branch
 ```
 
 Then force-push the branch. Sign-off is a personal certification — only ever
-sign off in your own name.
+sign off in your own name. `--signoff` adds your sign-off to every commit it
+rewrites, so use it only on commits you wrote. A commit by another author needs
+that author's own sign-off before the branch can pass the check.
 
 ### Conventional Commits
 
