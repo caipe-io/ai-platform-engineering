@@ -456,6 +456,17 @@ describe("Slack route feedback configuration", () => {
     expect(mockReloadSlackSuggestionRoute).toHaveBeenCalledWith(WS_ID, CH_ID);
   });
 
+  it.each([
+    { routes: [route] },
+    { routes: [] },
+  ])("reloads the route cache after replacement with %j", async (body) => {
+    const res = await PUT(putRequest(body), makeContext());
+
+    expect(res.status).toBe(200);
+    expect(mockReplaceSlackChannelAgentRoutes).toHaveBeenCalledTimes(1);
+    expect(mockReloadSlackSuggestionRoute).toHaveBeenCalledWith(WS_ID, CH_ID);
+  });
+
   it.each([true, "true"])("rejects invalid feedback opt-in %p before writing", async (optIn) => {
     const res = await PUT(putRequest({ routes: [{ agent_id: route.agent_id, feedback_suggestions: optIn }] }), makeContext());
 

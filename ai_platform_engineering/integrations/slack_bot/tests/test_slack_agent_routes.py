@@ -6,7 +6,9 @@ from unittest.mock import MagicMock
 
 import requests
 import pytest
+from pymongo.errors import PyMongoError
 
+from ai_platform_engineering.integrations.slack_bot.utils import slack_agent_routes
 from ai_platform_engineering.integrations.slack_bot.utils.slack_agent_routes import (
     SlackAgentRouteResolver,
     SlackThreadRouteError,
@@ -94,6 +96,7 @@ def test_feedback_metadata_requires_exact_service_account_route(
     [
         {"channel_id": "CSECONDARY"},
         {"workspace_id": "secondary"},
+        {"channel_type": "dm"},
         {"thread_owner_agent_id": "other-agent"},
     ],
 )
@@ -108,9 +111,61 @@ def test_thread_owner_lookup_rejects_incompatible_conversations(monkeypatch, met
         "metadata": {**primary, **metadata},
     }
     monkeypatch.setattr(resolver, "_get_client", lambda: client)
+    fallback = MagicMock()
+    monkeypatch.setattr(slack_agent_routes, "_bff_thread_owner", fallback)
 
     with pytest.raises(SlackThreadRouteError):
         resolver.thread_owner_for(**primary)
+    fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("mongo_available", [False, True])
+@pytest.mark.parametrize("owner", ["example-agent", None])
+def test_thread_owner_falls_back_to_authenticated_connector_lookup(
+    monkeypatch: pytest.MonkeyPatch, mongo_available: bool, owner: str | None,
+) -> None:
+    resolver = SlackAgentRouteResolver()
+    client = MagicMock()
+    client.__getitem__.return_value.__getitem__.return_value.find_one.side_effect = PyMongoError("Unavailable")
+    monkeypatch.setattr(resolver, "_get_client", lambda: client if mongo_available else None)
+    monkeypatch.setattr(slack_agent_routes, "keycloak_bot_token", lambda: "example-connector-token")
+    monkeypatch.setenv("CAIPE_API_URL", "https://example.test")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"success": True, "data": {"agentId": owner}}
+    post = MagicMock(return_value=response)
+    monkeypatch.setattr(slack_agent_routes.requests, "post", post)
+
+    assert resolver.thread_owner_for(workspace_id="example", channel_id="CEXAMPLE", thread_ts="1700000000.000001") == owner
+
+    post.assert_called_once_with(
+        "https://example.test/api/integrations/slack/thread-owner",
+        headers={
+            "Accept": "application/json", "Content-Type": "application/json", "X-Client-Source": "slack-bot",
+            "Authorization": "Bearer example-connector-token",
+        },
+        json={"workspaceId": "example", "channelId": "CEXAMPLE", "threadTs": "1700000000.000001"},
+        timeout=5,
+        allow_redirects=False,
+    )
+
+
+@pytest.mark.parametrize("response", [None, {"success": True, "data": {}}, {"success": True, "data": {"agentId": ""}}])
+def test_thread_owner_connector_lookup_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, response: dict[str, object] | None,
+) -> None:
+    resolver = SlackAgentRouteResolver()
+    monkeypatch.setattr(resolver, "_get_client", lambda: None)
+    monkeypatch.setattr(slack_agent_routes, "keycloak_bot_token", lambda: "example-connector-token" if response else None)
+    monkeypatch.setenv("CAIPE_API_URL", "https://example.test")
+    post = MagicMock()
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = response
+    monkeypatch.setattr(slack_agent_routes.requests, "post", post)
+
+    with pytest.raises(SlackThreadRouteError):
+        resolver.thread_owner_for(workspace_id="example", channel_id="CEXAMPLE", thread_ts="1700000000.000001")
+    if response is None:
+        post.assert_not_called()
 
 
 def test_slack_agent_route_mode_defaults_to_static_config(monkeypatch) -> None:

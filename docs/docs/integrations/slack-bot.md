@@ -77,7 +77,13 @@ opens a separate prompt diff for explicit approval across all uses of the agent.
 - Use MongoDB-backed routes with an active service account, an exact workspace
   and channel grant, and matching `KEYCLOAK_BOT_CLIENT_ID` credentials for
   the bot and BFF. Only conversations created by that service account qualify.
-- Configure a model for Dynamic Agents to generate drafts. Drafting sends the
+- After a bot restart or cache miss, threaded mentions with RBAC enabled use
+  the stored conversation to select the original agent. If the bot cannot
+  read MongoDB, its own credentials can request the agent ID from
+  `POST /api/integrations/slack/thread-owner`. The bot still checks the
+  current channel route and permissions before running the agent.
+- Set **Platform LLM** to select the drafting model. Without a selection, CAIPE
+  uses the first registered model or the platform default. Drafting sends the
   screened correction to the stateless assistant without tools or thread history.
   Avoid including sensitive data. Suggestions expire after 30 days. Existing
   feedback and notification retention policies apply independently.

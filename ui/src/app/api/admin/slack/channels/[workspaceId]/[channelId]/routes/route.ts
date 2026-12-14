@@ -387,9 +387,7 @@ export const PUT = withErrorHandler(async (request: NextRequest, context: RouteC
       );
     const openfga = await writeRequiredOpenFgaTuples(writes, deletes);
     const saved = await replaceSlackChannelAgentRoutes(workspaceId, channelId, routes, actor);
-    if (routes.some((route) => route.feedback_suggestions !== undefined)) {
-      await reloadSlackSuggestionRoute(slackWorkspaceRef(workspaceId), channelId);
-    }
+    await reloadSlackSuggestionRoute(slackWorkspaceRef(workspaceId), channelId);
 
     return successResponse({ routes: saved, openfga });
   }, { workspaceId, channelId });

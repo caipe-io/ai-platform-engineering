@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Slack correction capture and service-account channel guidance."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -153,6 +153,34 @@ def test_thread_correction_targets_own_prior_reply(monkeypatch, complete: bool) 
     assert params["comment"] == "Use the default region."
 
 
+@pytest.mark.parametrize("second_page_fails", [False, True])
+def test_correction_target_requires_complete_paginated_history(second_page_fails: bool) -> None:
+    routing = load_handler_module("channel_routing")
+    client = MagicMock()
+    cursor = "example-next-page"
+    latest_reply_ts = "1700000000.000012"
+    client.conversations_replies.side_effect = [
+        {
+            "messages": [_bot_reply("UEXAMPLEBOT", REPLY_TS, "earlier-agent")],
+            "has_more": True,
+            "response_metadata": {"next_cursor": cursor},
+        },
+        OSError("History unavailable") if second_page_fails else {
+            "messages": [
+                _bot_reply("UEXAMPLEBOT", latest_reply_ts, "latest-agent"),
+                _bot_reply("UOTHERBOT", "1700000000.000015", "other-agent"),
+                _bot_reply("UEXAMPLEBOT", CORRECTION_TS, "too-late-agent"),
+            ],
+        },
+    ]
+
+    target = routing._thread_correction_target(client, "CEXAMPLE", THREAD_TS, CORRECTION_TS, "UEXAMPLEBOT", None)
+
+    assert target == (None if second_page_fails else (latest_reply_ts, "latest-agent"))
+    params = {"channel": "CEXAMPLE", "ts": THREAD_TS, "latest": CORRECTION_TS, "limit": 100}
+    assert client.conversations_replies.call_args_list == [call(**params), call(**params, cursor=cursor)]
+
+
 @pytest.mark.parametrize("channel_id", ["CEXAMPLE", "DEXAMPLE"])
 def test_dispatch_carries_owner_guidance_only_on_channels(monkeypatch, channel_id: str) -> None:
     conversation = load_handler_module("conversation")
@@ -174,8 +202,10 @@ def test_dispatch_carries_owner_guidance_only_on_channels(monkeypatch, channel_i
         assert params["message_text"] == "Show the status."
 
 
-@pytest.mark.parametrize("owner_source", ["cache", "database", "missing_route"])
-def test_follow_up_mention_uses_thread_owners_identity_and_guidance(monkeypatch, owner_source: str) -> None:
+@pytest.mark.parametrize("owner_source", ["cache", "config", "database", "missing_route", "lookup_error"])
+def test_follow_up_mention_uses_thread_owners_identity_and_guidance(
+    monkeypatch: pytest.MonkeyPatch, owner_source: str,
+) -> None:
     routing = load_handler_module("channel_routing", rbac_enabled=True)
     monkeypatch.delenv("SLACK_WORKSPACE_ALIAS", raising=False)
 
@@ -194,9 +224,13 @@ def test_follow_up_mention_uses_thread_owners_identity_and_guidance(monkeypatch,
     client.auth_test.return_value = {"user_id": "UEXAMPLEBOT"}
     route_resolver = MagicMock()
     route_resolver.thread_owner_for.return_value = owner.agent_id
-    monkeypatch.setattr(routing, "_configured_or_route_backed_channel", lambda _: ChannelConfig(name="example-channel"))
+    routing.sse_client.get_slack_thread_agent.return_value = owner.agent_id
+    if owner_source == "lookup_error":
+        route_resolver.thread_owner_for.side_effect = routing.SlackThreadRouteError("Thread unavailable")
+    channel_config = ChannelConfig(name="example-channel", agents=[owner, mention_route] if owner_source == "config" else [])
+    monkeypatch.setattr(routing, "_configured_or_route_backed_channel", lambda _: channel_config)
     monkeypatch.setattr(routing, "get_slack_agent_route_resolver", lambda: route_resolver)
-    monkeypatch.setattr(routing, "slack_agent_route_mode", lambda: "db_only")
+    monkeypatch.setattr(routing, "slack_agent_route_mode", lambda: "config" if owner_source == "config" else "db_only")
     monkeypatch.setattr(routing, "_slack_agent_channel_grant_check", lambda *_: None)
     monkeypatch.setattr(routing.utils, "verify_thread_exists", lambda *_: True)
     monkeypatch.setattr(routing.utils, "get_message_author_info", lambda *_: ("Example User", "example@example.com"))
@@ -225,15 +259,18 @@ def test_follow_up_mention_uses_thread_owners_identity_and_guidance(monkeypatch,
 
     routing.handle_mention(event, MagicMock(), client, context=context)
 
-    if owner_source == "cache":
+    if owner_source in {"cache", "config"}:
         route_resolver.thread_owner_for.assert_not_called()
     else:
         route_resolver.thread_owner_for.assert_called_once_with(workspace_id="TEXAMPLE", channel_id="CEXAMPLE", thread_ts=THREAD_TS)
-    if owner_source == "missing_route":
+    if owner_source in {"missing_route", "lookup_error"}:
         execution.assert_not_called()
         dispatch.assert_not_called()
         routing.sse_client.create_conversation.assert_not_called()
         return
+    if owner_source == "config":
+        routing.sse_client.get_slack_thread_agent.assert_called_once_with("CEXAMPLE", THREAD_TS)
+        route_resolver.match_routes.assert_not_called()
     execution.assert_called_once()
     assert execution.call_args.kwargs["sa_sub"] == "message-owner"
     assert routing.sse_client.create_conversation.call_args.kwargs["agent_id"] == "message-agent"

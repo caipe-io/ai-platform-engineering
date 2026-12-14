@@ -263,32 +263,41 @@ def _thread_correction_target(
   bot_id: str | None,
 ) -> tuple[str, str] | None:
   """Find the nearest earlier reply with feedback controls from this bot."""
-  try:
-    result = client.conversations_replies(channel=channel_id, ts=thread_ts, latest=correction_ts, limit=100)
-  except (SlackApiError, OSError) as exc:
-    logger.warning("Could not read Slack correction thread (type={})", type(exc).__name__)
-    return None
-  if result.get("has_more") or (result.get("response_metadata") or {}).get("next_cursor"):
-    return None
   target = None
-  for message in result.get("messages", []):
-    ts = message.get("ts")
-    sender = message.get("user")
-    own_reply = sender == bot_user_id if sender else bool(bot_id and message.get("bot_id") == bot_id)
-    if not ts or not is_slack_timestamp(ts) or not thread_ts < ts < correction_ts or not own_reply:
-      continue
-    if message.get("thread_ts") != thread_ts or (target and ts <= target[0]):
-      continue
-    for block in message.get("blocks", []):
-      if block.get("type") != "context_actions":
+  cursor = ""
+  seen_cursors = set()
+  while True:
+    try:
+      result = client.conversations_replies(
+        channel=channel_id, ts=thread_ts, latest=correction_ts, limit=100,
+        **({"cursor": cursor} if cursor else {}),
+      )
+    except (SlackApiError, OSError) as exc:
+      logger.warning("Could not read Slack correction thread (type={})", type(exc).__name__)
+      return None
+    for message in result.get("messages", []):
+      ts = message.get("ts")
+      sender = message.get("user")
+      own_reply = sender == bot_user_id if sender else bool(bot_id and message.get("bot_id") == bot_id)
+      if not ts or not is_slack_timestamp(ts) or not thread_ts < ts < correction_ts or not own_reply:
         continue
-      for element in block.get("elements", []):
-        if element.get("type") != "feedback_buttons" or element.get("action_id") != "caipe_feedback":
+      if message.get("thread_ts") != thread_ts or (target and ts <= target[0]):
+        continue
+      for block in message.get("blocks", []):
+        if block.get("type") != "context_actions":
           continue
-        parts = element.get("negative_button", {}).get("value", "").split("|")
-        if len(parts) == 3 and parts[0] == "negative" and parts[2]:
-          target = (ts, parts[2])
-  return target
+        for element in block.get("elements", []):
+          if element.get("type") != "feedback_buttons" or element.get("action_id") != "caipe_feedback":
+            continue
+          parts = element.get("negative_button", {}).get("value", "").split("|")
+          if len(parts) == 3 and parts[0] == "negative" and parts[2]:
+            target = (ts, parts[2])
+    cursor = ((result.get("response_metadata") or {}).get("next_cursor") or "").strip()
+    if not cursor:
+      return None if result.get("has_more") else target
+    if cursor in seen_cursors:
+      return None
+    seen_cursors.add(cursor)
 
 
 def _submit_thread_correction(

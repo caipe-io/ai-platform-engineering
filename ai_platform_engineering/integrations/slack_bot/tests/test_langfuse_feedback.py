@@ -93,7 +93,9 @@ class TestScoringUtility:
     mock_post.assert_not_called()
 
   @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
-  def test_scoped_correction_uses_keycloak_bot_credentials(self, mock_post, monkeypatch, service_credential):
+  def test_scoped_correction_uses_keycloak_bot_credentials(
+    self, mock_post: MagicMock, monkeypatch: pytest.MonkeyPatch, service_credential: MagicMock,
+  ) -> None:
     monkeypatch.setenv("KEYCLOAK_URL", "https://identity.example.com")
     monkeypatch.setenv("KEYCLOAK_REALM", "example")
     monkeypatch.setenv("KEYCLOAK_BOT_CLIENT_ID", "example-bot")
@@ -137,7 +139,9 @@ class TestScoringUtility:
     assert "conversationId" not in payload
 
   @patch("ai_platform_engineering.integrations.slack_bot.utils.scoring.requests.post")
-  def test_scoped_correction_requires_keycloak_bot_credentials(self, mock_post, service_credential):
+  def test_scoped_correction_requires_keycloak_bot_credentials(
+    self, mock_post: MagicMock, service_credential: MagicMock,
+  ) -> None:
     result = submit_feedback_score(
       thread_ts="1700000000.000001", user_id="URESPONDER", channel_id="C123",
       feedback_value="thread_correction", slack_client=self._make_slack_client(),

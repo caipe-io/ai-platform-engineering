@@ -18,6 +18,7 @@ from pymongo.collection import Collection
 from pymongo.errors import PyMongoError
 from pydantic import ValidationError
 
+from .bff_client import bff_headers, keycloak_bot_token, resolve_bff_base_url
 from .config_models import (
     AgentBinding,
     BotsConfig,
@@ -45,6 +46,36 @@ class DatabaseAgentBinding(AgentBinding):
 
 class SlackThreadRouteError(RuntimeError):
     """The bot could not establish the identity of an existing Slack thread."""
+
+
+def _bff_thread_owner(*, workspace_id: str, channel_id: str, thread_ts: str) -> str | None:
+    """Resolve a thread through the connector's lookup-only endpoint."""
+    base_url = resolve_bff_base_url(os.environ.get("CAIPE_API_URL") or None)
+    token = keycloak_bot_token() if base_url else None
+    if not token:
+        raise SlackThreadRouteError("Slack thread owner lookup is unavailable")
+    try:
+        response = requests.post(
+            f"{base_url}/api/integrations/slack/thread-owner",
+            headers=bff_headers(bearer_token=token, json_body=True),
+            json={"workspaceId": workspace_id, "channelId": channel_id, "threadTs": thread_ts},
+            timeout=5,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise SlackThreadRouteError("Slack thread owner lookup returned an unexpected status")
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise SlackThreadRouteError("Slack thread owner lookup failed") from exc
+
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("success") is True else None
+    if not isinstance(data, dict) or "agentId" not in data:
+        raise SlackThreadRouteError("Slack thread owner lookup returned an invalid response")
+    owner = data["agentId"]
+    if owner is not None and (not isinstance(owner, str) or not owner.strip()):
+        raise SlackThreadRouteError("Slack thread owner lookup returned an invalid agent")
+    return owner
 
 
 def slack_agent_route_mode() -> SlackAgentRouteMode:
@@ -340,7 +371,7 @@ class SlackAgentRouteResolver:
         """Read the thread's agent before minting any route execution token."""
         client = self._get_client()
         if client is None:
-            raise SlackThreadRouteError("Slack conversation database is unavailable")
+            return _bff_thread_owner(workspace_id=workspace_id, channel_id=channel_id, thread_ts=thread_ts)
         try:
             # The conversation API looks up this same key during idempotent admission.
             conversation = client[self._db_name]["conversations"].find_one(
@@ -348,7 +379,8 @@ class SlackAgentRouteResolver:
                 {"client_type": 1, "deleted_at": 1, "source": 1, "metadata": 1, "participants": 1},
             )
         except PyMongoError as exc:
-            raise SlackThreadRouteError("Slack conversation lookup failed") from exc
+            logger.warning("Slack conversation database lookup failed (type=%s)", type(exc).__name__)
+            return _bff_thread_owner(workspace_id=workspace_id, channel_id=channel_id, thread_ts=thread_ts)
         if not conversation:
             return None
 
@@ -357,6 +389,7 @@ class SlackAgentRouteResolver:
             conversation.get("client_type") != "slack"
             or conversation.get("deleted_at") is not None
             or conversation.get("source") == "autonomous"
+            or metadata.get("channel_type") == "dm"
             or metadata.get("channel_id") != channel_id
             or metadata.get("thread_ts") != thread_ts
             or metadata.get("workspace_id", workspace_id) != workspace_id
@@ -368,7 +401,7 @@ class SlackAgentRouteResolver:
             None,
         )
         recorded_owner = metadata.get("thread_owner_agent_id")
-        if not participant or (recorded_owner and participant != recorded_owner):
+        if not isinstance(participant, str) or not participant.strip() or (recorded_owner and participant != recorded_owner):
             raise SlackThreadRouteError("Slack conversation has no consistent agent owner")
         return participant
 
