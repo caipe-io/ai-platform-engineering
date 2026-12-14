@@ -339,12 +339,22 @@ class ServerCache:
 
     Thread(target=run, daemon=True).start()
 
-  def get(self, policy: CachePolicy, key: object) -> CacheResult[Any] | None:
-    """Return a fresh or usable stale snapshot without invoking a loader."""
+  def get(self, policy: CachePolicy, key: object, *, local_only: bool = False) -> CacheResult[Any] | None:
+    """Read a snapshot without loading. Local-only lookups never wait on Redis."""
     if not self._enabled(policy):
       return None
     cache_key = self._key(policy, key)
-    return self._read_local(cache_key, policy) or self._read_redis(cache_key, policy)
+    local_entry = self._read_local(cache_key, policy)
+    if local_entry is not None or local_only:
+      return local_entry
+    return self._read_redis(cache_key, policy)
+
+  def invalidate(self, policy: CachePolicy, key: object) -> None:
+    """Evict this process's snapshot and the shared value, preserving any active lease."""
+    cache_key = self._key(policy, key)
+    self._redis_operation(lambda client: client.delete(cache_key))
+    with self._entries_lock:
+      self._entries.pop(cache_key, None)
 
   def cooldown_remaining_seconds(self, namespace: str, key: object) -> float:
     cache_key = self._key(CachePolicy(namespace, 1, 1), {"cooldown": key})

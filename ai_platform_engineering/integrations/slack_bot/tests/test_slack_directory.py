@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import threading
 import time
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -17,7 +19,7 @@ from ai_platform_engineering.integrations.slack_bot.utils.slack_admin_api import
     SlackAdminTokenValidator,
     _SlackAdminRequestHandler,
 )
-from ai_platform_engineering.integrations.slack_bot.utils.cache import CacheLeaseLostError, ServerCache
+from ai_platform_engineering.integrations.slack_bot.utils.cache import CacheLeaseLostError, CachePolicy, ServerCache
 
 from ai_platform_engineering.integrations.slack_bot.utils.slack_directory import (
   DIRECTORY_HARD_TTL_SECONDS,
@@ -317,7 +319,95 @@ def test_channels_member_only_pagination_refresh_and_configured_zero_ttl() -> No
   assert service.channels({})["cached"] is False
   assert service.channels({})["cached"] is False
   assert len(calls) == 4
+  collection.minutes = 60
+  service._ttl_memo = None
+  assert service.channels({})["cached"] is False
+  assert len(calls) == 5
   assert all(url.endswith("users.conversations") for url in calls)
+
+
+def test_channels_share_complete_scans_only_with_matching_workspace_and_token(monkeypatch: pytest.MonkeyPatch) -> None:
+  cache = ServerCache(redis_url="")
+  cursors: list[str] = []
+
+  def request(_url: str, **kwargs: Any) -> Response:
+    cursor = kwargs["params"]["cursor"]
+    cursors.append(cursor)
+    if cursor:
+      return Response({"ok": True, "channels": [{"id": "C2", "name": "secondary"}]})
+    return Response({"ok": True, "channels": [{"id": "C1", "name": "primary"}], "response_metadata": {"next_cursor": "next"}})
+
+  monkeypatch.setenv("SLACK_WORKSPACE_ALIAS", "primary")
+  service = SlackDirectoryService(request_get=request, cache=cache)
+  first = service.channels({"q": "primary"})
+  assert first["cached"] is False
+  assert first["total_visible"] == 2
+  restarted = SlackDirectoryService(request_get=request, cache=cache)
+  second = restarted.channels({"cursor": "primary"})
+  assert second["cached"] is True
+  assert second["channels"][0]["id"] == "C2"
+  assert second["fetched_at"] == first["fetched_at"]
+  assert cursors == ["", "next"]
+  monkeypatch.setenv("SLACK_WORKSPACE_ALIAS", "secondary")
+  assert restarted.channels({})["cached"] is False
+  monkeypatch.setenv("SLACK_INTEGRATION_BOT_TOKEN", "secondary-token")
+  assert restarted.channels({})["cached"] is False
+  assert cursors == ["", "next"] * 3
+
+
+@pytest.mark.parametrize("row", [{"id": "C1", "is_member": True}, {"id": "C1", "name": "example", "is_member": False}])
+def test_invalid_cached_channels_are_rejected_and_evicted(row: dict[str, Any]) -> None:
+  cache = ServerCache(redis_url="")
+  service = SlackDirectoryService(request_get=lambda *_args, **_kwargs: Response({"ok": True, "channels": []}), cache=cache)
+  identity = service._key("channels", service._token())[1]
+  cache.get_or_load(CachePolicy("slack:channels", 60, 60), identity, lambda: [row])
+
+  with pytest.raises(SlackDirectoryError, match="snapshot was invalid"):
+    service.channels({})
+  assert service.channels({})["channels"] == []
+
+
+def test_failed_second_channel_page_preserves_previous_snapshot_and_retries() -> None:
+  responses = iter([
+    Response({"ok": True, "channels": [{"id": "C1"}]}),
+    Response({"ok": True, "channels": [{"id": "C2"}], "response_metadata": {"next_cursor": "next"}}),
+    Response({"ok": False, "error": "unavailable"}),
+    Response({"ok": True, "channels": [{"id": "C3"}]}),
+  ])
+  cache = ServerCache(redis_url="")
+  service = SlackDirectoryService(request_get=lambda *_args, **_kwargs: next(responses), cache=cache)
+  previous = service.channels({})
+  with pytest.raises(SlackDirectoryError, match="unavailable"):
+    service.channels({"refresh": "1"})
+  restarted = SlackDirectoryService(request_get=lambda *_args, **_kwargs: next(responses), cache=cache)
+  assert restarted.channels({}) == {**previous, "cached": True}
+  assert restarted.channels({"refresh": "1"})["channels"][0]["id"] == "C3"
+  assert service.channels({})["channels"][0]["id"] == "C3"
+
+
+@pytest.mark.integration
+def test_channels_hydrate_from_redis_and_live_scans_remove_stored_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+  redis_url = os.getenv("CACHE_TEST_REDIS_URL")
+  if not redis_url:
+    pytest.skip("set CACHE_TEST_REDIS_URL to run Redis cache acceptance tests")
+  monkeypatch.setenv("SLACK_WORKSPACE_ALIAS", uuid4().hex)
+  monkeypatch.setenv("SLACK_DISCOVERY_CACHE_TTL_MINUTES", "1")
+  calls = 0
+
+  def request(_url: str, **_kwargs: Any) -> Response:
+    nonlocal calls
+    calls += 1
+    return Response({"ok": True, "channels": [{"id": f"C{calls}"}]})
+
+  def read() -> dict[str, Any]:
+    return SlackDirectoryService(request_get=request, cache=ServerCache(redis_url=redis_url)).channels({})
+
+  first = read()
+  assert read() == {**first, "cached": True}
+  monkeypatch.setenv("SLACK_DISCOVERY_CACHE_TTL_MINUTES", "0")
+  assert read()["channels"][0]["id"] == "C2"
+  monkeypatch.setenv("SLACK_DISCOVERY_CACHE_TTL_MINUTES", "1")
+  assert read()["channels"][0]["id"] == "C3"
 
 
 def test_rate_limit_respects_full_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:

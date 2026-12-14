@@ -34,6 +34,9 @@ class FakeRedis:
     self.values[key] = value
     return True
 
+  def delete(self, key: str) -> int:
+    return int(self.values.pop(key, None) is not None)
+
   def eval(self, script: str, numkeys: int, *args: str) -> int:
     if self.fail:
       raise redis.RedisError("unavailable")
@@ -46,6 +49,33 @@ class FakeRedis:
       self.values[keys[0]] = values[1]
     self.values.pop(keys[-1], None)
     return 1
+
+
+def test_local_only_skips_redis_until_a_shared_lookup_warms_the_snapshot() -> None:
+  fake = FakeRedis()
+  owner = ServerCache(redis_url="redis://example", redis_client_factory=lambda _: fake)
+  follower = ServerCache(redis_url="redis://example", redis_client_factory=lambda _: fake)
+  policy = CachePolicy(namespace="example", fresh_seconds=60, stale_seconds=60)
+  owner.get_or_load(policy, "primary", lambda: ["first"])
+
+  assert follower.get(policy, "primary", local_only=True) is None
+  shared = follower.get(policy, "primary")
+  assert shared is not None and shared.value == ["first"]
+  assert follower.get(policy, "primary", local_only=True) == shared
+
+
+def test_invalidation_evicts_local_and_redis_snapshots_without_revoking_another_lease() -> None:
+  fake = FakeRedis()
+  cache = ServerCache(redis_url="redis://example", redis_client_factory=lambda _: fake)
+  policy = CachePolicy(namespace="example", fresh_seconds=60, stale_seconds=60)
+  cache.get_or_load(policy, "primary", lambda: ["first"])
+  lease_key = f"{cache._key(policy, 'primary')}:lease"
+  fake.values[lease_key] = "other-owner"
+
+  cache.invalidate(CachePolicy(policy.namespace, 0, 0), "primary")
+
+  assert cache.get(policy, "primary") is None
+  assert fake.values == {lease_key: "other-owner"}
 
 
 def test_canonical_key_coalesces_local_loads() -> None:

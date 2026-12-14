@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+import os
 from typing import Any
+from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
+import requests
 
+from ai_platform_engineering.integrations.slack_bot.utils.cache import CacheResult, ServerCache
+from ai_platform_engineering.integrations.webex_bot.utils import webex_space_discovery
 from ai_platform_engineering.integrations.webex_bot.utils.webex_space_discovery import (
     WebexSpaceDiscovery,
 )
+
+
+@pytest.fixture(autouse=True)
+def _local_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CAIPE_CACHE_REDIS_URL", raising=False)
 
 
 class _Response:
@@ -68,6 +79,97 @@ def test_discovery_cache_is_scoped_by_bot_and_can_be_refreshed(monkeypatch) -> N
     assert cached.cache_hit is True
     assert refreshed.cache_hit is False
     assert calls == 2
+
+
+def test_snapshot_is_scoped_by_bot_and_rotated_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRIMARY_TOKEN", "test-token")
+    monkeypatch.setenv("SECONDARY_TOKEN", "test-token")
+    provider = Mock(side_effect=[_Response({"items": [{"id": room}]}) for room in ("one", "two", "three")])
+    discovery = WebexSpaceDiscovery(request_get=provider)
+    assert discovery.list_spaces(bot_id="primary").spaces[0]["id"] == "one"
+    assert discovery.list_spaces(bot_id="secondary").spaces[0]["id"] == "two"
+    monkeypatch.setenv("PRIMARY_TOKEN", "new-token")
+    assert set(discovery.status()["bots"]) == {"secondary"}
+    assert discovery.list_spaces(bot_id="primary").spaces[0]["id"] == "three"
+    assert discovery.list_spaces(bot_id="secondary").cache_hit
+    assert provider.call_count == 3
+
+
+def test_disabling_cache_evicts_previous_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRIMARY_TOKEN", "test-token")
+    provider = Mock(return_value=_Response({"items": []}))
+    discovery = WebexSpaceDiscovery(request_get=provider)
+    discovery.list_spaces(bot_id="primary")
+    assert not discovery.list_spaces(bot_id="primary", cache_ttl_seconds=0).cache_hit
+    assert discovery.status() == {"bots": {}, "last_errors": {}}
+    assert not discovery.list_spaces(bot_id="primary").cache_hit
+    assert provider.call_count == 3
+
+
+def test_bad_cache_entry_is_reloaded_and_cache_timeout_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRIMARY_TOKEN", "test-token")
+    cache = Mock(spec=ServerCache)
+    cache.get_or_load.side_effect = [
+        CacheResult([{}], "hit", 1),
+        CacheResult([], "miss", 2),
+        TimeoutError("cache loader busy"),
+    ]
+    discovery = WebexSpaceDiscovery(cache=cache)
+    assert discovery.list_spaces(bot_id="primary").spaces == []
+    cache.invalidate.assert_called_once()
+    with pytest.raises(RuntimeError, match="discovery is busy"):
+        discovery.list_spaces(bot_id="primary", refresh=True)
+    assert discovery.status()["last_errors"]["primary"]
+
+
+@pytest.mark.parametrize("partial", [
+    _Response({"items": [{"id": "partial"}]}, next_url="https://webexapis.com/v1/rooms?after=1"),
+    _Response({"items": []}, next_url="https://example.test/other"),
+    _Response({"items": [{"id": "partial"}, {}]}),
+    _Response({}),
+    requests.HTTPError("provider unavailable"),
+])
+def test_failed_refresh_preserves_complete_snapshot(
+    monkeypatch: pytest.MonkeyPatch, partial: _Response | requests.HTTPError
+) -> None:
+    monkeypatch.setenv("PRIMARY_TOKEN", "test-token")
+    monkeypatch.setattr(webex_space_discovery, "MAX_WEBEX_PAGES", 1)
+    provider = Mock(side_effect=[_Response({"items": [{"id": "complete"}]}), partial])
+    discovery = WebexSpaceDiscovery(request_get=provider)
+    first = discovery.list_spaces(bot_id="primary")
+    with pytest.raises(requests.RequestException):
+        discovery.list_spaces(bot_id="primary", refresh=True)
+    cached = discovery.list_spaces(bot_id="primary")
+    assert cached.cache_hit and cached.spaces == first.spaces
+    status = discovery.status()
+    assert status["bots"]["primary"] == {
+        "spaces_indexed": 1, "fetched_at": first.fetched_at, "last_error": status["last_errors"]["primary"]
+    }
+
+
+@pytest.mark.integration
+def test_complete_snapshot_survives_restart_with_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = os.environ.get("CACHE_TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Set CACHE_TEST_REDIS_URL to run cache integration tests")
+    monkeypatch.setenv("CAIPE_CACHE_REDIS_URL", url)
+    monkeypatch.setenv("PRIMARY_TOKEN", uuid4().hex)
+    provider = Mock(side_effect=[
+        _Response({"items": [{"id": "two"}]}, next_url="https://webexapis.com/v1/rooms?after=1"),
+        _Response({"items": [{"id": "one"}]}),
+        _Response({"items": []}),
+    ])
+    first = WebexSpaceDiscovery(request_get=provider).list_spaces(bot_id="primary")
+    restarted = WebexSpaceDiscovery(request_get=provider)
+    assert restarted.status()["bots"] == {}
+    cached = restarted.list_spaces(bot_id="primary")
+    assert restarted.status()["bots"]["primary"]["spaces_indexed"] == 2
+    assert cached.cache_hit and cached.fetched_at == first.fetched_at
+    assert [space["id"] for space in cached.spaces] == ["one", "two"]
+    assert provider.call_count == 2
+    restarted.list_spaces(bot_id="primary", cache_ttl_seconds=0)
+    fresh = WebexSpaceDiscovery(request_get=Mock(return_value=_Response({"items": []})))
+    assert not fresh.list_spaces(bot_id="primary", cache_ttl_seconds=5).cache_hit
 
 
 def test_space_inspection_counts_provider_memberships(

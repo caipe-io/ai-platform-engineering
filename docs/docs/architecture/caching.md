@@ -11,7 +11,7 @@ flowchart LR
   Authorization --> Cache[Scoped cache lookup]
   Cache -->|fresh or usable stale| Response
   Cache -->|miss or refresh| Loader[Coordinated loader]
-  Loader --> Database[MongoDB or Slack bot directory]
+  Loader --> Database[MongoDB, bot directories or public release posts]
   Database --> Snapshot[Complete JSON snapshot]
   Snapshot --> Cache
 ```
@@ -21,17 +21,43 @@ flowchart LR
 | Data | Fresh window | Total hard lifetime | Scope |
 | --- | --- | --- | --- |
 | Slack users and emoji | 24 hours | 7 days | Workspace and bot credential fingerprint |
-| Slack channels | Configurable, default 60 minutes | Bounded by directory policy | Workspace and bot credential fingerprint |
+| Slack member channels | Configurable, default 60 minutes | Same as the fresh window | Workspace and bot credential fingerprint |
+| Webex group spaces | Configurable, default 60 minutes | Same as the fresh window | Bot ID and credential fingerprint |
 | Insights statistics and Feedback | 60 seconds | 5 minutes | Current effective admin or personal scope and filters |
-| BFF health, navigation gates, available agents, platform settings, and autonomous agent summaries | Existing per-route TTL, 5 or 10 seconds by default | Same as the fresh window | Current caller and route inputs |
+| Platform health | 5 seconds | 5 seconds | UI version and diagnostics mode |
+| Platform settings | 10 seconds | 10 seconds | Current permission check, database revision and deployment defaults |
+| Admin navigation and autonomous eligibility | 10 seconds | 10 seconds | Actor, organization and applicable simulation or navigation inputs |
+| Successful grant repairs | 10 seconds for agent lists, 60 seconds for admin baselines | Same as the fresh window | Requested tuples and profile or agent revision |
+| Keycloak migration health summary | 60 seconds | 60 seconds | Authorized admins with the same realm and client settings |
+| Statistics bot-owner IDs | 15 seconds | 15 seconds | Conversation collection |
+| Public GitHub release listings and posts | 10 minutes | 10 minutes | Source URL |
+| Configured repository comparisons and Markdown | 10 minutes | 10 minutes | Approved repository and refs or path, in-process only |
 
-- A stale snapshot is served while one worker refreshes it in the background.
+- Only policies with a longer hard lifetime can serve a stale snapshot
+  during background refresh. Channel and space lists expire at their TTL.
 - A complete successful loader result replaces the snapshot atomically.
 - Local coalescing and renewable Redis leases coordinate refreshes.
 - Hard expiration limits data age during upstream failures.
 - Redis errors trigger a cooldown and bounded local fallback.
 - Expensive loaders have bounded concurrency and queue waits.
 - A non-positive fresh TTL disables caching for that operation.
+
+### Authorization and refresh
+
+- Navigation hints can lag changes until their TTL expires. Protected actions
+  check access independently. Available agents always recheck ownership,
+  permissions and app policy. Only successful grant repairs can be skipped.
+- A Platform Config PATCH changes the MongoDB revision with the settings.
+  Replicas use the new key even if Redis is temporarily unavailable.
+- Release announcements recheck admission and repository approval on every
+  configured read. Private repository content stays in process memory with
+  `localOnly`. Local checkout paths and files never enter Redis.
+- Slack and Webex cache complete lists before search and paging. A successful
+  zero-TTL read evicts the local and shared snapshot. A replica that already
+  holds a copy can retain it until its own TTL expires. Credential rotation
+  selects a different key immediately.
+- Use a separate cache database for each deployment. Tokens, authorization
+  clients and request-local state remain outside the shared response cache.
 
 ## Adding a cached operation
 
@@ -58,13 +84,15 @@ shared loads, failures, Redis errors and accumulated snapshot age.
 - Provide `caipe-redis.auth.existingSecret.name/key` containing the Redis password.
 - Create a Secret containing `CAIPE_CACHE_REDIS_URL`, including the matching
   password and the `<release>-caipe-redis:6379` service address.
-- Enable `caipe-ui.cacheRedis` and `slack-bot.cacheRedis`, and point their
-  `existingSecret.name/key` at that URL Secret.
+- Set `cacheRedis.enabled=true` on each participating subchart
+  (`caipe-ui`, `slack-bot` or `webex-bot`). Point each
+  `cacheRedis.existingSecret.name/key` at the URL Secret.
 - Defaults use AOF, snapshots, a retained 1 GiB PVC, `maxmemory=512mb`,
   `allkeys-lru`, and a 1 GiB container memory limit.
 - The service is ClusterIP. An ingress NetworkPolicy admits the same-release
-  UI and Slack bot pods. Service mesh deployments should apply their normal
-  workload mTLS policy to Redis and both clients.
+  UI and Slack bot pods, plus Webex pods when the Webex bot and its cache
+  are both enabled. Apply workload mTLS to Redis and its clients when using
+  a service mesh.
 - Use a new cache PVC. Retain the legacy RAG Redis volume through the documented
   1.5.x migration and rollback window. RAG uses MongoDB in 1.6.
 

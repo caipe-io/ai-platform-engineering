@@ -2370,6 +2370,7 @@ services:
     env_file: [.env]
     ports: ["8032:3002"]
     environment:
+      - CAIPE_CACHE_REDIS_URL=${CAIPE_CACHE_REDIS_URL:-}
       - WEBEX_HARNESS_GATEWAY_ENABLED=${WEBEX_HARNESS_GATEWAY_ENABLED:-false}
       - DEV_HOT_RELOAD=${DEV_HOT_RELOAD:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

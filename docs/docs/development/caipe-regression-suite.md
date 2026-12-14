@@ -212,7 +212,7 @@ agent's text about its runtime.
 | WEBEX-01 | webex | Real approved 1:1 and space mention receive complete replies; thread follow-up retains context and persisted host history. Signed corrections reach agent owners from eligible direct messages and opted-in spaces. Approved guidance stays with its bot, space and agent |
 | WEBEX-02 | webex | Repeat legacy, remote-runtime and app-assistant routing; existing threads survive default/preference changes and reconnects |
 | WEBEX-03 | webex | Exercise supported attachments, form/approval, stop/retry and provider failures; verify real delivery, processing and typed resume |
-| WEBEX-04 | webex | Linking/unlinking, user/space/team permissions and revocation enforce UI/API/bot access without changing existing users' connections |
+| WEBEX-04 | webex | Linking/unlinking, user/space/team permissions and revocation enforce UI/API/bot access without changing existing users' connections. Space discovery isolates complete snapshots by bot and credential |
 
 ## Composing external application suites
 
