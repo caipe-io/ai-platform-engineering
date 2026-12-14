@@ -46,29 +46,13 @@ describe('HomePage', () => {
     jest.clearAllMocks()
   })
 
-  it('wraps the page in AuthGuard', () => {
+  it('initializes the guarded Home page with compact spacing on short screens', () => {
     render(<HomePage />)
     expect(screen.getByTestId('auth-guard')).toBeInTheDocument()
-  })
-
-  it('renders with data-testid="home-page"', () => {
-    render(<HomePage />)
     expect(screen.getByTestId('home-page')).toBeInTheDocument()
-  })
-
-  it('calls home-widgets-store initialize() on mount', () => {
-    render(<HomePage />)
     expect(mockInitialize).toHaveBeenCalled()
-  })
-
-  it('renders the customizable Home experience', () => {
-    render(<HomePage />)
     expect(screen.getByTestId('new-home-page-stub')).toBeInTheDocument()
     expect(screen.getByTestId('welcome-banner')).toBeInTheDocument()
-  })
-
-  it('reclaims inter-section space on short desktop viewports', () => {
-    render(<HomePage />)
     expect(screen.getByTestId('welcome-banner').parentElement).toHaveClass(
       'space-y-3',
       '[@media(max-height:800px)]:space-y-1',

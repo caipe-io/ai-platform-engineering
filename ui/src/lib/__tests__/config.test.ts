@@ -27,6 +27,37 @@ import type { Config } from '../config';
 // Helpers
 // ==========================================================================
 
+const expectedConfigKeys = ([
+  'agentProtocol',
+  'ragUrl', 'isDev', 'isProd', 'ssoEnabled',
+  'ragEnabled', 'mongodbEnabled', 'credentialsEnabled', 'userConnectionsEnabled',
+  'tagline', 'description', 'appName', 'logoUrl', 'envBadge',
+  'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'seasonalThemePath', 'spinnerColor',
+  'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
+  'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
+  'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',
+  'allowBuiltinSkillMutation',
+  'auditLogsEnabled',
+  'actionAuditEnabled',
+  'auditLogBackend',
+  'defaultFontSize', 'defaultFontFamily', 'defaultTheme', 'defaultGradientTheme',
+  'dynamicAgentsUrl',
+  'autonomousAgentsEnabled',
+  'agenticAppsEnabled',
+  'reportProblemEnabled',
+  'provideFeedbackEnabled',
+  'jiraTicketEnabled', 'jiraTicketProject', 'jiraTicketLabel',
+  'githubTicketEnabled', 'githubTicketRepo', 'githubTicketLabel',
+  'ticketEnabled', 'ticketProvider',
+  'userInfoToolEnabled',
+  'oidcRequiredGroup',
+  'oktaSyncEnabled',
+  'scheduleEditorAgentId',
+  'schedulerAdminOnly',
+  'schedulerEnabled',
+  'uiDebugLogging',
+] satisfies (keyof Config)[]).sort();
+
 /** Typed accessor for window.__APP_CONFIG__ */
 const getWindowConfig = () =>
   (window as unknown as { __APP_CONFIG__?: Config }).__APP_CONFIG__;
@@ -68,7 +99,7 @@ describe('getServerConfig', () => {
         'RAG_URL', 'SSO_ENABLED', 'RAG_ENABLED',
         'MONGODB_ENABLED', 'PREVIEW_MODE', 'ENV_BADGE',
         'ALLOW_DEV_ADMIN_WHEN_SSO_DISABLED', 'SHOW_POWERED_BY',
-        'LOGO_STYLE', 'SPINNER_COLOR', 'TAGLINE', 'DESCRIPTION',
+        'LOGO_STYLE', 'LOGO_THEMED', 'SPINNER_COLOR', 'TAGLINE', 'DESCRIPTION',
         'APP_NAME', 'LOGO_URL', 'GRADIENT_FROM', 'GRADIENT_TO',
         'SUPPORT_EMAIL', 'FEEDBACK_ENABLED', 'AUDIT_LOGS_ENABLED',
         'SETUP_WIZARD_ENABLED',
@@ -78,7 +109,9 @@ describe('getServerConfig', () => {
         'DEFAULT_THEME', 'DEFAULT_GRADIENT_THEME',
         'AUTONOMOUS_AGENTS_ENABLED', 'ENABLE_AUTONOMOUS_AGENTS',
         'PROJECTS_ENABLED',
-        'PROVIDE_FEEDBACK_ENABLED',
+        'REPORT_PROBLEM_ENABLED', 'PROVIDE_FEEDBACK_ENABLED',
+        'JIRA_TICKET_ENABLED', 'JIRA_TICKET_PROJECT', 'JIRA_TICKET_LABEL',
+        'GITHUB_TICKET_ENABLED', 'GITHUB_TICKET_REPO', 'GITHUB_TICKET_LABEL',
       );
       delete process.env.MONGODB_URI;
       delete process.env.MONGODB_DATABASE;
@@ -142,37 +175,7 @@ describe('getServerConfig', () => {
 
     it('should have exactly the expected Config keys (no extras)', () => {
       const cfg = getServerConfig();
-      const expectedKeys: (keyof Config)[] = [
-        'agentProtocol',
-        'ragUrl', 'isDev', 'isProd', 'ssoEnabled',
-        'ragEnabled', 'mongodbEnabled', 'credentialsEnabled', 'userConnectionsEnabled',
-        'tagline', 'description', 'appName', 'logoUrl', 'envBadge',
-        'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'seasonalThemePath', 'spinnerColor',
-        'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
-        'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
-        'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',
-        'allowBuiltinSkillMutation',
-        'auditLogsEnabled',
-        'actionAuditEnabled',
-        'auditLogBackend',
-        'defaultFontSize', 'defaultFontFamily', 'defaultTheme', 'defaultGradientTheme',
-        'dynamicAgentsUrl',
-        'autonomousAgentsEnabled',
-        'agenticAppsEnabled',
-        'reportProblemEnabled',
-        'provideFeedbackEnabled',
-        'jiraTicketEnabled', 'jiraTicketProject', 'jiraTicketLabel',
-        'githubTicketEnabled', 'githubTicketRepo', 'githubTicketLabel',
-        'ticketEnabled', 'ticketProvider',
-        'userInfoToolEnabled',
-        'oidcRequiredGroup',
-        'oktaSyncEnabled',
-        'scheduleEditorAgentId',
-        'schedulerAdminOnly',
-        'schedulerEnabled',
-        'uiDebugLogging',
-      ];
-      expect(Object.keys(cfg).sort()).toEqual(expectedKeys.sort());
+      expect(Object.keys(cfg).sort()).toEqual(expectedConfigKeys);
     });
   });
 
@@ -300,10 +303,6 @@ describe('getServerConfig', () => {
       expect(getServerConfig().envBadge).toBe('');
     });
 
-    it('should return empty envBadge when PREVIEW_MODE is unset and ENV_BADGE is unset', () => {
-      expect(getServerConfig().envBadge).toBe('');
-    });
-
     it('should accept NEXT_PUBLIC_ENV_BADGE via env() fallback', () => {
       process.env.NEXT_PUBLIC_ENV_BADGE = 'Dev';
       expect(getServerConfig().envBadge).toBe('Dev');
@@ -412,21 +411,10 @@ describe('getServerConfig', () => {
       expect(cfg.reportProblemEnabled).toBe(false);
     });
 
-    it('should enable report problem by default', () => {
-      const cfg = getServerConfig();
-      expect(cfg.reportProblemEnabled).toBe(true);
-    });
-
     it('should keep the header feedback shortcut opt-in', () => {
       expect(getServerConfig().provideFeedbackEnabled).toBe(false);
       process.env.PROVIDE_FEEDBACK_ENABLED = 'true';
       expect(getServerConfig().provideFeedbackEnabled).toBe(true);
-    });
-
-    it('should derive ticketEnabled=false when no provider is enabled', () => {
-      const cfg = getServerConfig();
-      expect(cfg.ticketEnabled).toBe(false);
-      expect(cfg.ticketProvider).toBeNull();
     });
   });
 
@@ -437,12 +425,6 @@ describe('getServerConfig', () => {
       delete process.env.MONGODB_URI;
       delete process.env.MONGODB_DATABASE;
       clearEnv('MONGODB_ENABLED');
-    });
-
-    it('should return localStorage when MongoDB not configured', () => {
-      const cfg = getServerConfig();
-      expect(cfg.mongodbEnabled).toBe(false);
-      expect(cfg.storageMode).toBe('localStorage');
     });
 
     it('should enable mongodb when MONGODB_URI + MONGODB_DATABASE set', () => {
@@ -486,10 +468,6 @@ describe('getServerConfig', () => {
   describe('ragEnabled', () => {
     beforeEach(() => clearEnv('RAG_ENABLED'));
 
-    it('should default to true (enabled)', () => {
-      expect(getServerConfig().ragEnabled).toBe(true);
-    });
-
     it('should be false when RAG_ENABLED=false', () => {
       process.env.RAG_ENABLED = 'false';
       expect(getServerConfig().ragEnabled).toBe(false);
@@ -523,10 +501,6 @@ describe('getServerConfig', () => {
   describe('feedbackEnabled', () => {
     beforeEach(() => clearEnv('FEEDBACK_ENABLED'));
 
-    it('should default to true (enabled)', () => {
-      expect(getServerConfig().feedbackEnabled).toBe(true);
-    });
-
     it('should be false when FEEDBACK_ENABLED=false', () => {
       process.env.FEEDBACK_ENABLED = 'false';
       expect(getServerConfig().feedbackEnabled).toBe(false);
@@ -547,10 +521,6 @@ describe('getServerConfig', () => {
 
   describe('auditLogsEnabled', () => {
     beforeEach(() => clearEnv('AUDIT_LOGS_ENABLED'));
-
-    it('should default to false (disabled)', () => {
-      expect(getServerConfig().auditLogsEnabled).toBe(false);
-    });
 
     it('should be true when AUDIT_LOGS_ENABLED=true', () => {
       process.env.AUDIT_LOGS_ENABLED = 'true';
@@ -579,10 +549,6 @@ describe('getServerConfig', () => {
   describe('logoStyle', () => {
     beforeEach(() => clearEnv('LOGO_STYLE'));
 
-    it('should default to "default"', () => {
-      expect(getServerConfig().logoStyle).toBe('default');
-    });
-
     it('should accept "white"', () => {
       process.env.LOGO_STYLE = 'white';
       expect(getServerConfig().logoStyle).toBe('white');
@@ -601,10 +567,6 @@ describe('getServerConfig', () => {
 
   describe('logoThemed', () => {
     beforeEach(() => clearEnv('LOGO_THEMED'));
-
-    it('should default to null (auto) so existing deployments keep their logo', () => {
-      expect(getServerConfig().logoThemed).toBeNull();
-    });
 
     it('should force on for the exact value "true"', () => {
       process.env.LOGO_THEMED = 'true';
@@ -626,10 +588,6 @@ describe('getServerConfig', () => {
 
   describe('defaultFontSize', () => {
     beforeEach(() => clearEnv('DEFAULT_FONT_SIZE'));
-
-    it('should default to "medium"', () => {
-      expect(getServerConfig().defaultFontSize).toBe('medium');
-    });
 
     it.each(['small', 'medium', 'large', 'x-large'] as const)(
       'should accept valid value "%s"',
@@ -664,10 +622,6 @@ describe('getServerConfig', () => {
   describe('defaultFontFamily', () => {
     beforeEach(() => clearEnv('DEFAULT_FONT_FAMILY'));
 
-    it('should default to "inter"', () => {
-      expect(getServerConfig().defaultFontFamily).toBe('inter');
-    });
-
     it.each(['inter', 'source-sans', 'ibm-plex', 'system'] as const)(
       'should accept valid value "%s"',
       (family) => {
@@ -690,10 +644,6 @@ describe('getServerConfig', () => {
   describe('defaultTheme', () => {
     beforeEach(() => clearEnv('DEFAULT_THEME'));
 
-    it('should default to "dark"', () => {
-      expect(getServerConfig().defaultTheme).toBe('dark');
-    });
-
     it.each(['light', 'legacy-light', 'dark', 'system', 'midnight', 'nord', 'tokyo', 'cyberpunk', 'tron', 'matrix'] as const)(
       'should accept valid value "%s"',
       (theme) => {
@@ -715,10 +665,6 @@ describe('getServerConfig', () => {
 
   describe('defaultGradientTheme', () => {
     beforeEach(() => clearEnv('DEFAULT_GRADIENT_THEME'));
-
-    it('should default to "default"', () => {
-      expect(getServerConfig().defaultGradientTheme).toBe('default');
-    });
 
     it.each(['default', 'neon', 'minimal', 'professional', 'ocean', 'sunset', 'cyberpunk', 'tron', 'matrix'] as const)(
       'should accept valid value "%s"',
@@ -743,10 +689,6 @@ describe('getServerConfig', () => {
 
   describe('showPoweredBy', () => {
     beforeEach(() => clearEnv('SHOW_POWERED_BY'));
-
-    it('should default to true', () => {
-      expect(getServerConfig().showPoweredBy).toBe(true);
-    });
 
     it('should be false when SHOW_POWERED_BY=false', () => {
       process.env.SHOW_POWERED_BY = 'false';
@@ -987,37 +929,7 @@ describe('getClientConfigScript (XSS safety)', () => {
   it('should only contain Config interface keys', () => {
     const script = getClientConfigScript();
     const parsed = JSON.parse(script);
-    const expectedKeys: (keyof Config)[] = [
-      'agentProtocol',
-      'ragUrl', 'isDev', 'isProd', 'ssoEnabled',
-      'ragEnabled', 'mongodbEnabled', 'credentialsEnabled', 'userConnectionsEnabled',
-      'tagline', 'description', 'appName', 'logoUrl', 'envBadge',
-      'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'seasonalThemePath', 'spinnerColor',
-      'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
-      'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
-      'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',
-      'allowBuiltinSkillMutation',
-      'auditLogsEnabled',
-      'actionAuditEnabled',
-      'auditLogBackend',
-      'defaultFontSize', 'defaultFontFamily', 'defaultTheme', 'defaultGradientTheme',
-      'dynamicAgentsUrl',
-      'autonomousAgentsEnabled',
-      'agenticAppsEnabled',
-      'reportProblemEnabled',
-      'provideFeedbackEnabled',
-      'jiraTicketEnabled', 'jiraTicketProject', 'jiraTicketLabel',
-      'githubTicketEnabled', 'githubTicketRepo', 'githubTicketLabel',
-      'ticketEnabled', 'ticketProvider',
-      'userInfoToolEnabled',
-      'oidcRequiredGroup',
-      'oktaSyncEnabled',
-      'scheduleEditorAgentId',
-      'schedulerAdminOnly',
-      'schedulerEnabled',
-        'uiDebugLogging',
-    ];
-    expect(Object.keys(parsed).sort()).toEqual(expectedKeys.sort());
+    expect(Object.keys(parsed).sort()).toEqual(expectedConfigKeys);
   });
 });
 
@@ -1045,8 +957,13 @@ describe('client-side config (window.__APP_CONFIG__)', () => {
       expect(getWindowConfig()).toBeUndefined();
       // In jsdom, window is defined, so getConfig reads from window
       expect(getConfig('appName')).toBe('CAIPE');
+      expect(getConfig('ragUrl')).toBe('http://localhost:9446');
       expect(getConfig('ssoEnabled')).toBe(false);
+      expect(getConfig('ragEnabled')).toBe(true);
+      expect(getConfig('mongodbEnabled')).toBe(false);
       expect(getConfig('storageMode')).toBe('localStorage');
+      expect(getConfig('logoStyle')).toBe('default');
+      expect(getConfig('spinnerColor')).toBeNull();
     });
 
     it('should return injected values when window.__APP_CONFIG__ is set', () => {
@@ -1262,40 +1179,6 @@ describe('edge cases', () => {
       const script = getClientConfigScript();
       const parsed = JSON.parse(script);
       expect(parsed.tagline).toBe('{"key":"value"}');
-    });
-  });
-
-  describe('Config type safety', () => {
-    it('getConfig should return correct types for boolean keys', () => {
-      const sso: boolean = getConfig('ssoEnabled');
-      expect(typeof sso).toBe('boolean');
-
-      const rag: boolean = getConfig('ragEnabled');
-      expect(typeof rag).toBe('boolean');
-
-      const mongo: boolean = getConfig('mongodbEnabled');
-      expect(typeof mongo).toBe('boolean');
-    });
-
-    it('getConfig should return correct types for string keys', () => {
-      const name: string = getConfig('appName');
-      expect(typeof name).toBe('string');
-
-      const url: string = getConfig('ragUrl');
-      expect(typeof url).toBe('string');
-    });
-
-    it('getConfig should return correct type for nullable keys', () => {
-      const spinner: string | null = getConfig('spinnerColor');
-      expect(spinner === null || typeof spinner === 'string').toBe(true);
-    });
-
-    it('getConfig should return correct type for union keys', () => {
-      const mode: 'mongodb' | 'localStorage' = getConfig('storageMode');
-      expect(['mongodb', 'localStorage']).toContain(mode);
-
-      const style: 'default' | 'white' = getConfig('logoStyle');
-      expect(['default', 'white']).toContain(style);
     });
   });
 

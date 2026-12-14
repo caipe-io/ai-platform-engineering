@@ -5,9 +5,8 @@ import { test, expect } from "./identity-group-rebac-fixture";
 // stack has none; set E2E_WEBEX_BOT_ID to run them against a stack that does.
 const WEBEX_BOT_ID = process.env.E2E_WEBEX_BOT_ID ?? "";
 
-test.describe("@rbac Webex space ReBAC", () => {
-  test("admins can grant a space an agent and check access", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
+test.describe("@rbac Webex space ReBAC", { tag: "@admin-only" }, () => {
+  test("admins can grant a space an agent and check access", async ({ apiContext }) => {
     test.skip(!WEBEX_BOT_ID, "Set E2E_WEBEX_BOT_ID to a configured Webex bot");
     const botQuery = `?bot_id=${encodeURIComponent(WEBEX_BOT_ID)}`;
 
@@ -51,8 +50,7 @@ test.describe("@rbac Webex space ReBAC", () => {
     expect(checkBody.data?.reason).toBe("allowed");
   });
 
-  test("access-check returns denied before any grant is written", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
+  test("access-check returns denied before any grant is written", async ({ apiContext }) => {
     test.skip(!WEBEX_BOT_ID, "Set E2E_WEBEX_BOT_ID to a configured Webex bot");
 
     const workspaceId = "CAIPE";
@@ -77,9 +75,7 @@ test.describe("@rbac Webex space ReBAC", () => {
     expect(body.data?.reason).toBe("missing_space_grant");
   });
 
-  test("admin access-check route is removed", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
-
+  test("admin access-check route is removed", async ({ apiContext }) => {
     // /api/admin/webex/spaces/.../access-check was deleted in this PR;
     // the runtime route at /api/integrations/... is the only check endpoint.
     const workspaceId = "CAIPE";
