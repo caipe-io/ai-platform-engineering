@@ -8,7 +8,7 @@ import { DEV_AUTH_SUBJECT } from "@/lib/auth/dev-auth-provider";
 import { opaqueSecretDigest, randomOpaqueSecret } from "@/lib/auth/opaque-secret";
 import { BUILTIN_LOCKED_MESSAGE, canMutateBuiltinSkill } from "@/lib/builtin-skill-policy";
 import { getConfig, getServerConfig } from "@/lib/config";
-import { normalizeLegacyDynamicAgentModel, normalizeRagCollectionIds, readDynamicAgentConfig, requireSubagentSelection, validateRagCollectionSelection } from "@/lib/dynamic-agent-config.server";
+import { normalizeLegacyDynamicAgentModel, normalizeRagCollectionIds, readDynamicAgentConfig, requireSubagentSelection, validateAgentTextFields, validateRagCollectionSelection } from "@/lib/dynamic-agent-config.server";
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { isPlatformChangeId } from "@/lib/platform-mcp/change-id";
 import { authorizePlatformBotDecision, isBotAgentOwner, isPlatformBotCall, requireBotAgentOwner, type PlatformBotReviewScope, type PlatformBotSurface, type SlackReviewThread } from "@/lib/platform-mcp/bot-chat.server";
@@ -309,6 +309,7 @@ export function validatePlatformChangeInput(input: unknown): PlatformChangeInput
     throw new ApiError("subagents must be an array of agent references.", 400, "PLATFORM_AGENT_SUBAGENT_FIELDS");
   }
 
+  if (kind === "agent") validateAgentTextFields(changes);
   if (acceptsOwnerTeam) {
     if (typeof changes.owner_team_slug !== "string" || !changes.owner_team_slug.trim()) {
       throw new ApiError("Choose an eligible owner team before proposing a new agent.", 400, "PLATFORM_AGENT_TEAM_REQUIRED");
@@ -919,7 +920,8 @@ export async function createPlatformChange(input: PlatformChangeInput & {
     kind, operation, resourceId, changes, reason, diff,
     ...(cloneFromAgentId && { cloneFromAgentId, clone_source_revision: cloneSourceRevision }),
     ...(botReview && botPreview && {
-      bot_review: { ...botReview, code_hash: opaqueSecretDigest(botPreview.confirmation_code), resume_turn: true,
+      bot_review: { ...botReview, code_hash: opaqueSecretDigest(botPreview.confirmation_code),
+        ...(!botReview.shared && { resume_turn: true }),
         ...(botPreview.slack_buttons && { slack_buttons: true }), ...(sharedPromptAppend && { prompt_append: true }) },
     }),
     actor_subject: actor.subject,

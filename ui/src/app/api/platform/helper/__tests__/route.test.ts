@@ -443,6 +443,22 @@ it("restores an inline review pause and resumes the original turn after the auth
   ]);
 });
 
+it.each(["platform_review_already_resumed", "runtime_error"])("closes only a missing checkpoint after a terminal decision (%s)", async code => {
+  const paused = { content: "", pendingReview: { changeId, interruptId: "interrupt" } };
+  mockFindFirstTurn.mockResolvedValueOnce({ reply: paused });
+  mockReadPlatformChange.mockResolvedValueOnce({ status: "expired" });
+  mockProxy.mockResolvedValueOnce(streamFrames([["RUN_ERROR", { code }]]));
+  const result = await (await ask({ message: undefined, resume_change_id: changeId })).text();
+  if (code === "runtime_error") {
+    expect(result).toContain("RUN_ERROR");
+    expect(result).not.toContain("RUN_FINISHED");
+  } else {
+    expect(result).toContain("RUN_FINISHED");
+    expect(result).not.toContain("RUN_ERROR");
+    expect(JSON.stringify(mockUpdate.mock.calls)).toContain("no longer paused");
+  }
+});
+
 it("blocks a review resume until the matching proposal is resolved", async () => {
   const input = { message: undefined, resume_change_id: changeId };
   expect((await ask(input)).status).toBe(409);

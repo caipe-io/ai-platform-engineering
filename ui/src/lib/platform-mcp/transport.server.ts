@@ -113,7 +113,7 @@ export async function platformMcpPost(request: NextRequest, internal = false) {
           ? params.protocolVersion : DEFAULT_PROTOCOL,
         serverInfo: { name: "caipe-platform", title: "CAIPE Platform", version: "1.0.0" },
         capabilities: { tools: {} },
-        instructions: "Show the proposed changes inline. Apply only through an explicit human confirmation. If this client cannot confirm in-app, ask the user to paste the review command into CAIPE Helper.",
+        instructions: "Show the proposed changes inline. Apply only through an explicit human confirmation. Give the user the returned review_url to open in their signed-in browser. They can also paste the review command into CAIPE Helper if enabled.",
       } });
     case "ping":
       return rpc(id, { result: {} });

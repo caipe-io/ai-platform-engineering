@@ -59,6 +59,15 @@ export async function requireSubagentSelection(
   }
 }
 
+export function validateAgentTextFields(fields: Record<string, unknown>): void {
+  for (const field of ["name", "system_prompt"]) {
+    const value = fields[field];
+    if (Object.hasOwn(fields, field) && (typeof value !== "string" || !value.trim())) {
+      throw new ApiError(`${field} must be a non-empty string`, 400, "INVALID_AGENT_TEXT");
+    }
+  }
+}
+
 export function normalizeRagCollectionIds(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) {

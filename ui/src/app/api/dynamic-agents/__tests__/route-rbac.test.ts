@@ -1241,6 +1241,46 @@ describe("dynamic agents RBAC routes", () => {
     expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
   });
 
+  it("refuses to clear a required system prompt on direct updates", async () => {
+    const findOneAndUpdate = jest.fn();
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue({ _id: "agent-existing" }), findOneAndUpdate });
+    const { PUT } = await import("../route");
+    const response = await PUT(request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ system_prompt: null }),
+    }));
+    expect(response.status).toBe(400);
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("clears knowledge scopes in both the saved agent and its published runtime", async () => {
+    const existing = {
+      _id: "agent-existing", name: "Example", system_prompt: "Example", model: { id: "example", provider: "example" },
+      datasource_ids: ["source-a"], rag_collection_ids: ["collection-a"],
+    };
+    const findOneAndUpdate = jest.fn().mockResolvedValue(existing);
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue(existing), findOneAndUpdate });
+    const update = request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ datasource_ids: null, rag_collection_ids: null }),
+    });
+    const { platformResourceRevision, setExpectedPlatformRevision } = await import("@/lib/platform-resource-state.server");
+    setExpectedPlatformRevision(update, platformResourceRevision("agent", existing));
+    const previous = process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED;
+    process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
+    mockProxyHarnessEngine.mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { version: { version: 2 }, record: { revision: 2 } } }));
+    try {
+      const { PUT } = await import("../route");
+      expect((await PUT(update)).status).toBe(200);
+      expect(findOneAndUpdate.mock.calls[0][1].$unset).toEqual({ datasource_ids: "", rag_collection_ids: "" });
+      const runtime = JSON.parse(mockProxyHarnessEngine.mock.calls[1][3].body).blueprint.harness.options.runtime;
+      expect(runtime).not.toHaveProperty("datasource_ids");
+      expect(runtime).not.toHaveProperty("rag_collection_ids");
+    } finally {
+      if (previous === undefined) delete process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED;
+      else process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = previous;
+    }
+  });
+
   it("preserves other built-in tool settings when applying a reviewed toggle", async () => {
     const builtinTools = { fetch_url: { enabled: false, allowed_domains: "example.test" }, wait: { enabled: true } };
     const existingAgent = { _id: "agent-existing", name: "Existing agent", builtin_tools: builtinTools };

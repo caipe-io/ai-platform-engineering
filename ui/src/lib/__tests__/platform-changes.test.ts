@@ -448,10 +448,18 @@ it("limits Slack buttons to the agent owner and binds decisions to the original 
   expect((await decide(request(BOT_DECISION, approval, bearer))).status).toBe(403);
   expect(mockMutation).not.toHaveBeenCalled();
   resource.owner_subject = SUBJECT;
-  expect((await decide(request(BOT_DECISION, approval, bearer))).status).toBe(200);
+  const saved = await decide(request(BOT_DECISION, approval, bearer));
+  expect(saved.status).toBe(200);
+  expect((await saved.json()).data).not.toHaveProperty("resume");
   expect((await decide(request(BOT_DECISION, approval, bearer))).status).toBe(200);
   expect(resource.enabled).toBe(false);
   expect(mockMutation).toHaveBeenCalledTimes(1);
+});
+
+it.each([null, "", "   ", 42])("rejects an invalid prompt %p before review", async (system_prompt) => {
+  const response = await propose(request(ROUTE, { ...update, changes: { system_prompt } }));
+  expect(response.status).toBe(400);
+  expect(mockMutation).not.toHaveBeenCalled();
 });
 
 it.each(["slack", "webex"] as const)("keeps saved prompts and knowledge selections out of shared %s reviews", async (surface) => {

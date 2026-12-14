@@ -127,6 +127,42 @@ async def test_real_deep_agent_pauses_then_resumes_from_native_checkpoint() -> N
     assert not (await graph.aget_state({"configurable": {"thread_id": "native-thread"}})).interrupts
 
 
+async def test_shared_review_does_not_pause_another_participant(monkeypatch: pytest.MonkeyPatch) -> None:
+    change_id = "chg_20000000-0000-0000-0000-000000000000"
+    monkeypatch.setattr(platform_mcp, "_call_platform_mcp", AsyncMock(return_value={
+        "change_id": change_id, "status": "pending", "confirmation_code": "012345abcdef",
+        "diff": "+Example", "shared": True, "slack_buttons": True,
+    }))
+    tools = platform_mcp.build_bot_platform_tools("https://example.test", "example-agent")
+    args = {"kind": "agent", "operation": "update", "changes": {"append_prompt_instruction": "Example"}, "reason": "Example"}
+    model = ToolModel(responses=[
+        AIMessage(content="", tool_calls=[{"name": "propose_bot_platform_change", "args": args, "id": "proposal-call"}]),
+        AIMessage(content="Another answer"),
+    ])
+    saver = MemorySaver()
+    graph = create_deep_agent(model, tools=tools, middleware=[PlatformChangeReviewMiddleware()], checkpointer=saver)
+    thread = "shared-thread"
+    bearer = platform_chat_token.set("example-owner")
+    ticket = platform_bot_chat_ticket.set("a" * 64)
+    try:
+        with platform_mcp.helper_proposal_scope():
+            started = "".join([
+                frame async for frame in runtime_for(graph).stream("Propose", thread, "owner@example.test", None, AGUIStreamEncoder())
+            ])
+        assert "slack_buttons" in started and change_id in started
+        assert "Another answer" not in started
+        assert not (await graph.aget_state({"configurable": {"thread_id": thread}})).interrupts
+    finally:
+        platform_bot_chat_ticket.reset(ticket)
+        platform_chat_token.reset(bearer)
+
+    participant = runtime_for(create_deep_agent(model, tools=[], middleware=[PlatformChangeReviewMiddleware()], checkpointer=saver))
+    response = "".join([
+        frame async for frame in participant.stream("Question", thread, "second@example.test", None, AGUIStreamEncoder())
+    ])
+    assert "Another answer" in response
+
+
 @pytest.mark.parametrize(("tool_name", "pending_status", "decision", "bot"), [
     ("propose_platform_change", "pending", "applied", False),
     ("propose_agent_prompt_edit", "awaiting_review", "expired", False),

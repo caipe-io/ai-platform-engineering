@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain.agents.middleware.types import hook_config
 from langchain_core.messages import ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
@@ -47,6 +48,7 @@ def platform_review_change_id(value: object) -> str | None:
 
 
 class PlatformChangeReviewMiddleware(AgentMiddleware):
+    @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
         if not platform_review_turn():
             return None
@@ -62,6 +64,9 @@ class PlatformChangeReviewMiddleware(AgentMiddleware):
                 continue
             change_id = proposal.get("change_id")
             if isinstance(change_id, str) and _CHANGE_ID.fullmatch(change_id):
+                # A shared conversation must remain usable while its owner reviews the separate proposal.
+                if proposal.get("shared") is True and message.name == "propose_bot_platform_change":
+                    return {"jump_to": "end"}
                 proposals.append((message, change_id))
 
         resolved: list[ToolMessage] = []

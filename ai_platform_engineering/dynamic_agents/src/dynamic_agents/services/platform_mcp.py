@@ -89,6 +89,7 @@ _OWNER_TEAM_HINT = (
     "Set changes.owner_team_slug to its returned resource_id."
 )
 _PLATFORM_PROPOSAL_VALIDATION_ERRORS = {
+    "INVALID_AGENT_TEXT": "Set name and system_prompt to nonempty strings when providing them.",
     "PLATFORM_AGENT_MODEL_FIELDS": (
         "Set changes.model to an object with id and provider, using resource_id and provider from model discovery. "
         "Keep the selected model when correcting the proposal."

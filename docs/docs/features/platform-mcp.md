@@ -50,8 +50,9 @@ only the agent owner who requested the change sees **Approve** and **Reject**.
 After the decision, the same message shows the outcome below the diff. In Webex,
 the owner mentions the bot with the confirmation command and gets the outcome
 as a reply in the thread. The platform checks ownership again before applying
-the change. After approval or rejection, the agent resumes the paused turn in
-the original thread and can prepare further changes for review.
+the change. In a shared thread, other participants can keep asking questions
+while the owner reviews the proposal. In direct messages, approval or rejection
+resumes the paused turn.
 
 Approved public crawls connect directly to validated public addresses and keep
 the original hostname for HTTP and TLS. Redirects and retries stay within the
@@ -109,15 +110,16 @@ can discover OAuth from the Streamable HTTP endpoint at `/api/mcp`.
 
 Ask the helper or connected client to prepare a change. Review the before and
 after values in the conversation. In the helper, choose **Apply change** or
-**Discard proposal** on the proposal. From an external client, paste its
-`Review chg_…` command into your signed-in CAIPE helper to open the same
-proposal in chat. CAIPE checks current permissions and the target revision
+**Discard proposal** on the proposal. From an external client, open the
+returned review link in your signed-in browser. This works even when the
+Helper is disabled. You can also paste `Review chg_…` into the Helper. CAIPE checks current permissions and the target revision
 again at apply time. Pending proposals expire after 24 hours.
 The helper can correct validation errors in the same turn and can save one
 proposal per turn.
-The run pauses when a proposal is ready. Apply or discard it to resume the same
+The Helper pauses when a proposal is ready. Apply or discard it to resume the same
 turn. The Helper checks the result and continues any remaining steps. Each
-subsequent change pauses for review.
+subsequent change pauses for review. If the runtime no longer has the paused
+turn, check the saved proposal for its outcome and send a new message.
 
 The helper can show the current prompt of an agent you can view in the Agents
 workspace, including a deployment-configured default. Deployment-configured

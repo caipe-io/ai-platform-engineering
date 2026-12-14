@@ -251,7 +251,7 @@ describe("Platform MCP transport", () => {
     expect(await forwarded.json()).toEqual(arguments_);
     const result = (await response.json()).result;
     expect(JSON.parse(result.content[0].text)).toMatchObject({ review, review_command: `Review ${changeId}` });
-    expect(result.content[0].text).not.toContain("/platform/changes");
+    expect(JSON.parse(result.content[0].text).review_url).toBe(`https://caipe.example.com/platform/changes/${changeId}`);
   });
 
   it("drops upstream errors and rejects inputs outside the published schema", async () => {

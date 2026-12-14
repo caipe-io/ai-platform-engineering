@@ -70,6 +70,17 @@ export function redactHelperStream(
       const data = frame.split("\n").filter(line => line.startsWith("data: ")).map(line => line.slice(6)).join("\n");
       if (!data) continue;
       const event = JSON.parse(data) as Record<string, unknown>;
+      // A terminal decision can outlive the runtime checkpoint. Close only
+      // this saved pause, without replaying the write or inferring its result.
+      if (resuming && !finished && event.type === "RUN_ERROR" && event.code === "platform_review_already_resumed") {
+        const messageId = `${conversationId}-review-ended`;
+        emit("TEXT_MESSAGE_START", { messageId, role: "assistant" });
+        emit("TEXT_MESSAGE_CONTENT", { messageId, delta: "This turn is no longer paused. Check the review for its outcome and send a new message to continue." });
+        emit("TEXT_MESSAGE_END", { messageId });
+        event.type = "RUN_FINISHED";
+        delete event.message;
+        delete event.code;
+      }
       const type = event.type;
       if (typeof type !== "string" || !/^[A-Z_]+$/.test(type)) continue;
       if (type === "RUN_STARTED" && admitTurn) {

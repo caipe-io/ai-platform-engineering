@@ -93,6 +93,7 @@ const toolErrors: Record<number, string> = {
 };
 const ownerTeamHint = "Choose an eligible owner team with list_platform_resources(kind=owner_team). Set changes.owner_team_slug to its returned resource_id.";
 const proposalValidationErrors = {
+  INVALID_AGENT_TEXT: "Set name and system_prompt to nonempty strings when providing them.",
   PLATFORM_AGENT_MODEL_FIELDS: "Set changes.model to {id, provider}, using resource_id and provider from model discovery.",
   PLATFORM_AGENT_TEAM_REQUIRED: ownerTeamHint,
   PLATFORM_AGENT_TEAM_FIELD: ownerTeamHint,
@@ -231,6 +232,7 @@ export async function callPlatformTool(name: string, input: JsonObject, context:
         } : null,
         ...(isObject(data.review) && { review: data.review }),
         ...(data.status === "pending" && !context.identity.botReview && {
+          review_url: new URL(`/platform/changes/${data.change_id}`, context.origin).href,
           review_command: `Review ${data.change_id}`,
         }),
       });

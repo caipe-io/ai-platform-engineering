@@ -18,7 +18,7 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
-import { normalizeRagCollectionIds, requireSubagentSelection, validateRagCollectionSelection } from "@/lib/dynamic-agent-config.server";
+import { normalizeRagCollectionIds, requireSubagentSelection, validateAgentTextFields, validateRagCollectionSelection } from "@/lib/dynamic-agent-config.server";
 import { readRemoteAgentRegistry } from "@/lib/remote-agent-registry.server";
 import { normalizeHarnessId } from "@/lib/agent-presentation";
 import { withAgentMutationLock } from "@/lib/agent-mutation-lock";
@@ -627,6 +627,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   const body = await request.json();
 
+  validateAgentTextFields(body);
   if (!body.name || typeof body.name !== "string") {
     throw new ApiError("Agent name is required", 400);
   }
@@ -893,6 +894,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
       403,
     );
   }
+  validateAgentTextFields(body);
   const hasExpectedRevision = requireExpectedPlatformRevision(request, "agent", agent);
 
   // Build update with explicit field allowlist
@@ -1158,7 +1160,9 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     const availabilityOnly = nextHarnessId !== "dynamic_agents" && body.harness_save === undefined &&
       !isTransferRequest && Object.keys(updateData).every(field => ["enabled", "updated_at"].includes(field)) &&
       typeof updateData.enabled === "boolean" && Object.keys(unsetData).length === 0;
-    const execution = availabilityOnly ? null : await prepareAgentExecution({ ...current, ...updateData }, requireStableSubject(session), body.harness_save);
+    const published: Record<string, unknown> = { ...current, ...updateData };
+    for (const field of Object.keys(unsetData)) delete published[field];
+    const execution = availabilityOnly ? null : await prepareAgentExecution(published, requireStableSubject(session), body.harness_save);
     if (execution) updateData.execution_blueprint_version = execution.version;
 
     // Resolve the unlinked SA grant state whenever the Everyone grant is being
