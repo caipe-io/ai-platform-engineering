@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import requests
+import pytest
 
 from ai_platform_engineering.integrations.slack_bot.utils.slack_agent_routes import (
     SlackAgentRouteResolver,
+    SlackThreadRouteError,
     slack_agent_route_mode,
     slack_workspace_ref,
 )
@@ -50,6 +54,63 @@ class _Response:
 
     def json(self) -> dict[str, object]:
         return self._payload
+
+
+@pytest.mark.parametrize(
+    ("route_workspace", "grant_workspace", "mode", "eligible"),
+    [
+        ("primary", "primary", "service_account", True),
+        ("primary", "primary", "obo_user", False),
+        ("primary", "unknown", "service_account", False),
+        ("unknown", "primary", "service_account", False),
+    ],
+)
+def test_feedback_metadata_requires_exact_service_account_route(
+    route_workspace: str, grant_workspace: str, mode: str, eligible: bool,
+) -> None:
+    collection = _Collection([{
+        "workspace_id": route_workspace,
+        "channel_id": "CEXAMPLE",
+        "agent_id": "example-agent",
+        "status": "active",
+        "execution_identity": {"mode": mode, "service_account_sub": "example-account"},
+        "feedback_suggestions": True,
+        "channel_instructions": "Use the default region.",
+    }])
+    resolver = SlackAgentRouteResolver(
+        collection_factory=lambda: collection,
+        openfga_agent_ids_factory=lambda workspace, _: ["example-agent"] if workspace == grant_workspace else [],
+    )
+
+    binding = resolver.binding_for(workspace_id="primary", channel_id="CEXAMPLE", agent_id="example-agent")
+
+    assert binding is not None
+    assert binding.feedback_suggestions is eligible
+    assert binding.channel_instructions == ("Use the default region." if eligible else "")
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"channel_id": "CSECONDARY"},
+        {"workspace_id": "secondary"},
+        {"thread_owner_agent_id": "other-agent"},
+    ],
+)
+def test_thread_owner_lookup_rejects_incompatible_conversations(monkeypatch, metadata: dict) -> None:
+    resolver = SlackAgentRouteResolver()
+    primary = {"workspace_id": "primary", "channel_id": "CPRIMARY", "thread_ts": "1700000000.000001"}
+    client = MagicMock()
+    collection = client.__getitem__.return_value.__getitem__.return_value
+    collection.find_one.return_value = {
+        "client_type": "slack",
+        "participants": [{"type": "agent", "id": "example-agent"}],
+        "metadata": {**primary, **metadata},
+    }
+    monkeypatch.setattr(resolver, "_get_client", lambda: client)
+
+    with pytest.raises(SlackThreadRouteError):
+        resolver.thread_owner_for(**primary)
 
 
 def test_slack_agent_route_mode_defaults_to_static_config(monkeypatch) -> None:

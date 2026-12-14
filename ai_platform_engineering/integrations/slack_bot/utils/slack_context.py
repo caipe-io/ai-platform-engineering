@@ -15,6 +15,7 @@ from typing import List, Dict, Any, Optional
 from loguru import logger
 
 from .prompt_proposal import parse_slack_prompt_decision
+from .scoring import parse_thread_correction
 
 APP_NAME = os.environ.get("SLACK_INTEGRATION_APP_NAME", os.environ.get("APP_NAME", "CAIPE"))
 
@@ -108,7 +109,8 @@ def build_thread_context(app, channel_id: str, thread_ts: str, current_message: 
   conversation_lines.append("---")
 
   for msg in messages:
-    if parse_slack_prompt_decision(msg.get("text"), bot_user_id):
+    if (parse_slack_prompt_decision(msg.get("text"), bot_user_id) or
+        parse_thread_correction(msg.get("text"), bot_user_id) is not None):
       continue
     full_text = extract_message_text(msg)
 
@@ -176,7 +178,8 @@ def build_delta_context(
   ]
 
   for msg in new_messages:
-    if parse_slack_prompt_decision(msg.get("text"), bot_user_id):
+    if (parse_slack_prompt_decision(msg.get("text"), bot_user_id) or
+        parse_thread_correction(msg.get("text"), bot_user_id) is not None):
       continue
     full_text = extract_message_text(msg)
     if not full_text.strip():

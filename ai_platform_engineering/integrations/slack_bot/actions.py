@@ -13,7 +13,7 @@ from authorization import _bind_obo_for_handler, linked_review_bearer
 from channel_routing import _resolve_escalation
 from conversation import _call_ai, _resolve_conversation_id, resume_platform_review
 from handler_dependencies import ActionDependencies
-from sse_client import SSEClient
+from sse_client import AgentAccessDeniedError, SSEClient
 from utils import ai, slack_context, utils
 from utils.config_models import Config
 from utils.escalation import execute_escalation
@@ -26,7 +26,13 @@ from utils.prompt_proposal import (
   slack_review_action,
   submit_prompt_decision,
 )
-from utils.scoring import regenerate_requested, submit_feedback_score
+from utils.scoring import (
+  FeedbackResult,
+  feedback_suggestion_workspace,
+  is_slack_timestamp,
+  regenerate_requested,
+  submit_feedback_score,
+)
 from utils.session_manager import SessionManager
 
 
@@ -181,6 +187,8 @@ def handle_caipe_feedback(
     message = body.get("message", {})
     message_ts = message.get("ts")
     thread_ts = message.get("thread_ts") or message_ts
+    if not user_id or not channel_id or not thread_ts:
+      return
 
     actions = body.get("actions", [])
     if not actions:
@@ -194,25 +202,35 @@ def handle_caipe_feedback(
     is_positive = feedback_type == "positive"
 
     feedback_value = "thumbs_up" if is_positive else "thumbs_down"
-    conversation_id = _resolve_conversation_id(thread_ts, channel_id, agent_id)
-    submit_feedback_score(
-      thread_ts=thread_ts,
-      user_id=user_id,
-      channel_id=channel_id,
-      feedback_value=feedback_value,
-      slack_client=client,
-      session_manager=session_manager,
-      config=config,
-      conversation_id=conversation_id,
-      message_ts=message_ts,
-    )
+    feedback = FeedbackResult()
+    try:
+      workspace_id = None
+      if not is_positive and is_slack_timestamp(message_ts):
+        team_id = (body.get("team") or {}).get("id") or (context or {}).get("team_id")
+        workspace_id = feedback_suggestion_workspace(team_id, channel_id, agent_id)
+      feedback_only = (context or {}).get("slack_feedback_only")
+      conversation_id = None if workspace_id or feedback_only else _resolve_conversation_id(thread_ts, channel_id, agent_id)
+      feedback = submit_feedback_score(
+        thread_ts=thread_ts,
+        user_id=user_id,
+        channel_id=channel_id,
+        feedback_value=feedback_value,
+        slack_client=client,
+        session_manager=session_manager,
+        config=config,
+        conversation_id=conversation_id,
+        message_ts=message_ts,
+        **({"workspace_id": workspace_id, "agent_id": agent_id} if workspace_id else {}),
+      )
+    except Exception as exc:
+      logger.warning("Could not record Slack thumb feedback (type={})", type(exc).__name__)
 
     if is_positive:
       client.chat_postEphemeral(
         channel=channel_id,
         user=user_id,
         thread_ts=thread_ts,
-        text="Thanks for the feedback! Glad it was helpful.",
+        text="Thanks for the feedback! Glad it was helpful." if feedback.saved else feedback.acknowledgment,
       )
     else:
       action_value = f"{channel_id}|{thread_ts}|{message_ts}|{agent_id}"
@@ -244,12 +262,12 @@ def handle_caipe_feedback(
     logger.exception(f"Error handling feedback: {e}")
 
 
-def handle_feedback_more_detail(ack: Any, body: dict[str, Any], client: Any) -> None:
-  _open_feedback_modal(ack, body, client, feedback_type="needs_detail")
+def handle_feedback_more_detail(ack: Any, body: dict[str, Any], client: Any, context: Any = None) -> None:
+  _open_feedback_modal(ack, body, client, feedback_type="needs_detail", context=context)
 
 
-def handle_feedback_less_verbose(ack: Any, body: dict[str, Any], client: Any) -> None:
-  _open_feedback_modal(ack, body, client, feedback_type="too_verbose")
+def handle_feedback_less_verbose(ack: Any, body: dict[str, Any], client: Any, context: Any = None) -> None:
+  _open_feedback_modal(ack, body, client, feedback_type="too_verbose", context=context)
 
 
 def handle_caipe_retry(
@@ -515,13 +533,21 @@ _REGEN_INSTRUCTIONS = {
 
 
 def _open_feedback_modal(
-  ack: Any, body: dict[str, Any], client: Any, feedback_type: str
+  ack: Any, body: dict[str, Any], client: Any, feedback_type: str, context: Any = None,
 ) -> None:
   ack()
   try:
     trigger_id = body.get("trigger_id")
     action = body.get("actions", [{}])[0]
     value = action.get("value", "")
+    parts = value.split("|")
+    team_id = (body.get("team") or {}).get("id") or (context or {}).get("team_id")
+    suggestion_enabled = len(parts) == 4 and feedback_suggestion_workspace(team_id, parts[0], parts[3])
+    disclosure = (
+      "Written corrections here go to the agent owner for review. Check the box below if you also want another answer."
+      if suggestion_enabled else
+      f"Your feedback is recorded either way. {APP_NAME} will only generate a new response if you tick the box below."
+    )
 
     copy = _FEEDBACK_MODAL_COPY.get(feedback_type, _FEEDBACK_MODAL_COPY["other"])
 
@@ -535,7 +561,7 @@ def _open_feedback_modal(
         "submit": {"type": "plain_text", "text": "Submit"},
         "close": {"type": "plain_text", "text": "Cancel"},
         "blocks": [
-          {"type": "section", "text": {"type": "mrkdwn", "text": f"Your feedback is recorded either way. {APP_NAME} will only generate a new response if you tick the box below."}},
+          {"type": "section", "text": {"type": "mrkdwn", "text": disclosure}},
           {
             "type": "input",
             "block_id": "correction_input",
@@ -571,12 +597,12 @@ def _open_feedback_modal(
     logger.exception(f"Error opening feedback modal: {e}")
 
 
-def handle_feedback_wrong_answer(ack: Any, body: dict[str, Any], client: Any) -> None:
-  _open_feedback_modal(ack, body, client, feedback_type="wrong_answer")
+def handle_feedback_wrong_answer(ack: Any, body: dict[str, Any], client: Any, context: Any = None) -> None:
+  _open_feedback_modal(ack, body, client, feedback_type="wrong_answer", context=context)
 
 
-def handle_feedback_other(ack: Any, body: dict[str, Any], client: Any) -> None:
-  _open_feedback_modal(ack, body, client, feedback_type="other")
+def handle_feedback_other(ack: Any, body: dict[str, Any], client: Any, context: Any = None) -> None:
+  _open_feedback_modal(ack, body, client, feedback_type="other", context=context)
 
 
 def _regen_message_text(feedback_type: str, comment: str) -> str:
@@ -622,19 +648,33 @@ def handle_feedback_modal_submission(
     agent_id = parts[3] if len(parts) > 3 else ""
     feedback_type = parts[4] if len(parts) > 4 else "other"
 
-    if not channel_id or not thread_ts:
+    if not channel_id or not thread_ts or not user_id:
       return
 
     values = view.get("state", {}).get("values", {})
-    comment = values.get("correction_input", {}).get("correction_text", {}).get("value", "") or ""
+    comment = (values.get("correction_input", {}).get("correction_text", {}).get("value", "") or "").strip()
 
     # Opt-in: feedback is always recorded; the bot only regenerates if the user
     # ticked the (off-by-default) "Attempt to regenerate" checkbox.
-    regenerate = regenerate_requested(values)
+    feedback_only = (context or {}).get("slack_feedback_only")
+    regenerate = not feedback_only and regenerate_requested(values)
 
-    conversation_id = _resolve_conversation_id(thread_ts, channel_id, agent_id)
+    workspace_id = (
+      feedback_suggestion_workspace(team_id or (context or {}).get("team_id"), channel_id, agent_id)
+      if comment and is_slack_timestamp(message_ts) else None
+    )
+    conversation_id = None
+    if not workspace_id and not feedback_only:
+      try:
+        conversation_id = _resolve_conversation_id(thread_ts, channel_id, agent_id)
+      except Exception as exc:
+        logger.warning("Could not resolve Slack feedback conversation (type={})", type(exc).__name__)
+        client.chat_postEphemeral(
+          channel=channel_id, user=user_id, thread_ts=thread_ts, text=FeedbackResult().acknowledgment,
+        )
+        return
 
-    submit_feedback_score(
+    feedback = submit_feedback_score(
       thread_ts=thread_ts,
       user_id=user_id,
       channel_id=channel_id,
@@ -645,19 +685,30 @@ def handle_feedback_modal_submission(
       conversation_id=conversation_id,
       comment=comment or None,
       message_ts=message_ts,
+      **({"workspace_id": workspace_id, "agent_id": agent_id} if workspace_id else {}),
     )
 
-    if not regenerate:
+    if workspace_id or not regenerate or not feedback.saved:
       client.chat_postEphemeral(
         channel=channel_id,
         user=user_id,
         thread_ts=thread_ts,
-        text="Got it! Your feedback was recorded.",
+        text=feedback.acknowledgment,
       )
+
+    if not regenerate:
       return
 
-    # No acknowledgment ephemeral here: the user explicitly ticked the box, and
-    # the regenerated response arriving in-thread is self-evident.
+    if not conversation_id:
+      try:
+        conversation_id = _resolve_conversation_id(thread_ts, channel_id, agent_id)
+      except AgentAccessDeniedError:
+        client.chat_postEphemeral(
+          channel=channel_id, user=user_id, thread_ts=thread_ts,
+          text="You don't have access to regenerate this response.",
+        )
+        return
+
     channel_config = config.channels.get(channel_id)
     esc_config = _resolve_escalation(channel_config, agent_id=agent_id or None, channel_id=channel_id)
 

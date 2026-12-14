@@ -36,6 +36,17 @@ AuditEventWriter = Callable[[dict[str, Any]], None]
 OpenFgaAgentIdsFactory = Callable[[str, str], list[str]]
 
 
+class DatabaseAgentBinding(AgentBinding):
+    """A channel-agent binding with owner-managed route metadata."""
+
+    feedback_suggestions: bool = False
+    channel_instructions: str = ""
+
+
+class SlackThreadRouteError(RuntimeError):
+    """The bot could not establish the identity of an existing Slack thread."""
+
+
 def slack_agent_route_mode() -> SlackAgentRouteMode:
     """Return how Slack should source channel agent routes.
 
@@ -165,6 +176,7 @@ class SlackAgentRouteResolver:
         agent_ids = self._load_openfga_agent_ids(workspace_id, channel_id)
         if agent_ids is None:
             return []
+        exact_grant = bool(agent_ids) and workspace_id != "unknown"
         if not agent_ids and workspace_id != "unknown":
             agent_ids = self._load_openfga_agent_ids("unknown", channel_id)
             if agent_ids is None:
@@ -180,6 +192,12 @@ class SlackAgentRouteResolver:
             routes = self._query_routes(collection, workspace_id, channel_id)
             if not routes and workspace_id != "unknown":
                 routes = self._query_routes(collection, "unknown", channel_id)
+            # Legacy lookup fallback can route messages but cannot activate scoped feedback or guidance.
+            routes = [
+                route if exact_grant and route.get("workspace_id") == workspace_id and route.get("channel_id") == channel_id
+                else {key: value for key, value in route.items() if key not in {"feedback_suggestions", "channel_instructions"}}
+                for route in routes
+            ]
             return _merge_openfga_agents_with_route_metadata(agent_ids, routes)
         except PyMongoError as exc:
             logger.warning("SlackAgentRouteResolver: route query failed: %s", exc)
@@ -308,14 +326,51 @@ class SlackAgentRouteResolver:
 
         if not agent_id:
             return None
+        binding = self.binding_for(workspace_id=workspace_id, channel_id=channel_id, agent_id=agent_id)
+        return get_escalation_config(binding) if binding else None
+
+    def binding_for(self, *, workspace_id: str, channel_id: str, agent_id: str) -> DatabaseAgentBinding | None:
+        """Find the active binding for a known agent in the channel."""
         for route in self._cached_routes(workspace_id, channel_id):
-            if route.get("agent_id") != agent_id:
-                continue
-            binding = _route_to_agent_binding(route)
-            if binding is None:
-                return None
-            return get_escalation_config(binding)
+            if route.get("agent_id") == agent_id:
+                return _route_to_agent_binding(route)
         return None
+
+    def thread_owner_for(self, *, workspace_id: str, channel_id: str, thread_ts: str) -> str | None:
+        """Read the thread's agent before minting any route execution token."""
+        client = self._get_client()
+        if client is None:
+            raise SlackThreadRouteError("Slack conversation database is unavailable")
+        try:
+            # The conversation API looks up this same key during idempotent admission.
+            conversation = client[self._db_name]["conversations"].find_one(
+                {"idempotency_key": thread_ts},
+                {"client_type": 1, "deleted_at": 1, "source": 1, "metadata": 1, "participants": 1},
+            )
+        except PyMongoError as exc:
+            raise SlackThreadRouteError("Slack conversation lookup failed") from exc
+        if not conversation:
+            return None
+
+        metadata = conversation.get("metadata") or {}
+        if (
+            conversation.get("client_type") != "slack"
+            or conversation.get("deleted_at") is not None
+            or conversation.get("source") == "autonomous"
+            or metadata.get("channel_id") != channel_id
+            or metadata.get("thread_ts") != thread_ts
+            or metadata.get("workspace_id", workspace_id) != workspace_id
+        ):
+            raise SlackThreadRouteError("Slack conversation does not match the thread scope")
+
+        participant = next(
+            (entry.get("id") for entry in conversation.get("participants", []) if entry.get("type") == "agent"),
+            None,
+        )
+        recorded_owner = metadata.get("thread_owner_agent_id")
+        if not participant or (recorded_owner and participant != recorded_owner):
+            raise SlackThreadRouteError("Slack conversation has no consistent agent owner")
+        return participant
 
     def explain_no_route_match(
         self,
@@ -474,7 +529,7 @@ def _side_matches(
     return True
 
 
-def _route_to_agent_binding(route: dict[str, Any]) -> AgentBinding | None:
+def _route_to_agent_binding(route: dict[str, Any]) -> DatabaseAgentBinding | None:
     agent_id = route.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id.strip():
         return None
@@ -498,7 +553,9 @@ def _route_to_agent_binding(route: dict[str, Any]) -> AgentBinding | None:
         else:
             execution_identity = ExecutionIdentity()
 
-        return AgentBinding(
+        scoped = execution_identity.mode == "service_account"
+        instructions = route.get("channel_instructions")
+        return DatabaseAgentBinding(
             agent_id=agent_id.strip(),
             users=UsersConfig(**route["users"]) if isinstance(route.get("users"), dict) else None,
             bots=BotsConfig(**route["bots"]) if isinstance(route.get("bots"), dict) else None,
@@ -508,6 +565,8 @@ def _route_to_agent_binding(route: dict[str, Any]) -> AgentBinding | None:
                 else None
             ),
             execution_identity=execution_identity,
+            feedback_suggestions=scoped and route.get("feedback_suggestions") is True,
+            channel_instructions=instructions.strip() if scoped and isinstance(instructions, str) else "",
         )
     except ValidationError as exc:
         logger.warning("SlackAgentRouteResolver: invalid route for agent=%s: %s", agent_id, exc)
@@ -524,3 +583,13 @@ def get_slack_agent_route_resolver() -> SlackAgentRouteResolver:
     if _default_resolver is None:
         _default_resolver = SlackAgentRouteResolver()
     return _default_resolver
+
+
+def service_account_channel_route(workspace_id: str, channel_id: str, agent_id: str) -> DatabaseAgentBinding | None:
+    """Resolve the named account binding for a public or private channel."""
+    if not channel_id.startswith(("C", "G")) or not agent_id or slack_agent_route_mode() == "config":
+        return None
+    binding = get_slack_agent_route_resolver().binding_for(
+        workspace_id=workspace_id, channel_id=channel_id, agent_id=agent_id,
+    )
+    return binding if binding and binding.execution_identity.mode == "service_account" else None

@@ -1,4 +1,4 @@
-import type { Document } from "mongodb";
+import { randomUUID } from "node:crypto";
 
 import type {
 SlackChannelAgentRoute,
@@ -10,7 +10,9 @@ SlackRouteSideConfig,
 import { getRbacCollection } from "./mongo-collections";
 import { slackWorkspaceRef } from "./slack-channel-grant-store";
 
-export interface SlackChannelAgentRouteDocument extends Document, SlackChannelAgentRoute {}
+export interface SlackChannelAgentRouteDocument extends SlackChannelAgentRoute {
+  applied_suggestion_ids?: string[];
+}
 
 export interface SlackChannelAgentRouteInput {
   workspace_id: string;
@@ -26,6 +28,7 @@ export interface SlackChannelAgentRouteInput {
    * Backward-compatible: existing docs without this field default to obo_user at read time.
    */
   execution_identity?: SlackRouteExecutionIdentity;
+  feedback_suggestions?: boolean;
   created_by?: string;
 }
 
@@ -33,11 +36,15 @@ export interface SlackChannelAgentRouteInput {
  * Default execution_identity for existing docs that predate this field.
  * Backward-compatible: omitted field === { mode: "obo_user" }.
  */
-function normalizeExecutionIdentity(doc: SlackChannelAgentRouteDocument): SlackChannelAgentRouteDocument {
-  if (!doc.execution_identity) {
-    return { ...doc, execution_identity: { mode: "obo_user" } };
-  }
-  return doc;
+function normalizeRoute(doc: SlackChannelAgentRouteDocument): SlackChannelAgentRouteDocument {
+  const execution_identity = doc.execution_identity ?? { mode: "obo_user" };
+  const serviceAccount = execution_identity.mode === "service_account" && Boolean(execution_identity.service_account_sub?.trim());
+  return {
+    ...doc,
+    execution_identity,
+    feedback_suggestions: serviceAccount && doc.feedback_suggestions === true,
+    channel_instructions: serviceAccount ? doc.channel_instructions : undefined,
+  };
 }
 
 export async function listSlackChannelAgentRoutes(
@@ -47,14 +54,13 @@ export async function listSlackChannelAgentRoutes(
   const collection = await getRbacCollection<SlackChannelAgentRouteDocument>("slackChannelAgentRoutes");
   const workspaceRef = slackWorkspaceRef(workspaceId);
   const rows = await collection
-    .find({
-      workspace_id: workspaceRef,
-      channel_id: channelId,
-      status: "active",
-    } as never)
+    .find(
+      { workspace_id: workspaceRef, channel_id: channelId, status: "active" },
+      { projection: { applied_suggestion_ids: 0 } },
+    )
     .sort({ priority: 1, agent_id: 1 })
     .toArray();
-  return (rows as SlackChannelAgentRouteDocument[]).map(normalizeExecutionIdentity);
+  return (rows as SlackChannelAgentRouteDocument[]).map(normalizeRoute);
 }
 
 export async function replaceSlackChannelAgentRoutes(
@@ -77,48 +83,90 @@ export async function replaceSlackChannelAgentRoutes(
       status: "active",
       agent_id: { $nin: activeAgentIds },
     } as never,
-    { $set: { status: "revoked", updated_by: actor, updated_at: now } }
+    {
+      $set: { status: "revoked", updated_by: actor, updated_at: now, suggestion_revision: randomUUID() },
+      $unset: { feedback_suggestions: "", channel_instructions: "" },
+    }
   );
 
   for (const route of routes) {
+    const key = { workspace_id: workspaceRef, channel_id: channelId, agent_id: route.agent_id };
     const unset: Record<string, ""> = {};
     if (!route.users) unset.users = "";
     if (!route.bots) unset.bots = "";
     if (!route.escalation) unset.escalation = "";
-    // execution_identity: always write it (normalize to obo_user default if absent)
     const executionIdentity: SlackRouteExecutionIdentity =
       route.execution_identity ?? { mode: "obo_user" };
-    await collection.updateOne(
-      {
-        workspace_id: workspaceRef,
-        channel_id: channelId,
-        agent_id: route.agent_id,
-      } as never,
-      ({
-        $set: {
-          workspace_id: workspaceRef,
-          channel_id: channelId,
-          agent_id: route.agent_id,
-          enabled: route.enabled ?? true,
-          priority: route.priority ?? 100,
-          ...(route.users ? { users: route.users } : {}),
-          ...(route.bots ? { bots: route.bots } : {}),
-          ...(route.escalation ? { escalation: route.escalation } : {}),
-          execution_identity: executionIdentity,
-          source_type: "manual",
-          status: "active",
-          created_by: route.created_by ?? actor,
-          created_at: now,
-          updated_by: actor,
-          updated_at: now,
-        },
-        ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}),
-      } as never),
-      { upsert: true }
-    );
+    const set = {
+      ...key,
+      enabled: route.enabled ?? true,
+      priority: route.priority ?? 100,
+      ...(route.users ? { users: route.users } : {}),
+      ...(route.bots ? { bots: route.bots } : {}),
+      ...(route.escalation ? { escalation: route.escalation } : {}),
+      execution_identity: executionIdentity,
+      suggestion_revision: randomUUID(),
+      source_type: "manual" as const,
+      status: "active" as const,
+      created_by: route.created_by ?? actor,
+      created_at: now,
+      updated_by: actor,
+      updated_at: now,
+    };
+    if (executionIdentity.mode === "service_account" && executionIdentity.service_account_sub?.trim()) {
+      // Compare the stored identity in the write so a concurrent approval cannot survive a rotation.
+      const sameServiceAccount = { $and: [
+        { $eq: ["$status", "active"] },
+        { $eq: ["$execution_identity.mode", "service_account"] },
+        { $eq: ["$execution_identity.service_account_sub", { $literal: executionIdentity.service_account_sub }] },
+      ] };
+      const fieldsToUnset = Object.keys(unset);
+      await collection.updateOne(key, [
+        { $set: {
+          ...Object.fromEntries(Object.entries(set).map(([field, value]) => [field, { $literal: value }])),
+          feedback_suggestions: route.feedback_suggestions ?? { $cond: [sameServiceAccount, "$feedback_suggestions", "$$REMOVE"] },
+          channel_instructions: { $cond: [sameServiceAccount, "$channel_instructions", "$$REMOVE"] },
+        } },
+        ...(fieldsToUnset.length ? [{ $unset: fieldsToUnset }] : []),
+      ], { upsert: true });
+    } else {
+      await collection.updateOne(key, {
+        $set: set,
+        $unset: { ...unset, feedback_suggestions: "", channel_instructions: "" },
+      }, { upsert: true });
+    }
   }
 
   return listSlackChannelAgentRoutes(workspaceRef, channelId);
+}
+
+export async function clearSlackChannelRouteInstructions(
+  workspaceId: string,
+  channelId: string,
+  agentId: string,
+  revision: string,
+  actor: string,
+): Promise<boolean> {
+  const collection = await getRbacCollection<SlackChannelAgentRouteDocument>("slackChannelAgentRoutes");
+  const result = await collection.updateOne(
+    {
+      workspace_id: slackWorkspaceRef(workspaceId),
+      channel_id: channelId,
+      agent_id: agentId,
+      status: "active",
+      "execution_identity.mode": "service_account",
+      suggestion_revision: revision,
+    },
+    {
+      $unset: { channel_instructions: "" },
+      $set: {
+        suggestion_revision: randomUUID(),
+        updated_by: actor,
+        updated_at: new Date().toISOString(),
+      },
+    },
+  );
+  return result.modifiedCount === 1;
 }
 
 export async function deleteSlackChannelAgentRoute(

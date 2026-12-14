@@ -352,6 +352,10 @@ class SSEClient:
     created = result.get("created", True)
 
     conversation_id = conversation.get("_id", "")
+    participant_agent_id = next(
+      (entry["id"] for entry in conversation.get("participants", []) if entry.get("type") == "agent" and "id" in entry),
+      None,
+    )
     logger.info(
       "Conversation {}: id={} created={}",
       "created" if created else "found existing",
@@ -363,8 +367,7 @@ class SSEClient:
       "conversation_id": conversation_id,
       "created": created,
       "metadata": conversation.get("metadata", {}),
-      **({"agent_id": next((entry["id"] for entry in conversation.get("participants", [])
-                           if entry.get("type") == "agent" and "id" in entry), None)} if existing_only else {}),
+      **({"agent_id": participant_agent_id} if existing_only or participant_agent_id else {}),
     }
 
   def update_conversation_metadata(
