@@ -262,9 +262,7 @@ def build_mcp_connection_config(
     if auth_bearer:
         headers["Authorization"] = f"Bearer {auth_bearer}"
 
-    # Spec 102 Phase 8 / T106: also attach the httpx_client_factory so the
-    # per-request user JWT and signed agent context are injected on every
-    # outbound connection, even after this config is built.
+    # Resolve user and agent credentials on every connection, even for cached configs.
     factory = build_httpx_client_factory(agent_id=agent_id)
     token = current_user_token.get()
     if token and "Authorization" not in headers:
@@ -346,7 +344,6 @@ def build_mcp_connections(
             logger.warning(f"MCP server '{server_id}' is disabled, skipping")
             continue
 
-        # assisted-by Codex Codex-sonnet-4-6
         # In normal product mode AgentGateway is the MCP policy enforcement
         # point, so every network MCP server routes through it when configured.
         use_gateway = bool(
@@ -1242,7 +1239,6 @@ def _model_safe_args_schema(tool: BaseTool, agent_name: str) -> Any:
     if not top_level_keys:
         return tool.args_schema
 
-    # assisted-by Codex Codex-sonnet-4-6
     # Bedrock Converse rejects top-level oneOf/anyOf/allOf in tool input
     # schemas. Collapse just the root into an object while preserving known
     # properties so one bad MCP schema cannot prevent quick chat from starting.

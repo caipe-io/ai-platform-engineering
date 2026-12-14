@@ -55,7 +55,7 @@ import { NextRequest,NextResponse } from "next/server";
 
 const STORAGE_TYPE = isMongoDBConfigured ? "mongodb" : "none";
 
-const ANCILLARY_SIZE_LIMIT = 5 * 1024 * 1024; // 5 MB soft limit (FR-028)
+const ANCILLARY_SIZE_LIMIT = 5 * 1024 * 1024; // 5 MB soft limit
 
 function validateAncillaryFiles(
   files: Record<string, string> | undefined,

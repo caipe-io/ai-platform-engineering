@@ -2,7 +2,6 @@
  * Shared HTTP MCP JSON-RPC helpers for BFF probe and test-tool routes.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import crypto from "crypto";
 
@@ -437,7 +436,6 @@ export async function listDirectHttpMcpTools(input: {
   endpoint: string;
   timeoutMs?: number;
 }): Promise<{ tools: MCPToolInfo[]; sessionId?: string }> {
-  // assisted-by Codex Codex-sonnet-4-6
   // Health diagnostics are read-only: list tools directly without temporary
   // AgentGateway authorization tuples or tool invocation smoke tests.
   const headers: Record<string, string> = {};

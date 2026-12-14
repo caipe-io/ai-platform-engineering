@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 
 import {
@@ -21,12 +19,9 @@ export interface AgentToolTupleDiffInput {
   ownerSubject?: string | null;
   organizationId?: string | null;
   /**
-   * The current desired owner-team slug. Required for every dynamic agent
-   * after 2026-05-22 (private was retired). When set, we write the
-   * canonical pair of inheritance tuples that grants team members
-   * `can_use` and team admins `can_manage`. When `null`/`undefined` we
-   * skip team writes — used only by the legacy migration path; live
-   * routes should always pass a slug.
+   * Live routes must supply the owner team so members receive `can_use`
+   * and admins receive `can_manage`. The legacy migration may omit it
+   * to skip team grants.
    */
   ownerTeamSlug?: string | null;
   /**
@@ -180,7 +175,7 @@ export function buildAgentRelationshipTupleDiff(input: AgentToolTupleDiffInput):
     });
   }
   // Owner-team + shared-team grants are delegated to the shared
-  // `buildTeamGrantTuples` primitive (spec 2026-06-03, US1 / FR-003). All
+  // `buildTeamGrantTuples` primitive. All
   // team members receive `user` (can_use / discover). Owner team members
   // additionally receive `manager` (full can_manage access per CAIPE policy).
   // Shared teams are use-only: `buildTeamGrantTuples` also writes an

@@ -385,18 +385,9 @@ interface RouteRbacPolicy {
   scope: RbacScope;
 }
 
-// LEGACY: this function maps every `/api/*` URL that goes through
-// `withAuth(...)` (i.e. doesn't call a fine-grained `require*Permission`
-// helper itself) to a `{ resource, scope }` PDP pair. Keep adding explicit
-// capability mappings here while older routes are migrated off the wrapper.
-// Unknown routes fail toward admin UI capabilities so audit rows stay explicit.
-//
-// See `docs/docs/specs/2026-05-27-fine-grained-rbac-for-withauth-routes/plan.md`
-// for the migration plan that replaces this resolver with a per-route
-// capability map and adds dedicated OpenFGA relations
-// (`self_profile#read`, `chat#invoke`, `feedback#submit`, etc.).
-// New routes should call the appropriate `require*Permission` helper
-// directly rather than relying on this legacy gate.
+// Legacy `withAuth` routes need an explicit resource and scope for auditing.
+// Unmapped routes default to admin UI permissions. New routes should call
+// the appropriate `require*Permission` helper directly.
 function resolveLegacyWithAuthRbacPolicy(request: NextRequest): RouteRbacPolicy {
   const pathname = new URL(request.url).pathname;
   const method = request.method.toUpperCase();
@@ -720,22 +711,8 @@ export async function withRbacAuth<T>(
 }
 
 /**
- * @deprecated Spec 102 / FR-001 — use {@link requireRbacPermission} instead.
- *
- * `requireAdmin` is the legacy OIDC-group-based gate. Under the
- * 098-enterprise-rbac spec, every Web UI backend route is gated by Keycloak Authorization
- * Services (via `requireRbacPermission(session, '<resource>', '<scope>')`).
- *
- * Existing call sites are tracked in `tests/rbac/rbac-matrix.yaml` with
- * `migration_status: pending`. As each route migrates (Phase 3 — T040–T049
- * in `docs/docs/specs/102-comprehensive-rbac-tests-and-completion/tasks.md`)
- * the matrix entry flips to `migration_status: migrated` and the matrix-driver
- * test goes live.
- *
- * `scripts/check-no-new-requireAdmin.sh` runs in CI (T051) and fails the build
- * if a new call site is added in a route file that isn't already pending.
- *
- * Throws 403 if user is not an OpenFGA organization admin.
+ * @deprecated Use {@link requireRbacPermission} with the route’s resource and scope.
+ * This wrapper checks `admin_ui/manage` and preserves the legacy error format.
  */
 export async function requireAdmin(
   session: { accessToken?: string; sub?: string; org?: string; user?: { email?: string } }
@@ -757,13 +734,8 @@ export async function requireAdmin(
 }
 
 /**
- * @deprecated Spec 102 / FR-001 — use {@link requireRbacPermission} instead.
- *
- * Same migration story as {@link requireAdmin}. Read-only admin endpoints
- * should call `requireRbacPermission(session, '<resource>', 'view')` (or
- * `'audit.view'` for audit surfaces).
- *
- * Throws 403 if user lacks the required group.
+ * @deprecated Use {@link requireRbacPermission} with `view` or `audit.view`.
+ * This legacy gate checks the session’s admin role or `canViewAdmin` flag.
  */
 export function requireAdminView(session: { role?: string; canViewAdmin?: boolean }): void {
   if (session.role === 'admin') return;
@@ -1475,7 +1447,6 @@ export async function getUserTeamIds(userEmail: string): Promise<string[]> {
   if (!normalizedEmail) return [];
 
   try {
-    // assisted-by Codex Codex-sonnet-4-6
     // Chat team shares must follow the canonical membership store, not stale embedded team members.
     const sources = await getRbacCollection<TeamMembershipSource>('teamMembershipSources');
     const rows = await sources
@@ -1567,7 +1538,6 @@ export async function requireConversationAccess(
 
   // Check if user is owner. Newer conversations may carry owner_subject; older
   // records rely on owner_id email and should be compared case-insensitively.
-  // assisted-by Codex Codex-sonnet-4-6
   if (isConversationOwnerForAccess(conversation, userId, session)) {
     return { conversation, access_level: 'owner' };
   }

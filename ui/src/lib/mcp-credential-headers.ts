@@ -2,7 +2,6 @@
  * Resolve MCP server credential_sources into outbound HTTP headers for probe/test paths.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import { getCredentialRetrievalService } from "@/lib/credentials/retrieval-service-factory";
 import {

@@ -16,7 +16,6 @@
 // generic team APIs (PATCH/DELETE) can refuse rename/delete and the UI can
 // show a "managed by platform" badge.
 //
-// assisted-by Cursor claude-opus-4-7
 
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { writeOpenFgaTuples } from "@/lib/rbac/openfga";
@@ -215,11 +214,6 @@ export async function ensureSuperAdminsTeam(
   const existing = await teams.findOne({ slug: SUPER_ADMINS_TEAM_SLUG });
 
   if (!existing) {
-    // Commit 6/8 of the canonical-team-membership refactor (spec
-    // 2026-05-26-canonical-team-membership): we no longer seed
-    // `members: [...]` onto the new super-admins team document. The
-    // upsertTeamMembershipSource loop below is the sole record of
-    // who's on this team.
     const team: TeamDoc = {
       name: SUPER_ADMINS_TEAM_NAME,
       slug: SUPER_ADMINS_TEAM_SLUG,
@@ -298,11 +292,6 @@ export async function ensureSuperAdminsTeam(
 
   // Team already exists. Top up missing bootstrap admins; never demote or
   // remove anyone -- this preserves manual edits an admin may have made.
-  //
-  // Commit 6/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): "who's already on the team"
-  // comes from the canonical `team_membership_sources` store, NOT from
-  // the now-defunct `existing.members[]` array.
   const existingMembers = await loadActiveTeamMembers(SUPER_ADMINS_TEAM_SLUG);
   const existingMemberEmails = new Set(
     existingMembers
@@ -323,10 +312,6 @@ export async function ensureSuperAdminsTeam(
     last_seen_at: now.toISOString(),
     last_applied_at: now.toISOString(),
   };
-  // Commit 6/8 of the canonical-team-membership refactor: the old
-  // `newMemberDocs[]` collector existed only to build the $push payload
-  // into teams.members[]. With that write gone we just need a count so
-  // we can report status: "updated" vs "noop" to the caller.
   let newMemberCount = 0;
   for (const member of resolvedMembers) {
     if (existingMemberEmails.has(member.email)) {
@@ -369,12 +354,6 @@ export async function ensureSuperAdminsTeam(
 
   // Always make sure the system-managed marker is set on the team doc --
   // upgrades from a hand-created `super-admins` team should inherit it.
-  //
-  // Commit 6/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): we no longer $push into
-  // teams.members[]. Membership lives exclusively in
-  // team_membership_sources (the upsert loop above), so we only need
-  // to refresh the system-managed marker and mutation timestamps here.
   const setOps: Record<string, unknown> = {
     is_system_managed: true,
     source: existing.source ?? "system",

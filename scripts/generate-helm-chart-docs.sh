@@ -40,7 +40,7 @@ trim_trailing_blank_lines() {
 }
 
 # ---------------------------------------------------------------------------
-# T005: Strip pre-release suffixes from a version string
+# Strip pre-release suffixes from a version string
 # ---------------------------------------------------------------------------
 strip_prerelease_version() {
   local ver="${1:-}"
@@ -48,7 +48,7 @@ strip_prerelease_version() {
 }
 
 # ---------------------------------------------------------------------------
-# T004: Resolve the published chart version
+# Resolve the published chart version
 #   Priority: CHART_VERSION env > OCI registry > local appVersion
 # ---------------------------------------------------------------------------
 resolve_version() {
@@ -91,7 +91,7 @@ resolve_version() {
 }
 
 # ---------------------------------------------------------------------------
-# T006: Discover all chart directories
+# Discover all chart directories
 # ---------------------------------------------------------------------------
 discover_charts() {
   local charts=()
@@ -110,7 +110,7 @@ discover_charts() {
 }
 
 # ---------------------------------------------------------------------------
-# T007: Parse Chart.yaml fields via yq
+# Parse Chart.yaml fields via yq
 # ---------------------------------------------------------------------------
 chart_field() {
   local chart_dir="$1" field="$2" default="${3:-}"
@@ -147,7 +147,7 @@ is_parent_chart() {
 }
 
 # ---------------------------------------------------------------------------
-# T014: Run helm-docs to regenerate values tables
+# Run helm-docs to regenerate values tables
 # ---------------------------------------------------------------------------
 run_helm_docs() {
   if ! command -v helm-docs >/dev/null 2>&1; then
@@ -189,7 +189,7 @@ extract_values_table() {
 }
 
 # ---------------------------------------------------------------------------
-# T018: Generate dependencies section for parent charts
+# Generate dependencies section for parent charts
 # ---------------------------------------------------------------------------
 generate_dependencies_section() {
   local chart_dir="$1"
@@ -252,7 +252,7 @@ HEADER
 }
 
 # ---------------------------------------------------------------------------
-# T013: MDX-safe escaping
+# MDX-safe escaping
 # ---------------------------------------------------------------------------
 mdx_escape() {
   sed -E \
@@ -287,7 +287,7 @@ mdx_escape() {
 }
 
 # ---------------------------------------------------------------------------
-# T008 / T009 / T010 / T011: Generate enriched source README
+# Generate enriched source README
 # ---------------------------------------------------------------------------
 generate_source_readme() {
   local chart_dir="$1"
@@ -375,7 +375,7 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# T012 / T016 / T017: Generate Docusaurus page
+# Generate Docusaurus page
 # ---------------------------------------------------------------------------
 generate_docusaurus_page() {
   local chart_dir="$1"
@@ -478,7 +478,7 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# T022: Validate no RC versions in generated output
+# Validate no RC versions in generated output
 # ---------------------------------------------------------------------------
 validate_no_rc_versions() {
   info "Validating no RC/pre-release versions in generated files..."
@@ -498,7 +498,7 @@ validate_no_rc_versions() {
 }
 
 # ---------------------------------------------------------------------------
-# T015: Main
+# Main
 # ---------------------------------------------------------------------------
 main() {
   echo "=== Helm Chart Documentation Generator ==="

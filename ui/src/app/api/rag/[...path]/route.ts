@@ -323,7 +323,7 @@ interface AuthorizedRagContext {
     ownerSubject: string | null;
     ownerTeamSlug: string | null;
     /** Keycloak sub of the creator — persisted to the datasource config for
-     *  provenance/audit (spec 2026-06-03, US2/US5). */
+     *  provenance/audit. */
     creatorSubject: string | null;
   };
   /**
@@ -729,7 +729,6 @@ async function canUseTeam(
     });
     return true;
   } catch {
-    // assisted-by Codex Codex-sonnet-4-6
     // Team admins/owners are valid destination members even when an older
     // projection has manage but lacks the derived can_use edge.
     try {
@@ -801,10 +800,8 @@ async function loadMcpToolConfig(
 }
 
 /**
- * Enforce `mcp_tool#can_call` on the invocation path (spec 2026-06-03, US6 /
- * FR-029). The BFF resolves the target custom tool from the invoke body's
- * `tool_name`, and denies with a tool-specific 403 if the caller (the session
- * user, or an agent principal for agent-initiated calls) lacks `can_call`.
+ * Look up the custom tool by `tool_name` and return a tool-specific 403
+ * if the invoking user or agent lacks `mcp_tool#can_call`.
  *
  * Built-in tool names (search, fetch_document, …) have no `mcp_tool` object —
  * they are NOT gated here (the RAG server's own role check applies). Only a
@@ -899,13 +896,10 @@ async function requireMcpToolCallPermission(
 }
 
 /**
- * Enforce the explicit org-level `can_search` capability on the search data
- * path (spec 2026-06-03-explicit-search-capability). Applies to BOTH `/v1/query`
- * and `/v1/mcp/invoke` (built-in `search`/`fetch_document` AND custom search
- * tools like `caipe_kb`). This is the feature-level gate, layered ABOVE the
- * narrower per-tool `mcp_tool#can_call` and per-datasource `data_source#can_read`
- * checks — holding `can_call` on a shared tool does NOT, by itself, permit
- * search. Org admins bypass (kill-switchable). Fails closed on OpenFGA error.
+ * Require `can_search` for both `/v1/query` and `/v1/mcp/invoke`, including
+ * custom tools. A tool share alone cannot authorize search. The tool and
+ * data source checks still apply. Admins can bypass this gate unless the
+ * bypass is disabled. Fail closed if OpenFGA is unavailable.
  */
 async function requireSearchCapability(
   session: AuthorizedRagContext["session"],
@@ -1498,7 +1492,6 @@ async function filterDatasourceListResponse(
  *
  * If the kill switch `RAG_ADMIN_BYPASS_DISABLED` is on, admins go
  * through the same per-tool filter as everyone else.
- * assisted-by Cursor claude-opus-4-7
  */
 async function filterMcpToolListResponse(
   session: AuthorizedRagContext["session"],
@@ -1786,14 +1779,10 @@ export async function POST(
       pendingMcpToolOwnership,
     } = await getAuthorizedRagContext("POST", path, request, body);
 
-    // Enforce the org-level `can_search` capability on the search data path
-    // (spec 2026-06-03-explicit-search-capability) BEFORE the narrower per-tool
-    // gate. Covers `/v1/query` and `/v1/mcp/invoke` (built-in + custom tools).
+    // Check search access before checking access to the individual tool.
     await requireSearchCapability(session, path);
 
-    // Enforce `mcp_tool#can_call` before forwarding a custom-tool invocation
-    // (spec 2026-06-03, US6 / FR-029). Built-in tools have no mcp_tool object
-    // and are not gated here.
+    // Only custom tools have an `mcp_tool` object for this check.
     await requireMcpToolCallPermission(session, headers, path, body);
 
     body = await constrainSearchBody(session, headers, path, body);
@@ -1829,7 +1818,7 @@ export async function POST(
     // Persist owner/creator to the datasource config (the source of truth):
     // inject the captured ownership fields into the body forwarded to the RAG
     // server so its `DataSourceInfo` (OwnedResourceMixin) stores them. OpenFGA
-    // is reconciled below as the derived projection (spec 2026-06-03, US5).
+    // is reconciled below as the derived projection.
     if (pendingKnowledgeBaseOwnership && isRecord(body)) {
       if (pendingKnowledgeBaseOwnership.ownerTeamSlug) {
         body.owner_team_slug = pendingKnowledgeBaseOwnership.ownerTeamSlug;
@@ -1844,7 +1833,7 @@ export async function POST(
 
     // Same for an MCP tool create (POST /v1/mcp/custom-tools): inject the
     // captured owner/creator/shared so the server's MCPToolConfig persists
-    // them (spec 2026-06-03, US6).
+    // them.
     if (pendingMcpToolOwnership && isRecord(body)) {
       if (pendingMcpToolOwnership.ownerTeamSlug) {
         body.owner_team_slug = pendingMcpToolOwnership.ownerTeamSlug;
@@ -1984,7 +1973,7 @@ export async function PUT(
 
     // Persist owner/creator/shared to the MCP tool config (source of truth).
     // The RAG server replaces the whole config on PUT, so inject the captured
-    // ownership fields into the body or they'd be wiped (spec 2026-06-03, US6).
+    // ownership fields into the body or they'd be wiped.
     if (pendingMcpToolOwnership && isRecord(body)) {
       if (pendingMcpToolOwnership.ownerTeamSlug) {
         body.owner_team_slug = pendingMcpToolOwnership.ownerTeamSlug;
@@ -2055,10 +2044,8 @@ export async function DELETE(
       headers,
     });
 
-    // After a successful upstream delete of a custom MCP tool, remove ALL
-    // `mcp_tool:<id>` grants so no orphan tuples remain (spec 2026-06-03, US6
-    // / FR-028). Best-effort: a cleanup failure is logged but does not fail
-    // the delete (the config — source of truth — is already gone).
+    // Remove orphan grants after deletion. Log cleanup failures without
+    // failing the request because the upstream tool is already gone.
     if (response.ok || response.status === 204) {
       // `extractMcpToolId` is method-agnostic — it matches the
       // `v1/mcp/custom-tools/<tool_id>` path shape regardless of verb.

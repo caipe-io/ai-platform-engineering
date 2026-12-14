@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { allAdminTabGates,isDevAnonymousAuthEnabled } from "@/lib/auth/dev-auth-provider";
 import type { AdminSimulationQueryTarget } from "@/lib/rbac/admin-simulation-query";
 import type { AdminTabGatesMap,AdminTabKey,IntegrationPanelModesMap } from "@/lib/rbac/types";
@@ -77,7 +75,7 @@ function adminTabGatesUrl(simulationTarget?: AdminTabGateSimulationTarget | null
 
 /**
  * React hook — fetches admin tab visibility gates from the Web UI backend
- * and exposes a `gates` map for conditional rendering (US2, FR-004).
+ * and exposes a `gates` map for conditional rendering.
  *
  * Gates default to `false` (fail-closed) until the Web UI backend responds.
  * Results are cached per session and invalidated on token refresh.

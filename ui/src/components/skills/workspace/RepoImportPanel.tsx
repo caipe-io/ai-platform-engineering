@@ -4,15 +4,6 @@
  * RepoImportPanel — inline form that POSTs to `/api/skills/import` and
  * hands the resulting `{ filename: content }` map back to the caller via
  * `onImported`.
- *
- * Replaces the GitHub-only `GithubImportPanel`. Adds:
- *   - Source toggle (GitHub / GitLab) — default GitHub for back-compat
- *   - Multi-path support (1..5 prefixes), with `+ Add another path`
- *   - Source-aware placeholders + credentials hint
- *   - Non-blocking `conflicts` toast when first-wins drops a duplicate
- *     filename across two prefixes
- *
- * Per FR-019.
  */
 
 import { GithubIcon,GitlabIcon } from "@/components/ui/icons";

@@ -83,12 +83,8 @@ async function canManageOrganization(session: Parameters<typeof requireResourceP
 
 /**
  * GET /api/dynamic-agents/teams
- * List teams the current user is a member of.
- *
- * Source of truth: `team_membership_sources` (post 2026-05-26
- * canonical-membership refactor). Pre-2026-05-26 this filtered the
- * teams collection by `members.user_id` and read `team.members[]`
- * inline; that field is no longer authoritative.
+ * Resolve membership through `team_membership_sources` so synced and
+ * manual memberships appear together.
  */
 export const GET = withErrorHandler(async (request: NextRequest) => {
   const { user, session } = await getAuthFromBearerOrSession(request);

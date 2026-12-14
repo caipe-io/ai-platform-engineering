@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/check-no-new-requireAdmin.sh
 #
-# Spec 102 / T051 — guard against new uses of the deprecated `requireAdmin` /
+# Guard against new uses of the deprecated `requireAdmin` /
 # `requireAdminView` helpers in `ui/src/app/api/**/route.ts`.
 #
 # Allow-list: any route whose matrix entry in `tests/rbac/rbac-matrix.yaml`
@@ -15,7 +15,7 @@
 #   scripts/check-no-new-requireAdmin.sh                 # check, exit non-zero on drift
 #   STRICT=1 scripts/check-no-new-requireAdmin.sh        # also fail if pending allowlist is empty
 #
-# Wired into `make test-rbac-lint` (T032).
+# Wired into `make test-rbac-lint`.
 
 set -euo pipefail
 

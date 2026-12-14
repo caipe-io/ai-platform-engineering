@@ -24,7 +24,7 @@ else:
   from utils.harness_gateway import NativeConversation, stream_gateway
   from utils.messaging_internal import post_messaging_request
 
-# Spec 104 Story 3 — per-request OBO token. The Slack handler thread sets
+# Per-request OBO token. The Slack handler thread sets
 # this BEFORE calling into the SSE client (directly or via utils/ai.py), so
 # `_get_headers` can prefer the user-scoped token over the bot's SA token
 # without every intermediate function having to forward an extra kwarg.
@@ -237,9 +237,6 @@ class SSEClient:
       "X-Client-Source": "slack-bot",
     }
     # Precedence: explicit kwarg > per-request OBO ContextVar > SA fallback.
-    # The ContextVar middle tier is what makes Spec 104 Story 3 work without
-    # threading an extra kwarg through utils/ai.py — Slack handlers set it
-    # once at entry via `set_obo_token(...)` and we read it here.
     chosen = bearer_token or get_obo_token()
     if chosen:
       headers["Authorization"] = f"Bearer {chosen}"

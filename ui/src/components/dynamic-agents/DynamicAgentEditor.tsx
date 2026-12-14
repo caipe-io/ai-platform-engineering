@@ -136,11 +136,7 @@ function normalizeKnowledgeIds(value: unknown): string[] {
   );
 }
 
-// Visibility picker — `private` was retired on 2026-05-22 (see
-// `docs/docs/changes/2026-05-22-remove-private-agents.md` and the
-// `VisibilityType` definition in `@/types/dynamic-agent`). Every dynamic
-// agent is now team-owned; users who want a truly personal agent should
-// create a single-member team and own the agent through that team.
+// All agents need an owner team, including personal agents on single-member teams.
 const VISIBILITY_OPTIONS: {
   value: VisibilityType;
   label: string;
@@ -465,7 +461,7 @@ export function DynamicAgentEditor({
   const [ownerTeamSlug, setOwnerTeamSlug] = React.useState(
     source?.owner_team_slug || "",
   );
-  // Ownership transfer (spec 2026-06-03, US3). On edit, changing the owner
+  // Ownership transfer. On edit, changing the owner
   // picker marks a pending transfer so the PUT can send owner_team_slug +
   // confirm_not_member.
   const [transferRequested, setTransferRequested] = React.useState(false);
@@ -1617,7 +1613,6 @@ export function DynamicAgentEditor({
   // as confusing (especially the Owner Team case, where the picker sits on
   // the first wizard step but the button lives below step 5's content).
   //
-  // assisted-by Cursor claude-opus-4-7
   const ownerTeamMissing =
     !isEditing && visibility === "team" && !ownerTeamSlug;
 
@@ -2412,13 +2407,6 @@ export function DynamicAgentEditor({
                   </div>
                 </div>
 
-                {/* Owner-team picker + share-with-teams multi-select +
-                  effective-access preview are now the shared
-                  <TeamOwnershipFields> control bundle (spec 2026-06-03,
-                  US1). The agent's visibility toggle is interleaved via
-                  `betweenOwnerAndShare`, the platform-admin warning via
-                  `ownerExtra`, and the agent-specific grant copy via
-                  `renderGrantDetail`, so the UX is unchanged (SC-006). */}
                 <TeamOwnershipFields
                   ownerTeamSlug={ownerTeamSlug}
                   sharedTeamSlugs={sharedWithTeams}
@@ -2832,10 +2820,6 @@ export function DynamicAgentEditor({
                       review={review}
                       style={{ height: `${editorHeight + 12}px` }}
                       onClickAnchor={(anchor) => {
-                        // Phase 1: no-op stub. A follow-up will scroll the
-                        // CodeMirror view to `anchor.line_start` and flash a
-                        // gutter decoration. Logging keeps the wiring observable
-                        // during development.
                         if (process.env.NODE_ENV !== "production") {
                           console.debug("[ai-review] anchor click", anchor);
                         }

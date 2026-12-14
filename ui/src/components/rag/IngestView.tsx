@@ -437,7 +437,7 @@ export default function IngestView() {
     [],
   );
 
-  // Ingestion source config rows (spec 2026-07-21-rag-source-config-db),
+  // Ingestion source config rows,
   // keyed by source_id === datasource_id so the row loop below can join
   // config (source of truth for identity/ownership) against Redis status.
   const [ingestionSourceConfigs, setIngestionSourceConfigs] = useState<
@@ -1530,7 +1530,7 @@ export default function IngestView() {
       if (datasource_id) {
         await fetchJobsForDataSource(datasource_id);
         // Ownership tuples for the owning team are written server-side during
-        // ingest (spec 2026-06-03) — no client-side admin kb-assignment call.
+        // ingest — no client-side admin kb-assignment call.
       }
       if ("_publication_request" in response && response._publication_request) {
         toast(

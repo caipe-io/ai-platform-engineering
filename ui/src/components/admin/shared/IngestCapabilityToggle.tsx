@@ -5,16 +5,11 @@ import { AlertCircle,CheckCircle2,Loader2,Upload } from "lucide-react";
 import { useCallback,useEffect,useState } from "react";
 
 /**
- * Explicit "data source author" capability toggle for a team
- * (spec 2026-06-03-explicit-ingest-capability).
- *
  * Reads/writes the org-level `ingestor` grant for this team via
  * `/api/admin/teams/[id]/ingest-capability`. This is deliberately separate
  * from datasource Owner and Search grants. It lets team members open the
  * creation UI and author brand-new datasources. Granting/revoking is
  * org-admin-only (enforced server-side); a 403 surfaces inline.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 interface IngestCapabilityToggleProps {
   teamId: string;

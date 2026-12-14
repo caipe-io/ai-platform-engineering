@@ -54,10 +54,8 @@ export interface AuthResult {
   /** W3C trace context propagated from the Web UI backend authz span. */
   traceparent?: string;
   /**
-   * Whether the caller authenticated as a Keycloak service account
-   * (client-credentials). Propagated so OpenFGA checks graph the caller as
-   * `service_account:<sub>` rather than `user:<sub>` (spec
-   * 2026-06-05-service-accounts). assisted-by Claude claude-opus-4-8
+   * Client-credentials requests use the OpenFGA subject `service_account:<sub>`
+   * so their access stays separate from user grants.
    */
   isServiceAccount?: boolean;
 }
