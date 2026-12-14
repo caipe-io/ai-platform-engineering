@@ -54,6 +54,15 @@ async function openSecondPage() {
   await screen.findByText("2 of 2");
 }
 
+async function renderSecondPage() {
+  const fetchMock = jest.fn(async (url) =>
+    notificationPage(String(url).includes("?page=2&") ? 2 : 1, 1));
+  global.fetch = fetchMock as jest.Mock;
+  render(<NotificationBell enabled />);
+  await openSecondPage();
+  return fetchMock;
+}
+
 function dispatchRefresh() {
   window.dispatchEvent(new Event("in-app-notifications:refresh"));
 }
@@ -84,18 +93,16 @@ it.each(refreshTriggers)("ignores a stale %s after selecting another page", asyn
   jest.useFakeTimers();
   const background = Promise.withResolvers<ReturnType<typeof notificationPage>>();
   const selection = Promise.withResolvers<ReturnType<typeof notificationPage>>();
-  const fetchMock = jest.fn(async (url) =>
-    notificationPage(String(url).includes("?page=2&") ? 2 : 1, 1));
-  global.fetch = fetchMock as jest.Mock;
-  render(<NotificationBell enabled />);
-  await openSecondPage();
+  const fetchMock = await renderSecondPage();
 
   fetchMock.mockImplementationOnce(() => background.promise);
   act(() => { refresh(); });
+  const signal = jest.mocked(global.fetch).mock.calls.at(-1)?.[1]?.signal;
   const previous = screen.getByRole("button", { name: "Previous" });
   expect(previous).toBeEnabled();
   fetchMock.mockImplementationOnce(() => selection.promise);
   fireEvent.click(previous);
+  expect(signal?.aborted).toBe(true);
 
   const requests = fetchMock.mock.calls.length;
   act(() => { refresh(); });
@@ -109,6 +116,47 @@ it.each(refreshTriggers)("ignores a stale %s after selecting another page", asyn
   expect(screen.getByText("Page 1 update")).toBeInTheDocument();
   expect(screen.getByText("2 unread")).toBeInTheDocument();
   expect(screen.queryByText("Stale update")).not.toBeInTheDocument();
+});
+
+it("releases pagination and resumes polling after a stalled page selection", async () => {
+  jest.useFakeTimers();
+  const selection = Promise.withResolvers<ReturnType<typeof notificationPage>>();
+  const fetchMock = await renderSecondPage();
+
+  fetchMock.mockImplementationOnce(() => selection.promise);
+  const previous = screen.getByRole("button", { name: "Previous" });
+  fireEvent.click(previous);
+  const signal = jest.mocked(global.fetch).mock.calls.at(-1)?.[1]?.signal;
+  expect(previous).toBeDisabled();
+
+  act(() => { jest.advanceTimersByTime(45_000); });
+  expect(signal?.aborted).toBe(true);
+  expect(previous).toBeEnabled();
+
+  fetchMock.mockResolvedValueOnce(notificationPage(2, 3));
+  await act(async () => { jest.advanceTimersByTime(15_000); });
+  await act(async () => { selection.resolve(notificationPage(1, 1)); });
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("3 unread")).toBeInTheDocument();
+});
+
+it("lets a slow page 2 refresh finish across another poll and refresh event", async () => {
+  jest.useFakeTimers();
+  const background = Promise.withResolvers<ReturnType<typeof notificationPage>>();
+  const fetchMock = await renderSecondPage();
+
+  fetchMock.mockClear().mockImplementationOnce(() => background.promise);
+  act(() => { jest.advanceTimersByTime(30_000); });
+  act(() => {
+    jest.advanceTimersByTime(35_000);
+    dispatchRefresh();
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  await act(async () => { background.resolve(notificationPage(2, 3, "Updated row")); });
+  expect(screen.getByText("Updated row")).toBeInTheDocument();
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("3 unread")).toBeInTheDocument();
 });
 
 it("shows a friendly empty state",async () => {

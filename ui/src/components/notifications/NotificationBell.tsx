@@ -76,18 +76,28 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
-  const pending = React.useRef<{ controller: AbortController; background: boolean } | null>(null);
+  const pending = React.useRef<{ controller: AbortController; background: boolean; targetPage: number } | null>(null);
 
   const load = React.useCallback(async (targetPage: number, background = false) => {
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
     }
-    if (background && pending.current?.background === false) return;
-    pending.current?.controller.abort();
+    const current = pending.current;
+    if (background && current && (!current.background || current.targetPage === targetPage)) return;
+    current?.controller.abort();
     const controller = new AbortController();
-    pending.current = { controller, background };
-    if (!background) setLoading(true);
+    pending.current = { controller, background, targetPage };
+    let deadline: number | undefined;
+    if (!background) {
+      setLoading(true);
+      deadline = window.setTimeout(() => {
+        controller.abort();
+        pending.current = null;
+        setLoading(false);
+      }, 45_000);
+      controller.signal.addEventListener("abort", () => window.clearTimeout(deadline), { once: true });
+    }
     try {
       const response = await fetch(
         `/api/notifications?page=${targetPage}&page_size=10`,
@@ -100,6 +110,7 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       // Header notifications should never make the rest of the header noisy.
       // A later poll retries automatically.
     } finally {
+      window.clearTimeout(deadline);
       if (!controller.signal.aborted) {
         pending.current = null;
         if (!background) setLoading(false);
