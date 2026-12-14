@@ -213,6 +213,57 @@ class WebexSSEClient:
             headers["Authorization"] = f"Bearer {token}"
         return headers
 
+    def submit_thread_feedback(
+        self,
+        *,
+        workspace_id: str,
+        reason: str,
+        agent_id: str,
+        thread_key: str,
+        client_context: dict[str, Any],
+        bearer_token: str,
+    ) -> str:
+        """Send the correction with the authenticated Webex event's scope and identity."""
+        url = f"{self.base_url}/api/feedback"
+        payload = {
+            "source": "webex",
+            "feedbackType": "dislike",
+            "value": "thread_correction",
+            "reason": reason,
+            "workspaceId": workspace_id,
+            "botId": client_context["webex_bot_id"],
+            "channelId": client_context["webex_space_id"],
+            "threadTs": client_context["webex_thread_parent_id"],
+            "messageId": client_context["webex_message_id"],
+            "agentId": agent_id,
+        }
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+        proof = native_assistant_headers(
+            url=url,
+            payload={"conversation_id": thread_key, "agent_id": agent_id, "client_context": client_context},
+            body=body,
+            bearer_token=bearer_token,
+        )
+        if not proof:
+            logger.warning("Webex thread feedback requires a signed event context")
+            return "Feedback is unavailable here. Please contact your admin."
+        headers = {**self._get_headers(bearer_token), **proof, "Accept": "application/json"}
+        client = self._http_client or httpx.Client(timeout=10)
+        try:
+            response = client.post(url, content=body, headers=headers, timeout=10)
+            response.raise_for_status()
+            result = response.json()
+            if isinstance(result, dict) and result.get("success") is True:
+                if result.get("suggestionQueued") is True:
+                    return "Feedback sent. Your correction will be used to draft a suggestion for the agent owner."
+                return "Your feedback was recorded."
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Unable to save Webex thread feedback (type=%s)", type(exc).__name__)
+        finally:
+            if self._http_client is None:
+                client.close()
+        return "I couldn't save your feedback. Please try again."
+
     def stream_chat(
         self,
         message: str,

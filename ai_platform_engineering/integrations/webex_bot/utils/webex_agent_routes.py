@@ -200,6 +200,7 @@ class WebexAgentRouteResolver:
         agent_ids = self._load_openfga_agent_ids(bot_id, workspace_id, space_id)
         if agent_ids is None:
             return []
+        exact_grant = bool(agent_ids)
         if not agent_ids and workspace_id != "unknown":
             agent_ids = self._load_openfga_agent_ids(bot_id, "unknown", space_id)
             if agent_ids is None:
@@ -213,8 +214,11 @@ class WebexAgentRouteResolver:
 
         try:
             routes = self._query_routes(collection, bot_id, workspace_id, space_id)
+            exact_route = bool(routes)
             if not routes and workspace_id != "unknown":
                 routes = self._query_routes(collection, bot_id, "unknown", space_id)
+            if not (exact_grant and exact_route):
+                routes = [{key: value for key, value in route.items() if key != "channel_instructions"} for route in routes]
             return _merge_openfga_agents_with_route_metadata(agent_ids, routes)
         except PyMongoError as exc:
             logger.warning("WebexAgentRouteResolver: route query failed: %s", exc)
@@ -347,6 +351,17 @@ class WebexAgentRouteResolver:
             elif _side_matches(binding.users, listen, user_id, "user_list"):
                 matches.append(binding)
         return matches
+
+    def channel_instructions(self, bot_id: str, workspace_id: str, space_id: str, agent_id: str) -> str:
+        """Read reviewed guidance available for the exact active space route."""
+        if self._get_collection() is None:
+            return ""
+        for route in self._cached_routes(bot_id, workspace_id, space_id):
+            revision = route.get("suggestion_revision")
+            if route.get("agent_id") == agent_id and isinstance(revision, str) and revision:
+                instructions = route.get("channel_instructions")
+                return instructions.strip() if isinstance(instructions, str) else ""
+        return ""
 
     def explain_no_route_match(
         self,

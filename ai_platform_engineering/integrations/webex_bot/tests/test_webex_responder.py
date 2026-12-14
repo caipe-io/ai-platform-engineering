@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -554,10 +555,12 @@ def test_threaded_stream_dispatcher_updates_reply_from_sse_events() -> None:
 
 
 @pytest.mark.parametrize("is_direct", [False, True])
+@pytest.mark.parametrize("signing_enabled", [False, True])
 def test_dispatcher_uses_distinct_agent_and_catalog_bot_names(
-    monkeypatch: pytest.MonkeyPatch, is_direct: bool
+    monkeypatch: pytest.MonkeyPatch, is_direct: bool, signing_enabled: bool
 ) -> None:
     monkeypatch.setenv("APP_NAME", "Fallback App")
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "example-webex-signing-key-for-test" if signing_enabled else "")
     monkeypatch.setenv(
         "WEBEX_INTEGRATION_BOTS_JSON",
         json.dumps(
@@ -603,11 +606,14 @@ def test_dispatcher_uses_distinct_agent_and_catalog_bot_names(
     footer = "Agent: Example Agent"
     if not is_direct:
         footer += " • **Mention @Example Bot to continue**"
-    footer += _BOT_REPLY_MARKER
-    assert api.created[0]["markdown"] == f"Working on it...\n\n{footer}"
-    assert api.updated[-1]["markdown"] == f"hello world\n\n{footer}"
+    mention = " mentioning @Example Bot" if not is_direct else ""
+    feedback = f"\n\nFor feedback, reply in this thread{mention} with `correction: …` or `👎 …`."
+    if not signing_enabled:
+        feedback = ""
+    assert api.created[0]["markdown"] == f"Working on it...\n\n{footer}{_BOT_REPLY_MARKER}"
+    assert api.updated[-1]["markdown"] == f"hello world\n\n{footer}{feedback}{_BOT_REPLY_MARKER}"
     for reply in [*api.created, *api.updated]:
-        assert reply["markdown"].endswith(footer)
+        assert footer in reply["markdown"]
         assert "example-bot@example.com" not in reply["markdown"]
         assert "Fallback App" not in reply["markdown"]
         assert "example-agent" not in reply["markdown"]
@@ -652,6 +658,120 @@ def test_dispatcher_continues_when_agent_name_lookup_raises(
 def test_reply_footer_collapses_line_breaks_in_the_agent_name() -> None:
     reply = _agent_reply_markdown(" Example\nAgent\r\n\t", "Answer", bot_name="Example Bot")
     assert reply == f"Answer\n\nAgent: Example Agent • **Mention @Example Bot to continue**{_BOT_REPLY_MARKER}"
+
+
+@pytest.mark.parametrize(("is_direct", "response_code", "response", "acknowledgment"), [
+    (False, 200, {"success": True, "suggestionQueued": True}, "draft a suggestion"),
+    (True, 200, {"success": True, "suggestionQueued": False}, "Your feedback was recorded."),
+    (False, 403, {"success": False}, "I couldn't save your feedback."),
+])
+def test_thread_feedback_submits_only_a_signed_feedback_request(
+    monkeypatch: pytest.MonkeyPatch, is_direct: bool, response_code: int,
+    response: dict[str, bool], acknowledgment: str,
+) -> None:
+    secret = "example-webex-signing-key-for-test"
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", secret)
+    api = FakeWebexApi()
+    requests: list[httpx.Request] = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(response_code, json=response)
+
+    with httpx.Client(transport=httpx.MockTransport(handle_request)) as http_client:
+        client = WebexSSEClient("https://example.test", http_client=http_client)
+        dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=client)
+        asyncio.run(dispatcher({
+            "space_id": "example-space", "webex_room_id": "example-room", "bot_id": "primary",
+            "workspace_id": "example-workspace", "message_id": "example-correction", "thread_parent_id": "example-root",
+            "text": "correction: Use the secondary region.", "feedback_reason": "Use the secondary region.",
+            "agent_id": "example-agent", "obo_token": "example-obo", "is_direct": is_direct,
+        }))
+
+    (request,) = requests
+    assert request.method == "POST"
+    assert request.url.path == "/api/feedback"
+    assert request.headers["Authorization"] == "Bearer example-obo"
+    assert json.loads(request.content) == {
+        "source": "webex", "feedbackType": "dislike", "value": "thread_correction", "reason": "Use the secondary region.",
+        "workspaceId": "example-workspace", "botId": "primary", "channelId": "example-space", "threadTs": "example-root",
+        "messageId": "example-correction", "agentId": "example-agent",
+    }
+    encoded = request.headers["x-caipe-webex-context"]
+    proof = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    assert proof == {
+        "version": 1, "client": "webex", "kind": "direct" if is_direct else "group", "roomId": "example-room",
+        "spaceId": "example-space", "threadId": "example-root", "conversationId": "webex:primary:example-space:example-root",
+        "agentId": "example-agent", "method": "POST", "path": "/api/feedback", "iat": proof["iat"], "botId": "primary",
+        "bodyHash": hashlib.sha256(request.content).hexdigest(), "tokenHash": hashlib.sha256(b"example-obo").hexdigest(),
+    }
+    assert request.headers["x-caipe-webex-signature"] == hmac.new(
+        secret.encode(), f"caipe.webex.assistant.v1\n{encoded}".encode(), hashlib.sha256,
+    ).hexdigest()
+    assert api.created[0]["parent_id"] == "example-root"
+    assert acknowledgment in api.created[0]["markdown"]
+    assert "Use the secondary region" not in api.created[0]["markdown"]
+    assert not api.list_calls
+
+
+@pytest.mark.parametrize(("parent_id", "reason", "instruction"), [
+    (None, "Example feedback", "Reply in the thread"),
+    ("example-root", "", "Add what I got wrong"),
+    ("example-root", "Example feedback", "Feedback is unavailable here"),
+])
+def test_incomplete_or_unsigned_feedback_stays_out_of_chat(
+    monkeypatch: pytest.MonkeyPatch, parent_id: str | None, reason: str, instruction: str,
+) -> None:
+    monkeypatch.delenv("WEBEX_LINK_HMAC_SECRET", raising=False)
+    api = FakeWebexApi()
+
+    def reject_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected request {request.url.path}")
+
+    with httpx.Client(transport=httpx.MockTransport(reject_request)) as http_client:
+        dispatcher = WebexThreadedStreamDispatcher(
+            webex_api=api, sse_client=WebexSSEClient("https://example.test", http_client=http_client),
+        )
+        asyncio.run(dispatcher({
+            "space_id": "example-space", "webex_room_id": "example-room", "bot_id": "primary",
+            "workspace_id": "example-workspace", "message_id": "example-correction", "thread_parent_id": parent_id,
+            "text": f"👎 {reason}", "feedback_reason": reason, "agent_id": "example-agent", "obo_token": "example-obo",
+        }))
+    assert instruction in api.created[0]["markdown"]
+
+
+@pytest.mark.parametrize(("is_direct", "thread_owner", "guidance_applied"), [
+    (False, "example-agent", True),
+    (False, "other-agent", False),
+    (True, "example-agent", False),
+])
+def test_webex_thread_context_excludes_feedback_and_scopes_owner_guidance(
+    is_direct: bool, thread_owner: str, guidance_applied: bool,
+) -> None:
+    api = FakeWebexApi(thread_messages=[
+        {"id": "example-correction", "text": "Example Bot correction: Private correction"},
+        {"id": "example-dislike", "text": "@Example Bot 👎 Private feedback"},
+        {"id": "example-ack", "markdown": f"Feedback sent.{_BOT_REPLY_MARKER}"},
+        {"id": "example-prompt", "text": "Existing request"},
+    ])
+    sse = FakeSseClient(
+        events=[SSEEvent(SSEEventType.RUN_FINISHED)],
+        conversation_metadata={"thread_owner_agent_id": thread_owner},
+    )
+    dispatcher = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse, thread_owner_cache=ThreadOwnerCache())
+    asyncio.run(dispatcher({
+        "space_id": "example-space", "webex_room_id": "example-room", "bot_id": "primary",
+        "bot_display_name": "Example Bot", "message_id": "example-message", "thread_parent_id": "example-root",
+        "text": "Current request", "agent_id": "example-agent", "obo_token": "example-obo",
+        "is_direct": is_direct, "channel_instructions": "Use <example>.",
+    }))
+    request = sse.calls[0]["message"]
+    assert "Current request" in request
+    assert "Existing request" in request
+    assert "Private" not in request
+    assert "Feedback sent" not in request
+    assert ("<channel_guidance>Use &lt;example&gt;.</channel_guidance>" in request) is guidance_applied
+    assert sse.messages[0]["content"] == "Current request"
 
 
 def test_threaded_stream_dispatcher_tags_message_turns_with_webex_source() -> None:

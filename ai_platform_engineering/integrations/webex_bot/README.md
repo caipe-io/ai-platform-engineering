@@ -3,6 +3,17 @@
 The bot resolves linked users and invokes the existing BFF chat stream with
 on-behalf-of user tokens. Room/DM policy and thread ownership run before dispatch.
 
+## Thread feedback
+
+- Reply in the thread containing the bot's answer with `correction: <details>`
+  or `👎 <details>`. In a group space, mention the bot before the command.
+- Feedback uses the linked user's identity and requires `WEBEX_LINK_HMAC_SECRET`
+  (at least 32 bytes) on the bot and BFF. The bot confirms whether it saved the
+  correction or queued it for the agent owner. The correction stays out of chat history.
+- Space suggestions require an active route with **Draft suggestions from written
+  Webex corrections** enabled. Approved instructions apply to later requests on
+  the same bot, space, and agent route.
+
 ## Native app assistants
 
 - Apps must opt into the Webex client in their assistant manifest. Unsupported

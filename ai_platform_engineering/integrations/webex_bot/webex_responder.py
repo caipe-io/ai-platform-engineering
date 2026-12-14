@@ -11,6 +11,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from html import escape
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -30,6 +31,7 @@ from .a2a_client import (
 )
 from .app import WebexMessageResult
 from .utils.chat_envelope import augment_webex_client_context
+from .utils.feedback import parse_thread_feedback
 from .utils.message_limits import WEBEX_MESSAGE_MAX_BYTES, bounded_markdown
 from .utils.native_assistant_context import native_assistant_headers
 from .utils.reasoning_effort import get_default_pending_effort_store
@@ -425,7 +427,7 @@ class WebexThreadedStreamDispatcher:
         space_id = str(payload.get("space_id") or "")
         agent_id = str(payload.get("agent_id") or "")
         bot_id = str(payload.get("bot_id") or "")
-        bot_name = _reply_bot_name(bot_id)
+        bot_name = str(payload.get("bot_display_name") or _reply_bot_name(bot_id))
         text = str(payload.get("text") or "")
         person_id = str(payload.get("person_id") or "")
         obo_token = str(payload.get("obo_token") or "")
@@ -461,11 +463,32 @@ class WebexThreadedStreamDispatcher:
             "webex_message_id": message_id,
             "webex_thread_parent_id": parent_id,
         }
+        thread_key = f"{bot_id}:{space_id}:{parent_id}" if bot_id else f"{space_id}:{parent_id}"
+        feedback_reason = payload.get("feedback_reason")
+        if isinstance(feedback_reason, str):
+            if not thread_parent_id:
+                acknowledgment = "Reply in the thread where I answered to give feedback."
+            elif not feedback_reason:
+                acknowledgment = "Add what I got wrong after `correction:` or `👎`."
+            else:
+                acknowledgment = self._sse_client.submit_thread_feedback(
+                    workspace_id=str(payload.get("workspace_id") or ""),
+                    reason=feedback_reason,
+                    agent_id=agent_id,
+                    thread_key=f"webex:{thread_key}",
+                    client_context=client_context,
+                    bearer_token=obo_token,
+                )
+            delivery.publish(f"{acknowledgment}{_BOT_REPLY_MARKER}", final=True)
+            return
+
+        routed_agent_id = agent_id
+        feedback_hint = bool(bot_id) and len(os.environ.get("WEBEX_LINK_HMAC_SECRET", "").strip().encode()) >= 32
         try:
             conversation = self._sse_client.create_conversation(
                 title="Prompt review" if decision else (text[:50].strip() or "Webex Thread"),
                 agent_id=agent_id,
-                idempotency_key=f"webex:{bot_id}:{space_id}:{parent_id}" if bot_id else f"webex:{space_id}:{parent_id}",
+                idempotency_key=f"webex:{thread_key}",
                 metadata={
                     "surface": "webex",
                     "webex_space_id": space_id,
@@ -520,6 +543,7 @@ class WebexThreadedStreamDispatcher:
                 parent_id=parent_id,
                 message_id=message_id,
                 text=text,
+                bot_name=bot_name,
             )
 
             # Thread ownership: once an agent has responded in this thread,
@@ -551,7 +575,6 @@ class WebexThreadedStreamDispatcher:
                         conversation_id,
                         exc,
                     )
-            thread_key = f"{bot_id}:{space_id}:{parent_id}" if bot_id else f"{space_id}:{parent_id}"
             if thread_parent_id and not resume:
                 owner_id = self._thread_owner_cache.get(thread_key) or conv_metadata.get(
                     "thread_owner_agent_id"
@@ -607,6 +630,13 @@ class WebexThreadedStreamDispatcher:
                     bearer_token=obo_token, client_context=client_context,
                 )
             else:
+                instructions = payload.get("channel_instructions")
+                if not is_direct and routed_agent_id == agent_id and isinstance(instructions, str) and instructions:
+                    agent_message = (
+                        "Use the space guidance set by the agent owner for this Webex request.\n"
+                        f"<channel_guidance>{escape(instructions, quote=False)}</channel_guidance>\n\n"
+                        f"{agent_message}"
+                    )
                 events = self._sse_client.stream_chat(
                     message=agent_message, conversation_id=conversation_id, agent_id=agent_id,
                     bearer_token=obo_token, client_context=client_context, reasoning_effort=reasoning_effort,
@@ -631,10 +661,15 @@ class WebexThreadedStreamDispatcher:
                     ):
                         preview_body = format_webex_markdown(accumulated, preview=True)
                         if preview_body.strip():
-                            delivery.publish(_bounded_agent_reply(agent_name, preview_body, bot_name=bot_name, is_direct=is_direct, notice="\n\n_Response continues…_"))
+                            delivery.publish(_bounded_agent_reply(
+                                agent_name, preview_body, bot_name=bot_name, is_direct=is_direct,
+                                feedback_hint=feedback_hint, notice="\n\n_Response continues…_",
+                            ))
                         last_sent_len = len(accumulated)
                         last_update_at = now
-                        preview_frozen = _reply_exceeds_limit(agent_name, preview_body, bot_name=bot_name, is_direct=is_direct)
+                        preview_frozen = _reply_exceeds_limit(
+                            agent_name, preview_body, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint,
+                        )
                 elif event.type == SSEEventType.RUN_ERROR:
                     if resume and event.code == "platform_review_already_resumed":
                         return
@@ -671,12 +706,17 @@ class WebexThreadedStreamDispatcher:
 
         final_markdown = proposal.message() or accumulated.strip() or "Done."
         webex_markdown = format_webex_markdown(final_markdown)
-        oversized = _reply_exceeds_limit(agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct)
+        feedback_hint = feedback_hint and proposal.review is None
+        oversized = _reply_exceeds_limit(
+            agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint,
+        )
         if oversized and proposal.review is not None:
             webex_markdown = "The change is too large to review in Webex. No change was applied."
             oversized = False
         if not oversized:
-            delivery.publish(_bounded_agent_reply(agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct), final=True)
+            delivery.publish(_bounded_agent_reply(
+                agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint,
+            ), final=True)
         # Save the complete turn before advertising a browser link. Delivery and
         # Webex truncation do not change the content stored through the scoped BFF.
         saved = self._record_message_turns(
@@ -698,7 +738,10 @@ class WebexThreadedStreamDispatcher:
                 notice = f"\n\n[View full response in {_app_name()}]({url})"
             else:
                 notice = "\n\n_Response truncated. The full-response link is unavailable._"
-            delivery.publish(_bounded_agent_reply(agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct, notice=notice), final=True)
+            delivery.publish(_bounded_agent_reply(
+                agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct,
+                feedback_hint=feedback_hint, notice=notice,
+            ), final=True)
 
     def _record_message_turns(
         self,
@@ -883,30 +926,39 @@ def _reply_bot_name(bot_id: str) -> str:
 
 
 def _agent_reply_markdown(
-    agent_name: str, body: str, *, bot_name: str, is_direct: bool = False
+    agent_name: str, body: str, *, bot_name: str, is_direct: bool = False, feedback_hint: bool = False
 ) -> str:
     content = body.strip() or "Done."
-    return content + _agent_reply_footer(agent_name, bot_name=bot_name, is_direct=is_direct)
+    return content + _agent_reply_footer(agent_name, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint)
 
 
-def _agent_reply_footer(agent_name: str, *, bot_name: str, is_direct: bool = False) -> str:
+def _agent_reply_footer(
+    agent_name: str, *, bot_name: str, is_direct: bool = False, feedback_hint: bool = False,
+) -> str:
     footer = f"Agent: {' '.join(agent_name.split()) or 'Assistant'}"
     if not is_direct:
         footer += f" • **Mention @{bot_name} to continue**"
+    if feedback_hint:
+        mention = f" mentioning @{bot_name}" if not is_direct else ""
+        footer += f"\n\nFor feedback, reply in this thread{mention} with `correction: …` or `👎 …`."
     return f"\n\n{footer}{_BOT_REPLY_MARKER}"
 
 
-def _reply_exceeds_limit(agent_name: str, body: str, *, bot_name: str, is_direct: bool = False) -> bool:
-    return len(_agent_reply_markdown(agent_name, body, bot_name=bot_name, is_direct=is_direct).encode("utf-8")) > WEBEX_MESSAGE_MAX_BYTES
+def _reply_exceeds_limit(
+    agent_name: str, body: str, *, bot_name: str, is_direct: bool = False, feedback_hint: bool = False,
+) -> bool:
+    reply = _agent_reply_markdown(agent_name, body, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint)
+    return len(reply.encode("utf-8")) > WEBEX_MESSAGE_MAX_BYTES
 
 
 def _bounded_agent_reply(
     agent_name: str, body: str, *, bot_name: str, is_direct: bool = False,
+    feedback_hint: bool = False,
     notice: str = "\n\n_Response truncated._",
 ) -> str:
     return bounded_markdown(
         body,
-        footer=_agent_reply_footer(agent_name, bot_name=bot_name, is_direct=is_direct),
+        footer=_agent_reply_footer(agent_name, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint),
         notice=notice,
         preserve_line_boundaries=True,
         preserve_block_boundaries=True,
@@ -940,6 +992,7 @@ def _message_with_thread_context(
     parent_id: str,
     message_id: str,
     text: str,
+    bot_name: str | None = None,
 ) -> str:
     if os.environ.get("WEBEX_THREAD_CONTEXT_ENABLED", "true").strip().lower() in {
         "false",
@@ -961,7 +1014,7 @@ def _message_with_thread_context(
         logger.warning("Unable to load Webex thread context (type=%s)", type(exc).__name__)
         return text
 
-    formatted_context = _format_thread_context(context_messages)
+    formatted_context = _format_thread_context(context_messages, bot_name=bot_name)
     if not formatted_context:
         return text
     return (
@@ -1013,7 +1066,7 @@ def _load_thread_context_messages(
     return [message for message in messages if message.get("id") != message_id]
 
 
-def _format_thread_context(messages: list[dict[str, Any]]) -> str:
+def _format_thread_context(messages: list[dict[str, Any]], *, bot_name: str | None = None) -> str:
     max_chars = _thread_context_max_chars()
     lines: list[str] = []
     used_chars = 0
@@ -1022,6 +1075,8 @@ def _format_thread_context(messages: list[dict[str, Any]]) -> str:
             continue
         text = _message_text(message)
         if not text or _webex_prompt_decision(text, _app_name()):
+            continue
+        if parse_thread_feedback(text, bot_name or _app_name()) is not None:
             continue
         author = _message_author(message)
         line = f"- {author}: {text}"
