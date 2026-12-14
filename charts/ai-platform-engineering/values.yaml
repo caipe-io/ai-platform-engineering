@@ -850,6 +850,8 @@ caipe-ui:
     AGENT_COORDINATION_ENABLED: "true"
     AGENT_TEAM_HANDOFFS_ENABLED: "true"
     AGENT_TEAM_ACTIVITY_ENABLED: "true"
+    # Sandbox teammates stay off until an admin turns them on; "false" removes the option.
+    AGENT_TEAM_SANDBOX_ENABLED: "true"
     SSO_ENABLED: "false"
     # Okta background sync is configured via the structured `oktaSync:` block
     # below (sibling of `config:`), modeled after the Backstage Okta provider.

@@ -28,6 +28,13 @@ flowchart LR
 - Keys reach AgentBridge only through the member process environment, never `argv`, logs or responses.
 - Keys are read every turn, so a rotated Secret applies without a restart.
 - With `discussion: true` and two or more analysts, analysts exchange notes over SLIM and reply once (frames tagged `round: 2`), only if 50 s of the 118 s budget remain.
+- A roster member with `sandbox` is played by an operator-run sandbox (`sandbox/README.md`):
+  - the worker holds no key for it and runs `agentbridge delegate --to <its DID>` signed as the coordinator;
+  - only that DID may answer, and the sandbox never joins the group; the coordinator relays its notes;
+  - a 30 s limit per task; a timeout, failure or empty answer makes it sit out (`SANDBOX_*` refusals);
+  - one log line per delegation (role, DID, outcome, duration), never task or answer text.
+- Known gap: the bridge takes a delegated prompt only as an argument, so it is visible in the worker
+  container's process list until `delegate` accepts stdin.
 
 ## Configuration
 

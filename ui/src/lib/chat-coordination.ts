@@ -19,6 +19,8 @@ export interface ChatDirectoryAgent {
   id: string;
   name: string;
   skills: string[];
+  /** Set when the agent is a SLIM teammate: what runs it. */
+  runtime?: SlimTeamRuntime;
 }
 
 export const MAX_COORDINATION_AGENTS = 8;
@@ -105,9 +107,26 @@ export type SlimTeamProgressEvent =
   | { type: "started" | "finished"; role: SlimTeamRole; round?: 2 }
   | { type: "sending" | "handoff"; role: SlimTeamRole; recipient: SlimTeamRole; round?: 2 };
 
-/** Admission reason codes shown in the Team Room; never message text. */
+/** CLI agents a sandbox teammate may run. */
+export const SANDBOX_TOOLS = ["claude-code", "codex"] as const;
+export type SandboxTool = typeof SANDBOX_TOOLS[number];
+/** What plays a SLIM teammate's role. */
+export type SlimTeamRuntime = "actor" | SandboxTool;
+
+export const SLIM_TEAM_RUNTIME_LABELS: Record<SlimTeamRuntime, string> = {
+  actor: "Actor runtime",
+  "claude-code": "Claude Code sandbox",
+  codex: "Codex sandbox",
+};
+
+/** Why a sandbox teammate sat out after the turn started. */
+export const SANDBOX_SIT_OUT_REASONS = ["SANDBOX_TIMED_OUT", "SANDBOX_FAILED", "SANDBOX_NO_ANSWER"] as const;
+export type SandboxSitOutReason = typeof SANDBOX_SIT_OUT_REASONS[number];
+
+/** Admission and sit-out reason codes shown in the Team Room; never message text. */
 export type SlimTeamUnavailableReason =
-  | "DENY_NOT_PERMITTED" | "DENY_NOT_PARTICIPANT" | "DENY_NOT_APPROVED" | "DENY_NO_IDENTITY" | "DENY_RECORD_CHANGED";
+  | "DENY_NOT_PERMITTED" | "DENY_NOT_PARTICIPANT" | "DENY_NOT_APPROVED" | "DENY_NO_IDENTITY" | "DENY_RECORD_CHANGED"
+  | "DENY_SANDBOX_DISABLED" | SandboxSitOutReason;
 
 export interface SlimTeamUnavailable {
   handle: string;
@@ -116,7 +135,7 @@ export interface SlimTeamUnavailable {
 }
 
 export interface SlimTeamLiveActivity {
-  teammates: { role: SlimTeamRole; handle: string }[];
+  teammates: { role: SlimTeamRole; handle: string; runtime?: SlimTeamRuntime }[];
   events: SlimTeamProgressEvent[];
   outputs?: Partial<Record<SlimTeamRole, string>>;
   replies?: Partial<Record<SlimTeamRole, string>>;
@@ -133,6 +152,7 @@ export interface SlimTeamActivitySummary {
 export interface SlimTeamContribution {
   handle: string;
   role?: SlimTeamRole;
+  runtime?: SlimTeamRuntime;
   result: string;
   actorCreated: boolean;
   receivedFrom: string[];

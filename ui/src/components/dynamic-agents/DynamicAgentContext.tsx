@@ -3,6 +3,7 @@
 // assisted-by Codex Codex-sonnet-4-6
 
 import { agentMentionColor } from "@/lib/agent-mention-colors";
+import { SLIM_TEAM_RUNTIME_LABELS } from "@/lib/chat-coordination";
 import { AgentAvatar } from "@/components/dynamic-agents/AgentAvatar";
 import { ContextUsageDetails } from "@/components/chat/ContextUsageIndicator";
 import { AgentHarnessBadge } from "@/components/chat/AgentHarnessBadge";
@@ -430,6 +431,8 @@ export function DynamicAgentContext({
                 {coordination.agents.map(member => {
                   const participant = coordination.availableAgents.find(candidate => candidate._id === member.agent_id);
                   const responding = isStreaming && activeAgentIds.has(member.agent_id);
+                  const runtime = coordination.runtimes?.[member.agent_id];
+                  const sandboxOff = !!runtime && runtime !== "actor" && !coordination.sandboxAvailable;
                   return <div key={member.agent_id} className="flex min-w-0 items-center gap-2">
                     <AgentAvatar agent={participant} agentId={member.agent_id} isStreaming={responding} rounded="rounded-lg" size="h-8 w-8" iconSize="h-4 w-4" />
                     <div className="min-w-0 flex-1">
@@ -437,7 +440,7 @@ export function DynamicAgentContext({
                         <p className="min-w-0 truncate text-sm font-medium" title={member.name}>{member.name}</p>
                         {participant && <AgentHarnessBadge compact harnessId={participant.execution_harness_id} presentation={participant.presentation} />}
                       </div>
-                      <p className="text-xs text-muted-foreground"><span className={agentMentionColor(member.handle, coordination.agents.map(agent => agent.handle))}>@{member.handle}</span><span aria-hidden="true"> · </span>{responding ? "Responding" : participant ? "Joined agent" : "Agent access required"}</p>
+                      <p className="text-xs text-muted-foreground"><span className={agentMentionColor(member.handle, coordination.agents.map(agent => agent.handle))}>@{member.handle}</span><span aria-hidden="true"> · </span>{responding ? "Responding" : participant ? "Joined agent" : sandboxOff ? "Turned off by administrator" : "Agent access required"}{runtime && <><span aria-hidden="true"> · </span>{SLIM_TEAM_RUNTIME_LABELS[runtime]}</>}</p>
                     </div>
                   </div>;
                 })}

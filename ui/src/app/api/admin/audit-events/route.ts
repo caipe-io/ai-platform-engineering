@@ -22,6 +22,7 @@ const VALID_TYPES: string[] = [
   "cas_reconcile",
   "credential_action",
   "agent_team_admission",
+  "agent_team_sandbox_task",
 ];
 const VALID_OUTCOMES: UnifiedAuditOutcome[] = ["allow", "deny", "success", "error"];
 const VALID_WINDOWS = new Map<string, number>([

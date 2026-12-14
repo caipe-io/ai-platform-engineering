@@ -240,6 +240,8 @@ config:
   AGENT_COORDINATION_ENABLED: "true"
   AGENT_TEAM_HANDOFFS_ENABLED: "true"
   AGENT_TEAM_ACTIVITY_ENABLED: "true"
+  # Sandbox teammates stay off until an admin turns them on; "false" removes the option.
+  AGENT_TEAM_SANDBOX_ENABLED: "true"
   SSO_ENABLED: "true"
   # Built-in skill IDs to seed (comma-separated whitelist).
   # "none" (default) disables auto-seeding entirely — use "Import template skills"

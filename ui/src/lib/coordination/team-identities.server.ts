@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ApiError } from "@/lib/api-error";
+import { SANDBOX_TOOLS, type SandboxTool, type SlimTeamRuntime } from "@/lib/chat-coordination";
 
 /**
  * Public identity bindings for SLIM teammates, from deployment config
@@ -13,6 +14,15 @@ export interface TeamIdentity {
   did: string;
   /** Approved Directory record the identity was issued for. */
   cid: string;
+  /** Present when an operator-run sandbox plays this teammate instead of an actor. */
+  sandbox?: TeamSandbox;
+}
+
+export interface TeamSandbox {
+  /** The CLI agent the sandbox runs. */
+  tool: SandboxTool;
+  /** The name the sandbox registered on the messaging node. */
+  listener: string;
 }
 
 const ED25519_DID_KEY = /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$/;
@@ -21,6 +31,10 @@ const bindingsSchema = z.record(
   z.object({
     did: z.string().regex(ED25519_DID_KEY),
     cid: z.string().regex(/^[a-zA-Z0-9]{20,128}$/),
+    sandbox: z.object({
+      tool: z.enum(SANDBOX_TOOLS),
+      listener: z.string().regex(/^[a-z0-9-]{1,64}$/),
+    }).strict().optional(),
   }).strict(),
 );
 
@@ -39,4 +53,9 @@ export function readTeamIdentities(raw = process.env.CAIPE_SLIM_TEAM_IDENTITIES)
   } catch {
     throw new ApiError("SLIM team identities are misconfigured. Ask an administrator to fix them.", 503, TEAM_IDENTITY_CONFIG_INVALID);
   }
+}
+
+/** What runs a bound teammate: an actor, or the CLI agent in its sandbox. */
+export function teammateRuntime(identity: TeamIdentity | undefined): SlimTeamRuntime {
+  return identity?.sandbox?.tool ?? "actor";
 }

@@ -4,16 +4,20 @@ import { z } from "zod";
 import { authorizeConversationWriteAccess } from "@/app/api/v1/chat/_conversation-authz";
 import { ApiError } from "@/lib/api-error";
 import { listChatDirectoryAgents } from "@/lib/chat-agent-directory.server";
-import { SLIM_TEAM_ROLES as roles, type SlimTeamProgressEvent, type SlimTeamRole, type SlimTeamUnavailable } from "@/lib/chat-coordination";
+import {
+  SANDBOX_SIT_OUT_REASONS, SLIM_TEAM_ROLES as roles, type SlimTeamProgressEvent, type SlimTeamRole, type SlimTeamUnavailable,
+  type SlimTeamRuntime, type SlimTeamUnavailableReason,
+} from "@/lib/chat-coordination";
 import type { AuthResult } from "@/lib/da-proxy";
 import { getCollection } from "@/lib/mongodb";
 import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
 import { requireAgentUsePermission } from "@/lib/rbac/openfga-agent-authz";
 import { getAgentId } from "@/types/a2a";
+import { getCoordinationFeatures } from "./features.server";
 import type { CoordinationPolicy } from "./policy.server";
 import { saveSlimTeamActivity, SLIM_ACTIVITY_TURN_ID, type SlimTeamActivityRecord, type SlimTeamAdmission } from "./slim-activity.server";
-import { admitTeammates, REFUSAL_MESSAGES, type TeamAdmissionRefusal } from "./team-admission.server";
-import { readTeamIdentities } from "./team-identities.server";
+import { admitTeammates, logSandboxTaskOutcome, REFUSAL_MESSAGES, type TeamRefusal } from "./team-admission.server";
+import { readTeamIdentities, teammateRuntime, type TeamSandbox } from "./team-identities.server";
 
 const actorId = z.string().regex(/^a2a-remote-[a-z0-9-]+$/);
 const roleSchema = z.enum(roles);
@@ -27,13 +31,16 @@ const actorResult = z.object({
   uid: z.string().uuid(),
   created: z.boolean(),
 });
+// A sandbox teammate has no actor; its identity is checked through `identities`.
+const sandboxResult = z.object({ role: roleSchema, runtime: z.literal("sandbox") }).strict();
 const outputSchema = z.string().min(1).max(4000);
-// The worker can only refuse a teammate whose key does not match its bound DID.
-const workerRefusal = z.object({ role: roleSchema, reason: z.literal("DENY_NO_IDENTITY") });
+const sandboxSitOut = z.enum(SANDBOX_SIT_OUT_REASONS);
+// The worker refuses a teammate whose key does not match its bound DID, and a sandbox that sat out.
+const workerRefusal = z.object({ role: roleSchema, reason: z.union([z.literal("DENY_NO_IDENTITY"), sandboxSitOut]) });
 const resultSchema = z.object({
   transport: z.literal("agentbridge-slimrpc"),
   contributions: z.record(roleSchema, outputSchema),
-  actors: z.array(actorResult).min(1).max(roles.length),
+  actors: z.array(z.union([actorResult, sandboxResult])).min(1).max(roles.length),
   deliveries: z.number().int().nonnegative(),
   refused: z.array(workerRefusal).max(roles.length),
   replies: z.record(roleSchema, outputSchema).optional(),
@@ -61,8 +68,8 @@ type Snapshot = {
   activity?: Omit<SlimTeamActivityRecord, "_id">;
   refused?: Refusal[];
 };
-type Member = { role: z.infer<typeof roleSchema>; actor_key: string; agent_id: string; did: string };
-type Refusal = { agentId: string; handle: string; role: z.infer<typeof roleSchema>; reason: TeamAdmissionRefusal };
+type Member = { role: z.infer<typeof roleSchema>; actor_key: string; agent_id: string; did: string; sandbox?: TeamSandbox };
+type Refusal = { agentId: string; handle: string; role: z.infer<typeof roleSchema>; reason: TeamRefusal };
 /** Round 1 frames, plus a reply round for four analysts and the terminal frame. */
 const MAX_FRAMES = 72;
 const MAX_RESPONSE_BYTES = 640 * 1024;
@@ -71,10 +78,11 @@ const isAnalyst = (role: SlimTeamRole) => role !== "summarizer" && role !== "edi
 function executeTeam(
   socketPath: string, group: string, text: string, roster: Member[], discussion: boolean,
   onProgress: (event: SlimTeamProgressEvent, output?: string) => Promise<void>,
-  onRefused: (role: SlimTeamRole) => Promise<void>,
+  onRefused: (role: SlimTeamRole, reason: SlimTeamUnavailableReason) => Promise<void>,
 ): Promise<TeamResult> {
   const data = JSON.stringify({ group, text, roster, ...(discussion && { discussion }) });
   const activeRoles = new Set(roster.map(member => member.role));
+  const sandboxRoles = new Set(roster.filter(member => member.sandbox).map(member => member.role));
   return new Promise((resolve, reject) => {
     const client = request({
       socketPath, path: "/team", method: "POST", signal: AbortSignal.timeout(125_000),
@@ -103,9 +111,12 @@ function executeTeam(
             if (frame.type === "result") {
               result = frame.result;
             } else if (frame.type === "refused") {
-              // Refusals precede all work and remove the role from the run.
-              if (started || !activeRoles.delete(frame.role)) throw new Error("Unexpected SLIM refusal frame");
-              await onRefused(frame.role);
+              // Identity refusals precede all work; a sandbox may sit out at any point. Either removes the role.
+              const sitOut = frame.reason !== "DENY_NO_IDENTITY";
+              if (sitOut !== sandboxRoles.has(frame.role) || (started && !sitOut) || !activeRoles.delete(frame.role)) {
+                throw new Error("Unexpected SLIM refusal frame");
+              }
+              await onRefused(frame.role, frame.reason);
             } else {
               started = true;
               const handoff = frame.type === "sending" || frame.type === "handoff";
@@ -175,6 +186,28 @@ export function hasSlimTeammates(agents: readonly { agent_id: string }[]): boole
   }
 }
 
+/** True when an operator-run sandbox plays this agent. Misconfigured bindings count as no sandbox here; turns fail closed. */
+export function isSandboxTeammate(agentId: string): boolean {
+  try {
+    return Boolean(readTeamIdentities().get(agentId)?.sandbox);
+  } catch {
+    return false;
+  }
+}
+
+/** What runs each of these agents that is a SLIM teammate, for display. */
+export function slimTeammateRuntimes(agents: readonly { agent_id: string }[]): Record<string, SlimTeamRuntime> {
+  if (!process.env.CAIPE_SLIM_TEAM_SOCKET) return {};
+  try {
+    const { profiles } = readConfiguration();
+    const identities = readTeamIdentities();
+    return Object.fromEntries(agents.filter(agent => Object.hasOwn(profiles, agent.agent_id))
+      .map(agent => [agent.agent_id, teammateRuntime(identities.get(agent.agent_id))]));
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Runs the SLIM team only when the user asked for it with `@team`. Every other
  * message goes to the primary agent, which can plan and hand off on its own.
@@ -210,16 +243,25 @@ export async function prepareSlimTeamTurn(
   const identities = readTeamIdentities();
   const text = typeof body.message === "string" ? body.message.trim() : "";
   if (!text || text.length > 4000) throw new ApiError("Enter a SLIM team request of 1–4000 characters", 400);
+  // Sandbox teammates sit out unless the administrator turned them on; chats without them never read the switch.
+  const isSandbox = (agentId: string) => Boolean(identities.get(agentId)?.sandbox);
+  const sandboxOn = roster.some(peer => isSandbox(peer.agent_id)) && (await getCoordinationFeatures()).sandbox;
+  const switchedOff = roster.filter(peer => isSandbox(peer.agent_id) && !sandboxOn);
   const approved = await listChatDirectoryAgents(auth, AbortSignal.timeout(8000));
   const admission = await admitTeammates({
-    auth: { ...auth, subject: auth.subject }, chatId, turn: fence.generation, roster, identities,
+    auth: { ...auth, subject: auth.subject }, chatId, turn: fence.generation, identities,
+    roster: roster.filter(peer => !switchedOff.includes(peer)),
     approvedIds: new Set(approved.map(agent => agent.id)),
   });
   if (!admission.admitted.length) {
     throw new ApiError("None of this chat's SLIM teammates can take part in this turn.", 403, "TEAM_NO_ADMITTED_TEAMMATES");
   }
   const admitted = admission.admitted;
-  const refused: Refusal[] = admission.refused.map(({ agent_id, handle, role, reason }) => ({ agentId: agent_id, handle, role, reason }));
+  const refused: Refusal[] = [
+    ...switchedOff.map(({ agent_id, handle, role }) => ({ agentId: agent_id, handle, role, reason: "DENY_SANDBOX_DISABLED" as const })),
+    ...admission.refused.map(({ agent_id, handle, role, reason }) => ({ agentId: agent_id, handle, role, reason })),
+  ].sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
+  const runtimeOf = (agentId: string) => teammateRuntime(identities.get(agentId));
   const requestHash = createHash("sha256").update(text).digest("hex");
   const rosterIds = admitted.map(peer => peer.agent_id);
   const group = createHash("sha256").update(JSON.stringify([chatId, fence.generation, ...rosterIds])).digest("hex").slice(0, 32);
@@ -243,6 +285,7 @@ export async function prepareSlimTeamTurn(
     actor_key: createHash("sha256").update(JSON.stringify(["team-v1", auth.subject, chatId, peer.agent_id, peer.role])).digest("hex").slice(0, 32),
     agent_id: peer.agent_id,
     did: peer.did,
+    ...(identities.get(peer.agent_id)?.sandbox && { sandbox: identities.get(peer.agent_id)!.sandbox }),
   }));
   const candidateTurnId = body.turn_id ?? body.client_request_id;
   const turnId = typeof candidateTurnId === "string" && SLIM_ACTIVITY_TURN_ID.test(candidateTurnId) ? candidateTurnId : undefined;
@@ -252,7 +295,7 @@ export async function prepareSlimTeamTurn(
     await snapshots.updateOne({ ...activeAdmission, slim_progress: { $exists: false } }, {
       $set: { slim_progress: {
         turnId, expiresAt: new Date(Date.now() + 130_000), events: [],
-        teammates: admitted.map(({ role, handle, agent_id }) => ({ role, handle, agentId: agent_id })),
+        teammates: admitted.map(({ role, handle, agent_id }) => ({ role, handle, agentId: agent_id, runtime: runtimeOf(agent_id) })),
         ...(unavailableAtStart.length && { unavailable: unavailableAtStart }),
       } },
     });
@@ -267,27 +310,39 @@ export async function prepareSlimTeamTurn(
       $push: { "slim_progress.events": event },
       ...(output !== undefined && { $set: { [`slim_progress.${field}.${event.role}`]: output } }),
     });
-  }, async role => {
+  }, async (role, reason) => {
     const peer = admitted.find(candidate => candidate.role === role);
     if (!turnId || !peer) return;
     await snapshots.updateOne(progress, {
-      $push: { "slim_progress.unavailable": { handle: peer.handle, role, reason: "DENY_NO_IDENTITY" } },
+      $push: { "slim_progress.unavailable": { handle: peer.handle, role, reason } },
     });
   });
-  const workerRefused = new Set(result.refused.map(refusal => refusal.role));
+  const workerRefused = new Map(result.refused.map(refusal => [refusal.role, refusal.reason]));
   const ran = admitted.filter(peer => !workerRefused.has(peer.role));
   const ranMembers = members.filter(member => !workerRefused.has(member.role));
   const actorsByRole = new Map(result.actors.map(actor => [actor.role, actor]));
   const didsByRole = new Map(result.identities.map(identity => [identity.role, identity.did]));
+  // Actor teammates must answer from their own actor; sandbox teammates carry no actor at all.
+  const answeredAs = (member: Member) => {
+    const entry = actorsByRole.get(member.role);
+    return member.sandbox ? entry !== undefined && "runtime" in entry : entry !== undefined && "actor" in entry && entry.actor === `team-${member.actor_key}`;
+  };
   if (!ran.length || workerRefused.size !== result.refused.length ||
-      result.refused.some(refusal => !members.some(member => member.role === refusal.role)) ||
+      result.refused.some(refusal => {
+        const member = members.find(candidate => candidate.role === refusal.role);
+        return !member || (refusal.reason !== "DENY_NO_IDENTITY") !== Boolean(member.sandbox);
+      }) ||
       actorsByRole.size !== ranMembers.length || didsByRole.size !== ranMembers.length ||
-      ranMembers.some(member => actorsByRole.get(member.role)?.actor !== `team-${member.actor_key}` ||
-        didsByRole.get(member.role) !== member.did || !result.contributions[member.role])) {
+      ranMembers.some(member => !answeredAs(member) || didsByRole.get(member.role) !== member.did || !result.contributions[member.role])) {
     throw new ApiError("SLIM results did not match the approved team roster", 502);
   }
   for (const peer of admitted) {
-    if (workerRefused.has(peer.role)) refused.push({ agentId: peer.agent_id, handle: peer.handle, role: peer.role, reason: "DENY_NO_IDENTITY" });
+    const reason = workerRefused.get(peer.role);
+    if (reason) refused.push({ agentId: peer.agent_id, handle: peer.handle, role: peer.role, reason });
+  }
+  for (const member of members.filter(candidate => candidate.sandbox)) {
+    logSandboxTaskOutcome({ subject: auth.subject, agentId: member.agent_id, chatId, turn: fence.generation,
+      reason: workerRefused.get(member.role) ?? "OK", did: member.did });
   }
   // Access can be revoked while the team runs; withhold those results from the answer.
   const recheck = await Promise.all(ran.map(peer => requireAgentUsePermission({ ...auth, agentId: peer.agent_id })));
@@ -330,8 +385,9 @@ export async function prepareSlimTeamTurn(
       agentId: peer.agent_id,
       handle: peer.handle,
       role: peer.role,
+      runtime: runtimeOf(peer.agent_id),
       result: result.contributions[peer.role],
-      actorCreated: actorsByRole.get(peer.role)!.created,
+      actorCreated: (actor => "created" in actor && actor.created)(actorsByRole.get(peer.role)!),
       receivedFrom: matchedDeliveries ? incoming[index] : [],
     }]),
   } : undefined;

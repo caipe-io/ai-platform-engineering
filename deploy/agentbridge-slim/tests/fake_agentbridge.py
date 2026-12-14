@@ -1,4 +1,4 @@
-"""Stand-in for the AgentBridge CLI: `slim whoami` and `slim a2a-collaborate`.
+"""Stand-in for the AgentBridge CLI: `slim whoami`, `slim a2a-collaborate` and `delegate`.
 
 Members exchange messages through files in AGENTBRIDGE_TMP_DIR. Every call is
 appended to FAKE_AGENTBRIDGE_LOG so tests can check argv and environment.
@@ -6,6 +6,7 @@ appended to FAKE_AGENTBRIDGE_LOG so tests can check argv and environment.
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -36,6 +37,25 @@ def main() -> int:
             time.sleep(0.02)
         received = [peer.read_text(encoding="utf-8") for peer in peers if peer.exists()]
         print("received:\n" + "\n".join(received))
+        return 0
+    if args[0] == "delegate":
+        # A sandbox teammate: FAKE_SANDBOX_MODES maps a role to answer, fail, empty or slow.
+        prompt = args[-1]
+        role = re.search(r"You are the (\w+)", prompt)[1]
+        mode = json.loads(os.environ.get("FAKE_SANDBOX_MODES") or "{}").get(role, "answer")
+        locators = list(Path(os.environ["AGENTBRIDGE_TMP_DIR"], "agentbridge-local").glob("*.json"))
+        target = args[args.index("--to") + 1]
+        locator = json.loads(locators[0].read_text()) if len(locators) == 1 else {}
+        if locator.get("did") != target or locator.get("slim_name") != f"agntcy/agentbridge/{target[8:]}-a2a":
+            return 3
+        if mode == "fail":
+            print("agentbridge error: listener refused the task")
+            return 1
+        if mode == "slow":
+            time.sleep(5)
+        notes = prompt.count("\n[")
+        print("2026-12-14T00:00:00Z INFO connecting")
+        print(f"Response from '{role}' (5ms):\n" + ("" if mode == "empty" else f"{role} sandbox: {notes} notes"))
         return 0
     return 2
 

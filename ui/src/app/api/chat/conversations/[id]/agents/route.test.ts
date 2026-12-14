@@ -182,6 +182,51 @@ it("does not attach a disabled or unauthorized remote agent", async () => {
   expect(mockPrepareRemote).not.toHaveBeenCalled();
   expect(mockUpdate).not.toHaveBeenCalled();
 });
+describe("sandbox teammates", () => {
+  const sandboxAgent = "a2a-remote-example";
+  const originalEnv = process.env;
+  beforeEach(() => {
+    // Placeholder Ed25519 did:key: valid format, not a real identity.
+    process.env = { ...originalEnv, CAIPE_SLIM_TEAM_SOCKET: "/tmp/example.sock",
+      CAIPE_SLIM_TEAM_PROFILES: JSON.stringify({ [sandboxAgent]: "risk" }),
+      CAIPE_SLIM_TEAM_IDENTITIES: JSON.stringify({ [sandboxAgent]: { did: `did:key:z6Mk${"1".repeat(44)}`,
+        cid: "baeareiexampleexampleexample", sandbox: { tool: "codex", listener: "example-risk" } } }) };
+    mockRemoteAgent.mockResolvedValue({ _id: sandboxAgent, name: "Example remote", enabled: true });
+    mockRemoteUse.mockResolvedValue(null);
+  });
+  afterEach(() => { process.env = originalEnv; });
+
+  it("cannot be added while the administrator has them turned off", async () => {
+    mockFeatures.mockResolvedValue({ enabled: true, team: true, sandbox: false });
+    const response = await POST(request({ agent_id: sandboxAgent, handle: "risk" }), context);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe("Sandbox teammates are turned off by the administrator.");
+    expect(mockUpdate).not.toHaveBeenCalled();
+    mockFeatures.mockResolvedValue({ enabled: true, team: true, sandbox: true });
+    expect((await POST(request({ agent_id: sandboxAgent, handle: "risk" }), context)).status).toBe(201);
+  });
+
+  it("reports what runs each SLIM teammate", async () => {
+    mockFeatures.mockResolvedValue({ enabled: true, team: true, sandbox: true });
+    mockRead.mockResolvedValue({ conversation: { ...conversation, coordination_agents: [
+      { agent_id: sandboxAgent, handle: "risk" }, { agent_id: "agent-helper", handle: "helper" },
+    ] }, denial: null });
+    const data = (await (await GET(request(), context)).json()).data;
+    expect(data.runtimes).toEqual({ [sandboxAgent]: "codex" });
+    expect(data.sandbox_available).toBe(true);
+  });
+
+  it("tells the add dialog what runs a directory match", async () => {
+    mockFeatures.mockResolvedValue({ enabled: true, team: true, sandbox: true });
+    mockListDirectoryAgents.mockResolvedValue([{ id: sandboxAgent, name: "Example remote", skills: [] }, { id: "a2a-remote-other", name: "Other", skills: [] }]);
+    const response = await GET(new NextRequest("https://example.test/api/chat/conversations/chat-example/agents?directory=skills"), context);
+    expect((await response.json()).data.agents).toEqual([
+      { id: sandboxAgent, name: "Example remote", skills: [], runtime: "codex" },
+      { id: "a2a-remote-other", name: "Other", skills: [] },
+    ]);
+  });
+});
+
 it("keeps history readable but blocks attachment when coordination is disabled", async () => {
   mockFeatures.mockResolvedValue({ enabled: false, team: false });
   const response = await GET(request(), context);

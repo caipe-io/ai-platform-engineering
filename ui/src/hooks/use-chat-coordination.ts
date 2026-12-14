@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useChatStore } from "@/store/chat-store";
-import type { ChatCoordinationAgent, ChatDirectoryAgent, SlimTeamActivityDetails, SlimTeamActivitySummary } from "@/lib/chat-coordination";
+import type { ChatCoordinationAgent, ChatDirectoryAgent, SlimTeamActivityDetails, SlimTeamActivitySummary, SlimTeamRuntime } from "@/lib/chat-coordination";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 
 export interface ChatHandoff { _id: string; handle: string; status: string; lastError?: string; runId?: string; targetAgentId: string; root?: string; summary?: boolean; message?: string; stopRequested?: boolean; }
@@ -12,6 +12,10 @@ export interface ChatCoordination {
   teamAvailable?: boolean;
   /** A message that starts with @team can run this chat's SLIM team. */
   slimTeamAvailable?: boolean;
+  /** What runs each SLIM teammate, by agent id. */
+  runtimes?: Record<string, SlimTeamRuntime>;
+  /** The administrator allows sandbox teammates. */
+  sandboxAvailable?: boolean;
   activityAvailable?: boolean;
   mode?: "mentions" | "team";
   handoffs?: ChatHandoff[];
@@ -50,6 +54,8 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
   const [directoryAvailable, setDirectoryAvailable] = useState(false);
   const [activityAvailable, setActivityAvailable] = useState(false);
   const [slimTeamAvailable, setSlimTeamAvailable] = useState(false);
+  const [runtimes, setRuntimes] = useState<Record<string, SlimTeamRuntime>>({});
+  const [sandboxAvailable, setSandboxAvailable] = useState(false);
   const [teamAvailable, setTeamAvailable] = useState(true);
   const [mode, setModeState] = useState<"mentions" | "team">("mentions");
   const [handoffs, setHandoffs] = useState<ChatHandoff[]>([]);
@@ -71,13 +77,15 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
         fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/agents`, { signal, cache: "no-store" }),
         fetch("/api/dynamic-agents/available", { signal, cache: "no-store" }),
       ]);
-      const membership = await readData<{ enabled?: boolean; team_available?: boolean; activity_available?: boolean; slim_team_available?: boolean; directory_available?: boolean; remote_agents?: DynamicAgentConfig[]; agents: ChatCoordinationAgent[]; can_manage: boolean; available: boolean; mode?: "mentions" | "team"; handoffs?: ChatHandoff[]; slim_activity?: SlimTeamActivitySummary[] }>(membershipResponse);
+      const membership = await readData<{ enabled?: boolean; team_available?: boolean; activity_available?: boolean; slim_team_available?: boolean; sandbox_available?: boolean; runtimes?: Record<string, SlimTeamRuntime>; directory_available?: boolean; remote_agents?: DynamicAgentConfig[]; agents: ChatCoordinationAgent[]; can_manage: boolean; available: boolean; mode?: "mentions" | "team"; handoffs?: ChatHandoff[]; slim_activity?: SlimTeamActivitySummary[] }>(membershipResponse);
       const catalog = await readData<DynamicAgentConfig[]>(catalogResponse);
       if (signal?.aborted) return;
       setEnabled(membership.enabled !== false);
       setTeamAvailable(membership.team_available !== false);
       setActivityAvailable(membership.activity_available === true);
       setSlimTeamAvailable(membership.slim_team_available === true);
+      setRuntimes(membership.runtimes ?? {});
+      setSandboxAvailable(membership.sandbox_available === true);
       setDirectoryAvailable(membership.directory_available === true);
       if (membership.enabled === false) setSelection({ conversationId, agentId: primaryAgentId });
       setAgents(membership.agents);
@@ -184,7 +192,7 @@ export function useChatCoordination(conversationId: string, primaryAgentId: stri
     return () => { controller.abort(); clearInterval(timer); };
   }, [mode, conversationId, hasActiveHandoff]);
 
-  return { activityAvailable, enabled, teamAvailable, slimTeamAvailable, mode, handoffs, setMode, agents, availableAgents, canManage, available, loading, error,
+  return { activityAvailable, enabled, teamAvailable, slimTeamAvailable, runtimes, sandboxAvailable, mode, handoffs, setMode, agents, availableAgents, canManage, available, loading, error,
     primaryAgentId, selectedAgentId, selectAgent, refresh, addAgent, prepareTeam, stopTeam, loadSlimActivity,
     slimActivity: teamActivity?.conversationId === conversationId ? teamActivity.turns : undefined,
     listDirectoryAgents: directoryAvailable ? listDirectoryAgents : undefined };

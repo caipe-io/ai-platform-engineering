@@ -44,3 +44,20 @@ it("finds an approved teammate by skill and attaches its registry identity", asy
   fireEvent.click(screen.getByRole("button", { name: "Join chat" }));
   await waitFor(() => expect(addAgent).toHaveBeenCalledWith("a2a-remote-example", "summary-helper"));
 });
+
+it("says when the chosen teammate runs in a sandbox instead of describing remote tools", () => {
+  const coordination = { primaryAgentId: "agent-primary", agents: [], canManage: true, available: true,
+    availableAgents: [{ _id: "a2a-remote-example", name: "Example remote", execution_harness_id: "a2a_remote" },
+      { _id: "a2a-remote-secondary", name: "Second remote", execution_harness_id: "a2a_remote" }],
+    runtimes: { "a2a-remote-example": "claude-code" }, addAgent: jest.fn(),
+  } as unknown as ChatCoordination;
+  render(<AddChatAgentDialog coordination={coordination} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Agent source" }), { target: { value: "a2a" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Coordination agent" }), { target: { value: "a2a-remote-example" } });
+  expect(screen.getByText(/Runs in a Claude Code sandbox with no tools/)).toBeInTheDocument();
+  expect(screen.queryByText(/runs its own tools/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "Coordination agent" }), { target: { value: "a2a-remote-secondary" } });
+  expect(screen.queryByText(/sandbox/)).not.toBeInTheDocument();
+  expect(screen.getByText(/runs its own tools/)).toBeInTheDocument();
+});

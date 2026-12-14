@@ -14,6 +14,9 @@ const mockUse = jest.fn();
 const mockDirectory = jest.fn();
 const mockFind = jest.fn();
 const mockUpdate = jest.fn();
+const mockFeatures = jest.fn();
+const mockAudit = jest.fn();
+jest.mock("../features.server", () => ({ getCoordinationFeatures: () => mockFeatures() }));
 jest.mock("@/app/api/v1/chat/_conversation-authz", () => ({
   authorizeConversationWriteAccess: (...args: unknown[]) => mockAccess(...args),
 }));
@@ -31,7 +34,7 @@ const mockParticipants = jest.fn();
 jest.mock("@/lib/rbac/conversation-participants", () => ({
   checkConversationParticipants: (...args: unknown[]) => mockParticipants(...args),
 }));
-jest.mock("@/lib/audit", () => ({ getAuditBackend: () => ({ write: () => undefined }) }));
+jest.mock("@/lib/audit", () => ({ getAuditBackend: () => ({ write: (event: unknown) => mockAudit(event) }) }));
 jest.mock("@/lib/mongodb", () => ({ getCollection: async () => ({
   findOne: mockFind,
   updateOne: mockUpdate,
@@ -65,6 +68,7 @@ beforeEach(() => {
   mockUse.mockResolvedValue(null);
   mockDirectory.mockResolvedValue([{ id: summary }, { id: review }]);
   mockParticipants.mockImplementation(async (_chat: string, ids: string[]) => ids.map(() => true));
+  mockFeatures.mockResolvedValue({ enabled: true, team: true, activity: true, sandbox: true });
 });
 
 afterEach(() => { process.env = originalEnv; });
@@ -214,7 +218,7 @@ it("checks every teammate's Use permission before exposing any live output", asy
   expect(denied.live?.events).toEqual(events);
 });
 
-type WorkerMember = { role: string; actor_key: string; agent_id: string; did: string };
+type WorkerMember = { role: string; actor_key: string; agent_id: string; did: string; sandbox?: { tool: string; listener: string } };
 type WorkerReply = (roster: WorkerMember[]) => { frames?: unknown[]; result?: Record<string, unknown> };
 
 async function runWithWorker(reply: WorkerReply, run: () => Promise<unknown>): Promise<{ outcome: unknown; roster: WorkerMember[]; sent: Record<string, unknown> }> {
@@ -250,7 +254,8 @@ async function runWithWorker(reply: WorkerReply, run: () => Promise<unknown>): P
 const teamResult = (ran: WorkerMember[], extra: Record<string, unknown> = {}) => ({
   transport: "agentbridge-slimrpc",
   contributions: Object.fromEntries(ran.map(member => [member.role, `${member.role} done`])),
-  actors: ran.map(({ role, actor_key }) => ({ role, actor: `team-${actor_key}`, uid: "00000000-0000-4000-8000-000000000001", created: true })),
+  actors: ran.map(({ role, actor_key, sandbox }) => sandbox ? { role, runtime: "sandbox" }
+    : { role, actor: `team-${actor_key}`, uid: "00000000-0000-4000-8000-000000000001", created: true }),
   deliveries: ran.length > 1 ? 1 : 0,
   refused: [],
   identities: ran.map(({ role, did }) => ({ role, did })),
@@ -353,5 +358,80 @@ describe("reply round", () => {
       result: teamResult(members, { deliveries: 2, replies: { editor: "not allowed" } }),
     }), () => prepareSlimTeamTurn(turnBody, auth, fence, policy));
     expect(outcome).toMatchObject({ statusCode: 502 });
+  });
+});
+
+describe("sandbox teammates", () => {
+  const sandbox = { tool: "claude-code", listener: "example-review" };
+  const snapshotOf = () => mockUpdate.mock.calls.map(([, update]) => update).find(update => update.$set?.slim_snapshot).$set.slim_snapshot;
+
+  beforeEach(() => {
+    process.env.CAIPE_SLIM_TEAM_IDENTITIES = JSON.stringify({ [summary]: { did: summaryDid, cid }, [review]: { did: reviewDid, cid, sandbox } });
+  });
+
+  it("sends the sandbox with its listener, accepts its sandbox-shaped result and labels its runtime", async () => {
+    const { outcome, roster } = await runWithWorker(members => ({ result: teamResult(members) }),
+      () => prepareSlimTeamTurn({ ...body, turn_id: "example-turn" }, auth, fence, policy));
+    expect(roster).toEqual([
+      expect.not.objectContaining({ sandbox: expect.anything() }),
+      expect.objectContaining({ role: "reviewer", did: reviewDid, sandbox }),
+    ]);
+    expect(outcome).toContain("reviewer done");
+    const contributions = snapshotOf().activity.contributions;
+    expect(contributions.map(({ role, runtime, actorCreated }: Record<string, unknown>) => ({ role, runtime, actorCreated }))).toEqual([
+      { role: "summarizer", runtime: "actor", actorCreated: true },
+      { role: "reviewer", runtime: "claude-code", actorCreated: false },
+    ]);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      type: "agent_team_sandbox_task", outcome: "allow", resource_id: review, identity: reviewDid,
+    }));
+    expect(JSON.stringify(mockAudit.mock.calls)).not.toContain(body.message);
+  });
+
+  it("rejects an actor-shaped result for a sandbox role", async () => {
+    const { outcome } = await runWithWorker(members => ({
+      result: teamResult(members.map(member => ({ ...member, sandbox: undefined }))),
+    }), () => prepareSlimTeamTurn(body, auth, fence, policy));
+    expect(outcome).toMatchObject({ statusCode: 502 });
+  });
+
+  it("keeps the sandbox out of the turn while the switch is off", async () => {
+    mockFeatures.mockResolvedValue({ enabled: true, team: true, activity: true, sandbox: false });
+    const { outcome, roster } = await runWithWorker(members => ({ result: teamResult(members) }),
+      () => prepareSlimTeamTurn(body, auth, fence, policy));
+    expect(roster.map(member => member.role)).toEqual(["summarizer"]);
+    expect(outcome).toContain('{"agent":"@review","reason":"sandbox teammates are turned off"}');
+    expect(snapshotOf().refused).toEqual([{ agentId: review, handle: "review", role: "reviewer", reason: "DENY_SANDBOX_DISABLED" }]);
+  });
+
+  it("lets a sandbox sit out mid-turn and tells the primary why", async () => {
+    const { outcome } = await runWithWorker(members => ({
+      frames: [{ type: "started", role: "summarizer" }, { type: "started", role: "reviewer" },
+        { type: "refused", role: "reviewer", reason: "SANDBOX_TIMED_OUT" }],
+      result: teamResult(members.filter(member => member.role !== "reviewer"),
+        { refused: [{ role: "reviewer", reason: "SANDBOX_TIMED_OUT" }] }),
+    }), () => prepareSlimTeamTurn({ ...body, turn_id: "example-turn" }, auth, fence, policy));
+    expect(outcome).toContain("summarizer done");
+    expect(outcome).toContain('{"agent":"@review","reason":"it took too long to answer"}');
+    expect(mockUpdate).toHaveBeenCalledWith(expect.anything(),
+      { $push: { "slim_progress.unavailable": { handle: "review", role: "reviewer", reason: "SANDBOX_TIMED_OUT" } } });
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      type: "agent_team_sandbox_task", outcome: "deny", reason_code: "SANDBOX_TIMED_OUT",
+    }));
+  });
+
+  it("rejects a sit-out for a teammate that is not a sandbox", async () => {
+    const { outcome } = await runWithWorker(members => ({
+      frames: [{ type: "started", role: "summarizer" }, { type: "refused", role: "summarizer", reason: "SANDBOX_FAILED" }],
+      result: teamResult(members),
+    }), () => prepareSlimTeamTurn(body, auth, fence, policy));
+    expect(String(outcome)).toContain("Unexpected SLIM refusal frame");
+  });
+
+  it("never reads the sandbox switch for a team without sandboxes", async () => {
+    process.env.CAIPE_SLIM_TEAM_IDENTITIES = JSON.stringify({ [summary]: { did: summaryDid, cid }, [review]: { did: reviewDid, cid } });
+    const { outcome } = await runWithWorker(members => ({ result: teamResult(members) }), () => prepareSlimTeamTurn(body, auth, fence, policy));
+    expect(outcome).toContain("reviewer done");
+    expect(mockFeatures).not.toHaveBeenCalled();
   });
 });
