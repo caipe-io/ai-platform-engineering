@@ -116,9 +116,9 @@ def dynamic_agents_container():
 
 
 class TestDynamicAgentsProbes:
-    def test_startup_path_is_health(self, dynamic_agents_container):
-        # startup/liveness use /health (process-only); /healthz checks MongoDB
-        assert _startup(dynamic_agents_container)["httpGet"]["path"] == "/health"
+    def test_startup_path_is_readyz(self, dynamic_agents_container):
+        # Startup waits for the MongoDB connection before accepting traffic.
+        assert _startup(dynamic_agents_container)["httpGet"]["path"] == "/readyz"
 
     def test_startup_failure_threshold_is_30(self, dynamic_agents_container):
         assert _startup(dynamic_agents_container)["failureThreshold"] == 30
@@ -145,7 +145,7 @@ class TestDynamicAgentsProbes:
 def caipe_ui_container():
     docs = _helm_template(
         CHARTS / "ai-platform-engineering/charts/caipe-ui",
-        _GLOBAL_BASE,
+        {**_GLOBAL_BASE, "oktaSync.enabled": "false"},
     )
     return _main_container(_deployments(docs)[0])
 

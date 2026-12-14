@@ -49,6 +49,6 @@ spec:
 
   disruption:
     # Conservative: only consolidate when nodes are fully empty to avoid disrupting
-    # stateful RAG services (neo4j, redis)
+    # stateful RAG services (Neo4j, Milvus)
     consolidationPolicy: WhenEmpty
     consolidateAfter: 60s

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -22,12 +23,13 @@ from common.mongo_storage import MaintenancePauseChangedError, MongoStorage, CUR
 pytestmark = pytest.mark.skipif(not os.getenv("RAG_TEST_MONGODB_URI"), reason="Set RAG_TEST_MONGODB_URI to an isolated MongoDB for persistence tests")
 
 
-async def isolated(test):
+async def isolated(test: Callable[[MongoStorage], Awaitable[None]], *, setup: bool = True) -> None:
   client = AsyncMongoClient(os.environ["RAG_TEST_MONGODB_URI"], tz_aware=True)
   name = "rag_test_" + uuid4().hex
   storage = MongoStorage(client[name], client=client)
   try:
-    await storage.setup()
+    if setup:
+      await storage.setup()
     await test(storage)
   finally:
     await client.drop_database(name)
@@ -186,6 +188,16 @@ def test_setup_preserves_completed_migration_data_and_artifacts(phase: str) -> N
   asyncio.run(isolated(scenario))
 
 
+def test_setup_accepts_unmigrated_live_database() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    marker = {"_id": "redis-to-mongo", "phase": "live"}
+    await storage.db.rag_migration_state.insert_one(marker)
+    await storage.setup()
+    assert await storage.db.rag_migration_state.find_one({}) == marker
+
+  asyncio.run(isolated(scenario, setup=False))
+
+
 @pytest.mark.parametrize("phase", ["importing", "imported"])
 def test_setup_requires_verified_migration_when_prior_import_is_unfinished(phase: str) -> None:
   async def scenario(storage: MongoStorage) -> None:
@@ -198,24 +210,30 @@ def test_setup_requires_verified_migration_when_prior_import_is_unfinished(phase
       await storage.setup()
     assert await storage.db.rag_migration_state.find_one({"_id": marker["_id"]}) == marker
     assert await storage.db.rag_datasources.find_one({"_id": record["_id"]}) == record
+    assert "rag_jobs" not in await storage.db.list_collection_names()
 
-  asyncio.run(isolated(scenario))
+  asyncio.run(isolated(scenario, setup=False))
 
 
-def test_setup_requires_completed_migration_when_prior_run_interrupted_during_snapshot() -> None:
+@pytest.mark.parametrize("live_marker", [False, True])
+def test_setup_requires_completed_migration_when_prior_run_interrupted_during_snapshot(live_marker: bool) -> None:
   async def scenario(storage: MongoStorage) -> None:
     run = {"_id": "redis-to-mongo", "stage": "snapshot", "snapshot_id": "retained-snapshot"}
     await storage.db.rag_migration_runs.insert_one(run)
+    marker = {"_id": "redis-to-mongo", "phase": "live"} if live_marker else None
+    if marker:
+      await storage.db.rag_migration_state.insert_one(marker)
     snapshot = {"_id": "retained-snapshot", "filename": "legacy-rag-state.json"}
     await storage.db["rag_migration_snapshots.files"].insert_one(snapshot)
 
     with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.5\.x"):
       await storage.setup()
-    assert await storage.db.rag_migration_state.find_one({}) is None
+    assert await storage.db.rag_migration_state.find_one({}) == marker
     assert await storage.db.rag_migration_runs.find_one({"_id": run["_id"]}) == run
     assert await storage.db["rag_migration_snapshots.files"].find_one({"_id": snapshot["_id"]}) == snapshot
+    assert "rag_jobs" not in await storage.db.list_collection_names()
 
-  asyncio.run(isolated(scenario))
+  asyncio.run(isolated(scenario, setup=False))
 
 
 def test_expired_jobs_and_previews_stay_invisible_before_ttl_cleanup() -> None:

@@ -32,45 +32,20 @@ Liveness probe for the CAIPE UI. Returns a fixed service identifier and current 
 
 **Auth:** None (typically internal / mesh) · **Service:** RAG Server
 
-Aggregated health for the RAG FastAPI app: dependency initialization, optional graph-RAG config, Milvus/Redis/embeddings metadata. `status` is `healthy` or `unhealthy`; `details` may include an error when subsystems are not initialized.
+Returns readiness, a Unix timestamp and the graph RAG feature flag.
+If a required dependency is uninitialized, the server returns HTTP 503
+with `status: "unhealthy"` and an error in `details.error`.
 
-**Response `200`:**
+**Response `200`**
 
 ```json
 {
   "status": "healthy",
   "timestamp": 1742904000,
   "details": {},
-  "config": {
-    "graph_rag_enabled": false,
-    "search": {
-      "keys": ["kb_id", "owner_id"]
-    },
-    "vector_db": {
-      "milvus": {
-        "uri": "http://milvus:19530",
-        "collections": ["documents"],
-        "index_params": {
-          "dense": {},
-          "sparse": {}
-        }
-      }
-    },
-    "embeddings": {
-      "model": "text-embedding-3-small"
-    },
-    "metadata_storage": {
-      "redis": {
-        "url": "redis://redis:6379/0"
-      }
-    },
-    "ui_url": "http://localhost:3000",
-    "datasources": []
-  }
+  "config": { "graph_rag_enabled": false }
 }
 ```
-
-When `graph_rag_enabled` is true and graph DBs are connected, `config` may also include a `graph_db` object (data/ontology graph URIs, entity types, etc.).
 
 ### GET `/healthz`
 

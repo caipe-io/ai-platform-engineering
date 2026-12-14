@@ -14,7 +14,7 @@ flowchart TB
   RAG(["RAG server<br/>REST · MCP · ingestion · retrieval"])
   AUTH{"OIDC + OpenFGA<br/>identity · authorization"}
   ONT["Ontology Agent<br/>relationship discovery"]
-  DATA[("Knowledge stores<br/>Milvus · Neo4j · Redis<br/>object storage + etcd")]
+  DATA[("Knowledge stores<br/>Milvus · Neo4j · MongoDB<br/>object storage + etcd")]
 
   ENTRY -->|"UI session"| BFF -->|"bearer token"| RAG
   ENTRY -->|"MCP + ingestion APIs"| RAG
@@ -177,7 +177,7 @@ These values describe the standard presets. Deployments can tune the weights for
 |---------|---------|
 | **Milvus** | Dense HNSW and sparse BM25 indexes |
 | **Neo4j** | Optional data and ontology graphs |
-| **Redis** | Data source metadata, ingestion jobs, and ontology state |
+| **MongoDB** | Data source metadata, ingestion jobs, and ontology state |
 | **Object storage** | Milvus object persistence |
 | **etcd** | Milvus metadata coordination |
 
@@ -205,7 +205,7 @@ Use deployment-owned secrets for credentials. Do not place provider keys in reus
 | 7687 | Neo4j | Bolt |
 | 7474 | Neo4j Browser | HTTP |
 | 19530 | Milvus | gRPC |
-| 6379 | Redis | TCP |
+| 27017 | MongoDB | TCP |
 
 Neo4j and the Ontology Agent are required only for the Graph RAG profile.
 

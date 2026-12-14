@@ -1860,7 +1860,7 @@ openfga-authz-bridge:
     allowRollupFlushSeconds: 60
 
 ######### RAG Stack configuration #########
-# RAG Stack - Complete stack including web, server, agent, Redis, and Milvus
+# RAG stack with MongoDB-backed server, agents, ingestors, and Milvus
 # Below values are only a subset of the values that are available in the rag-stack chart.
 # For more values, please refer to the rag-stack chart values.yaml file.
 rag-stack:

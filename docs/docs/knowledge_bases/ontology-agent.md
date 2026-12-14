@@ -86,7 +86,7 @@ Flow (top to bottom or left to right):
 9. Unsure path → "Queue for re-evaluation"
 
 Side elements:
-- "Redis" cylinder connected to steps 2-4 (metrics storage)
+- "MongoDB" cylinder connected to steps 2-4 (metrics storage)
 - "Neo4j Ontology" cylinder connected to step 5-7 (evaluation results)
 
 Style: Vertical pipeline with clear stage separation, parallel worker visualization
@@ -130,10 +130,10 @@ The agent uses dual storage for optimal performance:
 
 | Storage | Purpose | Data Stored |
 |---------|---------|-------------|
-| **Redis** | Hot metrics | Match counts, quality scores, recent examples |
+| **MongoDB** | Hot metrics | Match counts, quality scores, recent examples |
 | **Neo4j** | Structure | Entity schemas, evaluation results, relationships |
 
-Redis handles frequent updates during candidate discovery, while Neo4j stores the permanent schema structure and evaluation history.
+MongoDB handles frequent updates during candidate discovery, while Neo4j stores the permanent schema structure and evaluation history.
 
 ## Versioning
 

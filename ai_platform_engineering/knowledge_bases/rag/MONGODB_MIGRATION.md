@@ -164,6 +164,19 @@ error/example lists, pending commands, and absolute expiration times. Legacy
 queues without logical ingestor IDs are normalized to their addressed queues.
 Investigate any verification difference before allowing writes.
 
+## If 1.6 rejects an unfinished migration
+
+Stop the upgrade and keep both stores and the original backup. Version 1.6
+checks the migration state before creating indexes. An interrupted snapshot
+can leave a run record even if a later 1.5.x restart marks the database
+`live`. A run without a verified snapshot digest still needs recovery.
+
+On 1.5.x, retry the same unfinished import if the destination accepts it.
+If the destination is already live, recover from the pre-cutover backup in
+isolation or migrate the verified Redis backup to an empty destination.
+Reconcile any subsequent writes and verify ingestion before switching over.
+Do not delete the run record or change the marker to bypass the check.
+
 ## Rollback after MongoDB accepts writes
 
 Use the migration tooling from a 1.5.x checkout or package for the reverse export, including when the MongoDB writes happened under 1.6.
