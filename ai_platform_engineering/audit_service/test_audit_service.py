@@ -556,6 +556,7 @@ def test_verbosity_allowed_types_standard() -> None:
             "credential_action",
             "openfga_rebac",
             "agent_team_admission",
+            "agent_team_sandbox_task",
         }
     )
 
@@ -564,6 +565,12 @@ def test_agent_team_admission_is_kept_where_access_decisions_are() -> None:
     assert is_event_allowed("agent_team_admission", "standard") is True
     assert is_event_allowed("agent_team_admission", "soc2") is True
     assert is_event_allowed("agent_team_admission", "minimal") is False
+
+
+def test_agent_team_sandbox_task_is_kept_with_team_admissions() -> None:
+    assert is_event_allowed("agent_team_sandbox_task", "standard") is True
+    assert is_event_allowed("agent_team_sandbox_task", "soc2") is True
+    assert is_event_allowed("agent_team_sandbox_task", "minimal") is False
 
 
 def test_verbosity_allowed_types_il2() -> None:

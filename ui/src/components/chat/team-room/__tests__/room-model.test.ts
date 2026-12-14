@@ -73,3 +73,27 @@ it("filters by item kind and lays out three rows", () => {
   expect(points.get("reviewer")?.y).toBeLessThan(points.get("editor")!.y);
   expect(height).toBeGreaterThan(points.get("editor")!.y);
 });
+
+it("gives each label no more room than the gap to its neighbours", () => {
+  const nodes = (["summarizer", "reviewer", "risk", "actions", "editor"] as const).map(role => ({ role, handle: role, state: "waiting" as const, replied: false }));
+  const { points } = layoutRoom(nodes, 320);
+  const row = ["reviewer", "risk", "actions"].map(role => points.get(role as "reviewer")!);
+  for (let index = 1; index < row.length; index++) {
+    expect(row[index].x - row[index - 1].x).toBeGreaterThanOrEqual((row[index].labelWidth + row[index - 1].labelWidth) / 2);
+  }
+  expect(row[0].x - row[0].labelWidth / 2).toBeGreaterThanOrEqual(0);
+  expect(row[2].x + row[2].labelWidth / 2).toBeLessThanOrEqual(320);
+});
+
+it("labels sandbox teammates with their runtime and says why one sat out", () => {
+  const model = buildRoomModel({
+    teammates: [{ role: "summarizer", handle: "summary", runtime: "actor" }, { role: "risk", handle: "risk", runtime: "codex" }],
+    events: [{ type: "started", role: "risk" }, { type: "finished", role: "summarizer" }],
+    unavailable: [{ role: "reviewer", handle: "review", reason: "SANDBOX_TIMED_OUT" }],
+    live: false,
+  });
+  expect(model.nodes.find(node => node.role === "risk")?.runtime).toBe("codex");
+  expect(model.nodes.find(node => node.role === "reviewer")).toMatchObject({ state: "unavailable", reason: "SANDBOX_TIMED_OUT" });
+  expect(model.items).toContainEqual(expect.objectContaining({ kind: "message", role: "summarizer", runtime: "actor" }));
+  expect(model.items).toContainEqual({ kind: "notice", id: "unavailable:reviewer", text: "@review sat out: it timed out." });
+});

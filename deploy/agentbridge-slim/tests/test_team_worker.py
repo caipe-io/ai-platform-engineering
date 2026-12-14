@@ -46,9 +46,10 @@ async def node(tmp_path, monkeypatch):
     ca = tmp_path / "ca.pem"
     ca.write_text("example CA")
 
-    def install_bridge(reported_did: str = "") -> None:
+    def install_bridge(reported_did: str = "", sandbox_modes: dict[str, str] | None = None) -> None:
         wrapper = tmp_path / "agentbridge"
         wrapper.write_text(f"#!/bin/sh\nFAKE_AGENTBRIDGE_LOG='{log}' FAKE_AGENTBRIDGE_DID='{reported_did}' "
+                           f"FAKE_SANDBOX_MODES='{json.dumps(sandbox_modes or {})}' "
                            f"exec '{sys.executable}' '{FAKE}' \"$@\"\n")
         wrapper.chmod(0o755)
         monkeypatch.setattr(team_worker, "BRIDGE", str(wrapper))
@@ -74,6 +75,12 @@ def teammate(keys: Path, role: str, index: int, with_key: bool = True) -> dict[s
     if with_key:
         (keys / f"{agent_id}.key").write_text(key)
     return {"role": role, "actor_key": f"{index:032x}", "agent_id": agent_id, "did": did_for_key(key)}
+
+
+def sandbox_teammate(role: str, index: int, tool: str = "claude-code") -> dict:
+    """A teammate played by an operator-run sandbox: its key never reaches the worker."""
+    return {"role": role, "actor_key": f"{index:032x}", "agent_id": f"a2a-remote-{role}",
+            "did": did_for_key(generate_key()), "sandbox": {"tool": tool, "listener": f"example-{role}"}}
 
 
 def calls(log: Path) -> list[dict]:
@@ -199,3 +206,85 @@ async def test_skips_the_reply_round_without_enough_time(node, monkeypatch) -> N
 async def test_runs_no_reply_round_unless_asked(node) -> None:
     result, _ = await run(discussion_team(node["keys"]))
     assert result["replies"] == {}
+
+
+async def test_delegates_a_sandbox_role_as_the_coordinator_and_relays_its_notes(node) -> None:
+    risk = sandbox_teammate("risk", 2)
+    roster = [teammate(node["keys"], "summarizer", 1), risk, teammate(node["keys"], "editor", 3)]
+    result, events = await run(roster)
+    # The sandbox gets the summary inside its task; the editor gets both notes, risk's relayed.
+    assert result["contributions"]["risk"] == "risk sandbox: 1 notes"
+    assert result["contributions"]["editor"] == "editor: 2 inputs"
+    assert {"role": "risk", "runtime": "sandbox"} in result["actors"]
+    assert {"role": "risk", "did": risk["did"]} in result["identities"]
+    assert result["refused"] == [] and result["deliveries"] == 3
+    assert {"type": "finished", "role": "risk", "output": "risk sandbox: 1 notes"} in events
+
+    coordinator_did = did_for_key((node["keys"] / "coordinator.key").read_text())
+    delegated = [call for call in calls(node["log"]) if call["argv"][0] == "delegate"]
+    assert len(delegated) == 1
+    assert delegated[0]["env"]["POLIS_AGENT_ID"] == f"coordinator-{GROUP}"
+    assert did_for_key(delegated[0]["env"]["POLIS_AGENT_KEY"]) == coordinator_did
+    # Only the bound sandbox DID may answer this delegation, and it never joins the group.
+    assert delegated[0]["env"]["SLIM_MEMBER_DIDS"] == risk["did"]
+    for call in calls(node["log"]):
+        if call["argv"][1] == "a2a-collaborate":
+            assert risk["did"] not in call["env"]["SLIM_MEMBER_DIDS"]
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("fail", "SANDBOX_FAILED"), ("empty", "SANDBOX_NO_ANSWER"), ("slow", "SANDBOX_TIMED_OUT"),
+])
+async def test_a_failing_sandbox_sits_out_and_the_turn_continues(node, monkeypatch, mode, reason) -> None:
+    monkeypatch.setattr(team_worker, "SANDBOX_TASK_SECONDS", 3)
+    node["install_bridge"](sandbox_modes={"risk": mode})
+    roster = [teammate(node["keys"], "summarizer", 1), sandbox_teammate("risk", 2),
+              teammate(node["keys"], "reviewer", 3), teammate(node["keys"], "editor", 4)]
+    result, events = await run(roster)
+    assert result["refused"] == [{"role": "risk", "reason": reason}]
+    assert events.index({"type": "refused", "role": "risk", "reason": reason}) > events.index(
+        {"type": "started", "role": "risk"})
+    assert set(result["contributions"]) == {"summarizer", "reviewer", "editor"}
+    assert result["contributions"]["editor"] == "editor: 2 inputs"
+    assert all(entry["role"] != "risk" for entry in result["actors"] + result["identities"])
+
+
+async def test_a_sandbox_editor_failure_still_returns_the_other_notes(node) -> None:
+    node["install_bridge"](sandbox_modes={"editor": "fail"})
+    roster = [teammate(node["keys"], "summarizer", 1), teammate(node["keys"], "risk", 2),
+              sandbox_teammate("editor", 3, tool="codex")]
+    result, _ = await run(roster)
+    assert result["refused"] == [{"role": "editor", "reason": "SANDBOX_FAILED"}]
+    assert set(result["contributions"]) == {"summarizer", "risk"}
+
+
+async def test_sandbox_analysts_take_part_in_the_reply_round(node) -> None:
+    roster = [teammate(node["keys"], "summarizer", 1), sandbox_teammate("reviewer", 2),
+              sandbox_teammate("risk", 3, tool="codex"), teammate(node["keys"], "editor", 4)]
+    result, events = await run(roster, discussion=True)
+    # Round 2 tasks carry the peer's note and the summary.
+    assert result["replies"] == {"reviewer": "reviewer sandbox: 2 notes", "risk": "risk sandbox: 2 notes"}
+    assert result["deliveries"] == 7
+    assert {"type": "started", "role": "risk", "round": 2} in events
+    delegated = [call for call in calls(node["log"]) if call["argv"][0] == "delegate"]
+    assert len(delegated) == 4
+
+
+async def test_runs_a_team_made_only_of_sandboxes(node) -> None:
+    result, _ = await run([sandbox_teammate("summarizer", 1), sandbox_teammate("editor", 2)])
+    assert result["contributions"] == {"summarizer": "summarizer sandbox: 0 notes",
+                                       "editor": "editor sandbox: 1 notes"}
+    assert result["actors"] == [{"role": "summarizer", "runtime": "sandbox"}, {"role": "editor", "runtime": "sandbox"}]
+
+
+async def test_fails_the_turn_when_every_sandbox_sits_out(node) -> None:
+    node["install_bridge"](sandbox_modes={"risk": "fail"})
+    with pytest.raises(HTTPException):
+        await run([sandbox_teammate("risk", 1)])
+
+
+def test_rejects_an_unknown_sandbox_tool() -> None:
+    member = {"role": "risk", "actor_key": "1" * 32, "agent_id": "a2a-remote-a", "did": DID,
+              "sandbox": {"tool": "shell", "listener": "example-risk"}}
+    response = TestClient(team_worker.app).post("/team", json={"group": GROUP, "text": "x", "roster": [member]})
+    assert response.status_code == 400

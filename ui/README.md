@@ -378,3 +378,4 @@ The canonical app loader applies these registrations to installed components, re
 - **Platform Defaults → Agent Coordination → Agent Team activity**: administrators can restore Classic for everyone at runtime. Open chats update within 10 seconds.
 - Deployment ceiling: `AGENT_TEAM_ACTIVITY_ENABLED=false` disables the new presentation, including when a runtime or personal preference enables it. Helm exposes this through `caipe-ui.config.AGENT_TEAM_ACTIVITY_ENABLED`.
 - Single-agent chats, configured subagents, and legacy runtimes keep their existing rendering. No chat migration is required.
+- **Platform Defaults → Agent Coordination → Sandbox teammates**: off by default. Lets `@team` turns include teammates that run a CLI agent in an operator-run sandbox (`docs/docs/ui/chat-workspace.md#sandbox-teammates`). Deployment ceiling: `AGENT_TEAM_SANDBOX_ENABLED=false`.

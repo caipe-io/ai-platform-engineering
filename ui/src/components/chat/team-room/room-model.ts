@@ -1,10 +1,11 @@
 import {
-  SLIM_TEAM_ROLES, type SlimTeamProgressEvent, type SlimTeamRole, type SlimTeamUnavailable, type SlimTeamUnavailableReason,
+  SLIM_TEAM_ROLES, type SlimTeamProgressEvent, type SlimTeamRole, type SlimTeamRuntime, type SlimTeamUnavailable,
+  type SlimTeamUnavailableReason,
 } from "@/lib/chat-coordination";
 
 /** What the Team Room knows about one turn, live or replayed. */
 export interface RoomInput {
-  teammates: { role: SlimTeamRole; handle: string }[];
+  teammates: { role: SlimTeamRole; handle: string; runtime?: SlimTeamRuntime }[];
   events: SlimTeamProgressEvent[];
   outputs?: Partial<Record<SlimTeamRole, string>>;
   replies?: Partial<Record<SlimTeamRole, string>>;
@@ -21,6 +22,7 @@ export interface RoomNode {
   state: RoomNodeState;
   replied: boolean;
   reason?: SlimTeamUnavailableReason;
+  runtime?: SlimTeamRuntime;
 }
 
 export interface RoomEdge {
@@ -33,7 +35,8 @@ export interface RoomEdge {
 
 export type RoomItem =
   | { kind: "notice"; id: string; text: string }
-  | { kind: "message"; id: string; role: SlimTeamRole; handle: string; round: RoomRound; recipients: string[]; text?: string; edgeIds: string[] }
+  | { kind: "message"; id: string; role: SlimTeamRole; handle: string; round: RoomRound; recipients: string[]; text?: string; edgeIds: string[];
+      runtime?: SlimTeamRuntime }
   | { kind: "handoff"; id: string; role: SlimTeamRole; handle: string; round: RoomRound; recipients: string[]; edgeIds: string[] };
 
 export interface RoomModel {
@@ -50,6 +53,10 @@ export const ROOM_REASON_TEXT: Record<SlimTeamUnavailableReason, string> = {
   DENY_NOT_APPROVED: "its Directory record isn't approved",
   DENY_NO_IDENTITY: "its identity wasn't recognised",
   DENY_RECORD_CHANGED: "its approved record changed",
+  DENY_SANDBOX_DISABLED: "sandbox teammates are turned off",
+  SANDBOX_TIMED_OUT: "it timed out",
+  SANDBOX_FAILED: "it couldn't be reached or refused the task",
+  SANDBOX_NO_ANSWER: "it gave no answer",
 };
 
 export const edgeId = (from: SlimTeamRole, to: SlimTeamRole, round: RoomRound) => `${from}>${to}:${round}`;
@@ -59,6 +66,7 @@ export function buildRoomModel(input: RoomInput): RoomModel {
   const handles = new Map<SlimTeamRole, string>();
   for (const { role, handle } of [...input.teammates, ...(input.unavailable ?? [])]) handles.set(role, handle);
   const handleOf = (role: SlimTeamRole) => handles.get(role) ?? role;
+  const runtimes = new Map(input.teammates.flatMap(({ role, runtime }) => runtime ? [[role, runtime] as const] : []));
   const reasons = new Map((input.unavailable ?? []).map(entry => [entry.role, entry.reason]));
 
   const state = new Map<SlimTeamRole, RoomNodeState>();
@@ -86,6 +94,7 @@ export function buildRoomModel(input: RoomInput): RoomModel {
       items.push({
         kind: "message", id: `message:${event.role}:${round}`, role: event.role, handle: handleOf(event.role),
         round, recipients: [], edgeIds: [], ...(text !== undefined && { text }),
+        ...(runtimes.has(event.role) && { runtime: runtimes.get(event.role) }),
       });
     } else if (event.type === "sending" || event.type === "handoff") {
       const id = edgeId(event.role, event.recipient, round);
@@ -118,6 +127,7 @@ export function buildRoomModel(input: RoomInput): RoomModel {
     role, handle: handleOf(role), replied: replied.has(role),
     state: reasons.has(role) ? "unavailable" : state.get(role) ?? (input.live ? "waiting" : "done"),
     ...(reasons.has(role) && { reason: reasons.get(role) }),
+    ...(runtimes.has(role) && { runtime: runtimes.get(role) }),
   }));
   const textWithheld = !input.outputs && items.some(item => item.kind === "message");
   return { nodes, edges: [...edges.values()], items, textWithheld };
@@ -131,7 +141,12 @@ export function filterRoomItems(items: RoomItem[], filter: RoomFilter): RoomItem
   return items.filter(item => item.kind === kind);
 }
 
-export interface RoomPoint { x: number; y: number }
+export interface RoomPoint {
+  x: number;
+  y: number;
+  /** Room for the node's label: the gap to its neighbours, so labels never overlap. */
+  labelWidth: number;
+}
 
 /** Layered layout: summarizer on top, analysts in the middle, editor at the bottom. */
 export function layoutRoom(nodes: RoomNode[], width: number): { points: Map<SlimTeamRole, RoomPoint>; height: number } {
@@ -145,6 +160,7 @@ export function layoutRoom(nodes: RoomNode[], width: number): { points: Map<Slim
   rows.forEach((row, rowIndex) => row.forEach((node, index) => points.set(node.role, {
     x: Math.round((width * (index + 1)) / (row.length + 1)),
     y: 34 + rowIndex * rowGap,
+    labelWidth: Math.floor(width / (row.length + 1)) - 8,
   })));
   return { points, height: 34 * 2 + Math.max(0, rows.length - 1) * rowGap };
 }

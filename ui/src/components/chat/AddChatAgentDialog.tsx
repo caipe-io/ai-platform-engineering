@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, RESERVED_HANDLES, suggestedAgentHandle, type ChatDirectoryAgent } from "@/lib/chat-coordination";
+import { AGENT_HANDLE_PATTERN, MAX_COORDINATION_AGENTS, RESERVED_HANDLES, SLIM_TEAM_RUNTIME_LABELS, suggestedAgentHandle, type ChatDirectoryAgent } from "@/lib/chat-coordination";
 import type { ChatCoordination } from "@/hooks/use-chat-coordination";
 
 function skillLabel(path: string): string {
@@ -36,10 +36,11 @@ export function AddChatAgentDialog({ coordination, disabled }: { coordination: C
   const choices = (directory ? matches :
     coordination.availableAgents
       .filter(agent => (agent.execution_harness_id === "a2a_remote") === (source === "a2a"))
-      .map(agent => ({ id: agent._id, name: agent.name })))
+      .map(agent => ({ id: agent._id, name: agent.name, runtime: coordination.runtimes?.[agent._id] })))
     .filter(agent => agent.id !== coordination.primaryAgentId &&
       !coordination.agents.some(member => member.agent_id === agent.id));
   const selected = choices.find(agent => agent.id === agentId);
+  const sandbox = selected?.runtime && selected.runtime !== "actor" ? SLIM_TEAM_RUNTIME_LABELS[selected.runtime] : undefined;
 
   useEffect(() => {
     if (!open || !directory || !listDirectoryAgents) return;
@@ -143,7 +144,8 @@ export function AddChatAgentDialog({ coordination, disabled }: { coordination: C
           <p id="coordination-handle-help" className="text-xs text-muted-foreground">Use @{handle || "reviewer"} at the start of a message. 2–32 letters, numbers or hyphens.</p>
           {duplicateHandle && <p role="alert" className="text-xs text-destructive">This handle is already in use.</p>}
         </div>
-        {(source === "a2a" || directory) && <p className="text-xs text-muted-foreground">Uses the approved A2A registry and your connected credentials. The remote service runs its own tools and receives assignments; it cannot initiate chat handoffs without a compatible bridge.</p>}
+        {sandbox && <p className="text-xs text-muted-foreground">Runs in a {sandbox} with no tools. It answers only this chat’s @team turns, and its notes reach other teammates through Primary.</p>}
+        {(source === "a2a" || directory) && !sandbox && <p className="text-xs text-muted-foreground">Uses the approved A2A registry and your connected credentials. The remote service runs its own tools and receives assignments; it cannot initiate chat handoffs without a compatible bridge.</p>}
         <div className="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground space-y-2"><p>This agent receives messages addressed to it and its own session history. Earlier chat messages and other agents’ workspaces are not copied.</p><p>Each participant needs their own agent and tool access. Connected credentials are not shared.</p></div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex justify-end gap-2"><Button type="button" variant="ghost" disabled={saving} onClick={() => changeOpen(false)}>Cancel</Button><Button type="submit" disabled={saving || !selected || !AGENT_HANDLE_PATTERN.test(handle) || duplicateHandle}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Join chat</Button></div>

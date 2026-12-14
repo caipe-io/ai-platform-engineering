@@ -1043,8 +1043,24 @@ describe("coordination runtime switches", () => {
     mockGetCollection.mockImplementation(async (name: string) => name === "platform_config" ? { updateOne, findOne: async () => ({ agent_coordination: { enabled: true, activity: false } }) } : { updateMany });
     const { PATCH } = await import("../route");
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ agent_coordination: { activity: false } }) }));
-    expect((await response.json()).data.agent_coordination).toEqual({ enabled: true, team: true, activity: false });
+    expect((await response.json()).data.agent_coordination).toEqual({ enabled: true, team: true, activity: false, sandbox: false });
     expect(updateMany).not.toHaveBeenCalled();
+  });
+  it("turns sandbox teammates on only under the deployment ceiling", async () => {
+    const updateOne = jest.fn().mockResolvedValue({});
+    mockGetCollection.mockImplementation(async (name: string) => name === "platform_config"
+      ? { updateOne, findOne: async () => ({ agent_coordination: { enabled: true, sandbox: true } }) } : { updateMany: jest.fn() });
+    const { PATCH } = await import("../route");
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ agent_coordination: { sandbox: true } }) }));
+    expect((await response.json()).data.agent_coordination.sandbox).toBe(true);
+    expect(updateOne).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ $set: expect.objectContaining({ "agent_coordination.sandbox": true }) }), expect.anything());
+    process.env.AGENT_TEAM_SANDBOX_ENABLED = "false";
+    try {
+      await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ agent_coordination: { sandbox: true } }) })))
+        .rejects.toThrow("disabled by deployment configuration");
+    } finally {
+      delete process.env.AGENT_TEAM_SANDBOX_ENABLED;
+    }
   });
   it("rejects non-admin changes before reading or writing feature settings", async () => {
     mockRequireAdmin.mockRejectedValue(new Error("Denied"));

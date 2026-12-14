@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ChatCoordination } from "@/hooks/use-chat-coordination";
 import { DynamicAgentContext } from "../DynamicAgentContext";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import type { Conversation } from "@/types/a2a";
@@ -113,5 +114,29 @@ describe("Team Room tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open team room" }));
     expect(onTeamRoomOpenChange).toHaveBeenCalledWith(true);
     expect(onCollapse).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("teammate runtimes", () => {
+  const member = (agentId: string, handle: string) => ({ agent_id: agentId, handle, name: handle, added_at: "2026-01-01T00:00:00Z", added_by: "test-user" });
+  const coordination = (sandboxAvailable: boolean): ChatCoordination => ({
+    agents: [member("example-actor", "summarizer"), member("example-sandbox", "reviewer")],
+    availableAgents: [{ ...agent, _id: "example-actor" }, ...(sandboxAvailable ? [{ ...agent, _id: "example-sandbox" }] : [])],
+    runtimes: { "example-actor": "actor", "example-sandbox": "claude-code" },
+    sandboxAvailable, canManage: false, available: true, loading: false, error: null,
+    selectedAgentId: "example-agent", primaryAgentId: "example-agent",
+    selectAgent: jest.fn(), refresh: jest.fn(), addAgent: jest.fn(),
+  });
+
+  const line = (text: string) => (_: string, element: Element | null) => element?.tagName === "P" && element.textContent === text;
+
+  it("labels each teammate's runtime and says when sandboxes are switched off", () => {
+    const { rerender } = render(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} coordination={coordination(false)} />);
+    const agents = within(screen.getByRole("region", { name: "Agents" }));
+    expect(agents.getByText(line("@summarizer · Joined agent · Actor runtime"))).toBeInTheDocument();
+    expect(agents.getByText(line("@reviewer · Turned off by administrator · Claude Code sandbox"))).toBeInTheDocument();
+    rerender(<DynamicAgentContext conversationId="example-chat" agentId="example-agent" agent={agent} coordination={coordination(true)} />);
+    expect(agents.getByText(line("@reviewer · Joined agent · Claude Code sandbox"))).toBeInTheDocument();
+    expect(agents.queryByText(/Turned off/)).not.toBeInTheDocument();
   });
 });

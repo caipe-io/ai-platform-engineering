@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import type { ChatCoordination } from "@/hooks/use-chat-coordination";
-import type { SlimTeamActivityDetails, SlimTeamActivitySummary, SlimTeamRole } from "@/lib/chat-coordination";
+import { SLIM_TEAM_RUNTIME_LABELS, type SlimTeamActivityDetails, type SlimTeamActivitySummary, type SlimTeamRole } from "@/lib/chat-coordination";
 import { cn } from "@/lib/utils";
 import { ArrowRight, Users, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -22,7 +22,7 @@ const NODE_RADIUS = 18;
 type Details = { turnId: string; input?: RoomInput; error?: string };
 
 function detailsInput(details: SlimTeamActivityDetails): RoomInput {
-  const teammates = details.contributions.flatMap(({ role, handle }) => role ? [{ role, handle }] : []);
+  const teammates = details.contributions.flatMap(({ role, handle, runtime }) => role ? [{ role, handle, ...(runtime && { runtime }) }] : []);
   return {
     teammates, events: details.events ?? [], live: false,
     outputs: Object.fromEntries(details.contributions.flatMap(({ role, result }) => role ? [[role, result]] : [])),
@@ -173,7 +173,7 @@ function edgePath(edge: RoomEdge, from: { x: number; y: number }, to: { x: numbe
 
 function nodeLabel(node: RoomNode): string {
   const state = node.state === "unavailable" ? "sat out" : node.state;
-  return `@${node.handle}, ${node.role}, ${state}${node.replied ? ", replied" : ""}`;
+  return `@${node.handle}, ${node.role}${node.runtime ? `, ${SLIM_TEAM_RUNTIME_LABELS[node.runtime]}` : ""}, ${state}${node.replied ? ", replied" : ""}`;
 }
 
 function RoomGraph({ model, highlighted }: { model: RoomModel; highlighted: Set<string> }) {
@@ -227,9 +227,12 @@ function RoomGraph({ model, highlighted }: { model: RoomModel; highlighted: Set<
             <text x={point.x} y={point.y + 4} textAnchor="middle" className="fill-foreground text-[11px] font-medium">
               {initials(node.role)}
             </text>
-            <text x={point.x} y={point.y + NODE_RADIUS + 12} textAnchor="middle" className="fill-muted-foreground text-[11px]">
-              @{node.handle}{node.state === "working" ? " · working" : ""}
-            </text>
+            {/* An HTML label so a long handle ends in an ellipsis inside its own space; the full handle stays in the text. */}
+            <foreignObject x={point.x - point.labelWidth / 2} y={point.y + NODE_RADIUS + 2} width={point.labelWidth} height={16}>
+              <div title={`@${node.handle}`} className="truncate text-center text-[11px] leading-4 text-muted-foreground">
+                @{node.handle}{node.state === "working" ? " · working" : ""}
+              </div>
+            </foreignObject>
           </g>
         );
       })}
@@ -278,6 +281,7 @@ function FeedItem({ item, selected, onSelect }: { item: RoomItem; selected: bool
         </span>
         <span className="min-w-0">
           <span className="font-medium text-foreground">@{item.handle}</span>{" "}
+          {item.kind === "message" && item.runtime && <span className="text-muted-foreground">({SLIM_TEAM_RUNTIME_LABELS[item.runtime]}){" "}</span>}
           <span className="text-muted-foreground">
             {verb} {item.recipients.length ? item.recipients.map(handle => handle === "primary" ? "primary" : `@${handle}`).join(", ") : "the team"}
           </span>

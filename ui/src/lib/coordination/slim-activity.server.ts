@@ -70,7 +70,7 @@ export async function listSlimTeamActivity(
     participantCount: progress.teammates.length,
     deliveries: progress.events.filter(event => event.type === "handoff").length,
     live: {
-      teammates: progress.teammates.map(({ role, handle }) => ({ role, handle })),
+      teammates: progress.teammates.map(({ role, handle, runtime }) => ({ role, handle, ...(runtime && { runtime }) })),
       events: progress.events,
       ...(progress.unavailable?.length && { unavailable: progress.unavailable }),
       ...(denials && !denials.some(Boolean) && {

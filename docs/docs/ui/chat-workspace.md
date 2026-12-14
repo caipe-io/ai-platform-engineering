@@ -35,6 +35,8 @@ default. They grant no agent or tool permissions and still require Harness Engin
 | Admin → Platform defaults → Agent Team activity | Restore Classic reply cards at runtime; execution is unchanged |
 | `AGENT_TEAM_ACTIVITY_ENABLED=false` | Deployment ceiling: keep Classic presentation |
 | `AGENT_TEAM_HANDOFFS_ENABLED=false` | Deployment ceiling: disable automatic handoffs, keep manual participants |
+| Admin → Platform defaults → Sandbox teammates | Off by default. Let `@team` turns include [sandbox teammates](#sandbox-teammates) |
+| `AGENT_TEAM_SANDBOX_ENABLED=false` | Deployment ceiling: no sandbox teammates |
 
 Set environment variables on the UI/BFF container, or use Helm:
 
@@ -327,6 +329,23 @@ the rest still run.
 
 Set `CAIPE_SLIM_TEAM_IDENTITIES` to the bindings `provision_identity.py`
 prints. Operator steps: `deploy/agentbridge-slim/README.md`.
+
+#### Sandbox teammates
+
+A role can be played by a CLI coding agent (Claude Code or Codex) in an
+operator-run sandbox instead of an actor. Off by default; see the switches above.
+
+- The binding names the sandbox: `"sandbox": {"tool": "codex", "listener": "<name>"}`
+  next to its `did` and `cid` in `CAIPE_SLIM_TEAM_IDENTITIES`.
+- The worker delegates the role to the sandbox, signed as the coordinator, and
+  relays its notes to the other teammates. The sandbox admits only the coordinator.
+- A sandbox has no tools and reaches only the SLIM node and the model gateway.
+- A sandbox that times out (30 s), fails or gives no answer sits out; the turn continues.
+- Agent Teams and the Team Room show what runs each teammate: Actor runtime,
+  Claude Code sandbox or Codex sandbox.
+- Each sandbox task outcome is audited as `agent_team_sandbox_task`, with no content.
+
+Operator steps: `deploy/agentbridge-slim/sandbox/README.md`.
 
 #### Team room
 

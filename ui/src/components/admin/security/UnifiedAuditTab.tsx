@@ -178,6 +178,12 @@ const TYPE_FILTER_GROUPS: {
           "Whether each joined teammate was admitted to an Agent Team turn, with the reason it was refused.",
       },
       {
+        value: "agent_team_sandbox_task",
+        label: "Sandbox teammate tasks",
+        description:
+          "Whether a sandbox teammate answered its tasks in an Agent Team turn, or why it sat out. No task text.",
+      },
+      {
         value: "auth",
         label: "Login & API auth",
         description:
