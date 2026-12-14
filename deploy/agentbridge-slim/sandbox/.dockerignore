@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!start-teammate.sh
+!landlock_exec.py
+!confinement_check.py
+!codex-config.toml
