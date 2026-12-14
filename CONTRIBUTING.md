@@ -23,6 +23,16 @@ Thank you for considering contributing to this project! We welcome contributions
 > For a branch with several commits, see
 > [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco).
 
+## Claim a good first issue
+
+Post a new comment containing only `/assign` on an open, unlocked, unassigned
+issue labeled `good first issue`. The workflow adds you under **Assignees**.
+You can use the command on your first contribution without repository access or
+organization membership.
+
+If automatic assignment fails, comment that you'd like to work on the issue so
+a maintainer can assign you.
+
 ## Prerequisites
 
 | Tool | Purpose | Install |
