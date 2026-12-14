@@ -1,6 +1,6 @@
 # Tasks: Agent Team Sandbox Teammates
 
-**Input**: [plan.md](./plan.md), [research.md](./research.md), [data-model.md](./data-model.md), [contracts/](./contracts/)
+**Input**: [plan.md](./plan.md), [research.md](./research.md), [data-model.md](./data-model.md), contracts ([REST API](./contracts/rest-api.md), [team worker](./contracts/team-worker.md))
 
 `[P]` = can run in parallel (different files). `[USn]` = user story.
 
