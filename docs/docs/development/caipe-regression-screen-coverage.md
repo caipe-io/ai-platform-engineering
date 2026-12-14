@@ -92,6 +92,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-049 | `/platform/connect` | MCP-06 | The previous connect URL forwards to Settings → Connect | The redirect preserves the deployment's existing authorization checks |
 
 | SCR-050 | `/platform/changes/[id]` | MCP-06 | The proposing user can review the diff with the Helper disabled | Another user cannot view or decide the change |
+| SCR-051 | `/dynamic-agents/suggestions` | SLACK-01, NOTIF-01, MCP-06 | Agent owners review feedback, edit a channel suggestion, dismiss it or open a separate global diff | Foreign users, changed bindings and stale reviews cannot apply edits |
 
 Historical SCR-005, SCR-007 through SCR-010 and SCR-025 through SCR-028 referred
 to former host-owned app/project routes. Their IDs are reserved; do not reuse
@@ -125,8 +126,8 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-013 | `/api/chat` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, RUN-01, RUN-02, RUN-03, RUN-04 |
 | APIF-014 | `/api/config` | SET-01, SET-02 |
 | APIF-015 | `/api/credentials` | CRED-01, CRED-02, CRED-03, CRED-04 |
-| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01 |
-| APIF-017 | `/api/feedback` | OBS-03 |
+| APIF-016 | `/api/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04, PROFILE-01, SLACK-01 |
+| APIF-017 | `/api/feedback` | OBS-03, SLACK-01 |
 | APIF-018 | `/api/files` | SEC-04, CHAT-06 |
 | APIF-019 | `/api/harness-engine` | RUN-01, RUN-02, RUN-03, RUN-04, RUN-05, RUN-06, ROUTE-01 |
 | APIF-020 | `/api/health` | DEP-01, OBS-01 |
@@ -330,6 +331,9 @@ Do not renumber existing children when inserting a new assertion.
 | RUN-05.02 | Saved baseline skill and agent: restart/reload within approved isolated scope and run again | Saved attachment, instructions and tool scope survive upgrade/reconnect without widened access |
 | SLACK-01.01 | Approved test identity/destination: send labelled DM, then same-thread follow-up | Real replies and host history preserve marker/context with one admitted run per turn |
 | SLACK-01.02 | Approved fixture channel mapping: mention bot, then follow up in its thread | Correct scoped route/identity, delivered reply and persisted conversation binding; record provider message IDs |
+| SLACK-01.03 | Enable suggestions on a disposable service-account route. Submit written negative feedback and a thread correction as a second participant. Retry a correction, send a rating alone and repeat on a disabled route | Each distinct eligible correction queues once. Only the owner sees the screened feedback. Verify a missing model still allows manual review. The bot never applies a prompt edit |
+| SLACK-01.04 | Edit and confirm a channel instruction. Compare subsequent answers on that route, another channel and in a DM. Clear the instruction. Try a stale revision, a changed account, agent transfer, non-owner approval and a competing agent for the same thread | Only the approved binding gets the guidance. Stale or unauthorized decisions fail. A conflicting route receives no writer grant. A global edit requires a separate private diff and approval |
+| NOTIF-01.01 | Trigger an eligible Slack correction with default owner preferences. Follow the in-app link as the owner and as another user. Repeat with event delivery disabled and an opted-in external adapter | The default notice reaches only the owner and omits prompt and correction text. Only the owner can open it. Delivery respects enabled channels and event preferences |
 | SLACK-04.01 | Open the Slack channel/user/emoji pickers as an authorized admin; repeat with an unauthorized user and call the internal directory with fixture service and browser tokens | The BFF enforces browser permissions; the bot accepts only the scoped service identity and returns member-channel and display-only directory results. Preserve retry information for a busy provider. Record the BFF and bot HTTP outcomes |
 | SLACK-04.02 | Populate Redis with a complete Slack directory snapshot; restart one bot replica, race two refreshes, then interrupt the provider or Redis | A restarted replica uses the complete snapshot. Competing forced refreshes wait for new data. A partial provider result does not replace a complete snapshot and a Redis interruption uses bounded fallback. Record snapshot generation and provider calls |
 | WEBEX-01.01 | Approved test identity/destination: send labelled 1:1, then contextual follow-up | Delivered replies and host history preserve marker/context without duplicate runs |

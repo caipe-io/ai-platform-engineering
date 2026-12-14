@@ -48,6 +48,10 @@ export const NOTIFICATION_EVENT_COPY: Record<
     label: "Agent needs input",
     description: "An agent is waiting for your answer in a conversation.",
   },
+  "agent.suggestion_ready": {
+    label: "Agent prompt suggestion ready",
+    description: "Slack feedback is ready to review for an agent you own.",
+  },
   "service.degraded": {
     label: "Service degraded",
     description: "A service is no longer healthy.",

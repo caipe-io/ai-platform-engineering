@@ -6,9 +6,11 @@ import { fireEvent,render,screen,within } from "@testing-library/react";
 let mockIsAdmin = false;
 let mockAdminTabGates = { audit_logs: false, dynamic_agent_conversations: false };
 let mockSearchParams = new URLSearchParams();
+let mockHasUnsavedChanges = false;
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
+const mockSetUnsaved = jest.fn();
 
 jest.mock("@/hooks/use-admin-role", () => ({
   useAdminRole: () => ({ isAdmin: mockIsAdmin, loading: false }),
@@ -127,18 +129,14 @@ jest.mock("@/components/dynamic-agents/ConversationsTab", () => ({
 
 jest.mock("@/store/unsaved-changes-store", () => ({
   useUnsavedChangesStore: Object.assign(
-    () => ({ hasUnsavedChanges: false }),
+    () => ({ hasUnsavedChanges: mockHasUnsavedChanges }),
     {
       getState: () => ({
-        hasUnsavedChanges: false,
-        setUnsaved: jest.fn(),
+        hasUnsavedChanges: mockHasUnsavedChanges,
+        setUnsaved: mockSetUnsaved,
       }),
     }
   ),
-}));
-
-jest.mock("@/components/shared/UnsavedChangesDialog", () => ({
-  UnsavedChangesDialog: () => null,
 }));
 
 import DynamicAgentsPage from "../page";
@@ -148,9 +146,35 @@ describe("DynamicAgentsPage", () => {
     mockIsAdmin = false;
     mockAdminTabGates = { audit_logs: false, dynamic_agent_conversations: false };
     mockSearchParams = new URLSearchParams();
+    mockHasUnsavedChanges = false;
     mockPush.mockClear();
     mockReplace.mockClear();
     mockBack.mockClear();
+    mockSetUnsaved.mockClear();
+  });
+
+  it("links to all prompt suggestions from the agent catalog", () => {
+    render(<DynamicAgentsPage />);
+
+    expect(screen.getByRole("link", { name: "Prompt suggestions" }))
+      .toHaveAttribute("href", "/dynamic-agents/suggestions");
+  });
+
+  it("protects unsaved changes before opening an agent’s prompt suggestions", () => {
+    mockSearchParams = new URLSearchParams("tab=agents&agent=example-agent");
+    mockHasUnsavedChanges = true;
+    render(<DynamicAgentsPage />);
+
+    const link = screen.getByRole("link", { name: "Prompt suggestions" });
+    expect(link).toHaveAttribute("href", "/dynamic-agents/suggestions?agentId=example-agent");
+    fireEvent.click(link);
+    expect(mockPush).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(mockSetUnsaved).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(mockSetUnsaved).toHaveBeenCalledWith(false);
+    expect(mockPush).toHaveBeenCalledWith("/dynamic-agents/suggestions?agentId=example-agent");
   });
 
   it("adds creation to history and returns to the catalog when closing it", () => {

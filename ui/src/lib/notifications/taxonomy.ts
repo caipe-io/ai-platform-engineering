@@ -22,6 +22,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "agent.completed",
   "agent.failed",
   "agent.requires_input",
+  "agent.suggestion_ready",
   "agent.started",
   "service.degraded",
   "service.recovered",
@@ -106,6 +107,12 @@ export const NOTIFICATION_EVENT_CATALOG: Record<
     category: "agent",
     defaultEnabled: true,
     severity: "warning",
+  },
+  "agent.suggestion_ready": {
+    type: "agent.suggestion_ready",
+    category: "agent",
+    defaultEnabled: true,
+    severity: "info",
   },
   "service.degraded": {
     type: "service.degraded",

@@ -56,6 +56,10 @@ the change. In a shared thread, other participants can keep asking questions
 while the owner reviews the proposal. In direct messages, approval or rejection
 resumes the paused turn.
 
+For service-account channels, use [Slack feedback suggestions](../integrations/slack-bot.md#turn-channel-corrections-into-prompt-suggestions).
+An agent owner can review corrections privately and choose whether to propose a
+global prompt change.
+
 Approved public crawls connect directly to validated public addresses.
 HTTPS connections verify the server certificate against the original hostname.
 Redirects and retries stay within the approved site and path. The worker

@@ -19,6 +19,12 @@ import { ApiError } from '@/lib/api-middleware';
 // Mocks
 // ============================================================================
 
+const mockResolveCorrection = jest.fn();
+const mockQueueSuggestion = jest.fn();
+jest.mock('@/lib/slack-feedback-suggestions.server', () => ({
+  resolveSlackCorrection: (...args: unknown[]) => mockResolveCorrection(...args),
+  queueSlackSuggestion: (...args: unknown[]) => mockQueueSuggestion(...args),
+}));
 const mockAuthenticate = jest.fn();
 const mockRequirePermission = jest.fn();
 jest.mock('../v1/chat/_stream-auth', () => ({
@@ -107,6 +113,8 @@ function slackSession(clientId = 'caipe-slack-bot') {
 }
 
 function resetMocks() {
+  mockResolveCorrection.mockReset();
+  mockQueueSuggestion.mockReset();
   mockAuthenticate.mockReset();
   mockRequirePermission.mockReset();
   mockScore.mockClear();
@@ -179,6 +187,41 @@ describe('feedback authentication', () => {
     }, { authorization: 'Bearer service-token' }));
     expect(res.status).toBe(200);
     expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+  });
+
+  const correction = {
+    messageId: '123.2', threadTs: '123.1', workspaceId: 'workspace', channelId: 'CEXAMPLE',
+    agentId: 'agent-example', userId: 'USECOND', reason: 'Mention units.', value: 'thread_correction',
+    feedbackType: 'dislike', source: 'slack',
+  };
+
+  it('automatically queues saved corrections from the authenticated bot for a second responder', async () => {
+    const identity = slackSession();
+    mockAuthenticate.mockResolvedValue(identity);
+    const resolved = { conversationId: 'existing-thread' };
+    mockResolveCorrection.mockResolvedValue(resolved);
+    mockQueueSuggestion.mockResolvedValue(true);
+    const result = await POST(makePostRequest(correction, { authorization: 'Bearer example' }));
+    expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockQueueSuggestion).toHaveBeenCalledWith(resolved, identity);
+    expect(mockUpdateOne.mock.calls[0][1].$set.conversation_id).toBe('existing-thread');
+    expect(mockQueueSuggestion.mock.invocationCallOrder[0]).toBeGreaterThan(mockUpdateOne.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps legacy unauthenticated Slack feedback out of the owner workflow', async () => {
+    mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+    expect((await POST(makePostRequest(correction))).status).toBe(200);
+    expect(mockResolveCorrection).not.toHaveBeenCalled();
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge a queue write when feedback persistence fails', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+    mockResolveCorrection.mockResolvedValue({ conversationId: 'existing-thread' });
+    mockUpdateOne.mockRejectedValueOnce(new Error('storage unavailable'));
+    mockFlushAsync.mockRejectedValueOnce(new Error('telemetry unavailable'));
+    expect((await POST(makePostRequest(correction))).status).toBe(503);
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
   });
 
   it('rejects the local anonymous identity', async () => {

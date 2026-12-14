@@ -64,6 +64,7 @@ import { UserDetailPanel } from "@/components/admin/teams/UserDetailPanel";
 import { UserManagementTab } from "@/components/admin/teams/UserManagementTab";
 import { AuthGuard } from "@/components/auth-guard";
 import { AdminCredentialManagementPanel } from "@/components/credentials/AdminCredentialManagementPanel";
+import { NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { PlatformAccessSettings } from "@/components/settings/sections/PlatformAccessSettings";
@@ -98,6 +99,7 @@ import { pushWithNavigationProgress } from "@/lib/navigation-progress";
 import { withAdminSimulationParams } from "@/lib/rbac/admin-simulation-query";
 import { cn } from "@/lib/utils";
 import type { SkillMetricsAdmin } from "@/types/agent-skill";
+import { AGENT_SUGGESTIONS_PATH } from "@/types/agent-suggestion";
 import { ADMIN_STATS_SECTIONS,type AdminStats,type AdminStatsOwnerType,type AdminStatsSection } from "@/types/admin-stats";
 import type { Team as TeamType } from "@/types/teams";
 import { Activity,Archive,Bot,CheckCircle2,ChevronLeft,ChevronRight,Clock,Database,ExternalLink,Eye,Filter,Globe,KeyRound,Layers,Link2,Loader2,MessageSquare,RefreshCw,Search,Settings,ThumbsDown,ThumbsUp,Trash2,Unlink,UserPlus,Users,UsersIcon,Wrench,X,Zap } from "lucide-react";
@@ -2065,6 +2067,9 @@ function AdminPage() {
                     badgeLabel="filters"
                   />
                   {insightsUserFilter}
+                  <Button asChild variant="outline" size="sm">
+                    <NavigationProgressLink href={AGENT_SUGGESTIONS_PATH}>My prompt suggestions</NavigationProgressLink>
+                  </Button>
                   <div className="ml-auto shrink-0">{insightsDateFilter}</div>
                 </div>
 

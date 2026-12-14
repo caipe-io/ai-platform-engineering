@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import { createInAppNotification, listInAppNotifications, markAllInAppNotificationsRead, markInAppNotificationRead } from "@/lib/in-app-notifications.server";
+import { notifyAgentSuggestion } from "@/lib/notifications/agent-suggestions.server";
 import { notificationEventKey, type NotificationEnvelope } from "@/lib/notifications/envelope";
 import { runNotificationDeliveriesOnce } from "@/lib/notifications/delivery.server";
 import { notificationKey } from "@/lib/notifications/subscriptions.server";
@@ -84,6 +85,24 @@ describeIfMongo("notification persistence against MongoDB", () => {
     await cleanup();
     await (await getCollection("users")).deleteOne({ keycloak_sub: SUBJECT });
     await closeConnection();
+  });
+
+  it("delivers one owner-only inbox link for a repeated Slack suggestion", async () => {
+    const target = { ownerSubject: SUBJECT, agentId: "example", suggestionId: "a".repeat(64) };
+    await notifyAgentSuggestion(target);
+    await runNotificationDeliveriesOnce();
+    await notifyAgentSuggestion(target);
+    await runNotificationDeliveriesOnce();
+    const inbox = await getCollection<InAppNotificationDocument>("in_app_notifications");
+    const rows = await inbox.find({
+      recipient_user_subjects: SUBJECT, event_type: "agent.suggestion_ready",
+    }).toArray();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      recipient_user_subjects: [SUBJECT], read_by_subjects: [],
+      href: `/dynamic-agents/suggestions?agentId=example&id=${target.suggestionId}`,
+      callback_marker: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
   });
 
   it("stores one inbox entry with catalog severity and the server-side key", async () => {
