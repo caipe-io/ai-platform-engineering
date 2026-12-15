@@ -942,10 +942,19 @@ pre code.hljs {
   border-radius: 70% 70% 80% 80%;
   background-color: currentColor;
   background-image: radial-gradient(ellipse at 45% 35%, rgb(255 255 255 / 80%), transparent 72%);
-  box-shadow:
-    0 0 4px 1px currentColor,
-    0 1px 10px 2px color-mix(in oklab, currentColor 74%, transparent),
-    0 3px 19px 3px color-mix(in oklab, currentColor 45%, transparent);
+}
+
+.seasonal-lights .seasonal-bulb::after {
+  position: absolute;
+  inset: -12px -14px;
+  background: radial-gradient(
+    ellipse closest-side,
+    transparent 18%,
+    color-mix(in oklab, currentColor 70%, transparent) 30%,
+    color-mix(in oklab, currentColor 43%, transparent) 53%,
+    transparent 100%
+  );
+  content: "";
 }
 
 .seasonal-lights .seasonal-bulb:nth-child(even) {
