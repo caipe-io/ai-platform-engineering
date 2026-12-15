@@ -471,7 +471,7 @@ export function getServerConfig(): Config {
     gradientTo: env('GRADIENT_TO') || DEFAULT_GRADIENT_TO,
     logoStyle,
     logoThemed,
-    seasonalThemePath: process.env.SEASONAL_THEME_PATH ?? '/',
+    seasonalThemePath: process.env.SEASONAL_THEME_PATH ?? process.env.NEXT_PUBLIC_SEASONAL_THEME_PATH ?? '/',
     spinnerColor: env('SPINNER_COLOR') || null,
     showPoweredBy,
     supportEmail: env('SUPPORT_EMAIL') || DEFAULT_SUPPORT_EMAIL,

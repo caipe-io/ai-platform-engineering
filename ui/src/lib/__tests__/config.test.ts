@@ -176,6 +176,21 @@ describe('getServerConfig', () => {
     });
   });
 
+  describe('seasonalThemePath', () => {
+    beforeEach(() => clearEnv('SEASONAL_THEME_PATH'));
+
+    it.each([
+      [undefined, undefined, '/'],
+      [undefined, '/workspace', '/workspace'],
+      ['/projects', '/workspace', '/projects'],
+      ['', '/workspace', ''],
+    ])('resolves the deployment path from %s and %s', (primary, legacy, expected) => {
+      if (primary !== undefined) process.env.SEASONAL_THEME_PATH = primary;
+      if (legacy !== undefined) process.env.NEXT_PUBLIC_SEASONAL_THEME_PATH = legacy;
+      expect(getServerConfig().seasonalThemePath).toBe(expected);
+    });
+  });
+
   describe('projectsEnabled', () => {
     beforeEach(() => clearEnv('PROJECTS_ENABLED'));
 

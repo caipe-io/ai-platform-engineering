@@ -11,16 +11,25 @@ import {
 } from "@/lib/seasonal-theme";
 
 type ThemeSettings = { theme: SeasonalThemeId; defaultOn: boolean; snowStyle: SeasonalSnowStyle };
+type ThemePatch = Partial<{
+  seasonal_theme: SeasonalThemeId;
+  seasonal_theme_default_on: boolean;
+  seasonal_snow_style: SeasonalSnowStyle;
+}>;
 
 export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean }) {
   const [saved, setSaved] = useState<ThemeSettings | null>(null);
   const [draft, setDraft] = useState<ThemeSettings>({ theme: "off", defaultOn: false, snowStyle: "snowflakes" });
   const [saving, setSaving] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<ThemePatch>({});
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const route = getConfig("seasonalThemePath")?.trim();
-  const unchanged = saved?.theme === draft.theme && saved.defaultOn === draft.defaultOn &&
-    saved.snowStyle === draft.snowStyle;
+  // Retry fields from an unconfirmed save even if the draft matches the old snapshot.
+  const eventChanged = saved?.theme !== draft.theme || unconfirmed.seasonal_theme !== undefined;
+  const defaultChanged = saved?.defaultOn !== draft.defaultOn || unconfirmed.seasonal_theme_default_on !== undefined;
+  const snowChanged = saved?.snowStyle !== draft.snowStyle || unconfirmed.seasonal_snow_style !== undefined;
+  const unchanged = !eventChanged && !defaultChanged && !snowChanged;
   const disabled = readOnly || saved === null || saving;
 
   useEffect(() => {
@@ -50,11 +59,10 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (disabled || unchanged || !saved) return;
-    const eventChanged = saved.theme !== draft.theme;
-    const changes = {
+    const changes: ThemePatch = {
       ...(eventChanged ? { seasonal_theme: draft.theme } : {}),
-      ...(eventChanged || saved.defaultOn !== draft.defaultOn ? { seasonal_theme_default_on: draft.defaultOn } : {}),
-      ...(saved.snowStyle !== draft.snowStyle ? { seasonal_snow_style: draft.snowStyle } : {}),
+      ...(eventChanged || defaultChanged ? { seasonal_theme_default_on: draft.defaultOn } : {}),
+      ...(snowChanged ? { seasonal_snow_style: draft.snowStyle } : {}),
     };
     setSaving(true);
     setError("");
@@ -71,10 +79,12 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
         throw new Error("Could not save the seasonal theme.");
       }
       setSaved(draft);
+      setUnconfirmed({});
       setMessage("Seasonal theme saved.");
       window.dispatchEvent(new Event(seasonalThemeChanged));
     } catch {
-      setError("Could not save the seasonal theme. Try again.");
+      setUnconfirmed(changes);
+      setError("Could not confirm the save. Select Save theme to apply your current choices.");
     } finally {
       setSaving(false);
     }

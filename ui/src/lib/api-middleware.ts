@@ -403,13 +403,11 @@ function resolveLegacyWithAuthRbacPolicy(request: NextRequest): RouteRbacPolicy 
   if (pathname.startsWith('/api/users/debug')) {
     return { resource: 'admin_ui', scope: 'view' };
   }
-  // Read-only admin endpoints that any signed-in user is allowed to read
-  // (so the Settings panel can render the configured default agent for
-  // read-only viewers). Each route still enforces its own fine-grained
-  // resource permission in the handler — e.g. platform-config requires
-  // `system_config:platform_settings#read` and PATCH still requires
-  // `admin_ui#manage` plus `system_config#admin`.
-  if (pathname === '/api/admin/platform-config' && method === 'GET') {
+  // Organization members need the sanitized shell policy. Platform config
+  // still checks the settings object itself, and writes keep their admin gate.
+  if (method === 'GET' && (
+    pathname === '/api/admin/platform-config' || pathname === '/api/platform/features'
+  )) {
     return { resource: 'system_config', scope: 'read' };
   }
   if (pathname.startsWith('/api/admin')) {

@@ -3,16 +3,21 @@ import { SeasonalThemeSettings } from "../SeasonalThemeSettings";
 
 let stored: { seasonal_theme: string; seasonal_theme_default_on: boolean; seasonal_snow_style?: string };
 let rejectSave = false;
+let loseSaveResponse = false;
 const originalFetch = global.fetch;
 
 beforeEach(() => {
   stored = { seasonal_theme: "off", seasonal_theme_default_on: false };
   rejectSave = false;
+  loseSaveResponse = false;
   global.fetch = jest.fn(async (_url, init) => {
     const write = init?.method === "PATCH";
     const ok = !(write && rejectSave);
     const changes = write ? JSON.parse(String(init?.body)) : null;
-    if (write && ok) stored = { ...stored, ...changes };
+    if (write && ok) {
+      stored = { ...stored, ...changes };
+      if (loseSaveResponse) throw new Error("Connection lost after commit");
+    }
     return { ok, json: async () => ({ success: ok, data: write ? changes : stored }) } as Response;
   });
 });
@@ -77,4 +82,54 @@ it("allows retry after a failed save and disables editing in View as", async () 
   rerender(<SeasonalThemeSettings readOnly />);
   expect(picker).toBeDisabled();
   expect(screen.getByRole("button", { name: "Save theme" })).toBeDisabled();
+});
+
+it("can restore the previous event after a committed save loses its response", async () => {
+  render(<SeasonalThemeSettings />);
+  const picker = screen.getByLabelText("Featured event");
+  const save = screen.getByRole("button", { name: "Save theme" });
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker, { target: { value: "holidays" } });
+  loseSaveResponse = true;
+  fireEvent.click(save);
+  await screen.findByRole("alert");
+  expect(stored.seasonal_theme).toBe("holidays");
+
+  // Another admin can change an unrelated field before this retry.
+  stored.seasonal_snow_style = "light";
+  loseSaveResponse = false;
+  fireEvent.change(picker, { target: { value: "off" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await screen.findByText("Seasonal theme saved.");
+  expect(stored).toEqual({
+    seasonal_theme: "off", seasonal_theme_default_on: false, seasonal_snow_style: "light",
+  });
+  expect(save).toBeDisabled();
+});
+
+it("can restore the previous default and snow effect after a committed save loses its response", async () => {
+  stored = { seasonal_theme: "holidays", seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" };
+  render(<SeasonalThemeSettings />);
+  const snowEffect = await screen.findByRole("combobox", { name: "Snow effect" });
+  const defaultOn = screen.getByRole("checkbox", { name: "Turn on by default for users" });
+  const save = screen.getByRole("button", { name: "Save theme" });
+  fireEvent.click(defaultOn);
+  fireEvent.change(snowEffect, { target: { value: "light" } });
+  loseSaveResponse = true;
+  fireEvent.click(save);
+  await screen.findByRole("alert");
+  expect(stored).toMatchObject({ seasonal_theme_default_on: true, seasonal_snow_style: "light" });
+
+  loseSaveResponse = false;
+  fireEvent.click(defaultOn);
+  fireEvent.change(snowEffect, { target: { value: "snowflakes" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await screen.findByText("Seasonal theme saved.");
+  expect(stored).toMatchObject({ seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" });
+  expect(global.fetch).toHaveBeenLastCalledWith("/api/admin/platform-config", expect.objectContaining({
+    method: "PATCH",
+    body: JSON.stringify({ seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" }),
+  }));
 });
