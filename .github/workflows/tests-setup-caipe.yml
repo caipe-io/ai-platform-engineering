@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'setup-caipe.sh'
+      - 'Makefile'
+      - 'scripts/doctor.sh'
+      - 'tests/integration/test_doctor.sh'
       - 'tests/integration/test_setup_caipe_sudo_consent.sh'
       - 'tests/integration/test_setup_caipe_fresh_install_defaults.sh'
       - 'tests/integration/test_setup_caipe_public_urls.sh'
@@ -13,6 +16,9 @@ on:
     branches: [main]
     paths:
       - 'setup-caipe.sh'
+      - 'Makefile'
+      - 'scripts/doctor.sh'
+      - 'tests/integration/test_doctor.sh'
       - 'tests/integration/test_setup_caipe_sudo_consent.sh'
       - 'tests/integration/test_setup_caipe_fresh_install_defaults.sh'
       - 'tests/integration/test_setup_caipe_public_urls.sh'
@@ -52,6 +58,9 @@ jobs:
           /bin/bash -n tests/integration/test_setup_caipe_sudo_consent.sh
           /bin/bash -n tests/integration/test_setup_caipe_fresh_install_defaults.sh
           /bin/bash -n tests/integration/test_setup_caipe_public_urls.sh
+
+      - name: Test contributor setup diagnostics
+        run: /bin/bash tests/integration/test_doctor.sh
 
       - name: Run sudo consent regression tests
         run: /bin/bash tests/integration/test_setup_caipe_sudo_consent.sh

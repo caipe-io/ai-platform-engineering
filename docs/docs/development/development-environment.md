@@ -3,6 +3,16 @@
 Use Docker Compose for full-stack local development and run focused services
 directly when iterating on one component.
 
+## Check your setup
+
+Run `make doctor` from the repository root. Each failed check includes a next
+step. For example, if Node.js is outside the supported range, run `nvm install`
+and `nvm use` from the root, then rerun `make doctor`.
+
+The check covers Git sign-off settings, Python and uv, Node.js and npm, and
+Docker with Compose. Missing chart tools or a missing local `.env` produce
+warnings only. No software is installed and no configuration is changed.
+
 ## Common Stack
 
 ```bash
