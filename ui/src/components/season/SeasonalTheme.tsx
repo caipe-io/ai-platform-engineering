@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 // Decorations adapted from the Apache-2.0-licensed vaesposito/TOME-updatedUX prototype.
 const legacyPreferenceKey = "caipe.seasonal-theme";
 const preferenceKey = "caipe.seasonal-theme.holidays";
-const bulbs = ["#90c9ff", "#f9dda4", "#a6dedb", "#dfedff"];
+const bulbs = ["#76bdff", "#ffd28c", "#78dcca", "#d7eaff"];
 
 const SeasonalContext = createContext<{ enabled: boolean; toggle: () => void } | null>(null);
 
@@ -152,7 +152,7 @@ export function SeasonalLights() {
       className="seasonal-lights pointer-events-none absolute inset-x-3 bottom-0 flex h-2 justify-between border-t border-foreground/25"
     >
       {Array.from({ length: 22 }, (_, i) => (
-        <span key={i} className="seasonal-bulb size-2 rounded-full bg-current shadow-[0_0_6px_currentColor]" style={{ color: bulbs[i % bulbs.length] }} />
+        <span key={i} className="seasonal-bulb" style={{ color: bulbs[i % bulbs.length] }} />
       ))}
     </div>
   );

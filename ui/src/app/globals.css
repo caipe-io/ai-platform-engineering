@@ -940,7 +940,12 @@ pre code.hljs {
   width: 6px;
   height: 9px;
   border-radius: 70% 70% 80% 80%;
-  box-shadow: 0 0 5px currentColor, 0 1px 13px currentColor;
+  background-color: currentColor;
+  background-image: radial-gradient(ellipse at 45% 35%, rgb(255 255 255 / 80%), transparent 72%);
+  box-shadow:
+    0 0 4px 1px currentColor,
+    0 1px 10px 2px color-mix(in oklab, currentColor 74%, transparent),
+    0 3px 19px 3px color-mix(in oklab, currentColor 45%, transparent);
 }
 
 .seasonal-lights .seasonal-bulb:nth-child(even) {
