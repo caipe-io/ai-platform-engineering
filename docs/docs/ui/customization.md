@@ -67,7 +67,7 @@ SHOW_POWERED_BY=false
 
 ### Seasonal themes
 
-In **Admin → Configuration → Defaults → Seasonal themes**, choose **Celebration**, **Winter holidays**, **Halloween**, **Christmas** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available in the upper-right header on the configured routes. Each browser starts with decorations off and remembers its selected event. Changing to a different event requires a new opt-in. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Reduced motion keeps background decorations still.
+In **Admin → Configuration → Defaults → Seasonal themes**, choose **Celebration**, **Halloween**, **Summer Holidays (Tropical)** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available in the upper-right header on the configured routes. Each browser starts with decorations off and remembers its selected event. Changing to a different event requires a new opt-in. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Reduced motion keeps background decorations still.
 
 ## Gradient Colors
 

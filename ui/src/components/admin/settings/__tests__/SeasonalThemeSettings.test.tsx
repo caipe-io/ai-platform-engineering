@@ -22,6 +22,9 @@ it("offers a neutral event and can turn an existing event off", async () => {
   const picker = screen.getByLabelText("Featured event");
   await waitFor(() => expect(picker).toBeEnabled());
   expect(picker).toHaveValue("off");
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual([
+    "Off", "Celebration", "Halloween", "Summer Holidays (Tropical)",
+  ]);
   fireEvent.change(picker, { target: { value: "celebration" } });
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByText("Seasonal theme saved.");

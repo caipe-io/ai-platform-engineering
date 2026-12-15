@@ -85,9 +85,9 @@ describe("admin platform-config route", () => {
     const col = { findOne: jest.fn().mockResolvedValue({}), updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };
     mockGetCollection.mockResolvedValue(col);
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_theme).toBe("off");
-    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays" }) }));
-    expect((await response.json()).data.seasonal_theme).toBe("holidays");
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", updated_by: "admin@example.com", updated_at: expect.any(Date) });
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "tropical" }) }));
+    expect((await response.json()).data.seasonal_theme).toBe("tropical");
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "tropical", updated_by: "admin@example.com", updated_at: expect.any(Date) });
   });
 
   it("serves the configured event to the shell and hides an unknown event", async () => {
@@ -100,9 +100,9 @@ describe("admin platform-config route", () => {
     expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
   });
 
-  it("rejects unsupported seasonal events", async () => {
+  it.each(["automatic", "christmas", "holidays"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
     const { PATCH } = await import("../route");
-    await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "automatic" }) }))).rejects.toMatchObject({ statusCode: 400 });
+    await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme }) }))).rejects.toMatchObject({ statusCode: 400 });
     expect(mockGetCollection).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Ghost, Leaf, Snowflake, Sparkles, Star, TreePine } from "lucide-react";
+import { Ghost, Leaf, Sparkles, Star, Sun, TreePalm } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { seasonalThemes, readSeasonalTheme, seasonalThemeChanged, type SeasonalThemeId } from "@/lib/seasonal-theme";
@@ -10,9 +10,8 @@ import { Button } from "@/components/ui/button";
 const preferenceKey = "caipe.seasonal-theme";
 const looks = {
   celebration: { icon: Sparkles, particle: Star, bulbs: ["#e8c765", "#69b4aa", "#de9ba8", "#a897da"] },
-  holidays: { particle: Snowflake, icon: Snowflake, bulbs: ["#77adc6", "#c8e0ec", "#e4c58d", "#87aaba"] },
   halloween: { particle: Leaf, icon: Ghost, bulbs: ["#f19848", "#a48ad2", "#ffbc68", "#81729e"] },
-  christmas: { particle: Snowflake, icon: TreePine, bulbs: ["#e23b4a", "#3d9a62", "#f6d7a2", "#7eb6ff"] },
+  tropical: { icon: TreePalm, particle: Sun, bulbs: ["#20b9ae", "#ff946f", "#ffd166", "#55b981"] },
 };
 
 const SeasonalContext = createContext<{ theme: Exclude<SeasonalThemeId, "off">; enabled: boolean; toggle: () => void } | null>(null);
@@ -123,12 +122,7 @@ export function SeasonalMark({ children }: { children: ReactNode }) {
   return (
     <span className="relative inline-flex shrink-0">
       {children}
-      {selection.theme === "christmas" ? <svg viewBox="0 0 96 72" aria-hidden="true" className="pointer-events-none absolute left-1/2 top-0 h-3/5 w-3/4 -translate-x-1/2 -translate-y-1/4">
-        <path d="M16 52C20 22 36 6 62 20C74 28 78 14 84 12C86 26 74 34 66 38C76 46 50 58 18 58Z" fill="#e23b4a" />
-        <path d="M28 34C36 18 52 16 64 26" fill="none" stroke="white" strokeOpacity=".45" strokeWidth="2" />
-        <ellipse cx="36" cy="56" rx="26" ry="8" fill="#f4f7fb" />
-        <circle cx="82" cy="16" r="8" fill="#f4f7fb" />
-      </svg> : <Icon aria-hidden="true" className="pointer-events-none absolute -right-1 -top-1 size-1/2 rounded-full bg-background text-foreground" />}
+      <Icon aria-hidden="true" className="pointer-events-none absolute -right-1 -top-1 size-1/2 rounded-full bg-background text-foreground" />
     </span>
   );
 }
