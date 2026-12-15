@@ -775,7 +775,7 @@ function parseBindings(
   path: string,
 ): NonNullable<AgenticAppInstallation["bindings"]> {
   const raw = asRecord(value, path);
-  assertKnownKeys(raw, ["runtimeOrigin", "resources", "serviceAccountClientId"], path);
+  assertKnownKeys(raw, ["runtimeOrigin", "resources", "serviceAccountClientId", "appManagedNotificationInbox"], path);
   const resources =
     raw.resources === undefined
       ? undefined
@@ -796,6 +796,9 @@ function parseBindings(
             `${path}.serviceAccountClientId`,
           ),
         }
+      : {}),
+    ...(raw.appManagedNotificationInbox !== undefined
+      ? { appManagedNotificationInbox: optionalBoolean(raw.appManagedNotificationInbox, false, `${path}.appManagedNotificationInbox`) }
       : {}),
     ...(resources
       ? {

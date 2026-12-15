@@ -4,7 +4,7 @@ volumes:
 services:
   keycloak:
     container_name: keycloak
-    image: quay.io/keycloak/keycloak:26.3
+    image: quay.io/keycloak/keycloak:26.8.2
     environment:
       KC_HOSTNAME: localhost
       KC_HOSTNAME_PORT: 7080
@@ -21,3 +21,20 @@ services:
     ports:
     - "7080:7080"
     - "7443:7443"
+
+  keycloak-init:
+    build:
+      context: ../..
+      dockerfile: build/Dockerfile.keycloak-init
+    depends_on:
+      - keycloak
+    entrypoint: ["python3", "/scripts/reconcile-admin-api.py"]
+    volumes:
+      - ../../charts/ai-platform-engineering/charts/keycloak/scripts/reconcile-admin-api.py:/scripts/reconcile-admin-api.py:ro
+    environment:
+      KC_URL: http://keycloak:7080
+      KC_REALM: caipe
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}
+      KEYCLOAK_ADMIN_API_CLIENTS: '["caipe-platform"]'

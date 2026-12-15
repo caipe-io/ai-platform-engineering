@@ -47,6 +47,12 @@ async def _enforce_chat_authz(*, agent_id: str, user_sub: str | None, autonomous
 
 # Fields that CANNOT be overridden via config_override
 _REJECTED_OVERRIDE_FIELDS: set[str] = {
+    "allowed_remote_agents",
+    "builtin_tools",
+    "datasource_ids",
+    "rag_collection_ids",
+    "interrupt_on",
+    "subagents",
     "skill_pins",
     "app_context_prompt",
     "ui",
@@ -59,6 +65,7 @@ _REJECTED_OVERRIDE_FIELDS: set[str] = {
     "is_system",
     "config_driven",
     "id",
+    "_id",
     "created_at",
     "updated_at",
 }

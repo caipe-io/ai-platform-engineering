@@ -7,7 +7,7 @@
  * - UI polls /api/workflow-runs for status updates
  *
  * Uses server-agui-consumer.ts to invoke DA agents via AG-UI SSE and
- * workflow-templating.ts to render Jinja2 prompt templates.
+ * workflow-templating.ts to substitute context references in step prompts.
  */
 
 import { getCollection } from "@/lib/mongodb";

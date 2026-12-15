@@ -2,6 +2,7 @@ import React from 'react';
 import Link from '@docusaurus/Link';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
+import LastEdited from '../components/LastEdited';
 import FeatureLinks from '../features/FeatureLinks';
 import roadmapContent from '../roadmap/roadmap.json';
 import snapshot from '../roadmap/roadmap-progress.json';
@@ -90,6 +91,7 @@ export default function RoadmapPage() {
       <main className={`${layout.page} ${styles.roadmap}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE roadmap</Heading>
+          <LastEdited date="2026-12-10" />
         </header>
 
         <section aria-labelledby="priorities">

@@ -222,7 +222,7 @@ export function WebhookSetupStep({
   return (
     <div className="space-y-5" data-testid="webhook-setup-step">
       <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
-        Task created. Finish the {providerLabel} webhook setup below.
+        Finish the {providerLabel} webhook setup below.
       </div>
 
       <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-xs text-foreground">
@@ -234,7 +234,15 @@ export function WebhookSetupStep({
 
       <ProviderInstructions provider={provider} />
       <WebhookPayloadNotice provider={provider} />
-      <CopyValue label="Webhook URL" value={webhookUrl} />
+      <CopyValue
+        label={webhookUrl.startsWith("/") ? "Webhook endpoint path" : "Webhook URL"}
+        value={webhookUrl}
+      />
+      {webhookUrl.startsWith("/") && (
+        <p className="text-sm text-muted-foreground">
+          Use your webhook ingress host with this path when configuring the provider.
+        </p>
+      )}
 
       {!providerIssuesSecret && generatedSecret && (
         <div className="space-y-2">

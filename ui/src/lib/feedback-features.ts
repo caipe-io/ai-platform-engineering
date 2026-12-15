@@ -9,20 +9,32 @@ export const SERVICE_DESK_AREAS = [
 export const SERVICE_DESK_SEVERITIES = ["Urgent", "High", "Medium", "Low"] as const;
 export const SERVICE_DESK_TYPES = ["Bug", "Enhancement", "Ticket"] as const;
 
-export interface ServiceDeskDetailField { label: string; options?: readonly string[] }
+export interface ServiceDeskDetailField { label: string; options?: readonly string[]; required?: boolean }
 const ENVIRONMENTS = ["dev", "staging", "prod"] as const;
-/** Optional extra questions per area. They are added to the description, not to the classification. */
+/** Extra questions per area. Optional ones are added to the description; required ones must be answered while the area is selected. */
 export const SERVICE_DESK_DETAILS: Record<string, readonly ServiceDeskDetailField[]> = {
-  "AI / ML": [{ label: "Current monthly limit ($)" }, { label: "Requested monthly limit ($)" }, { label: "Key type", options: ["Individual", "Team"] }],
-  "GitHub": [{ label: "Org or repo" }, { label: "What changes", options: ["Add to team", "Single sign-on access", "Package access", "Pages"] }, { label: "Team name" }],
-  "CI / GitHub Actions": [{ label: "Repo" }, { label: "What changes", options: ["Allow an action", "Workflow is failing"] }],
-  "Compute": [{ label: "Account or role" }, { label: "Resource" }, { label: "Access level", options: ["Read", "Read and write", "Admin"] }, { label: "Environment", options: ENVIRONMENTS }],
-  "Vault": [{ label: "Namespace path" }, { label: "Role", options: ["Reader", "Writer", "Admin"] }, { label: "Environment", options: ENVIRONMENTS }],
-  "Data Services": [{ label: "Kind", options: ["PostgreSQL", "Managed PostgreSQL", "Other database"] }, { label: "Name" }, { label: "Environment", options: ENVIRONMENTS }],
-  "Networking / DNS / Certificates": [{ label: "Domain" }, { label: "What is wrong", options: ["Missing record", "Certificate expired", "Migrate domain"] }],
-  "Kubernetes": [{ label: "Cluster" }, { label: "Namespace" }, { label: "Environment", options: ENVIRONMENTS }],
-  "ArgoCD": [{ label: "Cluster" }, { label: "Namespace" }, { label: "Environment", options: ENVIRONMENTS }],
+  "AI / ML": [{ label: "Current monthly limit ($)" }, { label: "Requested monthly limit ($)", required: true }, { label: "Key type", options: ["Individual", "Team"] }],
+  "GitHub": [{ label: "Org or repo", required: true }, { label: "What changes", options: ["Add to team", "Single sign-on access", "Package access", "Pages"] }, { label: "Team name" }],
+  "CI / GitHub Actions": [{ label: "Repo", required: true }, { label: "What changes", options: ["Allow an action", "Workflow is failing"] }],
+  "Compute": [{ label: "Account or role", required: true }, { label: "Resource" }, { label: "Access level", options: ["Read", "Read and write", "Admin"] }, { label: "Environment", options: ENVIRONMENTS }],
+  "Vault": [{ label: "Namespace path", required: true }, { label: "Role", options: ["Reader", "Writer", "Admin"] }, { label: "Environment", options: ENVIRONMENTS }],
+  "Data Services": [{ label: "Kind", options: ["PostgreSQL", "Managed PostgreSQL", "Other database"] }, { label: "Name", required: true }, { label: "Environment", options: ENVIRONMENTS }],
+  "Networking / DNS / Certificates": [{ label: "Domain", required: true }, { label: "What is wrong", options: ["Missing record", "Certificate expired", "Migrate domain"] }],
+  "Kubernetes": [{ label: "Cluster", required: true }, { label: "Namespace", required: true }, { label: "Environment", options: ENVIRONMENTS }],
+  "ArgoCD": [{ label: "Application name", required: true }, { label: "Cluster" }, { label: "Namespace" }, { label: "Environment", options: ENVIRONMENTS }],
+  "Directory groups": [{ label: "Group name", required: true }],
+  "Logging": [{ label: "Application or namespace", required: true }],
+  "SSO / IAM": [{ label: "Application or service", required: true }],
+  "Infrastructure as code": [{ label: "Repo", required: true }],
+  "Artifacts / Registries": [{ label: "Registry or package", required: true }],
+  "Applications": [{ label: "Application name", required: true }, { label: "Environment", options: ENVIRONMENTS, required: true }],
 };
+
+/** Required details of the selected areas that have no value yet. */
+export function missingServiceDeskDetails(areas: readonly string[], valueOf: (area: string, label: string) => string | undefined): Array<{ area: string; label: string }> {
+  return areas.flatMap(area => (Object.hasOwn(SERVICE_DESK_DETAILS, area) ? SERVICE_DESK_DETAILS[area] : [])
+    .filter(field => field.required && !valueOf(area, field.label)?.trim()).map(field => ({ area, label: field.label })));
+}
 
 export interface ServiceDeskCapability { repository: string; areas: string[]; severities: string[]; types: string[] }
 

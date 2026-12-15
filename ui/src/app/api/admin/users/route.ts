@@ -24,9 +24,11 @@ simulationSubjectCanAuditOrganization,
 import { listOpenFgaObjects } from "@/lib/rbac/openfga";
 import { requireBaselineAdminSurfaceRead } from "@/lib/rbac/require-openfga";
 import {
-listActiveTeamMemberEmailsBySlugsPaged,
-listActiveTeamMembershipSourcesBySlug,
-listTeamMembershipSources,
+  listActiveTeamSlugsByUserIdentities,
+  listActiveTeamMemberEmailsBySlugsPaged,
+  listActiveTeamMembershipSourcesBySlug,
+  listTeamMembershipSources,
+  teamMembershipIdentityKey,
 } from "@/lib/rbac/team-membership-source-store";
 import { type NextRequest,NextResponse } from "next/server";
 
@@ -38,6 +40,7 @@ type AdminUsersListBase = {
   lastName: string;
   enabled: boolean;
   attributes: Record<string, string[]>;
+  team_labels: string[];
   slack_link_status: "linked" | "unlinked";
   webex_link_status: "linked" | "unlinked";
 };
@@ -145,9 +148,42 @@ function mapBaseRow(u: Record<string, unknown>): AdminUsersListBase {
     lastName: u.lastName !== undefined && u.lastName !== null ? String(u.lastName) : "",
     enabled: u.enabled !== false,
     attributes: normalizeAttributes(u.attributes),
+    team_labels: [],
     slack_link_status: getSlackLinkStatus(u),
     webex_link_status: getWebexLinkStatus(u),
   };
+}
+
+/**
+ * The canonical team label comes from active membership sources. Keep the
+ * legacy Keycloak attribute as a display fallback for accounts without an
+ * active membership row.
+ */
+async function enrichTeamLabels<T extends AdminUsersListItem>(rows: T[]): Promise<T[]> {
+  if (rows.length === 0) return rows;
+
+  let membershipsByIdentity = new Map<string, string[]>();
+  if (isMongoDBConfigured) {
+    try {
+      membershipsByIdentity = await listActiveTeamSlugsByUserIdentities(
+        rows.map((row) => ({ userSubject: row.id, userEmail: row.email })),
+      );
+    } catch {
+      // Keep the users list available if the optional team-label lookup fails.
+    }
+  }
+
+  return rows.map((row) => {
+    const identityKey = teamMembershipIdentityKey({ userSubject: row.id, userEmail: row.email });
+    const activeTeamSlugs = identityKey ? membershipsByIdentity.get(identityKey) ?? [] : [];
+    const legacyLabels = (row.attributes.team_label ?? [])
+      .map((label) => label.trim())
+      .filter(Boolean);
+    return {
+      ...row,
+      team_labels: activeTeamSlugs.length > 0 ? activeTeamSlugs : [...new Set(legacyLabels)],
+    };
+  });
 }
 
 // Per-user role enrichment is opt-in via `?includeRoles=true`. Each call adds
@@ -299,8 +335,9 @@ export const GET = withErrorHandler(async (request: NextRequest): Promise<NextRe
         await getRealmUserById(selfSubjectId),
         true
       );
+      const [selfWithTeamLabels] = await enrichTeamLabels([self]);
       return NextResponse.json({
-        users: [{ ...self, can_edit: self.id === selfSubjectId }],
+        users: [{ ...selfWithTeamLabels, can_edit: selfWithTeamLabels.id === selfSubjectId }],
         total: 1,
         page: 1,
         pageSize: 1,
@@ -367,8 +404,9 @@ export const GET = withErrorHandler(async (request: NextRequest): Promise<NextRe
     );
 
     // Plain members can only edit their own profile.
+    const teamUsersWithLabels = await enrichTeamLabels(teamUsers);
     return NextResponse.json({
-      users: teamUsers.map((u) => ({ ...u, can_edit: u.id === selfSubjectId })),
+      users: teamUsersWithLabels.map((u) => ({ ...u, can_edit: u.id === selfSubjectId })),
       total: teamMemberTotal,
       page,
       pageSize,
@@ -452,7 +490,7 @@ export const GET = withErrorHandler(async (request: NextRequest): Promise<NextRe
         raw.map((row) => enrichListRow(row, includeRoles))
       );
       return NextResponse.json({
-        users: stampCanEdit(users),
+        users: stampCanEdit(await enrichTeamLabels(users)),
         total,
         page,
         pageSize,
@@ -491,7 +529,7 @@ export const GET = withErrorHandler(async (request: NextRequest): Promise<NextRe
     }
 
     return NextResponse.json({
-      users: stampCanEdit(pageRows),
+      users: stampCanEdit(await enrichTeamLabels(pageRows)),
       total: matchCount,
       page,
       pageSize,

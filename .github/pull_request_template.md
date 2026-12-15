@@ -31,6 +31,7 @@ For chart changes, you can test temporary versions before merging:
 ## Checklist
 
 - [ ] I have read the [contributing guidelines](CONTRIBUTING.md)
+- [ ] Every commit is signed off (`git commit -s`) for the [DCO check](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md#developer-certificate-of-origin-dco)
 - [ ] Existing issues have been referenced (where applicable)
 - [ ] I have verified this change is not present in other open pull requests
 - [ ] This PR is under ~500 changed lines of hand-written code, or the description explains why it cannot be split

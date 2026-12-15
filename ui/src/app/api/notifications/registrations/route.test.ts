@@ -20,6 +20,7 @@ jest.mock("@/lib/notifications/limits.server", () => ({
 }));
 
 import { POST } from "./route";
+import { POST as POST_APP_MANAGED } from "./app-managed-inbox/route";
 
 describe("app notification registration", () => {
   beforeEach(() => {
@@ -40,6 +41,22 @@ describe("app notification registration", () => {
       "https://host.example.test/api/notifications/registrations",
       { method: "POST", body: JSON.stringify(body) },
     );
+  it("registers an app-managed catalogue only for an operator-enabled publisher", async () => {
+    const events = [{ id: "report.ready", label: "Report ready" }];
+    mockProducer.mockReturnValue({
+      installation: {},
+      manifest: { id: "example-app", displayName: "Example app" },
+    });
+    expect((await POST_APP_MANAGED(request({ events }))).status).toBe(409);
+    expect(mockRegister).not.toHaveBeenCalled();
+    mockProducer.mockReturnValue({
+      installation: { bindings: { appManagedNotificationInbox: true } },
+      manifest: { id: "example-app", displayName: "Example app" },
+    });
+    expect((await POST_APP_MANAGED(request({ events }))).status).toBe(200);
+    expect(mockRegister).toHaveBeenCalledWith("example-app", "Example app", events);
+  });
+
   it("binds the source to the authenticated installed app", async () => {
     const events = [{ id: "report.ready", label: "Report ready" }];
     expect((await POST(request({ appId: "other-app", events }))).status).toBe(

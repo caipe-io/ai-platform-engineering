@@ -1,15 +1,10 @@
 /**
- * Workflow Templating — Nunjucks-based prompt rendering for workflow steps.
- *
- * Provides Jinja2-compatible template rendering (via nunjucks) with a sandboxed
- * environment (no filesystem access, no async).
+ * Substitute workflow context into step prompts.
  *
  * Template context includes previous step outputs, enabling chained prompts:
  *   "Based on: {{ steps[0].output }}, now write a summary"
  *   "Using {{ previous_output }}, generate the final report"
  */
-
-import nunjucks from "nunjucks";
 
 // ═══════════════════════════════════════════════════════════════
 // Types
@@ -42,15 +37,51 @@ export interface TemplateContext {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Nunjucks Environment (sandboxed, no filesystem)
+// Supported context references
 // ═══════════════════════════════════════════════════════════════
 
-const env = new nunjucks.Environment(null, {
-  autoescape: false,
-  throwOnUndefined: false,
-  trimBlocks: true,
-  lstripBlocks: true,
-});
+const STEP_FIELDS: ReadonlySet<string> = new Set<keyof StepContext>([
+  "output",
+  "display_text",
+  "agent_id",
+  "status",
+  "index",
+  "error",
+  "filesWritten",
+]);
+
+function isStepField(field: string): field is keyof StepContext {
+  return STEP_FIELDS.has(field);
+}
+
+function readContextValue(expression: string, context: TemplateContext): unknown {
+  switch (expression) {
+    case "previous_output":
+      return context.previous_output;
+    case "user_context":
+      return context.user_context;
+  }
+
+  const reference = /^steps\s*\[\s*(\d+)\s*\]\s*\.\s*(\w+)$/.exec(expression);
+  if (!reference || !isStepField(reference[2])) {
+    throw new Error("Unsupported workflow prompt reference");
+  }
+  const index = Number(reference[1]);
+  if (!Number.isSafeInteger(index)) {
+    throw new Error("Invalid workflow step index");
+  }
+  return context.steps[index]?.[reference[2]];
+}
+
+function formatContextValue(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string").join(",");
+  }
+  return "";
+}
 
 // ═══════════════════════════════════════════════════════════════
 // Public API
@@ -59,13 +90,35 @@ const env = new nunjucks.Environment(null, {
 /**
  * Render a prompt template with the given context.
  *
- * @param template - Jinja2/Nunjucks template string
+ * @param template - Prompt with optional context references
  * @param context - Template context (steps, previous_output, user_context)
  * @returns Rendered prompt string
- * @throws If template rendering fails (syntax error, etc.)
+ * @throws If the prompt contains unsupported template syntax
  */
 export function renderPrompt(template: string, context: TemplateContext): string {
-  return env.renderString(template, context);
+  const openToken = /\{[{%#]/g;
+  const chunks: string[] = [];
+  let offset = 0;
+  for (let token = openToken.exec(template); token; token = openToken.exec(template)) {
+    if (token[0] === "{%") {
+      throw new Error("Workflow prompts only support context references and comments");
+    }
+    const isComment = token[0] === "{#";
+    const start = openToken.lastIndex;
+    const end = template.indexOf(isComment ? "#}" : "}}", start);
+    if (end === -1) {
+      throw new Error("Unclosed workflow prompt reference or comment");
+    }
+    chunks.push(template.slice(offset, token.index));
+    if (!isComment) {
+      const expression = template.slice(start, end).trim();
+      chunks.push(formatContextValue(readContextValue(expression, context)));
+    }
+    offset = end + 2;
+    openToken.lastIndex = offset;
+  }
+  chunks.push(template.slice(offset));
+  return chunks.join("");
 }
 
 /**

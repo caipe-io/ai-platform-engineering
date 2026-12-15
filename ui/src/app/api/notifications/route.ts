@@ -11,7 +11,7 @@ import {
 } from "@/lib/api-middleware";
 import { getRequestOrigin } from "@/app/api/skills/_lib/request-origin";
 import { enqueueNotification } from "@/lib/notifications/delivery.server";
-import { getNotificationSource } from "@/lib/notifications/subscriptions.server";
+import { deliveryAllowed, getNotificationSource } from "@/lib/notifications/subscriptions.server";
 import { resolveRecipients } from "@/lib/notifications/audience.server";
 import { findNotificationProducer } from "@/lib/agentic-apps/notification-producer";
 import { createInAppNotification, listInAppNotifications } from "@/lib/in-app-notifications.server";
@@ -87,8 +87,12 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
   const title = text(body.title, "title"), message = text(body.message, "message");
   const sourceId = `app:${app.manifest.id}`;
   const source = await getNotificationSource(`app:${app.manifest.id}`);
-  if (source) {
-    if (typeof body.eventType !== "string" || !source.events.some((event) => event.id === body.eventType)) throw new ApiError("Select a registered notification eventType", 400);
+  const eventType = typeof body.eventType === "string" ? body.eventType : undefined;
+  if (source && (!eventType || !source.events.some(event => event.id === eventType))) {
+    throw new ApiError("Select a registered notification eventType", 400);
+  }
+  const appManagedInbox = source && app.installation.bindings?.appManagedNotificationInbox === true;
+  if (source && eventType && !appManagedInbox) {
     const audience = await resolveRecipients(
       recipients.map((subject: string) => ({ subject: subject.trim() })),
       { includeOrgAdmins: false },
@@ -97,14 +101,27 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     for (const recipient of audience.recipients) await consumeNotificationQuota(`recipient:${recipient.subject}`, 20);
     for (const recipient of audience.recipients) await enqueueNotification({
       id: eventKey, sourceId: `app:${app.manifest.id}`, sourceLabel: app.manifest.displayName,
-      eventType: body.eventType, recipient, title, message, href, severity: severity as Severity, retentionDays: 90,
+      eventType, recipient, title, message, href, severity: severity as Severity, retentionDays: 90,
     });
     return successResponse({ queued: audience.recipients.length, skipped: audience.skipped + audience.rejected }, 202);
   }
   await consumeNotificationQuota(sourceId, 200, recipients.length);
+  let inboxRecipients = recipients as string[];
+  if (appManagedInbox && eventType) {
+    const audience = await resolveRecipients(
+      inboxRecipients.map(subject => ({ subject: subject.trim() })),
+      { includeOrgAdmins: false },
+    );
+    const allowed = await Promise.all(audience.recipients.map(async ({ subject }) =>
+      await deliveryAllowed(subject, sourceId, eventType, "in_app") ? subject : null,
+    ));
+    inboxRecipients = allowed.filter((subject): subject is string => subject !== null);
+    if (!inboxRecipients.length) return successResponse({ created: false });
+  }
   const created = await createInAppNotification({
     eventKey: `app:${app.installation.appId}:${eventKey}`,
-    recipientUserSubjects: recipients as string[],
+    recipientUserSubjects: inboxRecipients,
+    ...(appManagedInbox && eventType ? { eventType } : {}),
     title,
     message,
     href,

@@ -59,6 +59,17 @@ Sequence diagrams and flow narratives for "what happens when X". Pair this with 
 - Existing open streams are not continuously reauthorized. Downstream app and
   tool services retain their own resource authorization responsibilities.
 
+### Conversation files and workflow artifacts
+
+- Dynamic Agents file reads, writes and deletes require a verified bearer and
+  gateway authorization for the requested action. Storage uses the namespace
+  returned by the gateway.
+- Conversation rewind and interrupt-state reads check the verified caller's
+  access to the stored conversation.
+- Workflow artifact cleanup uses the workflow config and run IDs from the
+  stored record. It deletes files in that exact namespace before removing the
+  run record.
+
 ---
 
 ## Login + First-Time Broker Login
@@ -553,8 +564,10 @@ CAIPE_CALLER_TOOL_CHECK_ENABLED   # unset/false/0/no/off (default) → legacy ag
 2. **Backfill** a direct `<subject> can_call tool:<server>/<tool>` grant for every
    reach you intend to preserve (a one-off OpenFGA write), or intentionally drop
    it per policy.
-3. **Flip** `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge and verify zero
-   unintended denials (SC-011) before considering the rollout complete.
+3. **Configure** the [shared agent context HMAC secret](../agent-context-hmac.md#configuration)
+   and set `CAIPE_CALLER_TOOL_CHECK_ENABLED=true` on the bridge. With Helm, set
+   `openfga-authz-bridge.callerToolCheck.enabled` to `true`. Verify zero unintended
+   denials (SC-011) before considering the rollout complete.
 
 > **Coordinate with the platform owner** before enabling in any shared
 > environment. New service accounts are unaffected by the backfill — they are
@@ -1629,7 +1642,7 @@ When no existing Keycloak user matches the Slack email, and JIT is enabled, the 
 
 JIT is **default ON in dev** so first-time DMs work without an admin handshake. **Set `SLACK_JIT_CREATE_USER=false` in production** if you want web-UI onboarding to be a hard prerequisite — in which case an unmatched user is treated as unlinked and told to contact an admin.
 
-> **First-party-BFF design.** The bot holds no Keycloak Admin credentials: provisioning (and every other Keycloak user operation) goes through the BFF authenticated by the bot's `caipe-slack-bot` service-account token and authorized by an OpenFGA grant (`writer admin_surface:user_provisioning`). Realm-management privilege lives only in the BFF. All JIT actions are logged with stable `event=jit_*` tokens for SIEM. This superseded spec 103's earlier single-credential design (which reused the `caipe-platform` admin client directly from the bot) — see spec [2026-06-09-slack-bot-remove-direct-keycloak-admin](../../specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md).
+> **First-party-BFF design.** The bot holds no Keycloak Admin credentials: provisioning (and every other Keycloak user operation) goes through the BFF authenticated by the bot's `caipe-slack-bot` service-account token and authorized by an OpenFGA grant (`writer admin_surface:user_provisioning`). Realm-management privilege lives only in the BFF. All JIT actions are logged with stable `event=jit_*` tokens for SIEM. This superseded spec 103's earlier single-credential design (which reused the `caipe-platform` admin client directly from the bot) — see spec [2026-06-09-slack-bot-remove-direct-keycloak-admin](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md).
 
 There is no interactive/bearer-link onboarding path: a signed link is redeemable by whoever holds it, not provably by the intended Slack user, so it was removed as a security hole. When auto-link returns no user **and** JIT is disabled / domain not allow-listed / JIT failed, the user is treated as unlinked (minimum-access fallback, contact-admin messaging) rather than offered a link.
 
@@ -1849,3 +1862,11 @@ STEP 4: MCP Tool Execution  (ArgoCD MCP Server)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Response path: MCP → Gateway → Dynamic Agents → Slack → User
 ```
+
+### Read-repair ownership audit after upgrading from 1.4.0
+
+- The agent-list and admin-tab GET repairs now write member baselines only. Privileged baselines remain owned by login reconciliation; an effective or cached administrator role is not an independent assignment.
+- Affected versions could mark a login-only admin tuple as independently granted when those pages loaded. Upgrading prevents new misattribution; it does not erase existing ownership records.
+- Inventory tracked direct admin tuples and their ownership rows. A row with both reasons set is a review candidate, not proof of a bad grant. Correlate explicit CAS grant/revoke audit history, login events and operator records.
+- For a confirmed false independent reason, use the supported CAS revoke operation under an authorized administrator. A current login reason must keep access until the actual SSO demotion; a genuine independent assignment must remain intact. Do not delete tuples or ledger rows directly.
+- Reauthenticate after the authoritative group removal and verify protected HTTP operations on every replica, then inspect the tuple and ownership reasons. Preserve before/after audit evidence and report any unconfirmed provenance as unresolved.

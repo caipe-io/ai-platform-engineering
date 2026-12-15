@@ -187,6 +187,22 @@ describe("notification subscriptions and app boundaries", () => {
     expect(mockIdentity).not.toHaveBeenCalled();
     expect(mockRoles).not.toHaveBeenCalled();
   });
+  it("keeps the installed app's inbox default and still honors explicit opts out", async () => {
+    mockUser.mockResolvedValue({ email: "test-user@example.test", events: [{ id: "report.ready" }] });
+    mockApp.mockReturnValue({
+      manifest: { access: { requiredRoles: ["user"] } },
+      installation: { installed: true, enabled: true, bindings: { appManagedNotificationInbox: true } },
+    });
+    mockIdentity.mockResolvedValue({ enabled: true });
+    mockRoles.mockResolvedValue([]);
+    mockSubscriptions.mockResolvedValue([]);
+    expect(await deliveryAllowed("test-user", "app:example-app", "report.ready", "in_app")).toBe(true);
+    mockSubscriptions.mockResolvedValue([{
+      _id: notificationKey("test-user", "app:example-app", "*"),
+      sourceId: "app:example-app", eventType: "*", enabled: false,
+    }]);
+    expect(await deliveryAllowed("test-user", "app:example-app", "report.ready", "in_app")).toBe(false);
+  });
   it("admits the sign-in baseline user role without an explicit realm mapping", async () => {
     mockUser.mockImplementation(async () => ({ email: "test-user@example.test", events: [{ id: "report.ready" }] }));
     mockApp.mockReturnValue({ manifest: { access: { requiredRoles: ["user"] } }, installation: { installed: true, enabled: true } });

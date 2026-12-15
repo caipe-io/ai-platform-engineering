@@ -6,7 +6,7 @@
 # init-idp.sh and init-token-exchange.sh
 # (keycloak.strictClientSecrets=true in the Helm chart).
 #
-# Spins up a throwaway Keycloak 26.8.1 container (same image the Helm
+# Spins up a throwaway Keycloak 26.8.2 container (same image the Helm
 # chart pins), imports the realm shipped with the chart, then:
 #
 #   1. Sanity-check that all FOUR dev placeholder client_secrets
@@ -83,7 +83,7 @@ INIT_IMAGE_CANDIDATES=(
   "ghcr.io/cnoe-io/keycloak-init:latest"
 )
 INIT_IMAGE_LOCAL_BUILD="caipe/keycloak-init:local-test"
-KC_IMAGE="quay.io/keycloak/keycloak:26.8.1"
+KC_IMAGE="quay.io/keycloak/keycloak:26.8.2"
 
 # clientId|placeholder pairs we care about
 DEV_PAIRS=(
@@ -229,19 +229,19 @@ KC_URL_FOR_CONTAINER="${KC_URL}"
 case "$(uname -s)" in
   Darwin)
     KC_URL_FOR_CONTAINER="http://host.docker.internal:${KC_PORT}"
-    DOCKER_NET_ARGS=()
+    DOCKER_NET_ARGS=(--network bridge)
     ;;
   Linux)
     DOCKER_NET_ARGS=(--network host)
     ;;
   *)
-    DOCKER_NET_ARGS=()
+    DOCKER_NET_ARGS=(--network bridge)
     ;;
 esac
 
 run_init_idp() {
   local platform_secret="$1" ui_secret="$2" strict="$3"
-  local extra_env=()
+  local extra_env=(-e KEYCLOAK_SEED_DEMO_USERS=false)
   [ -n "${platform_secret}" ] && extra_env+=(-e "KEYCLOAK_PLATFORM_CLIENT_SECRET=${platform_secret}")
   [ -n "${ui_secret}" ]       && extra_env+=(-e "KEYCLOAK_UI_CLIENT_SECRET=${ui_secret}")
   [ "${strict}" = "1" ]       && extra_env+=(-e "KEYCLOAK_STRICT_CLIENT_SECRETS=true")
@@ -250,7 +250,6 @@ run_init_idp() {
     -e "KC_REALM=${KC_REALM}" \
     -e "KEYCLOAK_ADMIN=admin" \
     -e "KEYCLOAK_ADMIN_PASSWORD=admin" \
-    -e "KEYCLOAK_SEED_DEMO_USERS=false" \
     "${extra_env[@]}" \
     -v "${SCRIPTS_DIR}:/scripts:ro" \
     --entrypoint /bin/sh \
@@ -393,6 +392,22 @@ done
 # service-account role mappings together let the BFF do
 # user and client/admin-authz role set needed by the BFF migration."
 step "Step 5: caipe-platform token actually works for the Admin REST endpoints the BFF calls"
+run_admin_api_scopes() {
+  docker run --rm "${DOCKER_NET_ARGS[@]}" \
+    --entrypoint python3 \
+    -e "KC_URL=${KC_URL_FOR_CONTAINER}" \
+    -e "KC_REALM=${KC_REALM}" \
+    -e KEYCLOAK_ADMIN=admin \
+    -e KEYCLOAK_ADMIN_PASSWORD=admin \
+    -e 'KEYCLOAK_ADMIN_API_CLIENTS=["caipe-platform"]' \
+    -v "${SCRIPTS_DIR}:/scripts:ro" \
+    "${INIT_IMAGE}" /scripts/reconcile-admin-api.py
+}
+run_admin_api_scopes
+REPEAT_SCOPE_OUTPUT="$(run_admin_api_scopes)"
+[ -z "$REPEAT_SCOPE_OUTPUT" ] || fail "Admin API scope reconciliation was not a no-op on its second run"
+pass "Admin API scope assignment can be reconciled repeatedly"
+
 BFF_TOKEN_RESP="$(curl -s -X POST "${KC_URL}/realms/${KC_REALM}/protocol/openid-connect/token" \
   -d "grant_type=client_credentials" \
   --data-urlencode "client_id=caipe-platform" \
@@ -404,9 +419,7 @@ if [ -z "${BFF_TOKEN}" ]; then
 fi
 pass "client_credentials grant succeeded with the rotated caipe-platform secret"
 
-# Sanity: token's `azp` is caipe-platform. This is the only token claim
-# that's worth asserting — `resource_access` is intentionally absent
-# (see the docstring above).
+# Check the client identity and the Keycloak 26.8.2 Admin API requirements.
 BFF_TOKEN_PAYLOAD="$(echo "${BFF_TOKEN}" | cut -d. -f2)"
 BFF_TOKEN_JSON="$(python3 - "${BFF_TOKEN_PAYLOAD}" <<'PY'
 import base64, json, sys
@@ -424,6 +437,11 @@ if [ "${BFF_AZP}" != "caipe-platform" ]; then
   fail "expected azp=caipe-platform, got '${BFF_AZP}'"
 fi
 pass "token azp matches the BFF's KEYCLOAK_ADMIN_CLIENT_ID (caipe-platform)"
+if ! jq -e --arg audience "${KC_URL}/admin/realms/${KC_REALM}" \
+  '(.scope | split(" ") | index("kc-admin-api")) and ([.aud] | flatten | index($audience))' \
+  <<< "${BFF_TOKEN_JSON}" >/dev/null; then
+  fail "token is missing the built-in kc-admin-api scope or Admin API audience"
+fi
 
 # (i) view-users — listing realm users is the most common BFF Admin
 # REST call (the Users tab). 200 OK proves the role binds correctly.
@@ -472,9 +490,12 @@ fi
 # case where Keycloak's default behaviour ever changes (e.g. it
 # starts looking at the JWT payload again instead of resolving
 # server-side): the realm config MUST keep these mappings.
-SA_UID="$(curl -sf -H "Authorization: Bearer $(get_admin_token)" \
-  "${KC_URL}/admin/realms/${KC_REALM}/users?username=service-account-caipe-platform&exact=true" \
+PLATFORM_UUID="$(curl -sf -H "Authorization: Bearer $(get_admin_token)" \
+  "${KC_URL}/admin/realms/${KC_REALM}/clients?clientId=caipe-platform" \
   | jq -r '.[0].id // empty')"
+SA_UID="$(curl -sf -H "Authorization: Bearer $(get_admin_token)" \
+  "${KC_URL}/admin/realms/${KC_REALM}/clients/${PLATFORM_UUID}/service-account-user" \
+  | jq -r '.id // empty')"
 RM_UID="$(curl -sf -H "Authorization: Bearer $(get_admin_token)" \
   "${KC_URL}/admin/realms/${KC_REALM}/clients?clientId=realm-management" \
   | jq -r '.[0].id // empty')"

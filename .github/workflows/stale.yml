@@ -15,7 +15,7 @@ permissions: read-all
 jobs:
   mark-stale:
     # Call reusable workflow file
-    uses: caipe-io/ai-platform-engineering/.github/workflows/_stale.yml@219e62afaae3e60f42aabeea9afd2c72c9a3ca62 # main
+    uses: caipe-io/ai-platform-engineering/.github/workflows/_stale.yml@550c98f4987728531444a32526cc3ca0fdfe29b7 # main
     permissions:
       contents: read
       issues: write

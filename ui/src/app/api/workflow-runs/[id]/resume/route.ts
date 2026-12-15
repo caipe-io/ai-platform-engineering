@@ -36,6 +36,9 @@ export const POST = withErrorHandler(async (
     await requireWorkflowRunAccess(session, run, "resume");
 
     const authHeaders = buildWorkflowDaAuthHeaders(req, user, session);
+    if (!authHeaders.Authorization) {
+      throw new ApiError("A bearer token is required to resume workflow steps", 401);
+    }
 
     await resumeWorkflowRun(id, step_index, resume_data, authHeaders);
 

@@ -30,6 +30,43 @@ scripts. They are consumed by:
     `apk add` more packages in `build/Dockerfile.keycloak-init` if you
     truly need them and document why.
 
+## Admin API client scopes
+
+Keycloak 26.8.2 requires the built-in `kc-admin-api` scope and its audience for
+Admin REST requests. The `admin-api-scopes` Job assigns the default scope to
+`caipe-platform` on install and upgrade, including deployments without an
+upstream identity provider. Existing realm roles still determine permissions.
+The job retries transient token endpoint errors for up to five minutes while
+Keycloak starts. Authentication errors such as HTTP 401 fail immediately.
+
+Docker Compose (`docker-compose.yaml`, `docker-compose.dev.yaml`) runs the same
+`reconcile-admin-api.py` at the end of `keycloak-init`, after `init-idp.sh`,
+for `caipe-platform`. When the UI has both a client ID and a secret, the
+reconciler also assigns the scope to that client.
+Dev Compose also assigns the scope to the configured Webex admin client when
+its secret is supplied. A missing Webex-only client produces a warning.
+Standalone Compose (`deploy/keycloak/docker-compose.yml`) runs the reconciler
+in its own init service after Keycloak starts and accepts a custom
+`KEYCLOAK_ADMIN_CLIENT_ID` without a secret.
+
+If additional service-account clients call the Admin REST API, list them along
+with the platform client in the umbrella chart values:
+
+```yaml
+keycloak:
+  authReconcile:
+    adminApiClients:
+      - caipe-platform
+      - example-admin-client
+```
+
+An empty list disables this Job. An older image without the built-in scope
+skips the assignment. After upgrade, obtain a fresh client-credentials token
+and re-run the service's Admin API request. Tokens cached from before the
+upgrade need to expire or be refreshed.
+
+[Keycloak 26.8.2 upgrade notes](https://www.keycloak.org/docs/26.8.2/upgrading/#_admin_rest_api_now_enforces_an_audience_check)
+
 ## Verifying after a change
 
 ```bash

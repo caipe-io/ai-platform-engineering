@@ -2,14 +2,18 @@
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
+from dynamic_agents.routes import conversations
 from dynamic_agents.services.agent_runtime import AgentRuntime
+from dynamic_agents.services.mongo import get_mongo_service
 
 
 class FakeGraph:
@@ -194,3 +198,57 @@ async def test_rewind_rejects_active_stream() -> None:
         )
 
     graph.aupdate_state.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("GET", "/conversations/example/interrupt-state?agent_id=primary", None),
+        ("POST", "/conversations/example/rewind", {
+            "agent_id": "primary",
+            "turn_id": "turn-1",
+            "message_content": "example message",
+            "content_occurrence": 1,
+        }),
+    ],
+)
+def test_checkpoint_routes_authorize_the_verified_conversation_owner(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    payload: dict[str, str | int] | None,
+) -> None:
+    app = FastAPI()
+    app.include_router(conversations.router)
+    mongo = MagicMock()
+    mongo._db["conversations"].find_one.return_value = {
+        "_id": "example",
+        "owner_id": "owner@example.com",
+        "agent_id": "primary",
+    }
+    app.dependency_overrides[get_mongo_service] = lambda: mongo
+
+    @app.middleware("http")
+    async def verified_identity(request: Request, call_next: Any) -> Any:
+        request.state.verified_bearer_claims = {
+            "sub": "example-user",
+            "email": request.headers.get("X-Test-Verified-Email", "guest@example.com"),
+        }
+        return await call_next(request)
+
+    monkeypatch.setattr(conversations, "require_agent_use_permission", AsyncMock())
+    deny_admin = AsyncMock(side_effect=HTTPException(403, "Permission denied"))
+    monkeypatch.setattr(conversations, "require_org_admin_permission", deny_admin)
+    runtime = SimpleNamespace(_graph=None, rewind_before_turn=AsyncMock(return_value="checkpoint-1"))
+    cache = MagicMock(get_or_create=AsyncMock(return_value=runtime))
+    monkeypatch.setattr(conversations, "get_runtime_cache", lambda: cache)
+
+    with TestClient(app) as client:
+        denied = client.request(method, path, json=payload)
+        assert denied.status_code == 403
+        cache.get_or_create.assert_not_awaited()
+        allowed = client.request(method, path, json=payload, headers={"X-Test-Verified-Email": "owner@example.com"})
+
+    assert allowed.status_code == 200
+    assert cache.get_or_create.await_args.kwargs["user"].email == "owner@example.com"
+    deny_admin.assert_awaited_once()

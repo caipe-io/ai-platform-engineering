@@ -170,6 +170,7 @@ function getAdditionalJWKSets(): ReturnType<typeof createRemoteJWKSet>[] {
  */
 export async function validateBearerJWT(
   token: string,
+  options: { primaryOnly?: boolean } = {},
 ): Promise<JWTIdentity> {
   const issuer = process.env.OIDC_ISSUER;
 
@@ -207,11 +208,15 @@ export async function validateBearerJWT(
   }
   const audience: string | string[] | undefined =
     accepted.length === 0 ? undefined : accepted;
+  if (options.primaryOnly && !audience) {
+    throw new Error('An OIDC audience is required for primary-only bearer validation');
+  }
 
   try {
     const { payload } = await jwtVerify(token, jwks, {
       issuer,
       audience,
+      ...(options.primaryOnly && { requiredClaims: ['exp', 'sub'] }),
     });
     jwtDebugLog(`[jwt] Validated via primary JWKS (iss=${issuer})`);
     return { ...extractIdentity(payload), issuerAndAudienceVerified: audience !== undefined };
@@ -219,7 +224,7 @@ export async function validateBearerJWT(
     // Only fall back to additional JWKS on key-not-found errors.
     // Expiry, audience mismatch, etc. should fail immediately.
     const message = primaryError instanceof Error ? primaryError.message : '';
-    if (!message.includes('no applicable key found')) {
+    if (options.primaryOnly || !message.includes('no applicable key found')) {
       throw primaryError;
     }
 

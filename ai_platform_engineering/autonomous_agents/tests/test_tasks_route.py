@@ -69,6 +69,9 @@ class _DictTaskStore:
     async def list_by_owner(self, owner_id: str) -> list[TaskDefinition]:
         return [t for t in self._tasks.values() if t.owner_id == owner_id]
 
+    async def active_one_off_counts(self, task_ids: list[str]) -> dict[str, int]:
+        return {}
+
     async def get(self, task_id: str) -> TaskDefinition | None:
         return self._tasks.get(task_id)
 
@@ -1761,3 +1764,12 @@ async def test_preflight_conflict_preserves_only_acknowledgements_for_current_ta
         assert saved is None or saved.last_ack is None
         assert attempts == (3 if change == "busy" else 1)
         publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize("schedule", ["0 9 ? * MON-FRI", "not a cron"])
+def test_invalid_paused_cron_is_rejected_before_persistence(client: TestClient, schedule: str) -> None:
+    payload = _cron_task("paused-invalid")
+    payload.update(enabled=False, trigger={"type": "cron", "schedule": schedule, "timezone": "UTC"})
+    response = client.post("/api/v1/tasks", json=payload)
+    assert response.status_code == 400
+    assert client.get("/api/v1/tasks").json() == []

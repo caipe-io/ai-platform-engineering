@@ -15,3 +15,5 @@ data:
     {{- .Files.Get "scripts/reconcile-slack-directory.sh" | nindent 4 }}
   reconcile-secondary-auth.sh: |-
     {{- .Files.Get "scripts/reconcile-secondary-auth.sh" | nindent 4 }}
+  reconcile-admin-api.py: |-
+    {{- .Files.Get "scripts/reconcile-admin-api.py" | nindent 4 }}

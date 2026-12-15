@@ -1,13 +1,13 @@
 # MCP dynamic client registration
 
-The Keycloak chart ships version 26.8.1 with MCP dynamic client registration
+The Keycloak chart ships version 26.8.2 with MCP dynamic client registration
 (DCR) off by default. An operator can enable DCR for a public MCP server by
 configuring that server's exact HTTPS resource URL:
 
 ```yaml
 keycloak:
   image:
-    tag: "26.8.1"
+    tag: "26.8.2"
   mcpDcr:
     enabled: true
     resourceUrl: "https://example.com/api/tome/mcp"
@@ -25,7 +25,7 @@ keycloak:
 ```
 
 For existing 26.3 installations, follow the
-[Keycloak upgrade guide](https://www.keycloak.org/docs/26.8.1/upgrading/)
+[Keycloak upgrade guide](https://www.keycloak.org/docs/26.8.2/upgrading/)
 and back up the database before upgrading the chart. The Deployment uses
 `Recreate` so old and new versions do not run concurrently against the same
 database. A rollback after schema migration requires restoring the database

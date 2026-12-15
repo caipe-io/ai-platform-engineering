@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-import urllib.error
 from unittest.mock import patch
+
+import httpx
 
 from ai_platform_engineering.integrations.webex_bot.utils.webex_rebac import (
     WebexRebacEvaluator,
@@ -13,7 +14,7 @@ from ai_platform_engineering.integrations.webex_bot.utils.webex_rebac import (
 )
 
 
-def test_space_grant_check_posts_resource_without_user_subject() -> None:
+def test_invocation_posts_target_with_execution_token() -> None:
     calls: list[tuple[str, dict[str, object], str]] = []
 
     def fake_post(path: str, payload: dict[str, object], token: str) -> WebexSpaceRebacDecision:
@@ -27,20 +28,22 @@ def test_space_grant_check_posts_resource_without_user_subject() -> None:
     evaluator = WebexRebacEvaluator(base_url="http://caipe-ui", post_check=fake_post)
     decision = evaluator.check_space_grant(
         bot_id="primary",
-        workspace_id="CAIPE-WEBEX",
+        workspace_id="example-workspace",
         space_id="space-abc",
-        agent_id="incident-agent",
+        agent_id="example-agent",
         obo_token="obo-token",
     )
 
     assert decision.allowed is True
     assert calls == [
         (
-            "/api/integrations/webex/spaces/CAIPE-WEBEX/space-abc/access-check",
+            "/api/internal/messaging/authorize-invocation",
             {
+                "provider": "webex",
+                "workspace_id": "example-workspace",
+                "space_id": "space-abc",
                 "bot_id": "primary",
-                "resource": {"type": "agent", "id": "incident-agent"},
-                "action": "use",
+                "agent_id": "example-agent",
             },
             "obo-token",
         )
@@ -72,8 +75,8 @@ def test_space_grant_check_fail_closed_on_http_failure() -> None:
     evaluator = WebexRebacEvaluator(base_url="http://caipe-ui")
 
     with patch(
-        "ai_platform_engineering.integrations.webex_bot.utils.webex_rebac.urllib.request.urlopen",
-        side_effect=urllib.error.URLError("connection refused"),
+        "ai_platform_engineering.integrations.webex_bot.utils.webex_rebac.post_messaging_request",
+        side_effect=httpx.ConnectError("connection refused"),
     ):
         decision = evaluator.check_space_grant(
             bot_id="primary",

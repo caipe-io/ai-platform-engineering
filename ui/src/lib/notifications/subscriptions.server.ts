@@ -302,7 +302,7 @@ export async function listNotificationSources(
     id: source._id,
     label: source.label,
     subscription: byKey.get(notificationKey(subject, source._id, "*")) ?? {
-      enabled: source._id === "platform",
+      enabled: source._id === "platform" || appManagedInbox(source._id),
     },
     events: source.events.map((event) => {
       const subscription = byKey.get(notificationKey(subject, source._id, event.id));
@@ -324,6 +324,11 @@ export async function listNotificationSources(
   }));
 }
 
+function appManagedInbox(sourceId: string): boolean {
+  return sourceId.startsWith("app:") &&
+    getConfiguredAgenticApp(sourceId.slice(4))?.installation.bindings?.appManagedNotificationInbox === true;
+}
+
 export async function deliveryAllowed(
   subject: string,
   sourceId: string,
@@ -341,7 +346,7 @@ export async function deliveryAllowed(
       global,
       source,
       events.get(eventType) ?? null,
-      sourceId === "platform",
+      sourceId === "platform" || (channel === "in_app" && appManagedInbox(sourceId)),
     )
   )
     return false;

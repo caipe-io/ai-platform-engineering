@@ -9,8 +9,6 @@ import logging
 
 from apscheduler.jobstores.base import JobLookupError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger as APSCronTrigger
-from apscheduler.triggers.interval import IntervalTrigger as APSIntervalTrigger
 
 from autonomous_agents.config import get_settings
 from autonomous_agents.models import (
@@ -19,16 +17,9 @@ from autonomous_agents.models import (
     TaskDefinition,
     TriggerType,
 )
+from autonomous_agents.services.durable_schedule import dispatch_due_schedule
+from autonomous_agents.services.schedule_triggers import build_trigger
 from autonomous_agents.services.schedule_validation import validate_trigger_frequency
-
-# ``execute_task`` is the APScheduler job target wired up below. The
-# default ``MemoryJobStore`` stores callables by reference, so moving the
-# function across modules is transparent at runtime. A persistent
-# job store (none in use today) would serialise the target as
-# "module:qualname" -- switching would require this import path to
-# stay stable, hence this comment to deter casual refactors of the
-# import line.
-from autonomous_agents.services.task_runner import execute_task
 
 logger = logging.getLogger("autonomous_agents")
 
@@ -90,9 +81,7 @@ def register_scheduler_task(task: TaskDefinition) -> None:
             trigger,
             get_settings().minimum_schedule_interval_seconds,
         )
-        aps_trigger = APSCronTrigger.from_crontab(
-            trigger.schedule, timezone=trigger.timezone
-        )
+        aps_trigger = build_trigger(task)
         logger.info(
             f"[{task.id}] Scheduling cron: {trigger.schedule} "
             f"({trigger.timezone})"
@@ -109,11 +98,7 @@ def register_scheduler_task(task: TaskDefinition) -> None:
             trigger,
             get_settings().minimum_schedule_interval_seconds,
         )
-        aps_trigger = APSIntervalTrigger(
-            seconds=trigger.seconds or 0,
-            minutes=trigger.minutes or 0,
-            hours=trigger.hours or 0,
-        )
+        aps_trigger = build_trigger(task)
         logger.info(f"[{task.id}] Scheduling interval: {trigger.seconds}s / {trigger.minutes}m / {trigger.hours}h")
 
     else:
@@ -121,13 +106,13 @@ def register_scheduler_task(task: TaskDefinition) -> None:
         return
 
     get_scheduler().add_job(
-        execute_task,
+        dispatch_due_schedule,
         trigger=aps_trigger,
-        args=[task],
+        args=[task.id],
         id=task.id,
         name=task.name,
         replace_existing=True,
-        misfire_grace_time=60,
+        misfire_grace_time=task.misfire_grace_seconds,
     )
 
 

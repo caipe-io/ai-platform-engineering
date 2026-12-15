@@ -12,11 +12,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
-from dynamic_agents.auth.access import can_access_conversation
-from dynamic_agents.auth.auth import UserContext, get_user_context
+from dynamic_agents.auth.authz import require_agent_use_permission, require_org_admin_permission
+from dynamic_agents.auth.identity import get_verified_user
 from dynamic_agents.config import get_settings
-from dynamic_agents.models import ApiResponse
+from dynamic_agents.models import ApiResponse, UserContext
 from dynamic_agents.services.gridfs_store import MongoDBGridFSStore
 from dynamic_agents.services.mongo import MongoDBService, get_mongo_service
 from dynamic_agents.services.runtime_cache import get_runtime_cache
@@ -66,11 +67,30 @@ class RewindConversationRequest(BaseModel):
     content_occurrence: int = Field(ge=1)
 
 
+async def _require_conversation_access(conversation: dict, user: UserContext) -> None:
+    owner = conversation.get("owner_id")
+    if not isinstance(owner, str) or owner.strip().lower() != user.email:
+        await require_org_admin_permission()
+
+
+def _require_matching_agent(conversation: dict, agent_id: str) -> None:
+    configured_agent_id = conversation.get("agent_id") or next(
+        (
+            participant.get("id")
+            for participant in conversation.get("participants") or []
+            if isinstance(participant, dict) and participant.get("type") == "agent"
+        ),
+        None,
+    )
+    if configured_agent_id and configured_agent_id != agent_id:
+        raise HTTPException(status_code=400, detail="Agent does not match conversation")
+
+
 @router.get("/{conversation_id}/interrupt-state", response_model=InterruptStateResponse)
 async def get_interrupt_state(
     conversation_id: str,
     agent_id: str = Query(..., description="Dynamic agent ID"),
-    user: UserContext = Depends(get_user_context),
+    user: UserContext = Depends(get_verified_user),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> InterruptStateResponse:
     """Get HITL interrupt state for a conversation (lightweight, no messages).
@@ -82,6 +102,8 @@ async def get_interrupt_state(
     Used by the UI to restore HITL forms after page refresh while loading
     messages from the MongoDB messages collection.
     """
+    await require_agent_use_permission(agent_id)
+
     # 1. Verify agent exists
     agent = mongo.get_agent(agent_id)
     if not agent:
@@ -106,8 +128,8 @@ async def get_interrupt_state(
         )
 
     # 3. Check access
-    if not can_access_conversation(conversation, user):
-        raise HTTPException(status_code=403, detail="Access denied")
+    await _require_conversation_access(conversation, user)
+    _require_matching_agent(conversation, agent_id)
 
     # 4. Get MCP servers for the agent and its subagents (needed to create runtime)
     mcp_servers = mongo.get_agent_mcp_servers(agent)
@@ -150,7 +172,7 @@ async def get_interrupt_state(
 async def ensure_conversation_metadata(
     conversation_id: str,
     agent_id: str = Query(..., description="Dynamic agent ID"),
-    user: UserContext = Depends(get_user_context),
+    user: UserContext = Depends(get_verified_user),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> dict:
     """Ensure conversation metadata exists in the conversations collection.
@@ -158,10 +180,9 @@ async def ensure_conversation_metadata(
     This is called when starting a new conversation to create the metadata
     record that makes the conversation appear in the sidebar.
 
-    Uses upsert to avoid duplicates - if the conversation already exists,
-    only updated_at is modified.
+    An existing conversation keeps its owner and agent binding.
     """
-    # Verify agent exists
+    await require_agent_use_permission(agent_id)
     agent = mongo.get_agent(agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -177,14 +198,24 @@ async def ensure_conversation_metadata(
 
     now = datetime.now(timezone.utc)
 
-    result = conversations_coll.update_one(
-        {"_id": conversation_id},
-        {
-            "$setOnInsert": {
+    conversation = conversations_coll.find_one({"_id": conversation_id})
+    if conversation:
+        await _require_conversation_access(conversation, user)
+        _require_matching_agent(conversation, agent_id)
+        conversations_coll.update_one(
+            {"_id": conversation_id, "owner_id": conversation.get("owner_id")},
+            {"$set": {"updated_at": now}},
+        )
+        created = False
+    else:
+        try:
+            conversations_coll.insert_one({
                 "_id": conversation_id,
+                "agent_id": agent_id,
                 "title": f"Chat with {agent.name}",
                 "owner_id": user.email,
                 "created_at": now,
+                "updated_at": now,
                 "metadata": {
                     "client_type": "api",
                     "agent_name": agent.name,
@@ -199,16 +230,11 @@ async def ensure_conversation_metadata(
                 "tags": [],
                 "is_archived": False,
                 "is_pinned": False,
-            },
-            "$set": {
-                "updated_at": now,
-                "agent_id": agent_id,
-            },
-        },
-        upsert=True,
-    )
+            })
+        except DuplicateKeyError as exc:
+            raise HTTPException(status_code=409, detail="Conversation already exists") from exc
+        created = True
 
-    created = result.upserted_id is not None
     logger.info(
         f"Conversation metadata {'created' if created else 'updated'}: "
         f"conversation_id={conversation_id}, agent_id={agent_id}, user={user.email}"
@@ -225,10 +251,11 @@ async def ensure_conversation_metadata(
 async def rewind_conversation(
     conversation_id: str,
     request: RewindConversationRequest,
-    user: UserContext = Depends(get_user_context),
+    user: UserContext = Depends(get_verified_user),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Fork LangGraph state from immediately before the selected user turn."""
+    await require_agent_use_permission(request.agent_id)
     agent = mongo.get_agent(request.agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -238,21 +265,8 @@ async def rewind_conversation(
     conversation = mongo._db["conversations"].find_one({"_id": conversation_id})
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if not can_access_conversation(conversation, user):
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    configured_agent_id = conversation.get("agent_id")
-    if not configured_agent_id:
-        configured_agent_id = next(
-            (
-                participant.get("id")
-                for participant in conversation.get("participants", [])
-                if participant.get("type") == "agent"
-            ),
-            None,
-        )
-    if configured_agent_id and configured_agent_id != request.agent_id:
-        raise HTTPException(status_code=400, detail="Agent does not match conversation")
+    await _require_conversation_access(conversation, user)
+    _require_matching_agent(conversation, request.agent_id)
 
     cache = get_runtime_cache()
     cache.set_mongo_service(mongo)
@@ -293,7 +307,7 @@ async def rewind_conversation(
 @router.post("/{conversation_id}/clear", response_model=ApiResponse)
 async def clear_conversation_checkpoints(
     conversation_id: str,
-    user: UserContext = Depends(get_user_context),
+    _: None = Depends(require_org_admin_permission),
     mongo: MongoDBService = Depends(get_mongo_service),
 ) -> ApiResponse:
     """Clear checkpoint data for a conversation (admin only).
@@ -303,10 +317,8 @@ async def clear_conversation_checkpoints(
 
     The action is logged for audit purposes.
 
-    Requires admin role (checked via X-User-Context from gateway).
+    Requires organization admin permission for the verified bearer.
     """
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="Admin access required")
     if mongo._client is None:
         raise HTTPException(status_code=503, detail="Database not connected")
     db = mongo._db
@@ -336,7 +348,7 @@ async def clear_conversation_checkpoints(
 
     # Log the action for audit
     logger.info(
-        f"Admin {user.email} cleared conversation {conversation_id}: "
+        f"Admin cleared conversation {conversation_id}: "
         f"deleted {checkpoints_result.deleted_count} checkpoints, "
         f"{writes_result.deleted_count} writes, {files_deleted} files"
     )

@@ -8,6 +8,7 @@ const mockGetAuth = jest.fn();
 const mockFindProducer = jest.fn();
 const mockCreate = jest.fn();
 const mockSource = jest.fn();
+const mockDeliveryAllowed = jest.fn();
 const mockEnqueue = jest.fn();
 const mockAudience = jest.fn();
 
@@ -47,7 +48,7 @@ jest.mock("@/lib/notification-preferences.server", () => ({ platformHealthNotifi
 jest.mock("@/lib/platform-health-notifications.server", () => ({ runPlatformHealthNotificationAudit: jest.fn() }));
 jest.mock("@/app/api/skills/_lib/request-origin", () => ({ getRequestOrigin: jest.fn() }));
 
-jest.mock("@/lib/notifications/subscriptions.server", () => ({ getNotificationSource: (...args: unknown[]) => mockSource(...args) }));
+jest.mock("@/lib/notifications/subscriptions.server", () => ({ getNotificationSource: (...args: unknown[]) => mockSource(...args), deliveryAllowed: (...args: unknown[]) => mockDeliveryAllowed(...args) }));
 jest.mock("@/lib/notifications/delivery.server", () => ({ enqueueNotification: (...args: unknown[]) => mockEnqueue(...args) }));
 jest.mock("@/lib/notifications/audience.server", () => ({ resolveRecipients: (...args: unknown[]) => mockAudience(...args) }));
 
@@ -97,6 +98,32 @@ describe("POST /api/notifications", () => {
     expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "app:example-app", eventType: "report.ready", recipient: { subject: "user-1", email: "test-user@example.test" } }));
     expect(mockCreate).not.toHaveBeenCalled();
   });
+  it("keeps registered app-managed inbox delivery on the original deduplication key", async () => {
+    mockFindProducer.mockReturnValue({
+      ...app, installation: { ...app.installation, bindings: { appManagedNotificationInbox: true } },
+    });
+    mockSource.mockResolvedValue({ events: [{ id: "report.ready" }] });
+    mockAudience.mockResolvedValue({
+      recipients: [{ subject: "user-1" }, { subject: "muted-user" }], skipped: 0, rejected: 0,
+    });
+    mockDeliveryAllowed.mockImplementation(async subject => subject === "user-1");
+    const response = await post({ ...valid, eventType: "report.ready", recipientUserSubjects: ["user-1", "muted-user"] });
+    expect(response.status).toBe(201);
+    expect(mockDeliveryAllowed).toHaveBeenCalledWith("muted-user", "app:example-app", "report.ready", "in_app");
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
+      eventKey: "app:example-app:report:2026-10-19:ready",
+      eventType: "report.ready",
+      recipientUserSubjects: ["user-1"],
+    }));
+    expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+  it("does not accept an app-managed inbox override from the request", async () => {
+    mockSource.mockResolvedValue({ events: [{ id: "report.ready" }] });
+    mockAudience.mockResolvedValue({ recipients: [{ subject: "user-1" }], skipped: 0, rejected: 0 });
+    expect((await post({ ...valid, eventType: "report.ready", appManagedNotificationInbox: true })).status).toBe(202);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it("rejects an unregistered type for a registered app", async () => {
     mockSource.mockResolvedValue({ events: [{ id: "report.ready" }] });
     expect((await post({ ...valid, eventType: "other.event" })).status).toBe(400);

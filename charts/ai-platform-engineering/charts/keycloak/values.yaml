@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: quay.io/keycloak/keycloak
-  tag: "26.8.1"
+  tag: "26.8.2"
   pullPolicy: IfNotPresent
 
 # Anonymous MCP OAuth client registration is an operator decision. Enabling it
@@ -303,6 +303,8 @@ idp:
 # init-idp post-install hook still performs the first full configuration pass.
 authReconcile:
   enabled: true
+  # -- Admin API service clients that need the built-in kc-admin-api default scope.
+  adminApiClients: [caipe-platform]
   hook:
     # Argo CD hook semantics. Downstream GitOps installs can set these to match
     # their sync strategy while keeping the job chart-owned.
@@ -444,6 +446,10 @@ service:
 ingress:
   enabled: false
   className: ""
+  # -- With F5 NGINX Ingress Controller, set `nginx.org/use-cluster-ip: "true"`
+  # if OIDC discovery or signing-key requests return HTTP 502 while the Keycloak
+  # Service is healthy. This routes requests through the Service's ClusterIP.
+  # For the parent chart, set this under `keycloak.ingress.annotations`.
   annotations: {}
   hosts:
     - host: idp.local

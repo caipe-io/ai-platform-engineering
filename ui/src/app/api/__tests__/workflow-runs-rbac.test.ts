@@ -265,6 +265,7 @@ describe("workflow runs OpenFGA config access", () => {
     const response = await POST(
       request("/api/workflow-runs", {
         method: "POST",
+        headers: { Authorization: "Bearer example-token" },
         body: JSON.stringify({ workflow_config_id: "wf-visible" }),
       }),
     );
@@ -296,6 +297,7 @@ describe("workflow runs OpenFGA config access", () => {
     const response = await POST(
       request("/api/workflow-runs", {
         method: "POST",
+        headers: { Authorization: "Bearer example-token" },
         body: JSON.stringify({ workflow_config_id: "wf-global" }),
       }),
     );

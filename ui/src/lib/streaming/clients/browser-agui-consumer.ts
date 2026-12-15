@@ -14,6 +14,7 @@
 import { buildStreamErrorFromResponse } from "../stream-error";
 import type { StreamAdapter } from "../adapter";
 import type { RawStreamEvent,StreamCallbacks,StreamParams } from "../callbacks";
+import { ASSISTANT_MESSAGE_ID_HEADER, ASSISTANT_TURN_ID_HEADER } from "@/lib/agentic-apps/request-headers";
 import { type RawSSEEvent } from "../parse-sse";
 import { recoverableStream } from "./recoverable-stream";
 import {
@@ -95,7 +96,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
       ...(params.files?.length && { files: params.files }),
     });
 
-    await this._stream(url, body, callbacks);
+    await this._stream(url, body, callbacks, params);
   }
 
   async resumeStream(params: StreamParams, callbacks: StreamCallbacks): Promise<void> {
@@ -111,7 +112,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
       ...(params.clientContext && { client_context: params.clientContext }),
     });
 
-    await this._stream(url, body, callbacks);
+    await this._stream(url, body, callbacks, params);
   }
 
   async recoverRun(runId: string, callbacks: StreamCallbacks, conversationId?: string): Promise<void> {
@@ -121,7 +122,12 @@ export class AGUIStreamAdapter implements StreamAdapter {
 
   // ── Private: shared stream loop ────────────────────────────
 
-  private async _stream(url: string, body: string | undefined, callbacks: StreamCallbacks): Promise<void> {
+  private async _stream(
+    url: string,
+    body: string | undefined,
+    callbacks: StreamCallbacks,
+    reply?: Pick<StreamParams, "assistantMessageId" | "turnId">,
+  ): Promise<void> {
     this.persistentRun = false;
     resetProtocolState(this.protocolState);
 
@@ -134,6 +140,11 @@ export class AGUIStreamAdapter implements StreamAdapter {
       "Content-Type": "application/json",
       "Accept": "text/event-stream",
     };
+
+    if (reply?.assistantMessageId && reply.turnId) {
+      headers[ASSISTANT_MESSAGE_ID_HEADER] = reply.assistantMessageId;
+      headers[ASSISTANT_TURN_ID_HEADER] = reply.turnId;
+    }
 
     try {
       const response = await fetch(url, {

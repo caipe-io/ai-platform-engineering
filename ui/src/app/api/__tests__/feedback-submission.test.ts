@@ -12,19 +12,23 @@
  * - Validation (missing fields, invalid feedbackType)
  */
 
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { ApiError } from '@/lib/api-middleware';
 
 // ============================================================================
 // Mocks
 // ============================================================================
 
-const mockGetServerSession = jest.fn();
-jest.mock('next-auth', () => ({
-  getServerSession: (...args: unknown[]) => mockGetServerSession(...args),
+const mockAuthenticate = jest.fn();
+const mockRequirePermission = jest.fn();
+jest.mock('../v1/chat/_stream-auth', () => ({
+  authenticateChatStreamRequest: (...args: unknown[]) => mockAuthenticate(...args),
 }));
-
-jest.mock('@/lib/auth-config', () => ({
-  authOptions: {},
+jest.mock('@/lib/api-middleware', () => ({
+  ApiError: class extends Error {
+    constructor(message: string, public statusCode: number) { super(message); }
+  },
+  requireRbacPermission: (...args: unknown[]) => mockRequirePermission(...args),
 }));
 
 // Langfuse mock — the route creates a singleton Langfuse client.
@@ -63,7 +67,8 @@ jest.spyOn(console, 'error').mockImplementation(() => {});
 // Dynamic import — ensures env vars are set before module-level reads
 // ============================================================================
 
-let POST: unknown;
+let POST: typeof import('../feedback/route').POST;
+let GET: typeof import('../feedback/route').GET;
 
 beforeAll(async () => {
   // Set Langfuse env vars before the route module reads them
@@ -73,26 +78,37 @@ beforeAll(async () => {
 
   const mod = await import('../feedback/route');
   POST = mod.POST;
+  GET = mod.GET;
 });
 
 // ============================================================================
 // Helpers
 // ============================================================================
 
-function makePostRequest(body: Record<string, unknown>): NextRequest {
+function makePostRequest(body: Record<string, unknown>, headers?: Record<string, string>): NextRequest {
   return new NextRequest('http://localhost:3000/api/feedback', {
     method: 'POST',
     body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
   });
 }
 
 function webSession() {
-  return { user: { email: 'alice@example.com' } };
+  const user = { email: 'alice@example.com' };
+  return { subject: 'web-user', email: user.email, authenticatedUser: {
+    user, session: { sub: 'web-user', user, authMethod: 'session' },
+  } };
+}
+
+function slackSession(clientId = 'caipe-slack-bot') {
+  return { subject: 'slack-service', email: 'slack-bot@example.com', isServiceAccount: true, authenticatedUser: {
+    session: { authMethod: 'bearer', isServiceAccount: true, serviceAccountClientId: clientId },
+  } };
 }
 
 function resetMocks() {
-  mockGetServerSession.mockReset();
+  mockAuthenticate.mockReset();
+  mockRequirePermission.mockReset();
   mockScore.mockClear();
   mockFlushAsync.mockClear();
   mockInsertOne.mockClear();
@@ -103,11 +119,110 @@ function resetMocks() {
 // Tests
 // ============================================================================
 
+describe('feedback authentication', () => {
+  const originalRequireSlackAuth = process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+
+  beforeEach(() => {
+    resetMocks();
+    delete process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+  });
+  afterEach(() => {
+    if (originalRequireSlackAuth === undefined) delete process.env.FEEDBACK_REQUIRE_SLACK_AUTH;
+    else process.env.FEEDBACK_REQUIRE_SLACK_AUTH = originalRequireSlackAuth;
+  });
+
+  it.each([401, 403])('GRID propagates auth rejection %d before processing Slack ratings', async (status) => {
+    process.env.FEEDBACK_REQUIRE_SLACK_AUTH = 'true';
+    mockAuthenticate.mockResolvedValue(NextResponse.json({ success: false }, { status }));
+    const req = makePostRequest({ conversationId: 'conv-1', feedbackType: 'like', source: 'slack' });
+    const parse = jest.spyOn(req, 'json');
+    expect((await POST(req)).status).toBe(status);
+    expect(parse).not.toHaveBeenCalled();
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it.each([['like', 'thumbs_up'], ['dislike', 'thumbs_down']])(
+    'accepts an existing Slack %s rating with the default self-hosted configuration',
+    async (feedbackType, value) => {
+      mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+      const res = await POST(makePostRequest({
+        conversationId: 'slack-conversation', threadTs: 'thread', userId: 'U99', feedbackType, source: 'slack',
+      }));
+      expect(res.status).toBe(200);
+      expect(mockUpdateOne.mock.calls[0][1].$set.value).toBe(value);
+      expect(mockScore).toHaveBeenCalledTimes(2);
+      expect(mockScore).toHaveBeenCalledWith(expect.objectContaining({ name: 'all', value }));
+    },
+  );
+
+  it.each([
+    ['authorization', 'Bearer invalid-token'],
+    ['cookie', 'session=expired'],
+    ['origin', 'https://another.example'],
+    ['sec-fetch-site', 'same-origin'],
+  ])('does not use Slack compatibility for a request with a %s header', async (name, value) => {
+    mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+    const res = await POST(makePostRequest({
+      conversationId: 'conv-1', feedbackType: 'like', source: 'slack',
+    }, { [name]: value }));
+    expect(res.status).toBe(401);
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it('accepts the authenticated Slack bot when strict authentication is enabled', async () => {
+    process.env.FEEDBACK_REQUIRE_SLACK_AUTH = 'true';
+    mockAuthenticate.mockResolvedValue(slackSession());
+    const res = await POST(makePostRequest({
+      conversationId: 'slack-conversation', threadTs: 'thread', userId: 'U99', feedbackType: 'like', source: 'slack',
+    }, { authorization: 'Bearer service-token' }));
+    expect(res.status).toBe(200);
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects the local anonymous identity', async () => {
+    mockAuthenticate.mockResolvedValue({ ...webSession(), subject: 'anonymous-local-dev' });
+    expect((await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like' }))).status).toBe(401);
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a browser session', webSession()],
+    ['another service account', slackSession('other-service')],
+  ])('rejects Slack attribution from %s', async (_label, identity) => {
+    mockAuthenticate.mockResolvedValue(identity);
+    const res = await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like', source: 'slack' }));
+    expect(res.status).toBe(403);
+    expect(mockScore).not.toHaveBeenCalled();
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+  });
+
+  it('denies an authenticated caller without the feedback grant', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockRequirePermission.mockRejectedValue(new ApiError('Feedback permission required', 403));
+    const res = await POST(makePostRequest({ conversationId: 'conv-1', feedbackType: 'like' }));
+    expect(res.status).toBe(403);
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it('requires authentication to read the feedback configuration', async () => {
+    mockAuthenticate.mockResolvedValueOnce(NextResponse.json({}, { status: 401 })).mockResolvedValueOnce(webSession());
+    const req = new NextRequest('http://localhost:3000/api/feedback');
+    expect((await GET(req)).status).toBe(401);
+    const res = await GET(req);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(await res.json()).toMatchObject({ enabled: true });
+  });
+});
+
 describe('POST /api/feedback — Validation', () => {
   beforeEach(resetMocks);
 
   it('returns 400 when no identifier is provided', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
     const res = await POST(makePostRequest({ feedbackType: 'like' }));
     expect(res.status).toBe(400);
     const body = await res.json();
@@ -116,7 +231,7 @@ describe('POST /api/feedback — Validation', () => {
   });
 
   it('returns 400 when feedbackType is invalid', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
     const res = await POST(
       makePostRequest({ conversationId: 'conv-1', feedbackType: 'meh' }),
     );
@@ -130,7 +245,7 @@ describe('POST /api/feedback — Web: 2 Langfuse scores + insertOne', () => {
   beforeEach(resetMocks);
 
   it('sends exactly 2 Langfuse scores named "all web" and "all"', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     const res = await POST(
       makePostRequest({
@@ -158,7 +273,7 @@ describe('POST /api/feedback — Web: 2 Langfuse scores + insertOne', () => {
   });
 
   it('scores the given trace when no conversation ID is provided', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     const res = await POST(
       makePostRequest({ traceId: 'trace-1', messageId: 'msg-1', feedbackType: 'like' }),
@@ -173,7 +288,7 @@ describe('POST /api/feedback — Web: 2 Langfuse scores + insertOne', () => {
   });
 
   it('writes to MongoDB via insertOne with correct fields', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     await POST(
       makePostRequest({
@@ -182,6 +297,8 @@ describe('POST /api/feedback — Web: 2 Langfuse scores + insertOne', () => {
         feedbackType: 'dislike',
         reason: 'Not helpful',
         additionalFeedback: 'wrong endpoint mentioned',
+        userEmail: 'other@example.com',
+        userId: 'other-user',
       }),
     );
 
@@ -194,7 +311,9 @@ describe('POST /api/feedback — Web: 2 Langfuse scores + insertOne', () => {
     expect(doc.value).toBe('thumbs_down');
     expect(doc.comment).toBe('Not helpful: wrong endpoint mentioned');
     expect(doc.user_email).toBe('alice@example.com');
+    expect(doc.user_id).toBe('web-user');
     expect(doc.conversation_id).toBe('conv-1');
+    expect(mockRequirePermission).toHaveBeenCalledWith(webSession().authenticatedUser.session, 'feedback', 'submit');
   });
 });
 
@@ -202,7 +321,7 @@ describe('POST /api/feedback — Slack with channel: 3 Langfuse scores + upsert'
   beforeEach(resetMocks);
 
   it('sends 3 Langfuse scores: channel, "all slack channels", "all"', async () => {
-    mockGetServerSession.mockResolvedValue(null); // Slack has no web session
+    mockAuthenticate.mockResolvedValue(slackSession());
 
     const res = await POST(
       makePostRequest({
@@ -235,7 +354,7 @@ describe('POST /api/feedback — Slack with channel: 3 Langfuse scores + upsert'
   });
 
   it('writes to MongoDB via updateOne (upsert) keyed on thread_ts + user_id', async () => {
-    mockGetServerSession.mockResolvedValue(null);
+    mockAuthenticate.mockResolvedValue(slackSession());
 
     await POST(
       makePostRequest({
@@ -263,10 +382,30 @@ describe('POST /api/feedback — Slack with channel: 3 Langfuse scores + upsert'
     // $set includes channel context and rating
     expect(update.$set.channel_name).toBe('ask-platform');
     expect(update.$set.rating).toBe('negative');
+    expect(update.$set.user_email).toBe('bob@example.com');
     expect(update.$set.conversation_id).toBe('slack-thread-123');
     // $setOnInsert has created_at for first insert only
     expect(update.$setOnInsert).toHaveProperty('created_at');
     expect(options.upsert).toBe(true);
+  });
+
+  it('leaves the Slack user email absent when Slack could not resolve it', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+
+    const response = await POST(makePostRequest({
+      feedbackType: 'like',
+      source: 'slack',
+      threadTs: 'thread-without-email',
+      messageId: 'message-without-email',
+      userId: 'U99',
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mockUpdateOne.mock.calls[0][1].$set.user_email).toBeNull();
+    expect(mockScore).toHaveBeenCalledTimes(2);
+    for (const [score] of mockScore.mock.calls) {
+      expect(score.metadata).not.toHaveProperty('user_email');
+    }
   });
 });
 
@@ -274,7 +413,7 @@ describe('POST /api/feedback — Slack without channel: 2 Langfuse scores', () =
   beforeEach(resetMocks);
 
   it('sends only 2 scores ("all slack channels" + "all") — skips duplicate channel score', async () => {
-    mockGetServerSession.mockResolvedValue(null);
+    mockAuthenticate.mockResolvedValue(slackSession());
 
     await POST(
       makePostRequest({
@@ -301,7 +440,7 @@ describe('POST /api/feedback — Granular value override', () => {
   beforeEach(resetMocks);
 
   it('uses explicit value when it is in VALID_FEEDBACK_VALUES', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     await POST(
       makePostRequest({
@@ -321,7 +460,7 @@ describe('POST /api/feedback — Granular value override', () => {
   });
 
   it('falls back to thumbs_up/thumbs_down for unknown values', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     await POST(
       makePostRequest({
@@ -340,7 +479,7 @@ describe('POST /api/feedback — Comment combining', () => {
   beforeEach(resetMocks);
 
   it('joins reason and additionalFeedback with ": "', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     await POST(
       makePostRequest({
@@ -361,7 +500,7 @@ describe('POST /api/feedback — Comment combining', () => {
   });
 
   it('sets comment to null in MongoDB and undefined in Langfuse when no reason given', async () => {
-    mockGetServerSession.mockResolvedValue(webSession());
+    mockAuthenticate.mockResolvedValue(webSession());
 
     await POST(
       makePostRequest({

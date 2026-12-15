@@ -743,7 +743,7 @@ services:
       - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-caipe-platform-dev-secret}
       - RBAC_CACHE_TTL_SECONDS=${RBAC_CACHE_TTL_SECONDS:-60}
       # 098 Enterprise RBAC — Keycloak Admin API (US6: role/mapping CRUD from Admin UI)
-      - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-admin-cli}
+      - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}
       - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
       # Production-safety gate (R1) for the BFF admin/admin fallback in
       # `ui/src/lib/rbac/keycloak-admin.ts`. Default-on in dev so a fresh
@@ -810,6 +810,11 @@ services:
     # Hot-reload command: next dev rebuilds on edits to bind-mounted ./ui/src.
     command: ["/bin/sh", "/opt/harness/run-with-token.sh", "npm", "run", "dev"]
     depends_on:
+      # On Keycloak 26.8+, wait until keycloak-init assigns kc-admin-api to
+      # caipe-platform so the first cached Admin API token carries it.
+      keycloak-init:
+        condition: service_completed_successfully
+        required: false
       harness-token-init:
         condition: service_completed_successfully
       # RBAC profile: wait for realm/JWKS readiness before UI startup seed/scope sync
@@ -990,7 +995,7 @@ services:
       - KEYCLOAK_RESOURCE_SERVER_ID=${KEYCLOAK_RESOURCE_SERVER_ID:-caipe-platform}
       - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-caipe-platform-dev-secret}
       - RBAC_CACHE_TTL_SECONDS=${RBAC_CACHE_TTL_SECONDS:-60}
-      - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-admin-cli}
+      - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}
       - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
       - ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK=${ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK:-true}
       - SLACK_WORKSPACE_ALIAS=${SLACK_WORKSPACE_ALIAS:-CAIPE}
@@ -1029,6 +1034,11 @@ services:
       - ./charts/ai-platform-engineering/data/skills:/charts/ai-platform-engineering/data/skills:ro
     command: ["/bin/sh", "/opt/harness/run-with-token.sh", "/app/entrypoint.sh"]
     depends_on:
+      # On Keycloak 26.8+, wait until keycloak-init assigns kc-admin-api to
+      # caipe-platform so the first cached Admin API token carries it.
+      keycloak-init:
+        condition: service_completed_successfully
+        required: false
       harness-token-init:
         condition: service_completed_successfully
       keycloak:
@@ -2478,7 +2488,7 @@ services:
       - rbac
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.3
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
     environment:
       # Keycloak 26 requires hostname as a full URL when backchannel-dynamic
@@ -2569,14 +2579,25 @@ services:
       context: .
       dockerfile: build/Dockerfile.keycloak-init
     container_name: keycloak-init
-    entrypoint: ["/bin/sh", "/scripts/init-idp.sh"]
+    # After seeding the realm, assign Keycloak's built-in kc-admin-api scope
+    # to caipe-platform. Keycloak 26.8+ rejects Admin API calls from
+    # client-credentials tokens that lack it. The Helm chart runs the same
+    # script in its admin-api-scopes Job.
+    entrypoint: ["/bin/sh", "-c", "/bin/sh /scripts/init-idp.sh && python3 /scripts/reconcile-admin-api.py"]
     volumes:
       - ./charts/ai-platform-engineering/charts/keycloak/scripts/init-idp.sh:/scripts/init-idp.sh:ro
+      - ./charts/ai-platform-engineering/charts/keycloak/scripts/reconcile-admin-api.py:/scripts/reconcile-admin-api.py:ro
       - ./charts/ai-platform-engineering/charts/keycloak/scripts/mcp-dcr.sh:/scripts/mcp-dcr.sh:ro
       - ./charts/ai-platform-engineering/charts/keycloak/scripts/reconcile-slack-directory.sh:/scripts/reconcile-slack-directory.sh:ro
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_URL: http://localhost:7080
+      KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-caipe-platform}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
+      KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID: ${KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_ID:-caipe-platform}
+      KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET: ${KEYCLOAK_WEBEX_BOT_ADMIN_CLIENT_SECRET:-caipe-platform-dev-secret}
+      KEYCLOAK_ADMIN_API_CLIENTS: '["caipe-platform"]'
       IDP_ALIAS: ${IDP_ALIAS:-}
       IDP_DISPLAY_NAME: ${IDP_DISPLAY_NAME:-}
       IDP_ISSUER: ${IDP_ISSUER:-}

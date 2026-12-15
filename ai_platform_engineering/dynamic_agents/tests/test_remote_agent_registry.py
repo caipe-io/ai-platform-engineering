@@ -7,9 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
-from dynamic_agents.models import FeaturesConfig
+from dynamic_agents.models import FeaturesConfig, UserContext
 from dynamic_agents.services.agent_runtime import AgentRuntime
 from dynamic_agents.services.mongo import MongoDBService
 from dynamic_agents.services.remote_agent_subagent import create_remote_agent_subagent
@@ -84,7 +85,7 @@ async def test_cache_validation_is_offloaded_and_single_flight() -> None:
         assert release.wait(timeout=5)
         return False
     runtime = SimpleNamespace(model_credentials_current=AsyncMock(return_value=True), _is_streaming=False, is_stale=stale, idle_seconds=0, touch=Mock(), cleanup=AsyncMock())
-    config = SimpleNamespace(id="test-agent")
+    config = SimpleNamespace(id="test-agent", subagents=[])
     cache = AgentRuntimeCache(max_size=2)
     cache._cache["test-agent:test-session"] = runtime
     tasks = [asyncio.create_task(cache.get_or_create(config, [], "test-session")) for _ in range(5)]
@@ -96,6 +97,52 @@ async def test_cache_validation_is_offloaded_and_single_flight() -> None:
         assert await asyncio.gather(*tasks) == [runtime] * 5
         assert threads[0] != threading.get_ident()
         assert cache._pending == {}
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await cache.clear()
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_cached_subagent_denial_is_checked_per_caller(status: int) -> None:
+    denied_caller = UserContext(email="denied@example.test", sub="denied")
+    allowed_caller = UserContext(email="allowed@example.test", sub="allowed")
+    authorization_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def authorize(user: UserContext) -> None:
+        if user == denied_caller:
+            authorization_started.set()
+            await release.wait()
+            raise HTTPException(status, "Access denied")
+
+    authorize_access = AsyncMock(side_effect=authorize)
+    runtime = SimpleNamespace(
+        model_credentials_current=AsyncMock(return_value=True),
+        _is_streaming=False,
+        is_stale=Mock(return_value=False),
+        idle_seconds=0,
+        touch=Mock(),
+        cleanup=AsyncMock(),
+        require_subagent_access=authorize_access,
+    )
+    config = SimpleNamespace(id="example", subagents=["example-child"])
+    cache = AgentRuntimeCache(max_size=2)
+    cache._cache["example:example-session"] = runtime
+    denied = asyncio.create_task(cache.get_or_create(config, [], "example-session", denied_caller))
+    tasks = [denied]
+    try:
+        await asyncio.wait_for(authorization_started.wait(), timeout=2)
+        allowed = asyncio.create_task(cache.get_or_create(config, [], "example-session", allowed_caller))
+        tasks.append(allowed)
+        await asyncio.sleep(0)
+        release.set()
+
+        with pytest.raises(HTTPException) as denial:
+            await asyncio.wait_for(denied, timeout=2)
+        assert denial.value.status_code == status
+        assert await asyncio.wait_for(allowed, timeout=2) is runtime
+        assert [call.args[0] for call in authorize_access.await_args_list] == [denied_caller, allowed_caller]
     finally:
         release.set()
         await asyncio.gather(*tasks, return_exceptions=True)

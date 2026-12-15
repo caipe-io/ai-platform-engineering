@@ -6,7 +6,7 @@ const authorize = jest.fn();
 const workflow = jest.fn();
 const workflowAccess = jest.fn();
 const pinned = jest.fn();
-jest.mock("@/app/api/v1/chat/_conversation-authz", () => ({ authorizeConversationReadAccess: (...args: unknown[]) => authorize(...args), authorizeConversationWriteAccess: (...args: unknown[]) => authorize(...args) }));
+jest.mock("@/app/api/v1/chat/_conversation-authz", () => ({ authorizeConversationFileAccess: (...args: unknown[]) => authorize(...args) }));
 jest.mock("@/lib/mongodb", () => ({ getCollection: async () => ({ findOne: (...args: unknown[]) => workflow(...args) }) }));
 jest.mock("@/lib/server/workflow-cas-authz", () => ({ requireWorkflowRunAccess: (...args: unknown[]) => workflowAccess(...args) }));
 jest.mock("@/lib/harness-gateway", () => ({ getPinnedHarnessGatewayTarget: (...args: unknown[]) => pinned(...args), getHarnessGatewayNativeThread: async () => "example-thread" }));
@@ -22,10 +22,16 @@ it("authorizes unbound native namespaces before forwarding them", async () => {
 
 it("preserves an authorized workflow namespace through the existing workflow adapter", async () => {
   workflow.mockResolvedValue({ _id: "example-thread", workflow_config_id: "example-agent" });
-  expect(await resolveHarnessNativeNamespace(raw, { subject: "test-user" }, true)).toBe(raw);
+  expect(await resolveHarnessNativeNamespace(raw, { subject: "test-user" }, "write")).toBe(raw);
   expect(workflow).toHaveBeenCalledWith({ _id: { $eq: "example-thread" } });
   expect(workflowAccess).toHaveBeenCalledWith({ sub: "test-user", isServiceAccount: undefined }, expect.anything(), "write");
   expect(authorize).not.toHaveBeenCalled();
+});
+
+it("requires workflow delete permission for whole-namespace deletion", async () => {
+  workflow.mockResolvedValue({ _id: "example-thread", workflow_config_id: "example-agent" });
+  expect(await resolveHarnessNativeNamespace(raw, { subject: "test-user" }, "delete")).toBe(raw);
+  expect(workflowAccess).toHaveBeenCalledWith(expect.objectContaining({ sub: "test-user" }), expect.anything(), "delete");
 });
 
 it("rejects non-string thread IDs before querying workflows", async () => {
@@ -42,6 +48,6 @@ it("rejects file operations during a handoff", async () => {
 
 it("keeps private skill snapshots outside the public file namespace", async () => {
   const privateNamespace = JSON.stringify(["example-agent", "example-thread", "skills-example"]);
-  expect((await resolveHarnessNativeNamespace(privateNamespace, { subject: "test-user" }, true) as NextResponse).status).toBe(403);
+  expect((await resolveHarnessNativeNamespace(privateNamespace, { subject: "test-user" }, "write") as NextResponse).status).toBe(403);
   expect(authorize).not.toHaveBeenCalled();
 });

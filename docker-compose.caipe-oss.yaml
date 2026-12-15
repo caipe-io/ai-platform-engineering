@@ -157,7 +157,7 @@ services:
         condition: service_completed_successfully
 
   keycloak-ui-client-config:
-    image: quay.io/keycloak/keycloak:26.3
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: caipe-oss-keycloak-ui-client-config
     restart: "no"
     entrypoint: ["/bin/sh", "/scripts/configure-keycloak-ui-client.sh"]

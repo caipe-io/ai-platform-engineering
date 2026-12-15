@@ -2,6 +2,18 @@ import type { TeamMembershipSource } from "@/types/identity-group-sync";
 
 import { getRbacCollection } from "./mongo-collections";
 
+export interface TeamMembershipIdentity {
+  userSubject?: string;
+  userEmail?: string;
+}
+
+export function teamMembershipIdentityKey(identity: TeamMembershipIdentity): string | null {
+  const subject = identity.userSubject?.trim();
+  if (subject) return `subject:${subject}`;
+  const email = identity.userEmail?.trim().toLowerCase();
+  return email ? `email:${email}` : null;
+}
+
 function membershipSourceFilter(source: TeamMembershipSource): Record<string, unknown> {
   return {
     team_slug: source.team_slug,
@@ -86,6 +98,76 @@ export async function listActiveTeamMembershipSourcesBySlug(
     "teamMembershipSources"
   );
   return collection.find({ team_slug: teamSlug, status: "active" }).sort({ created_at: -1 }).toArray();
+}
+
+/**
+ * Resolve active team slugs for a bounded batch of Keycloak identities.
+ * Membership sources are canonical; the optional Keycloak `team_label`
+ * attribute is used only by callers as a fallback when no active membership
+ * exists. Matching by email supports older/manual rows without a subject.
+ */
+export async function listActiveTeamSlugsByUserIdentities(
+  identities: TeamMembershipIdentity[],
+): Promise<Map<string, string[]>> {
+  const subjectToKeys = new Map<string, Set<string>>();
+  const emailToKeys = new Map<string, Set<string>>();
+
+  for (const identity of identities) {
+    const key = teamMembershipIdentityKey(identity);
+    if (!key) continue;
+
+    const subject = identity.userSubject?.trim();
+    if (subject) {
+      const keys = subjectToKeys.get(subject) ?? new Set<string>();
+      keys.add(key);
+      subjectToKeys.set(subject, keys);
+    }
+
+    const email = identity.userEmail?.trim().toLowerCase();
+    if (email) {
+      const keys = emailToKeys.get(email) ?? new Set<string>();
+      keys.add(key);
+      emailToKeys.set(email, keys);
+    }
+  }
+
+  const subjectIds = [...subjectToKeys.keys()];
+  const emails = [...emailToKeys.keys()];
+  const identityFilters: Record<string, unknown>[] = [];
+  if (subjectIds.length > 0) identityFilters.push({ user_subject: { $in: subjectIds } });
+  if (emails.length > 0) identityFilters.push({ user_email: { $in: emails } });
+  if (identityFilters.length === 0) return new Map();
+
+  const collection = await getRbacCollection<
+    Pick<TeamMembershipSource, "team_slug" | "user_subject" | "user_email" | "status">
+  >("teamMembershipSources");
+  const sources = await collection
+    .find({ status: "active", $or: identityFilters })
+    .project({ team_slug: 1, user_subject: 1, user_email: 1 })
+    .toArray();
+
+  const slugsByIdentity = new Map<string, Set<string>>();
+  for (const source of sources) {
+    const slug = typeof source.team_slug === "string" ? source.team_slug.trim() : "";
+    if (!slug) continue;
+
+    const subject = source.user_subject?.trim();
+    const subjectKeys = subject ? subjectToKeys.get(subject) : undefined;
+    const matchedKeys = subjectKeys?.size
+      ? subjectKeys
+      : emailToKeys.get(source.user_email?.trim().toLowerCase() ?? "");
+    if (!matchedKeys) continue;
+
+    for (const key of matchedKeys) {
+      const slugs = slugsByIdentity.get(key) ?? new Set<string>();
+      slugs.add(slug);
+      slugsByIdentity.set(key, slugs);
+    }
+  }
+
+  return new Map(
+    [...slugsByIdentity].map(([key, slugs]) => [key, [...slugs].sort((a, b) => a.localeCompare(b))]),
+  );
 }
 
 /**

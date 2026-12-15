@@ -198,9 +198,16 @@ _ensure_caipe_platform_user_roles() {
     fi
     AUTH="Authorization: Bearer ${_tok}"
   fi
-  CP_SA_ID=$(curl -sf -H "${AUTH}" \
-    "${KC_URL}/admin/realms/${REALM}/users?username=service-account-caipe-platform&exact=true" 2>/dev/null \
+  local CP_CLIENT_ID
+  CP_CLIENT_ID=$(curl -sf -H "${AUTH}" \
+    "${KC_URL}/admin/realms/${REALM}/clients?clientId=caipe-platform" 2>/dev/null \
     | grep -o '"id" *: *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"/\1/')
+  CP_SA_ID=""
+  if [ -n "$CP_CLIENT_ID" ]; then
+    CP_SA_ID=$(curl -sf -H "${AUTH}" \
+      "${KC_URL}/admin/realms/${REALM}/clients/$CP_CLIENT_ID/service-account-user" 2>/dev/null \
+      | grep -o '"id" *: *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"/\1/')
+  fi
   RM_CLIENT_ID=$(curl -sf -H "${AUTH}" \
     "${KC_URL}/admin/realms/${REALM}/clients?clientId=realm-management" 2>/dev/null \
     | grep -o '"id" *: *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"/\1/')

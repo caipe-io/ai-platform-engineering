@@ -21,7 +21,7 @@ import json
 import logging
 import os
 import re
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException
@@ -35,6 +35,51 @@ _ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
 # CAS decision endpoint, relative to AUTHZ_SERVICE_URL.
 _DECISIONS_PATH = "/api/authz/v1/decisions"
+_FILE_ACCESS_PATH = "/api/authz/v1/file-namespace"
+
+
+async def require_file_namespace_access(
+    namespace: tuple[str, str, str],
+    action: Literal["read", "write", "delete"],
+) -> tuple[str, str, str]:
+    """Ask the gateway to authorize and resolve the caller's logical namespace."""
+    token = current_user_token.get()
+    if not token:
+        raise HTTPException(401, "A verified bearer token is required.")
+    base = _authz_service_url()
+    if not base:
+        raise HTTPException(503, "File authorization service is unavailable.")
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                f"{base}{_FILE_ACCESS_PATH}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"namespace": namespace, "action": action},
+            )
+    except httpx.RequestError as exc:
+        logger.warning("File namespace authorization request failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "File authorization service is unavailable.") from exc
+
+    if response.status_code in (400, 401, 403, 404, 409):
+        raise HTTPException(response.status_code, "File namespace access was refused.")
+    if response.status_code != 200:
+        raise HTTPException(503, "File authorization service is unavailable.")
+
+    try:
+        decision = response.json()
+        resolved = decision.get("namespace") if isinstance(decision, dict) else None
+    except ValueError as exc:
+        raise HTTPException(503, "Invalid file authorization response.") from exc
+    if (
+        not isinstance(resolved, list)
+        or len(resolved) != 3
+        or not all(isinstance(component, str) for component in resolved)
+        or resolved[0] != namespace[0]
+        or resolved[2] != "filesystem"
+    ):
+        raise HTTPException(503, "Invalid file authorization response.")
+    return resolved[0], resolved[1], resolved[2]
 
 
 def _error_detail(error: str, code: str, reason: str, action: str) -> dict[str, Any]:

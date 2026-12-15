@@ -7,8 +7,8 @@ AWS MCP Server that exposes `aws_cli_execute` and `eks_kubectl_execute` as
 
 | Tool | Description |
 |------|-------------|
-| `aws_cli_execute` | Execute read-only AWS CLI commands (`describe-*`, `list-*`, `get-*`). Write/destructive operations are blocked by default. Supports cross-account profiles via `AWS_ACCOUNT_LIST`. |
-| `eks_kubectl_execute` | Execute kubectl commands against an EKS cluster. Handles `aws eks update-kubeconfig` automatically. Secret data is redacted from output before returning to the LLM. |
+| `aws_cli_execute` | Execute allowlisted AWS read operations, such as `ec2 describe-instances`, `eks list-clusters`, and `s3 ls`. Cross-account calls require a profile from `AWS_ACCOUNT_LIST`. |
+| `eks_kubectl_execute` | Execute read-only kubectl commands against an EKS cluster. Handles `aws eks update-kubeconfig` automatically. Refuses flags that change the API server, credentials, identity or local files. Secret data is redacted from output before returning to the LLM. |
 
 ## Configuration
 
@@ -25,7 +25,10 @@ AWS MCP Server that exposes `aws_cli_execute` and `eks_kubectl_execute` as
 | `AWS_CLI_MAX_OUTPUT_SIZE` | `20000` | Maximum output size (bytes) before truncation |
 | `RESTRICT_KUBECTL_SECRETS` | `true` | Block `kubectl get/describe secret(s)` |
 | `RESTRICT_KUBECTL_PROXY` | `true` | Block `kubectl proxy` |
-| `RESTRICT_KUBECTL_EXEC` | `false` | Block `kubectl exec` |
+| `RESTRICT_KUBECTL_EXEC` | `true` | Block `kubectl exec` |
+| `RESTRICT_KUBECTL_ATTACH` | `true` | Block `kubectl attach` |
+| `RESTRICT_KUBECTL_CP` | `true` | Block `kubectl cp` |
+| `RESTRICT_KUBECTL_PORT_FORWARD` | `true` | Block `kubectl port-forward` |
 
 ### Workload identity
 

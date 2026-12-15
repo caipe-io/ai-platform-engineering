@@ -176,7 +176,7 @@
     "id": "deployment",
     "title": "Deployment",
     "since": "0.2.x",
-    "to": "/docs/installation/",
+    "to": "/docs/getting-started/",
     "paragraphs": [
       "Run CAIPE on Kubernetes with Helm or start it with Docker Compose. Agents and MCP servers run in containers, and External Secrets can bring deployment credentials in from a supported secret store.",
       "Use Prometheus to track metrics and Langfuse to trace model activity when diagnosing a slow or unexpected run."

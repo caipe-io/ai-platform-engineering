@@ -1,4 +1,4 @@
-import { DEFAULT_PLATFORM_FEEDBACK_FEATURES, SERVICE_DESK_AREAS, SERVICE_DESK_DETAILS, SERVICE_DESK_SEVERITIES, SERVICE_DESK_TYPES, boundedContextUrl, parseFeedbackFeatures, platformFeedbackFeatures } from "../feedback-features";
+import { DEFAULT_PLATFORM_FEEDBACK_FEATURES, SERVICE_DESK_AREAS, SERVICE_DESK_DETAILS, SERVICE_DESK_SEVERITIES, SERVICE_DESK_TYPES, boundedContextUrl, missingServiceDeskDetails, parseFeedbackFeatures, platformFeedbackFeatures } from "../feedback-features";
 it("provides platform areas and accepts a configured list", () => {
   expect(platformFeedbackFeatures(undefined)).toEqual(DEFAULT_PLATFORM_FEEDBACK_FEATURES);
   expect(platformFeedbackFeatures('[" Chat ","Chat","Custom area"]')).toEqual(["Chat", "Custom area"]);
@@ -22,6 +22,25 @@ describe("Request help options", () => {
       expect(SERVICE_DESK_AREAS).toContain(area);
       expect(new Set(fields.map(field => field.label)).size).toBe(fields.length);
     }
+  });
+});
+
+describe("service desk required details", () => {
+  it("asks for the details the service desk needs in every area it named", () => {
+    const required = Object.fromEntries(Object.entries(SERVICE_DESK_DETAILS).map(([area, fields]) => [area, fields.filter(f => f.required).map(f => f.label)]));
+    expect(required).toEqual({
+      Compute: ["Account or role"], ArgoCD: ["Application name"], Vault: ["Namespace path"], GitHub: ["Org or repo"],
+      "Directory groups": ["Group name"], Logging: ["Application or namespace"], Kubernetes: ["Cluster", "Namespace"],
+      "SSO / IAM": ["Application or service"], "CI / GitHub Actions": ["Repo"], "Infrastructure as code": ["Repo"],
+      "Artifacts / Registries": ["Registry or package"], "Data Services": ["Name"], "AI / ML": ["Requested monthly limit ($)"],
+      "Networking / DNS / Certificates": ["Domain"], Applications: ["Application name", "Environment"],
+    });
+  });
+  it("lists only missing required details of the chosen areas", () => {
+    const given: Record<string, string> = { "Kubernetes|Cluster": "example-cluster", "Kubernetes|Namespace": "  " };
+    expect(missingServiceDeskDetails(["Kubernetes", "Other", "Logging"], (area, label) => given[`${area}|${label}`]))
+      .toEqual([{ area: "Kubernetes", label: "Namespace" }, { area: "Logging", label: "Application or namespace" }]);
+    expect(missingServiceDeskDetails([], () => undefined)).toEqual([]);
   });
 });
 

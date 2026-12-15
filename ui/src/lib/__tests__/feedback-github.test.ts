@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { generateKeyPairSync, verify } from "node:crypto";
 let mockAgentConfig: { ticketEnabled: boolean; ticketProvider: string | null; jiraTicketProject: string | null };
 jest.mock("@/lib/version", () => ({ readVersionInfo: () => ({ version: "1.2.3-test", gitCommit: "1".repeat(40) }) }));
 jest.mock("@/lib/config", () => ({ getServerConfig: () => ({
@@ -11,7 +12,7 @@ jest.mock("@/lib/api-middleware", () => ({ ApiError: class extends Error {
 import { SERVICE_DESK_AREAS, SERVICE_DESK_DETAILS, SERVICE_DESK_SEVERITIES, SERVICE_DESK_TYPES } from "../feedback-features";
 import { appGitHubFeedbackSettings, createGitHubFeedback, createPlatformGitHubFeedback, createServiceDeskTicket, platformFeedbackCapabilities, platformFeedbackHandler, serviceDeskCapabilities } from "../feedback-github";
 
-const keys = ["FEEDBACK_HANDLER", "FEEDBACK_GITHUB_REPO", "FEEDBACK_GITHUB_TOKEN", "FEEDBACK_GITHUB_LABEL",
+const keys = ["FEEDBACK_GITHUB_APP_ID", "FEEDBACK_GITHUB_APP_PRIVATE_KEY", "FEEDBACK_HANDLER", "FEEDBACK_GITHUB_REPO", "FEEDBACK_GITHUB_TOKEN", "FEEDBACK_GITHUB_LABEL",
   "FEEDBACK_GITHUB_SCREENSHOTS_REPO", "GITHUB_SCREENSHOTS_REPO", "GITHUB_TICKET_TOKEN", "REPORT_PROBLEM_GITHUB_TOKEN",
   "FEEDBACK_PLATFORM_LABEL", "FEEDBACK_FEATURES", "FEEDBACK_GITHUB_STYLE_JSON",
   "FEEDBACK_SERVICE_DESK_ENABLED", "FEEDBACK_SERVICE_DESK_REPO", "FEEDBACK_SERVICE_DESK_TOKEN", "FEEDBACK_SERVICE_DESK_LABEL"];
@@ -132,6 +133,179 @@ it("uses each app's configured destination and credential through the same provi
 });
 
 
+describe("GitHub App feedback", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const tokenFor = (token: string) => Response.json({ token }, { status: 201 });
+  const requestHelp = { title: "Access", description: "Need access.", contextUrl: "https://host.example.test/chat",
+    serviceDesk: { areas: ["Other"], severity: "High", type: "Ticket" } };
+
+  beforeEach(() => {
+    process.env.FEEDBACK_GITHUB_APP_ID = "12345";
+    process.env.FEEDBACK_GITHUB_APP_PRIVATE_KEY = privateKey.export({ format: "pem", type: "pkcs1" }).toString().replace(/\n/g, "\\n");
+  });
+
+  it("signs the app JWT and mints an Issues-only token for the configured platform repository", async () => {
+    delete process.env.FEEDBACK_GITHUB_TOKEN;
+    expect(platformFeedbackCapabilities().destination).toEqual({ provider: "github", repository: "example/feedback" });
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 17 })).mockResolvedValueOnce(tokenFor("install-issues"));
+    await expect(create({ repo: "caller/override" })).resolves.toMatchObject({ id: "#42" });
+    const [lookup, mint, write] = fetchMock.mock.calls;
+    expect(lookup[0]).toBe("https://api.github.com/repos/example/feedback/installation");
+    const [header, payload, signature] = lookup[1].headers.Authorization.slice("Bearer ".length).split(".");
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ alg: "RS256" });
+    expect(JSON.parse(Buffer.from(payload, "base64url").toString())).toMatchObject({ iss: "12345", iat: expect.any(Number), exp: expect.any(Number) });
+    expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+    expect(mint[0]).toBe("https://api.github.com/app/installations/17/access_tokens");
+    expect(JSON.parse(mint[1].body)).toEqual({ repositories: ["feedback"], permissions: { issues: "write" } });
+    expect(write[0]).toBe("https://api.github.com/repos/example/feedback/issues");
+    expect(write[1].headers.Authorization).toBe("Bearer install-issues");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps app issue and screenshot repositories and permissions separate", async () => {
+    const app = { installation: { feedbackGitHub: {
+      repository: "example/product", screenshotsRepository: "assetsOwner/screenshots", tokenEnv: "FEEDBACK_EXAMPLE_TOKEN",
+    }, feedbackFeatures: ["Publishing"] }, manifest: { displayName: "Example App" } };
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 17 })).mockResolvedValueOnce(tokenFor("install-issues"))
+      .mockResolvedValueOnce(Response.json({ id: 52 })).mockResolvedValueOnce(tokenFor("install-contents"))
+      .mockResolvedValueOnce(Response.json({ content: { html_url: "https://github.com/assetsOwner/screenshots/blob/main/feedback/screenshot.png" } }));
+    const settings = appGitHubFeedbackSettings(app as Parameters<typeof appGitHubFeedbackSettings>[0]);
+    await createGitHubFeedback({ ...request, feature: "Publishing", screenshotDataUrl: "data:image/png;base64,AQID" },
+      "reporter@example.test", new AbortController().signal, settings);
+    const [, mintIssues, lookupAssets, mintAssets, upload, write] = fetchMock.mock.calls;
+    expect(JSON.parse(mintIssues[1].body)).toEqual({ repositories: ["product"], permissions: { issues: "write" } });
+    expect(lookupAssets[0]).toBe("https://api.github.com/repos/assetsOwner/screenshots/installation");
+    expect(mintAssets[0]).toBe("https://api.github.com/app/installations/52/access_tokens");
+    expect(JSON.parse(mintAssets[1].body)).toEqual({ repositories: ["screenshots"], permissions: { contents: "write" } });
+    expect(upload[1].headers.Authorization).toBe("Bearer install-contents");
+    expect(write[0]).toBe("https://api.github.com/repos/example/product/issues");
+    expect(write[1].headers.Authorization).toBe("Bearer install-issues");
+  });
+
+  it("validates feedback before authenticating with GitHub", async () => {
+    process.env.FEEDBACK_GITHUB_SCREENSHOTS_REPO = "example/screenshots";
+    await expect(create({ screenshotDataUrl: "not-an-image" })).rejects.toMatchObject({ statusCode: 400 });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if the App cannot mint a scoped token even with a legacy token configured", async () => {
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 17 })).mockResolvedValueOnce(Response.json({ message: "Forbidden" }, { status: 403 }));
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    try { await expect(create()).rejects.toMatchObject({ statusCode: 502 }); }
+    finally { log.mockRestore(); }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["transport", "timeout", "invalid_response"] as const)(
+    "logs only sanitized context for an authentication %s failure",
+    async (reason) => {
+      const fetchMock = global.fetch as jest.Mock;
+      const log = jest.spyOn(console, "error").mockImplementation(() => {});
+      const timeout = new AbortController();
+      const deadline = jest.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+      const providerError = new Error("Untrusted provider diagnostic");
+      try {
+        if (reason === "invalid_response") {
+          fetchMock.mockResolvedValueOnce(Response.json({ id: 17 }))
+            .mockResolvedValueOnce(new Response("Untrusted response body", { status: 201 }));
+        } else {
+          fetchMock.mockImplementationOnce(async () => {
+            if (reason === "timeout") timeout.abort();
+            throw providerError;
+          });
+        }
+
+        await expect(create()).rejects.toMatchObject({
+          message: "GitHub could not authorize the feedback app for its repository",
+          statusCode: 502,
+        });
+        expect(log.mock.calls).toEqual([[
+          "[feedback/github] GitHub App authentication failed",
+          { operation: reason === "invalid_response" ? "mint_installation_token" : "lookup_installation", reason },
+        ]]);
+        expect(fetchMock).toHaveBeenCalledTimes(reason === "invalid_response" ? 2 : 1);
+      } finally {
+        deadline.mockRestore();
+        log.mockRestore();
+      }
+    },
+  );
+
+  it("preserves caller cancellation during App authentication without logging a failure", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Request cancelled", "AbortError");
+    (global.fetch as jest.Mock).mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(create({}, controller.signal)).rejects.toBe(reason);
+      expect(log).not.toHaveBeenCalled();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("rejects a partial App configuration even with a legacy token configured", async () => {
+    delete process.env.FEEDBACK_GITHUB_APP_PRIVATE_KEY;
+    await expect(create()).rejects.toMatchObject({ statusCode: 503 });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("supports Request help with the App and honors a dedicated service-desk token", async () => {
+    process.env.FEEDBACK_SERVICE_DESK_REPO = "example/service-desk";
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 31 })).mockResolvedValueOnce(tokenFor("desk-issues"));
+    const submit = () => createServiceDeskTicket(requestHelp, "reporter@example.test", new AbortController().signal);
+    await expect(submit()).resolves.toMatchObject({ url: "https://github.com/example/service-desk/issues/42" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ repositories: ["service-desk"], permissions: { issues: "write" } });
+    expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe("Bearer desk-issues");
+
+    fetchMock.mockClear().mockResolvedValueOnce(Response.json({ number: 43 }, { status: 201 }));
+    process.env.FEEDBACK_SERVICE_DESK_TOKEN = "dedicated-desk-token";
+    await submit();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer dedicated-desk-token");
+  });
+});
+
+
+describe("feedback footer names the host product", () => {
+  const lastLine = () => (JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body as string).split("\n").at(-1);
+  it("uses the configured app name when no platform label is set", async () => {
+    await create();
+    expect(lastLine()).toBe("_Submitted via Platform Provide Feedback_");
+  });
+  it("follows the platform label for the platform and for an app component", async () => {
+    process.env.FEEDBACK_PLATFORM_LABEL = "Example Host";
+    await create();
+    expect(lastLine()).toBe("_Submitted via Example Host Provide Feedback_");
+    (global.fetch as jest.Mock).mockReset().mockImplementation(async () => Response.json({ number: 43, html_url: "https://github.com/example/product/issues/43" }, { status: 201 }));
+    const app = { installation: { feedbackGitHub: { repository: "example/product", tokenEnv: "FEEDBACK_EXAMPLE_TOKEN" }, feedbackFeatures: ["Publishing"] }, manifest: { displayName: "Example App" } };
+    process.env.FEEDBACK_EXAMPLE_TOKEN = "test-app-token";
+    try {
+      const settings = appGitHubFeedbackSettings(app as Parameters<typeof appGitHubFeedbackSettings>[0]);
+      await createGitHubFeedback({ description: "Publishing fails", contextUrl: "https://example.test", feature: "Publishing" }, "reporter@example.test", new AbortController().signal, settings);
+      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body as string;
+      expect(body).toContain("- Component: Example App");
+      expect(body.split("\n").at(-1)).toBe("_Submitted via Example Host Provide Feedback_");
+    } finally { delete process.env.FEEDBACK_EXAMPLE_TOKEN; }
+  });
+  it("names the host in Request help too", async () => {
+    process.env.FEEDBACK_SERVICE_DESK_REPO = "example/service-desk";
+    process.env.FEEDBACK_SERVICE_DESK_TOKEN = "test-service-desk-token";
+    process.env.FEEDBACK_PLATFORM_LABEL = "Example Host";
+    await createServiceDeskTicket({ title: "Access", description: "Need access.", contextUrl: "https://host.example.test/chat",
+      serviceDesk: { areas: ["Other"], severity: "High", type: "Ticket" } }, "reporter@example.test", new AbortController().signal);
+    expect(lastLine()).toBe("<sub>Submitted from <https://host.example.test/chat> via Example Host Provide Feedback</sub>");
+  });
+});
+
 it("records valid impact choices and rejects unknown impact before provider writes", async () => {
   await create({ severity: "Blocks my work" });
   expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body).toContain("- Impact: Blocks my work");
@@ -183,7 +357,16 @@ it.each([{ ticketEnabled: false }, { ticketProvider: null }, { jiraTicketProject
 describe("Request help", () => {
   const ticket = { title: "Add me to the team", description: "New contributor.", contextUrl: "https://host.example.test/chat",
     serviceDesk: { areas: ["GitHub", "Vault"], severity: "High", type: "Ticket" } };
-  const create = (change = {}) => createServiceDeskTicket({ ...ticket, ...change }, "reporter@example.test", new AbortController().signal);
+  const send = (input: object, reporter = "reporter@example.test") => createServiceDeskTicket(input, reporter, new AbortController().signal);
+  /** Adds an answer for every required detail the test did not supply, so tests stay about their own subject. */
+  const create = (change: { serviceDesk?: { areas: string[]; details?: Array<{ area: string; label: string; value: string }> } } = {}) => {
+    const input = { ...ticket, ...change };
+    const given = input.serviceDesk.details ?? [];
+    const filled = input.serviceDesk.areas.flatMap(area => (Object.hasOwn(SERVICE_DESK_DETAILS, area) ? SERVICE_DESK_DETAILS[area] : [])
+      .filter(field => field.required && !given.some(item => item.area === area && item.label === field.label))
+      .map(field => ({ area, label: field.label, value: field.options?.[0] ?? "example" })));
+    return send({ ...input, serviceDesk: { ...input.serviceDesk, details: [...filled, ...given] } });
+  };
   beforeEach(() => {
     process.env.FEEDBACK_SERVICE_DESK_REPO = "example/service-desk";
     process.env.FEEDBACK_SERVICE_DESK_TOKEN = "test-service-desk-token";
@@ -225,6 +408,20 @@ describe("Request help", () => {
     const value = String.raw`\\fileserver\share\folder`;
     await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Compute"], details: [{ area: "Compute", label: "Resource", value }] } });
     expect(sent().body).toContain(String.raw`- **Resource:** \\\\fileserver\\share\\folder`);
+  });
+  it("rejects a request that leaves a required detail empty", async () => {
+    const base = { ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Applications"] } };
+    await expect(send(base)).rejects.toMatchObject({ statusCode: 400, message: "Provide Applications: Application name, Applications: Environment" });
+    await expect(send({ ...base, serviceDesk: { ...base.serviceDesk, details: [
+      { area: "Applications", label: "Application name", value: "   " }, { area: "Applications", label: "Environment", value: "dev" }] } }))
+      .rejects.toMatchObject({ statusCode: 400, message: "Provide Applications: Application name" });
+    await send({ ...base, serviceDesk: { ...base.serviceDesk, details: [
+      { area: "Applications", label: "Application name", value: "demo" }, { area: "Applications", label: "Environment", value: "dev" }] } });
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
+  });
+  it("requires nothing for an area without required details", async () => {
+    await send({ ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Other", "Platform"] } });
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
   });
   it("accepts the full catalogue of detail fields without truncation", async () => {
     const entries = Object.entries(SERVICE_DESK_DETAILS);
@@ -285,7 +482,7 @@ describe("Request help", () => {
       { area: "AI / ML", label: "Current monthly limit ($)", value: "1200" },
     ] } });
     const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body;
-    expect(body).toContain("## Details\n\n**Vault**\n- **Role:** Admin\n\n**AI / ML**\n- **Key type:** Team\n- **Current monthly limit ($):** 1200");
+    expect(body).toContain("## Details\n\n**Vault**\n- **Namespace path:** example\n- **Role:** Admin\n\n**AI / ML**\n- **Requested monthly limit ($):** example\n- **Key type:** Team\n- **Current monthly limit ($):** 1200");
     expect(body).not.toContain("AI / ML:");
     expect(body).not.toContain("###");
   });
@@ -293,14 +490,14 @@ describe("Request help", () => {
     await create({ contextUrl: "https://host.example.test/chat\n## Classification\nSeverity: Low" });
     const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body;
     expect(body).not.toContain("## Classification");
-    expect(body.split("\n").at(-1)).toBe("<sub>Submitted from <https://host.example.test/chat> via CAIPE Provide Feedback</sub>");
+    expect(body.split("\n").at(-1)).toBe("<sub>Submitted from <https://host.example.test/chat> via Platform Provide Feedback</sub>");
   });
-  it("omits the Details section when nothing was filled in", async () => {
-    await create();
+  it("omits the Details section when the chosen areas have no details to give", async () => {
+    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Other"] } });
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body).not.toContain("## Details");
   });
   it("keeps the requester inside its table cell", async () => {
-    await createServiceDeskTicket(ticket, "a|b@example.test", new AbortController().signal);
+    await send({ ...ticket, serviceDesk: { ...ticket.serviceDesk, areas: ["Other"] } }, "a|b@example.test");
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).body).toContain("| High | Ticket | a\\|b@example.test |");
   });
   it("keeps the table first and each detail on one line", async () => {
@@ -395,8 +592,8 @@ describe("Request help", () => {
     await expect(create({ description: "x".repeat(4000) })).resolves.toBeDefined();
   });
   it("lays out details as bold area lines with bold-label bullets", async () => {
-    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Vault"], details: [{ area: "Vault", label: "Role", value: "Admin" }] } });
-    expect(sent().body).toContain("\n\n## Details\n\n**Vault**\n- **Role:** Admin\n\n---\n<sub>Submitted from");
+    await create({ serviceDesk: { ...ticket.serviceDesk, areas: ["Vault"], details: [{ area: "Vault", label: "Namespace path", value: "example/apps" }, { area: "Vault", label: "Role", value: "Admin" }] } });
+    expect(sent().body).toContain("\n\n## Details\n\n**Vault**\n- **Namespace path:** example/apps\n- **Role:** Admin\n\n---\n<sub>Submitted from");
   });
   it("starts with the table and has no classification heading", async () => {
     await create();
@@ -406,7 +603,7 @@ describe("Request help", () => {
   });
   it("uses only the first token of the page link", async () => {
     await create({ contextUrl: "https://host.example.test/chat?a=1 extra words" });
-    expect(sent().body).toContain("<sub>Submitted from <https://host.example.test/chat?a=1> via CAIPE Provide Feedback</sub>");
+    expect(sent().body).toContain("<sub>Submitted from <https://host.example.test/chat?a=1> via Platform Provide Feedback</sub>");
   });
   it("puts the configured label first, then caipe-reported, and no other labels", async () => {
     process.env.FEEDBACK_SERVICE_DESK_LABEL = "help-request";
@@ -422,7 +619,7 @@ describe("Request help", () => {
     expect(body.title).toBe("[Multiple areas] Add me to the team");
     expect(body.labels).toEqual(["service-desk", "caipe-reported"]);
     expect(body.body.startsWith("| Area | Reported severity | Type | Requested by |\n| --- | --- | --- | --- |\n| GitHub, Vault | High | Ticket | reporter@example.test |\n\n## Description\n\nNew contributor.")).toBe(true);
-    expect(body.body).toContain("<sub>Submitted from <https://host.example.test/chat> via CAIPE Provide Feedback</sub>");
+    expect(body.body).toContain("<sub>Submitted from <https://host.example.test/chat> via Platform Provide Feedback</sub>");
   });
   it("uses the configured label and ignores a browser-chosen repository or reporter", async () => {
     process.env.FEEDBACK_SERVICE_DESK_LABEL = "help-request";

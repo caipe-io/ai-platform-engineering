@@ -18,11 +18,11 @@ const CHANNELS = [
     icon: '📅',
     title: 'Weekly Community Meeting',
     description: 'Every Monday · 12:00–13:00 CST / 10:00–11:00 PST / 19:00–20:00 CET.',
-    cta: 'Join via Webex',
-    href: 'https://go.webex.com/meet/cnoe',
+    cta: 'Open LFX Zoom meeting invite',
+    href: 'https://app.lfx.dev/meetings/98086663485',
     note: 'View calendar',
     noteHref:
-      'https://calendar.google.com/calendar/u/0/embed?src=064a2adfce866ccb02e61663a09f99147f22f06374e7a8994066bdc81e066986@group.calendar.google.com&ctz=America/Los_Angeles',
+      'https://app.lfx.dev/projects/caipe/calendar',
   },
   {
     icon: '🎥',

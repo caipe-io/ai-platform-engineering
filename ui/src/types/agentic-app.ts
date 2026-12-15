@@ -58,6 +58,8 @@ export interface AgenticAppInstallation {
     resources?: Record<string, string>;
     /** Client id of the service account this app uses to call the host. */
     serviceAccountClientId?: string;
+    /** Keep app-selected recipients on the direct in-app delivery path after event registration. */
+    appManagedNotificationInbox?: boolean;
   };
   runtimeMountPath?: string;
   runtimeOriginOverride?: string;

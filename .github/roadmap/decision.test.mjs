@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {validateDecision} from './decision.mjs';
+import {singleIssueReference, validateDecision} from './decision.mjs';
 
 const evidence = 'Adds keyboard shortcuts for opening the file picker.';
 const context = {
@@ -13,6 +13,16 @@ const context = {
   ],
 };
 const decision = (action, target, overrides = {}) => ({action, target, confidence: 'high', evidence, ...overrides});
+
+test('selects a unique rendered issue link in the same repository', () => {
+  const local = '<a href="https://github.com/example/example/issues/11">#11</a>';
+  const external = '<a href="https://github.com/other/example/issues/12">other/example#12</a>';
+  const pull = '<a href="https://github.com/example/example/pull/13">#13</a>';
+  assert.equal(singleIssueReference(local + local + external + pull, 'example/example'), 11);
+  assert.equal(singleIssueReference(external + pull, 'example/example'), null);
+  assert.equal(singleIssueReference(local + local.replaceAll('11', '12'), 'example/example'), null);
+  assert.equal(singleIssueReference('<code>https://github.com/example/example/issues/11</code>', 'example/example'), null);
+});
 
 test('accepts supported decisions for eligible targets', () => {
   assert.deepEqual(validateDecision(decision('close', 11), context), {action: 'close', target: 11});

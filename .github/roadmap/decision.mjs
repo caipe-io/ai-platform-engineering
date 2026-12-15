@@ -1,3 +1,14 @@
+export function singleIssueReference(html, repository) {
+  const targets = new Set();
+  for (const [, href] of html.matchAll(/<a\b[^>]*\shref="([^"]+)"/gi)) {
+    const link = href.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/([1-9]\d*)\/?(?:[?#].*)?$/i);
+    if (!link || link[1].toLowerCase() !== repository.toLowerCase()) continue;
+    const number = Number(link[2]);
+    if (Number.isSafeInteger(number)) targets.add(number);
+  }
+  return targets.size === 1 ? [...targets][0] : null;
+}
+
 export function validateDecision(result, context) {
   const {action, confidence, target, evidence} = result ?? {};
   if (confidence !== 'high' || !Number.isSafeInteger(target)) return null;

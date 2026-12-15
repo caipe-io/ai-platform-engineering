@@ -21,10 +21,11 @@ export function TriggerIcon({ type }: { type: Trigger["type"] }) {
   return <Webhook className="h-3.5 w-3.5" />;
 }
 
-export function formatNextRun(value?: string | null): string {
-  if (!value) return "—";
+export function formatNextRun(value?: string | null, timeZone?: string): string {
+  if (!value) return "-";
   try {
-    return new Date(value).toLocaleString();
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined, { timeZone });
   } catch {
     return value;
   }
@@ -35,6 +36,7 @@ export function formatRelative(value?: string | null, nowMs: number = Date.now()
   if (!value) return "";
   try {
     const t = new Date(value).getTime();
+    if (Number.isNaN(t)) return "";
     const deltaSec = Math.round((t - nowMs) / 1000);
     const abs = Math.abs(deltaSec);
     const future = deltaSec >= 0;
