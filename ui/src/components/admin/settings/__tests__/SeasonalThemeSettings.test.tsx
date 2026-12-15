@@ -1,18 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SeasonalThemeSettings } from "../SeasonalThemeSettings";
 
-let stored = "off";
+let stored = { seasonal_theme: "off", seasonal_theme_default_on: false };
 let rejectSave = false;
 const originalFetch = global.fetch;
 
 beforeEach(() => {
-  stored = "off";
+  stored = { seasonal_theme: "off", seasonal_theme_default_on: false };
   rejectSave = false;
   global.fetch = jest.fn(async (_url, init) => {
     const write = init?.method === "PATCH";
     const ok = !(write && rejectSave);
-    if (write && ok) stored = JSON.parse(String(init?.body)).seasonal_theme;
-    return { ok, json: async () => ({ success: ok, data: { seasonal_theme: stored } }) } as Response;
+    if (write && ok) stored = JSON.parse(String(init?.body));
+    return { ok, json: async () => ({ success: ok, data: stored }) } as Response;
   });
 });
 afterEach(() => { global.fetch = originalFetch; });
@@ -26,17 +26,19 @@ it("offers a neutral event and can turn an existing event off", async () => {
     "Off", "Celebration", "Halloween", "Summer Holidays (Tropical)",
   ]);
   fireEvent.change(picker, { target: { value: "celebration" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Turn on by default for users" }));
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByText("Seasonal theme saved.");
-  expect(stored).toBe("celebration");
+  expect(stored).toEqual({ seasonal_theme: "celebration", seasonal_theme_default_on: true });
   first.unmount();
   render(<SeasonalThemeSettings />);
   const reloaded = screen.getByLabelText("Featured event");
   await waitFor(() => expect(reloaded).toHaveValue("celebration"));
+  expect(screen.getByRole("checkbox", { name: "Turn on by default for users" })).toBeChecked();
   fireEvent.change(reloaded, { target: { value: "off" } });
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByText("Seasonal theme saved.");
-  expect(stored).toBe("off");
+  expect(stored).toEqual({ seasonal_theme: "off", seasonal_theme_default_on: false });
 });
 
 it("allows retry after a failed save and disables editing in View as", async () => {
@@ -47,7 +49,7 @@ it("allows retry after a failed save and disables editing in View as", async () 
   rejectSave = true;
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByRole("alert");
-  expect(stored).toBe("off");
+  expect(stored).toEqual({ seasonal_theme: "off", seasonal_theme_default_on: false });
   expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
   rerender(<SeasonalThemeSettings readOnly />);
   expect(picker).toBeDisabled();

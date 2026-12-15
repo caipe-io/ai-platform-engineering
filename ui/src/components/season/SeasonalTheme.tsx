@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 
 // Decorations adapted from the Apache-2.0-licensed vaesposito/TOME-updatedUX prototype.
 const preferenceKey = "caipe.seasonal-theme";
+type ThemePreferences = Partial<Record<Exclude<SeasonalThemeId, "off">, boolean>>;
 const looks = {
   celebration: { icon: Sparkles, particle: Star, bulbs: ["#e8c765", "#69b4aa", "#de9ba8", "#a897da"] },
   halloween: { particle: Leaf, icon: Ghost, bulbs: ["#f19848", "#a48ad2", "#ffbc68", "#81729e"] },
@@ -28,8 +29,10 @@ export function SeasonalTheme({
   const configured = scope.startsWith("/");
   const inScope = configured && pathname !== null &&
     (prefix === "/" || pathname === prefix || pathname.startsWith(prefix + "/"));
-  const [theme, setTheme] = useState<SeasonalThemeId>("off");
-  const [preference, setPreference] = useState<SeasonalThemeId>("off");
+  const [policy, setPolicy] = useState<{ theme: SeasonalThemeId; defaultOn: boolean } | null>(null);
+  const [preferences, setPreferences] = useState<ThemePreferences>({});
+  const theme = policy?.theme ?? "off";
+  const enabled = theme !== "off" && (preferences[theme] ?? policy?.defaultOn ?? false);
 
   useEffect(() => {
     if (!inScope) return;
@@ -41,9 +44,14 @@ export function SeasonalTheme({
       try {
         const res = await fetch("/api/platform/features", { cache: "no-store", signal: request.signal });
         const payload = res.ok ? await res.json() : null;
-        if (!request.signal.aborted) setTheme(readSeasonalTheme(payload?.data?.seasonal_theme));
+        if (!request.signal.aborted) {
+          setPolicy({
+            theme: readSeasonalTheme(payload?.data?.seasonal_theme),
+            defaultOn: payload?.data?.seasonal_theme_default_on === true,
+          });
+        }
       } catch {
-        if (!request.signal.aborted) setTheme("off");
+        if (!request.signal.aborted) setPolicy(null);
       }
     }
     void refresh();
@@ -52,7 +60,7 @@ export function SeasonalTheme({
     window.addEventListener(seasonalThemeChanged, refresh);
     return () => {
       current?.abort();
-      setTheme("off");
+      setPolicy(null);
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
       window.removeEventListener(seasonalThemeChanged, refresh);
@@ -62,34 +70,40 @@ export function SeasonalTheme({
   useEffect(() => {
     if (!configured) return;
     function syncPreference() {
-      let saved: string | null = null;
       try {
-        saved = window.localStorage.getItem(preferenceKey);
+        const saved: ThemePreferences = {};
+        const previousTheme = readSeasonalTheme(window.localStorage.getItem(preferenceKey));
+        if (previousTheme !== "off") saved[previousTheme] = true;
+        for (const event of Object.keys(looks) as (keyof typeof looks)[]) {
+          const choice = window.localStorage.getItem(`${preferenceKey}.${event}`);
+          if (choice === "on" || choice === "off") saved[event] = choice === "on";
+        }
+        setPreferences(saved);
       } catch {
         // Storage is optional. The switch still works during this visit.
       }
-      setPreference(readSeasonalTheme(saved));
     }
     syncPreference();
     function onStorage(event: StorageEvent) {
-      if (event.key === preferenceKey || event.key === null) syncPreference();
+      if (event.key === null || event.key === preferenceKey || event.key.startsWith(preferenceKey + ".")) syncPreference();
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [configured]);
 
   function toggle() {
-    const next = preference === theme ? "off" : theme;
-    setPreference(next);
+    if (theme === "off") return;
+    const next = !enabled;
+    setPreferences(current => ({ ...current, [theme]: next }));
     try {
-      window.localStorage.setItem(preferenceKey, next);
+      window.localStorage.setItem(`${preferenceKey}.${theme}`, next ? "on" : "off");
     } catch {
       // The current shell retains the in-memory choice.
     }
   }
 
   return (
-    <SeasonalContext.Provider value={inScope && theme !== "off" ? { theme, enabled: preference === theme, toggle } : null}>
+    <SeasonalContext.Provider value={inScope && theme !== "off" ? { theme, enabled, toggle } : null}>
       {children}
     </SeasonalContext.Provider>
   );

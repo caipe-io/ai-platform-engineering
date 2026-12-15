@@ -80,23 +80,23 @@ describe("admin platform-config route", () => {
     mockWriteOpenFgaTuples.mockResolvedValue({ enabled: true, writes: 1, deletes: 0 });
   });
 
-  it("defaults to off and saves only the selected seasonal event", async () => {
+  it("defaults to off and saves the selected event and display default", async () => {
     const { GET, PATCH } = await import("../route");
     const col = { findOne: jest.fn().mockResolvedValue({}), updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };
     mockGetCollection.mockResolvedValue(col);
-    expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_theme).toBe("off");
-    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "tropical" }) }));
-    expect((await response.json()).data.seasonal_theme).toBe("tropical");
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "tropical", updated_by: "admin@example.com", updated_at: expect.any(Date) });
+    expect((await (await GET(request("/api/admin/platform-config"))).json()).data).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false });
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "tropical", seasonal_theme_default_on: true }) }));
+    expect((await response.json()).data).toMatchObject({ seasonal_theme: "tropical", seasonal_theme_default_on: true });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "tropical", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
   });
 
   it("serves the configured event to the shell and hides an unknown event", async () => {
     const { GET } = await import("@/app/api/platform/features/route");
-    const col = { findOne: jest.fn().mockResolvedValueOnce({ seasonal_theme: "halloween" }).mockResolvedValueOnce({ seasonal_theme: "unknown" }) };
+    const col = { findOne: jest.fn().mockResolvedValueOnce({ seasonal_theme: "halloween", seasonal_theme_default_on: true }).mockResolvedValueOnce({ seasonal_theme: "unknown" }) };
     mockGetCollection.mockResolvedValue(col);
-    const read = async () => (await (await GET(request("/api/platform/features"))).json()).data.seasonal_theme;
-    expect(await read()).toBe("halloween");
-    expect(await read()).toBe("off");
+    const read = async () => (await (await GET(request("/api/platform/features"))).json()).data;
+    expect(await read()).toMatchObject({ seasonal_theme: "halloween", seasonal_theme_default_on: true });
+    expect(await read()).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false });
     expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
   });
 

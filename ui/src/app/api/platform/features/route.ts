@@ -32,6 +32,7 @@ interface PlatformFeatureDocument extends Document {
   _id: string;
   setup_wizard?: unknown;
   seasonal_theme?: unknown;
+  seasonal_theme_default_on?: unknown;
 }
 
 function deploymentFeatures(): Record<PlatformFeatureKey, boolean> {
@@ -64,6 +65,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
 
     return successResponse({
       seasonal_theme: readSeasonalTheme(document?.seasonal_theme),
+      seasonal_theme_default_on: document?.seasonal_theme_default_on === true,
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],

@@ -13,12 +13,14 @@ function shell(pathname = "/workspace", route = "/workspace") {
 }
 
 let offered: string;
+let defaultOn: boolean;
 const originalFetch = global.fetch;
 beforeEach(() => {
   offered = "celebration";
+  defaultOn = false;
   global.fetch = jest.fn(async () => ({
     ok: true,
-    json: async () => ({ success: true, data: { seasonal_theme: offered } }),
+    json: async () => ({ success: true, data: { seasonal_theme: offered, seasonal_theme_default_on: defaultOn } }),
   } as Response));
   localStorage.clear();
   jest.useFakeTimers().setSystemTime(new Date(2026, 11, 15));
@@ -114,4 +116,19 @@ it("hides the switch until an admin offers an event and requires opt-in to each 
   await offer("off");
   expect(screen.queryByRole("button")).toBeNull();
   expect(container.querySelector("svg")).toBeNull();
+});
+
+it("uses the admin default and remembers an opt-out for the event across reloads", async () => {
+  defaultOn = true;
+  const { unmount } = render(shell());
+  const toggle = await screen.findByRole("button", { name: "Celebration" });
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  unmount();
+  render(shell());
+  expect(await screen.findByRole("button", { name: "Celebration" })).toHaveAttribute("aria-pressed", "false");
+  offered = "tropical";
+  await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
+  expect(screen.getByRole("button", { name: "Summer Holidays (Tropical)" })).toHaveAttribute("aria-pressed", "true");
 });

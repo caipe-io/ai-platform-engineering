@@ -50,6 +50,7 @@ interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
   rag_ingestor_limits?: unknown;
   platform_llm?: unknown;
   seasonal_theme?: unknown;
+  seasonal_theme_default_on?: unknown;
   caipe_tour?: { enabled?: unknown; enabled_tours?: unknown };
 }
 
@@ -343,6 +344,7 @@ async function getPlatformConfig(request: NextRequest) {
         slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
         seasonal_theme: readSeasonalTheme(doc?.seasonal_theme),
+        seasonal_theme_default_on: doc?.seasonal_theme_default_on === true,
         caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
         release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
         slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
@@ -451,6 +453,12 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
     if ('seasonal_theme' in body) {
       if (!isSeasonalTheme(body.seasonal_theme)) throw new ApiError('Unknown seasonal theme', 400);
       update.seasonal_theme = body.seasonal_theme;
+    }
+    if ('seasonal_theme_default_on' in body) {
+      if (typeof body.seasonal_theme_default_on !== 'boolean') {
+        throw new ApiError('seasonal_theme_default_on must be a boolean', 400);
+      }
+      update.seasonal_theme_default_on = body.seasonal_theme_default_on;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'caipe_tour')) {
@@ -626,6 +634,7 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
           ? { slack_victorops_escalation_agent_id: update.slack_victorops_escalation_agent_id }
           : {}),
         ...('seasonal_theme' in update ? { seasonal_theme: update.seasonal_theme } : {}),
+        ...('seasonal_theme_default_on' in update ? { seasonal_theme_default_on: update.seasonal_theme_default_on } : {}),
         ...((Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') || Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled_tours'))
           ? { caipe_tour: {
               ...(Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') ? { enabled: update['caipe_tour.enabled'] } : {}),
