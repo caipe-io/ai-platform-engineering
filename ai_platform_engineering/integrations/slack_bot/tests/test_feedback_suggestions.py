@@ -19,7 +19,7 @@ CORRECTION_TS = "1700000000.000020"
 @pytest.mark.parametrize(
     ("saved", "queued", "response"),
     [
-        (True, True, "Feedback sent. CAIPE will use your correction to draft a suggestion for the agent owner."),
+        (True, True, "Feedback sent. We'll draft a suggestion for the agent owner."),
         (True, False, "Your feedback was recorded."),
         (False, False, "I couldn't save your feedback. Please try again."),
     ],

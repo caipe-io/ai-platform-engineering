@@ -4,6 +4,11 @@ import { AgentSuggestions } from "@/components/dynamic-agents/AgentSuggestions";
 import type { AgentSuggestion } from "@/types/agent-suggestion";
 import { SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH } from "@/types/slack-rebac";
 
+jest.mock("@/lib/config", () => ({
+  ...jest.requireActual("@/lib/config"),
+  getConfig: (key: string) => key === "appName" ? "Example App" : jest.requireActual("@/lib/config").getConfig(key),
+}));
+
 const endpoint = "/api/dynamic-agents/suggestions";
 const changeId = "chg_00112233-4455-4677-8899-aabbccddeeff";
 const pendingSuggestion: AgentSuggestion = {
@@ -75,10 +80,11 @@ it("shows the current instructions and requires confirmation before appending an
   expect(screen.queryByRole("button", { name: "Apply to Slack channel" })).not.toBeInTheDocument();
 });
 
-it.each([["web", "CAIPE chat"], ["webex", "Webex direct message"]] as const)(
+it.each([["web", "Example App chat"], ["webex", "Webex direct message"]] as const)(
   "shows %s feedback without a channel action", async (source, label) => {
     fetchSpy.mockResolvedValueOnce(loaded({ ...pendingSuggestion, source, channelId: undefined, channelInstructions: "" }));
     render(<AgentSuggestions agentId="example-agent" id="suggestion-1" />);
+    expect(screen.getByText(/Review written feedback from Example App, Slack and Webex/)).toBeInTheDocument();
     expect(await screen.findByText(new RegExp(label))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Apply to/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Propose global change" })).toBeEnabled();

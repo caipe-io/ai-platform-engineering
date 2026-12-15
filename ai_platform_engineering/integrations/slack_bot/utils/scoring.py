@@ -27,7 +27,7 @@ class FeedbackResult:
   @property
   def acknowledgment(self) -> str:
     if self.suggestion_queued:
-      return "Feedback sent. CAIPE will use your correction to draft a suggestion for the agent owner."
+      return "Feedback sent. We'll draft a suggestion for the agent owner."
     if self.saved:
       return "Your feedback was recorded."
     return "I couldn't save your feedback. Please try again."

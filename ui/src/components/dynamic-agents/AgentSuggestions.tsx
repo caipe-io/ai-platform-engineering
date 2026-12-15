@@ -17,6 +17,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { getConfig } from "@/lib/config";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AGENT_SUGGESTIONS_API,
@@ -44,7 +45,7 @@ const actionStatuses: Record<AgentSuggestionAction, AgentSuggestion["status"]> =
 };
 
 function sourceLabel(item: AgentSuggestion) {
-  if (item.source === "web") return "CAIPE chat";
+  if (item.source === "web") return `${getConfig("appName")} chat`;
   if (item.source === "webex") return item.channelId ? "Webex space" : "Webex direct message";
   return "Slack channel";
 }
@@ -285,7 +286,7 @@ export function AgentSuggestions({ agentId, id }: { agentId?: string; id?: strin
       header={(
         <WorkspacePageHeader
           title="Prompt suggestions"
-          description="Review written feedback from CAIPE, Slack and Webex chats for agents you own."
+          description={`Review written feedback from ${getConfig("appName")}, Slack and Webex chats for agents you own.`}
           breadcrumbs={[
             { label: "Home", href: "/" },
             { label: "Agents", href: "/dynamic-agents" },
