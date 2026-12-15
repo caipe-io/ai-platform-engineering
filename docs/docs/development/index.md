@@ -24,6 +24,8 @@ These guides are designed for:
 
 ## 🛠️ Prerequisites
 
+After cloning the repository, run [`make doctor` to check your local development environment](./development-environment.md#check-your-local-setup). It reports missing tools and suggests fixes for each failed check.
+
 Before you begin, you should have:
 
 - Basic knowledge of Python 3.14

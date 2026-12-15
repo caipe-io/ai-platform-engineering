@@ -8,7 +8,7 @@ Making your first PR? Learn how to claim an issue, meet the community, and use c
 
 ### Steps to Contribute
 
-1. **Fork the Repository** — Create a copy of the repository under your GitHub account.
+1. **Fork and clone the repository.** From the root of your local clone, run [`make doctor` to check your development tools](../development/development-environment.md#check-your-local-setup).
 2. **Create a Branch** — Use a descriptive name (e.g., `feature/add-new-component`).
 3. **Make Changes** — Implement your changes and ensure they align with the project's coding standards.
 4. **Test Your Changes** — Verify that your changes work as expected and do not introduce regressions.
