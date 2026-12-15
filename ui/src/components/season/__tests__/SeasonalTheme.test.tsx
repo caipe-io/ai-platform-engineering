@@ -5,7 +5,11 @@ import { SeasonalMark, SeasonalLights, SeasonalBackdrop, SeasonalSwitch, Seasona
 function shell(pathname = "/workspace", route = "/workspace") {
   return (
     <SeasonalTheme pathname={pathname} route={route}>
-      <header><SeasonalLights /><SeasonalSwitch /></header>
+      <header>
+        <SeasonalLights />
+        <SeasonalSwitch />
+        <SeasonalMark><span>Avatar</span></SeasonalMark>
+      </header>
       <SeasonalMark><span>Brand</span></SeasonalMark>
       <SeasonalBackdrop />
     </SeasonalTheme>
@@ -133,16 +137,25 @@ it("uses the admin default and remembers an opt-out for the event across reloads
   expect(screen.getByRole("button", { name: "Summer Holidays (Tropical)" })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("shows layered winter snow and lights only when the winter theme is active", async () => {
+it("adds winter snow, lights and Santa hats to the brand and avatar only when enabled", async () => {
   offered = "holidays";
   const { container } = render(shell());
   const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
   expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+  expect(screen.queryByTestId("seasonal-santa-hat")).toBeNull();
   fireEvent.click(toggle);
   const snow = container.querySelector(".seasonal-backdrop[data-season=holidays]");
   expect(snow).toHaveAttribute("aria-hidden", "true");
   expect(snow?.querySelectorAll(".seasonal-particle.lucide-snowflake")).toHaveLength(31);
   expect(container.querySelector(".seasonal-lights[data-season=holidays]")).toBeInTheDocument();
+  const hats = screen.getAllByTestId("seasonal-santa-hat");
+  expect(hats).toHaveLength(2);
+  for (const label of ["Brand", "Avatar"]) {
+    const hat = screen.getByText(label).nextElementSibling;
+    expect(hats).toContain(hat);
+    expect(hat).toHaveAttribute("aria-hidden", "true");
+  }
   fireEvent.click(toggle);
   expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+  expect(screen.queryByTestId("seasonal-santa-hat")).toBeNull();
 });
