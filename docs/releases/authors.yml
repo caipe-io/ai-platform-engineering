@@ -259,13 +259,6 @@ ttretau:
   socials:
     github: ttretau
 
-fossabot:
-  name: "fossabot"
-  url: https://github.com/fossabot
-  image_url: https://github.com/fossabot.png
-  socials:
-    github: fossabot
-
 jnapper7:
   name: "Jeff Napper"
   url: https://github.com/jnapper7
