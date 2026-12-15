@@ -3,29 +3,31 @@ import { Terminal } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
 import { getConfig } from "@/lib/config";
+import { platformMcpName } from "@/lib/platform-mcp/branding";
 
 export function PlatformConnectionSettings({ endpoint }: { endpoint: string | null }) {
   const appName = getConfig("appName");
+  const alias = platformMcpName(appName);
   const clients = endpoint ? [
-    { name: "Codex", copyLabel: "Copy Codex commands", snippet: `codex mcp add caipe --url ${JSON.stringify(endpoint)}
+    { name: "Codex", copyLabel: "Copy Codex commands", snippet: `codex mcp add ${alias} --url ${JSON.stringify(endpoint)}
 
 # Sign in again if prompted
-codex mcp login caipe` },
-    { name: "Claude Code", copyLabel: "Copy Claude Code commands", snippet: `claude mcp add --transport http caipe ${JSON.stringify(endpoint)}
-claude mcp login caipe` },
+codex mcp login ${alias}` },
+    { name: "Claude Code", copyLabel: "Copy Claude Code commands", snippet: `claude mcp add --transport http ${alias} ${JSON.stringify(endpoint)}
+claude mcp login ${alias}` },
     {
       name: "OpenCode",
       copyLabel: "Copy OpenCode configuration",
       instructions: (
         <>
           Copy the configuration into your project’s <code>opencode.json</code> or <code>opencode.jsonc</code> file.
-          If the file already exists, merge the <code>caipe</code> entry into <code>mcp.servers</code>.
-          Run <code>opencode mcp auth caipe</code> from the project to sign in or reconnect.
+          If the file already exists, merge the <code>{alias}</code> entry into <code>mcp.servers</code>.
+          Run <code>opencode mcp auth {alias}</code> from the project to sign in or reconnect.
         </>
       ),
       snippet: JSON.stringify({
         $schema: "https://opencode.ai/config.json",
-        mcp: { servers: { caipe: { type: "remote", url: endpoint } } },
+        mcp: { servers: { [alias]: { type: "remote", url: endpoint } } },
       }, null, 2),
     },
   ] : [];
@@ -34,7 +36,7 @@ claude mcp login caipe` },
     <div data-tour="platform-mcp-connect">
       <Card data-tour="platform-mcp-client-config">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Terminal className="size-4" /> Client setup</CardTitle>
+          <CardTitle className="flex items-center gap-2"><Terminal className="size-4" /> Connect to {appName} MCP</CardTitle>
           <CardDescription>
             {endpoint
               ? `Sign in to ${appName} in your browser when prompted. Your client stays connected between sign-ins.`

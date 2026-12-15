@@ -135,7 +135,7 @@ describe('validateBearerJWT audience handling', () => {
 
   it('refuses to validate Platform MCP tokens without a configured audience', async () => {
     process.env.OIDC_ISSUER = 'https://idp.example.com';
-    await expect(validateBearerJWT('example-token', { primaryOnly: true })).rejects.toThrow('bearer audience');
+    await expect(validateBearerJWT('example-token', { primaryOnly: true })).rejects.toThrow('bearer token audience');
   });
 
   it('passes OIDC_CLIENT_ID as audience when no OIDC_ACCEPTED_AUDIENCES', async () => {

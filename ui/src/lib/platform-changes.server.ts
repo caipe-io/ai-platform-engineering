@@ -186,13 +186,13 @@ export function requirePlatformSameOrigin(request: NextRequest): void {
   const fetchSite = request.headers.get("sec-fetch-site");
   if (!expectedOrigin || request.headers.get("origin") !== expectedOrigin ||
       (fetchSite && fetchSite !== "same-origin")) {
-    throw new ApiError("Use your CAIPE browser session on the same origin", 403);
+    throw new ApiError("Use your signed-in browser session on the same origin", 403);
   }
 }
 
 export function requirePlatformBrowserApproval(request: NextRequest, session: SessionLike): void {
   if (request.headers.has("authorization") || session.authMethod !== "session") {
-    throw new ApiError("Confirm the proposal in your signed-in CAIPE chat", 403);
+    throw new ApiError("Confirm the proposal in your signed-in chat", 403);
   }
   requirePlatformSameOrigin(request);
 }
@@ -262,7 +262,7 @@ export function validatePlatformChangeInput(input: unknown): PlatformChangeInput
     throw new ApiError("Set changes.owner_team_slug to the slug of an eligible owner team.", 400, "PLATFORM_AGENT_TEAM_FIELD");
   }
   if (acceptsOwnerTeam && Object.hasOwn(changes, "visibility") && changes.visibility !== "team") {
-    throw new ApiError("CAIPE creates team-owned agents through this flow. User-only visibility is unavailable.", 400, "PLATFORM_AGENT_VISIBILITY");
+    throw new ApiError("New agents are team-owned in this flow. User-only visibility is unavailable.", 400, "PLATFORM_AGENT_VISIBILITY");
   }
   if (Object.keys(changes).some(field =>
     !MUTABLE_PLATFORM_FIELDS[kind].has(field) && !(acceptsOwnerTeam && field === "owner_team_slug") &&
@@ -352,9 +352,9 @@ export function platformActor(_user: PlatformUser, session: SessionLike): Platfo
       session.principalType === "skills_api_key") {
     throw new ApiError("Platform changes require a human user identity", 403);
   }
-  if (session.isAuthorized === false) throw new ApiError("This user is not authorized for CAIPE", 403);
+  if (session.isAuthorized === false) throw new ApiError("This account does not have access", 403);
   const subject = typeof session.sub === "string" ? session.sub.trim() : "";
-  if (!subject || subject === DEV_AUTH_SUBJECT) throw new ApiError("A signed-in CAIPE user is required", 401);
+  if (!subject || subject === DEV_AUTH_SUBJECT) throw new ApiError("Sign in to continue", 401);
   return { subject };
 }
 
@@ -564,10 +564,10 @@ function newPlatformRequest(
 
 async function authenticatedRouteData(response: Response): Promise<unknown> {
   if (!response.ok) {
-    const message = response.status >= 500 ? "The CAIPE resource service is unavailable"
-      : response.status === 404 ? "The CAIPE resource was not found"
-      : response.status === 403 ? "CAIPE denied access to this resource"
-      : "The CAIPE resource request was rejected";
+    const message = response.status >= 500 ? "The resource service is unavailable"
+      : response.status === 404 ? "The resource was not found"
+      : response.status === 403 ? "Your account does not have access to this resource"
+      : "The resource request was rejected";
     throw new ApiError(message, response.status);
   }
   const body: unknown = await response.json();
@@ -761,7 +761,7 @@ async function requireReviewableDatasourceIds(before: unknown, after: unknown) {
   if (!ids.length) return;
   const visible = await safePlatformDatasourceIds(ids);
   if (ids.some(id => !visible.has(id))) {
-    throw new ApiError("Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in CAIPE.", 403,
+    throw new ApiError("Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in the app.", 403,
       "PLATFORM_DATASOURCE_SCOPE_NOT_REVIEWABLE");
   }
 }
@@ -788,7 +788,7 @@ export function platformProposalSummary(proposal: PlatformProposal, includeRevie
 function requireSharedBotReviewableChanges(changes: Record<string, unknown>, promptAppend = false) {
   if ((Object.hasOwn(changes, "system_prompt") && !promptAppend) ||
       ["datasource_ids", "rag_collection_ids", "source_ids"].some(field => Object.hasOwn(changes, field))) {
-    throw new ApiError("Use a direct message or CAIPE chat to review prompt replacements and knowledge selections.",
+    throw new ApiError("Use a direct message or the app's chat to review prompt replacements and knowledge selections.",
       403, "PLATFORM_PRIVATE_REVIEW_REQUIRED");
   }
 }
@@ -874,7 +874,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
     }
     const reviewable = platformSafeView(before);
     if (JSON.stringify(before) !== JSON.stringify(reviewable)) {
-      throw new ApiError(`The current ${field} cannot be shown in full. Edit it in its CAIPE settings.`, 409);
+      throw new ApiError(`The current ${field} cannot be shown in full. Edit it in the resource settings.`, 409);
     }
     return [field, { before: reviewable, after: platformSafeView(value) }];
   }));
@@ -1096,7 +1096,7 @@ async function canonicalMutation(
       ? [body.error, body.message, body.detail].find(value => typeof value === "string")
       : undefined;
     throw new ApiError(typeof message === "string" ? redactPlatformText(message).slice(0, 500)
-      : `CAIPE could not save the change (HTTP ${response.status})`, response.status, code);
+      : `The server could not save the change (HTTP ${response.status})`, response.status, code);
   }
   if (id) return { resource_id: id };
   const data = await authenticatedRouteData(response);

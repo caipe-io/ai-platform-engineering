@@ -43,7 +43,7 @@ PLATFORM_HELPER_CHECKPOINT_TTL = 7 * 24 * 60 * 60
 _MAX_HELPER_IMAGE_BYTES = 2 * 1024 * 1024
 _MAX_HELPER_IMAGE_TURN_BYTES = 4 * 1024 * 1024
 PLATFORM_HELPER_DEFINITION_VERSION = datetime(2026, 12, 11, tzinfo=timezone.utc)
-PLATFORM_HELPER_PROMPT = f"""You are the CAIPE Helper. Explain the product and help the user prepare changes.
+PLATFORM_HELPER_PROMPT = f"""Explain the product and help the user prepare changes.
 Lead with the answer or proposed next step. Be concise, use sensible defaults, and ask one focused
 question only when a required choice is missing or the target or access would otherwise be ambiguous.
 When asked for a recommendation, start from the use case. Inspect existing settings and available
@@ -72,7 +72,7 @@ An mcp_server_starting issue means the runtime planned to retry.
 Describe the impact on that response. A past warning does not establish current service health or
 what tools the Helper can use. If details are missing, ask the user to identify the warning.
 
-Call whoami for questions about the signed-in CAIPE account or the model handling this Helper
+Call whoami for questions about the signed-in account or the model handling this Helper
 turn. Report only the requested fields. An account verification failure does not change the
 admitted model.
 
@@ -91,7 +91,7 @@ description, model, and explicit knowledge scope. Describe only those fields as 
 bindings and sharing require separate configuration. Keep unrelated fields and template variables.
 If a field is redacted or truncated, direct the user to the resource editor.
 
-For product questions, search the bundled CAIPE documentation. Cite the returned source links. If there is no evidence,
+For product questions, search the product documentation. Cite the returned source links. If there is no evidence,
 say what you found out and ask for the missing detail only if it would help.
 If a requested action has no tool, explain the shortest supported UI path using the docs.
 
@@ -238,7 +238,7 @@ class PlatformHelperImage(InputFile):
 
 class PlatformHelperTurn(BaseModel):
     model: ModelConfig
-    app_name: str = Field(default="CAIPE", min_length=1, max_length=100)
+    app_name: str = Field(default="Platform", min_length=1, max_length=100)
     message: str = Field(default="", max_length=4000)
     files: list[PlatformHelperImage] = Field(default_factory=list, max_length=3)
     conversation_id: UUID
@@ -286,7 +286,7 @@ class PlatformHelperTurn(BaseModel):
             owner_id="platform",
             is_system=True,
             updated_at=PLATFORM_HELPER_DEFINITION_VERSION,
-            system_prompt=PLATFORM_HELPER_PROMPT.replace("CAIPE", self.app_name),
+            system_prompt=f"You are the {self.app_name} Helper. {PLATFORM_HELPER_PROMPT}",
             model=self.model,
             backend=AgentBackend(type="state", config=backend),
             builtin_tools=BuiltinToolsConfig(current_datetime=CurrentDatetimeToolConfig(enabled=True)),
@@ -298,7 +298,7 @@ async def admit_platform_helper_turn(
     db: Database | None, admission: PlatformHelperAdmission, user: UserContext, bearer: str | None,
 ) -> PlatformHelperTurn:
     if not bearer or not user.sub:
-        raise HTTPException(403, "A verified CAIPE web session is required.")
+        raise HTTPException(403, "A verified web session is required.")
     if db is None:
         raise HTTPException(503, "The platform helper is unavailable.")
     now = datetime.now(timezone.utc)

@@ -89,6 +89,11 @@ guides can retrieve a fixed set of public pages under `https://caipe.io/docs/`.
 
 ## Connect an external client
 
+The heading and sign-in prompt use the deployment's `APP_NAME`. The examples
+below use the default client alias, `caipe`. For a custom name, use the alias
+shown in **Settings → Connect** for all commands and configuration keys.
+For an existing connection, keep the alias you originally configured.
+
 1. Open **Settings → Connect**, or select
    **Connect an AI client** in the CAIPE Tour.
 2. Follow the setup for Codex, Claude Code, or OpenCode. The client opens CAIPE sign-in in

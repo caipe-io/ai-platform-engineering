@@ -129,7 +129,7 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       return successResponse({ tour_id: id, enabled: platformEnabled && body.enabled && enabledTours.includes(id), platform_enabled: platformEnabled, tours_enabled: body.enabled, enabled_tours: enabledTours, auto_start: false, eligible: true, state: savedState(existing, id) });
     }
     if (!platformEnabled || existing.preferences?.caipe_tour_enabled === false || !enabledTours.includes(id)) {
-      throw new ApiError("This CAIPE Tour is disabled", 403, "TOUR_DISABLED");
+      throw new ApiError("This tour is disabled", 403, "TOUR_DISABLED");
     }
     const previous = savedState(existing, id);
     const now = new Date().toISOString();

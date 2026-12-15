@@ -211,7 +211,7 @@ export async function validateBearerJWT(
     options.resource?.audience ?? options.linkedBot?.audience ?? (accepted.length === 0 ? undefined : accepted);
   const strict = options.primaryOnly || options.requireDirectOidcUser || !!options.resource || !!options.linkedBot;
 
-  if (strict && !audience) throw new Error("A CAIPE bearer audience must be configured");
+  if (strict && !audience) throw new Error("A bearer token audience must be configured");
 
   try {
     const { payload } = await jwtVerify(token, jwks, {

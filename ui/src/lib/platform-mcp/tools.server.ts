@@ -44,9 +44,9 @@ function tool(
 }
 
 export const PLATFORM_TOOLS = [
-  tool("whoami", "Show the signed-in CAIPE account used by this connection.", {}, []),
+  tool("whoami", "Show the signed-in account used by this connection.", {}, []),
   tool("list_platform_resources",
-    "Find resources accessible to the signed-in CAIPE user. Use rag_collection for knowledge bases and rag_web_source for visible web ingestion sources. The resource_id for each eligible owner_team is its slug. Use model to find available models.",
+    "Find resources accessible to the signed-in user. Use rag_collection for knowledge bases and rag_web_source for visible web ingestion sources. The resource_id for each eligible owner_team is its slug. Use model to find available models.",
     { kind: { ...resourceKind, enum: [...resourceKind.enum, "owner_team", "model"] }, query: { type: "string", maxLength: 100 },
       limit: { type: "integer", minimum: 1, maximum: 50 } }, ["kind"]),
   tool("inspect_platform_resource",
@@ -83,13 +83,13 @@ const handlers = new Map<string, { path: string; handle: ToolHandler }>([
 
 const toolErrors: Record<number, string> = {
   400: "Check the arguments and supported fields for this tool.",
-  401: "Reconnect to CAIPE and try again.",
-  403: "Your CAIPE user does not have the required access.",
+  401: "Reconnect and try again.",
+  403: "Your account does not have the required access.",
   404: "The resource or proposal is unavailable.",
   409: "The resource or proposal has changed. Inspect its current state before trying again.",
   413: "The change is too large. Submit a smaller change.",
   422: "The proposed configuration failed validation.",
-  429: "CAIPE is receiving too many requests. Try again later.",
+  429: "The server is receiving too many requests. Try again later.",
 };
 const ownerTeamHint = "Choose an eligible owner team with list_platform_resources(kind=owner_team). Set changes.owner_team_slug to its returned resource_id.";
 const proposalValidationErrors = {
@@ -120,16 +120,16 @@ const knowledgeAccessErrors: Record<string, string> = {
   FORBIDDEN_INGEST_CAPABILITY: "Your account does not have permission to ingest Knowledge Base sources.",
   RAG_COLLECTION_NOT_ACCESSIBLE: "Your account does not have permission to use this knowledge base.",
   DATASOURCE_PUBLISH_FORBIDDEN: "You need Search access to the datasources you add to this knowledge base.",
-  PLATFORM_DATASOURCE_SCOPE_NOT_REVIEWABLE: "Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in CAIPE.",
+  PLATFORM_DATASOURCE_SCOPE_NOT_REVIEWABLE: "Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in the app.",
   PLATFORM_BOT_REVIEW_LIMIT: "Provide a smaller change so the entire diff fits in this chat.",
-  PLATFORM_PRIVATE_REVIEW_REQUIRED: "Use a direct message or CAIPE chat to review prompt replacements and knowledge selections.",
+  PLATFORM_PRIVATE_REVIEW_REQUIRED: "Use a direct message or the app's chat to review prompt replacements and knowledge selections.",
 };
 
 function toolResult(data: unknown, isError = false) {
   const serialized = JSON.stringify(data);
   const text = Buffer.byteLength(serialized) <= 512 * 1024
     ? serialized
-    : JSON.stringify({ error: "The response is too large. Narrow your request or check the resource in CAIPE." });
+    : JSON.stringify({ error: "The response is too large. Narrow your request or check the resource in the app." });
   return { content: [{ type: "text", text }], isError: isError || text !== serialized };
 }
 
@@ -201,7 +201,7 @@ export async function callPlatformTool(name: string, input: JsonObject, context:
           return toolResult({ error: knowledgeAccessErrors[code], code, status: result.status }, true);
         }
       }
-      return toolResult({ error: toolErrors[result.status] ?? "CAIPE could not complete the request.", status: result.status }, true);
+      return toolResult({ error: toolErrors[result.status] ?? "The server could not complete the request.", status: result.status }, true);
     }
     const { data } = await result.json();
     if (isObject(data) && isPlatformChangeId(data.change_id)) {
@@ -239,6 +239,6 @@ export async function callPlatformTool(name: string, input: JsonObject, context:
     }
     return toolResult(data ?? null);
   } catch {
-    return toolResult({ error: "CAIPE could not complete the request.", status: 503 }, true);
+    return toolResult({ error: "The server could not complete the request.", status: 503 }, true);
   }
 }

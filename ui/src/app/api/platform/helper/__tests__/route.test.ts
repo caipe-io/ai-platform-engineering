@@ -90,7 +90,7 @@ jest.mock("@/lib/platform-changes.server", () => ({
     if (!mockEnable()) throw new ApiError("Disabled", 404);
   },
   platformActor: (_user: unknown, session: { sub: string }) => {
-    if (session.sub === "anonymous-local-dev") throw new ApiError("Sign in to CAIPE.", 401);
+    if (session.sub === "anonymous-local-dev") throw new ApiError("Sign in to use the helper.", 401);
     return { subject: session.sub };
   },
   parsePlatformResourceId: (id: string) => id,

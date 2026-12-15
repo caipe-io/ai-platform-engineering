@@ -1,3 +1,5 @@
+import { getConfig } from "@/lib/config";
+
 export type ProductTourId =
   | "workspace"
   | "add-model"
@@ -336,7 +338,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         target: PLATFORM_HELPER_TARGETS["add-agent"].target,
         href: "/dynamic-agents?tab=agents",
         action: "Open Agents",
-        description: "Choose Add agent, then Create CAIPE agent to open Agent Builder.",
+        get description() { return `Choose Add agent, then Create ${getConfig("appName")} agent to open Agent Builder.`; },
         points: [
           "Have a working model ready.",
           "Tools are optional for a basic conversation.",
@@ -464,7 +466,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
   },
   "platform-mcp": {
     title: "Connect an AI client",
-    description: "Use CAIPE from your coding agent.",
+    get description() { return `Use ${getConfig("appName")} from your coding agent.`; },
     icon: "server",
     steps: [
       {
@@ -474,7 +476,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         target: '[data-tour="platform-mcp-connect"]',
         href: "/settings/connect",
         action: "Open connection setup",
-        description: "Add the CAIPE MCP configuration to your client and sign in through your browser.",
+        get description() { return `Add the ${getConfig("appName")} MCP configuration to your client and sign in through your browser.`; },
         points: [
           "Your client refreshes access while the connection is authorized.",
         ],
@@ -482,11 +484,11 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
       {
         eyebrow: "Check the connection",
         icon: "chat",
-        title: "Confirm your CAIPE account",
+        get title() { return `Confirm your ${getConfig("appName")} account`; },
         target: PLATFORM_HELPER_TARGETS["platform-mcp-client-config"].target,
         href: PLATFORM_HELPER_TARGETS["platform-mcp-client-config"].href,
         action: "Open client configuration",
-        description: "Restart the client and ask which CAIPE account it is connected as.",
+        get description() { return `Restart the client and ask which ${getConfig("appName")} account it is connected as.`; },
         points: [
           "Paste the review command into the platform helper to apply a proposed change.",
         ],

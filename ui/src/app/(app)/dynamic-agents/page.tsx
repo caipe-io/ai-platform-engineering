@@ -2,6 +2,7 @@
 
 // assisted-by Codex Codex-sonnet-4-6
 
+import { getConfig } from "@/lib/config";
 import { AuthGuard } from "@/components/auth-guard";
 import { ConversationsTab } from "@/components/dynamic-agents/ConversationsTab";
 import { DynamicAgentsTab } from "@/components/dynamic-agents/DynamicAgentsTab";
@@ -166,7 +167,7 @@ function DynamicAgentsPageContent() {
   const modelsHref = hrefForTab("model-providers");
   const currentHref = hrefFor(new URLSearchParams(searchParams.toString()));
   const selectedResourceName = activeTab === "agents" && creatingAgent
-    ? "Create CAIPE Agent"
+    ? `Create ${getConfig("appName")} Agent`
     : activeTab === "agents" && selectedAgentId
     ? selectedAgentName
     : activeTab === "mcp-servers" && selectedServerId

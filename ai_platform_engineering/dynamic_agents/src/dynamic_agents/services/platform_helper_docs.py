@@ -140,7 +140,7 @@ def _references(guides: tuple[tuple[_Guide, str], ...], query: set[str]) -> list
 
 @tool
 async def search_caipe_documentation(query: str) -> dict[str, object]:
-    """Find official product guidance about CAIPE features, setup, and permissions."""
+    """Find official product guidance about features, setup, and permissions."""
     if not query.strip() or len(query) > 300:
         return {"error": "Use a nonempty documentation query of at most 300 characters."}
     query_terms = _terms(query)

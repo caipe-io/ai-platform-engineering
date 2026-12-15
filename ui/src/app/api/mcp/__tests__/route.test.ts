@@ -79,6 +79,22 @@ describe("Platform MCP transport", () => {
     expect(GET(new NextRequest("https://caipe.example.com/api/mcp", { headers: { Authorization: "Bearer example" } })).status).toBe(405);
   });
 
+  it("advertises the configured app name in MCP discovery and sign-in instructions", async () => {
+    process.env.APP_NAME = "Example App";
+
+    const initialized = await POST(request(rpc("initialize")));
+    expect(await initialized.json()).toMatchObject({
+      result: {
+        serverInfo: { name: "example-app-platform", title: "Example App MCP" },
+        instructions: expect.stringContaining("Example App Helper"),
+      },
+    });
+    expect(await metadata().json()).toMatchObject({ resource_name: "Example App MCP" });
+
+    const challenge = await POST(request(rpc("tools/list"), { token: "" }));
+    expect(await challenge.json()).toEqual({ error: "Sign in to Example App to use the MCP endpoint." });
+  });
+
   it("does not run a tool on a notification", async () => {
     const response = await POST(request({ jsonrpc: "2.0", method: "tools/call",
       params: { name: "propose_platform_change", arguments: { kind: "agent", operation: "create" } } }));

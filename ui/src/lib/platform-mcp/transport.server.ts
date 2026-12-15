@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { ApiError } from "@/lib/api-error";
 import { getAuthFromBearerOrSession } from "@/lib/api-middleware";
+import { getConfig } from "@/lib/config";
 import { readBodyWithLimit } from "@/lib/request-body";
 import {
   authenticatePlatformBot, isPlatformBotCall, isPlatformBotTool,
   PLATFORM_BOT_CHAT_HEADER, requireBotAgentOwner, resolvePlatformBotChatTicket,
 } from "@/lib/platform-mcp/bot-chat.server";
+import { platformMcpName } from "@/lib/platform-mcp/branding";
 import { PLATFORM_MCP_SCOPE, platformMcpOAuth, platformMcpOrigin } from "@/lib/platform-mcp/config";
 import { callPlatformTool, isObject, PLATFORM_TOOLS } from "@/lib/platform-mcp/tools.server";
 import { platformResourceRevision } from "@/lib/platform-resource-state.server";
@@ -28,7 +30,9 @@ function authenticationError(status: number, metadata?: string, oauthError?: str
   const challenge = metadata
     ? `Bearer resource_metadata="${metadata}", scope="${PLATFORM_MCP_SCOPE}"${oauthError ? `, error="${oauthError}"` : ""}`
     : 'Bearer realm="caipe-platform"';
-  return NextResponse.json({ error: status === 503 ? "Authentication is temporarily unavailable." : "Sign in to CAIPE to use the MCP endpoint." }, {
+  const message = status === 503 ? "Authentication is temporarily unavailable."
+    : `Sign in to ${getConfig("appName")} to use the MCP endpoint.`;
+  return NextResponse.json({ error: message }, {
     status,
     headers: { ...HEADERS, ...((status === 401 || oauthError === "insufficient_scope") && { "WWW-Authenticate": challenge }) },
   });
@@ -107,14 +111,16 @@ export async function platformMcpPost(request: NextRequest, internal = false) {
   const params = payload.params ?? {};
   if (!isObject(params)) return error(id, -32602, "Invalid parameters.");
   switch (payload.method) {
-    case "initialize":
+    case "initialize": {
+      const appName = getConfig("appName");
       return rpc(id, { result: {
         protocolVersion: typeof params.protocolVersion === "string" && SUPPORTED_PROTOCOLS.has(params.protocolVersion)
           ? params.protocolVersion : DEFAULT_PROTOCOL,
-        serverInfo: { name: "caipe-platform", title: "CAIPE Platform", version: "1.0.0" },
+        serverInfo: { name: `${platformMcpName(appName)}-platform`, title: `${appName} MCP`, version: "1.0.0" },
         capabilities: { tools: {} },
-        instructions: "Show the proposed changes inline. Apply only through an explicit human confirmation. Give the user the returned review_url to open in their signed-in browser. They can also paste the review command into CAIPE Helper if enabled.",
+        instructions: `Show the proposed changes inline. Apply only through an explicit human confirmation. Give the user the returned review_url to open in their signed-in browser. They can also paste the review command into ${appName} Helper if enabled.`,
       } });
+    }
     case "ping":
       return rpc(id, { result: {} });
     case "tools/list":

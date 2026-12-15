@@ -122,10 +122,10 @@ def handle_platform_review_action(
     bearer = linked_review_bearer(body, user_id, context)
   except Exception as exc:
     logger.warning("Could not verify Slack review identity (type={})", type(exc).__name__)
-    respond(text="CAIPE could not verify your linked Slack account.", response_type="ephemeral", replace_original=False)
+    respond(text=f"{APP_NAME} could not verify your linked Slack account.", response_type="ephemeral", replace_original=False)
     return
   if not bearer:
-    respond(text="Link your Slack account to CAIPE to decide this change.", response_type="ephemeral", replace_original=False)
+    respond(text=f"Link your Slack account to {APP_NAME} to decide this change.", response_type="ephemeral", replace_original=False)
     return
 
   outcome = submit_prompt_decision(

@@ -114,6 +114,35 @@ def test_prompt_decision_bypasses_model_and_uses_existing_linked_dm(
     decision.assert_not_called()
 
 
+@pytest.mark.parametrize(
+  ("lookup_error", "message"),
+  [
+    (None, "Link your Slack account to Example to decide this change."),
+    (RuntimeError("Example verification failure"), "Example could not verify your linked Slack account."),
+  ],
+)
+def test_slack_review_button_uses_configured_brand_when_account_needs_linking(
+  monkeypatch: pytest.MonkeyPatch, lookup_error: Exception | None, message: str,
+) -> None:
+  module = load_handler_module("actions", rbac_enabled=True)
+  action_id = next(action_id for action_id, decision in module.SLACK_REVIEW_ACTIONS.items() if decision == "approve")
+  block_id = f"{module.SLACK_REVIEW_BLOCK_PREFIX}chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  thread = "1700000000.000100"
+  body = {
+    "type": "block_actions",
+    "user": {"id": "U123"},
+    "container": {"channel_id": "C123", "message_ts": "1700000001.000200"},
+    "message": {"thread_ts": thread, "blocks": [{"type": "actions", "block_id": block_id}]},
+    "actions": [{"block_id": block_id, "action_id": action_id, "value": f"example-chat|{thread}|012345abcdef"}],
+  }
+  monkeypatch.setattr(module, "linked_review_bearer", MagicMock(return_value=None, side_effect=lookup_error))
+  respond = MagicMock()
+
+  module.handle_platform_review_action(MagicMock(), body, MagicMock(), {}, respond)
+
+  respond.assert_called_once_with(text=message, response_type="ephemeral", replace_original=False)
+
+
 @pytest.mark.parametrize("decision,status,label", [("approve", "applied", "✅ Applied"), ("reject", "cancelled", "❌ Rejected")])
 def test_slack_review_buttons_update_the_original_message_and_resume_the_turn(monkeypatch, decision, status, label) -> None:
   module = load_handler_module("actions", rbac_enabled=True)

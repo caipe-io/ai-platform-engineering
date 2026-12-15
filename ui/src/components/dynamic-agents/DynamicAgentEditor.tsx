@@ -1,5 +1,6 @@
 "use client";
 
+import { getConfig } from "@/lib/config";
 import { useTheme } from "@/components/theme-provider";
 import { isLightColorTheme } from "@/lib/color-theme";
 import { getErrorMessage } from "@/lib/error-utils";
@@ -355,7 +356,7 @@ function AdvancedStep({
     "schema-form": schemaPanel,
     "agent-delegation": (<CollapsibleSection
         title="Subagents"
-        description="Delegate work to CAIPE agents and registered A2A agents"
+        description={`Delegate work to ${getConfig("appName")} agents and registered A2A agents`}
         badge={`${subagents.length + remoteAgentCount} selected`}
         defaultExpanded
       >
@@ -1609,7 +1610,7 @@ export function DynamicAgentEditor({
     }
   };
 
-  // Each entry describes one reason the Create CAIPE Agent / Save Changes button is
+  // Each entry describes one reason the submit button is
   // disabled. We render `blockers[0]` next to the button so the user always
   // sees WHY they can't submit and on which step to fix it — previously the
   // button just went `disabled` with no explanation, which the user reported
@@ -1743,7 +1744,7 @@ export function DynamicAgentEditor({
                   ? `Edit Agent - ${agent?.name}`
                   : isCloning
                     ? "Clone Agent"
-                    : "Create CAIPE Agent"}
+                    : `Create ${getConfig("appName")} Agent`}
             </CardTitle>
             <CardDescription>
               {readOnly
@@ -3114,7 +3115,7 @@ export function DynamicAgentEditor({
             ) : isEditing ? (
               "Save Changes"
             ) : (
-              "Create CAIPE Agent"
+              `Create ${getConfig("appName")} Agent`
             )}
           </Button>
         )}

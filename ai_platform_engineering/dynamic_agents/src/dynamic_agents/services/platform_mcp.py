@@ -128,7 +128,7 @@ _PLATFORM_KNOWLEDGE_ACCESS_ERRORS = {
     "FORBIDDEN_INGEST_CAPABILITY": "Your account does not have permission to ingest Knowledge Base sources.",
     "RAG_COLLECTION_NOT_ACCESSIBLE": "Your account does not have permission to use this knowledge base.",
     "DATASOURCE_PUBLISH_FORBIDDEN": "You need Search access to the datasources you add to this knowledge base.",
-    "PLATFORM_PRIVATE_REVIEW_REQUIRED": "Use a direct message or CAIPE chat to review prompt replacements and knowledge selections.",
+    "PLATFORM_PRIVATE_REVIEW_REQUIRED": "Use a direct message or the web app's chat to review prompt replacements and knowledge selections.",
 }
 
 
@@ -192,7 +192,7 @@ prompt change you suggested, as requests for a proposal. One-time tasks use the
 current prompt. Inspect before proposing, preserve unrelated instructions and
 template variables, and pass the revision from the inspection. If the saved
 prompt is redacted or truncated, direct the user to the agent editor. Summarize
-the change after the proposal has a verified outcome. In CAIPE Chat the approval
+the change after the proposal has a verified outcome. In the web app's chat, the approval
 card pauses the turn and reports the outcome. Leave dependent steps paused if
 the proposal is discarded or expires. In a linked Slack or Webex direct message,
 the bot shows the diff and handles confirmation directly. The prompt
@@ -205,7 +205,7 @@ PLATFORM_BOT_MANAGEMENT_INSTRUCTIONS = """
 When the user explicitly asks for a persistent change, prepare a proposal before
 replying. Preparing it changes nothing and is how the bot asks for confirmation.
 In a shared channel, call propose_bot_platform_change directly with
-append_prompt_instruction for a new standing instruction. CAIPE captures the
+append_prompt_instruction for a new standing instruction. The tool captures the
 current prompt revision. Inspect other updates first and preserve unrelated
 settings. Prepare prompt replacements, datasource and collection selections,
 and collection membership changes in direct chat. Knowledge changes can
@@ -401,7 +401,7 @@ def build_platform_prompt_tools(base_url: str, agent_id: str) -> list[BaseTool]:
         revision = result.get("revision")
         prompt = resource.get("system_prompt") if isinstance(resource, dict) else None
         if not isinstance(prompt, str) or not isinstance(revision, str):
-            return {"error": "CAIPE did not return a viewable prompt. Check the agent editor."}
+            return {"error": "The saved prompt is unavailable here. Check the agent editor."}
         return {
             "system_prompt": prompt, "revision": revision,
             **{key: result[key] for key in ("editable", "configuration_source", "editor_path") if key in result},
@@ -428,7 +428,7 @@ def build_platform_prompt_tools(base_url: str, agent_id: str) -> list[BaseTool]:
             return result, None
         change_id = _pending_change_id(result)
         if change_id is None:
-            return {"error": "CAIPE Platform MCP did not return a pending proposal."}, None
+            return {"error": "The change tool did not return a pending proposal."}, None
         content = {"change_id": change_id, "status": "awaiting_review"}
         if not platform_bot_chat_ticket.get():
             return content, {"platform_proposal": content}
@@ -437,7 +437,7 @@ def build_platform_prompt_tools(base_url: str, agent_id: str) -> list[BaseTool]:
             not isinstance(code, str) or not _BOT_CONFIRMATION_CODE.fullmatch(code)
             or not isinstance(diff, str) or not diff.strip() or len(diff.encode()) > _BOT_DIFF_MAX_BYTES
         ):
-            return {"error": "CAIPE Platform MCP did not return a complete direct message review."}, None
+            return {"error": "The change tool did not return a complete direct message review."}, None
         return content, {"platform_proposal": {
             **content, "confirmation_code": code, "diff": diff,
             **({"slack_buttons": True} if result.get("slack_buttons") is True else {}),
@@ -506,7 +506,7 @@ def build_bot_platform_tools(base_url: str, agent_id: str) -> list[BaseTool]:
             change_id is None or not isinstance(code, str) or not _BOT_CONFIRMATION_CODE.fullmatch(code)
             or not isinstance(diff, str) or not diff.strip() or len(diff.encode()) > _BOT_DIFF_MAX_BYTES
         ):
-            return {"error": "CAIPE did not return a complete change review."}, None
+            return {"error": "The change tool did not return a complete review."}, None
         content = {"change_id": change_id, "status": "awaiting_review"}
         return content, {"platform_proposal": {
             **content, "confirmation_code": code, "diff": diff, "shared": result.get("shared") is True,
@@ -614,7 +614,7 @@ def build_platform_helper_tools(base_url: str, default_model: ModelConfig) -> li
             or not isinstance(review.get("expires_at"), str)
             or not isinstance(review.get("diff"), dict)
         ):
-            return {"error": "CAIPE Platform MCP did not return a complete review."}, None
+            return {"error": "The change tool did not return a complete review."}, None
         content = {"change_id": change_id, "status": "pending"}
         if isinstance(result.get("clone_from_agent_id"), str):
             content["clone_from_agent_id"] = result["clone_from_agent_id"]
@@ -635,12 +635,12 @@ def build_platform_helper_tools(base_url: str, default_model: ModelConfig) -> li
 
     @tool
     async def whoami() -> dict[str, Any]:
-        """Identify the signed-in CAIPE account and the Helper's model for this turn."""
+        """Identify the signed-in account and the Helper's model for this turn."""
         model = {"id": default_model.id, "provider": default_model.provider}
         identity = await _call_platform_mcp(base_url, "whoami", {})
         email = identity.get("email")
         if "error" in identity or not isinstance(email, str) or not email.strip():
-            return {"model": model, "account_error": "The signed-in CAIPE account could not be verified."}
+            return {"model": model, "account_error": "The signed-in account could not be verified."}
         account = {"email": email.strip()}
         name = identity.get("name")
         if isinstance(name, str) and name.strip():

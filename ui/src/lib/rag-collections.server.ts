@@ -198,7 +198,7 @@ export async function requireVisibleRagCollectionMembers(
   const readable = await searchableDatasourceIdsForCollectionPublishing(session, datasourceIds);
   if (datasourceIds.some((sourceId) => !readable.has(sourceId))) {
     throw new ApiError(
-      "Some datasource memberships are not visible to you. Edit the knowledge base in CAIPE.",
+      "Some datasource memberships are not visible to you. Edit the collection in Knowledge Bases.",
       403,
       "PLATFORM_COLLECTION_HIDDEN_MEMBERS",
     );

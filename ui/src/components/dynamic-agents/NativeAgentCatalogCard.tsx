@@ -1,5 +1,6 @@
 "use client";
 
+import { getConfig } from "@/lib/config";
 import { useRef, useState, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ export function NativeAgentCatalogCard({ agent, actions, status, onOpen, onChat,
   const identity = (decorative = false) => <AgentIdentity agent={agent} harnessId={agent.execution_harness_id} presentation={agent.presentation} decorative={decorative} />;
   const runtime = getAgentPresentation(agent.execution_harness_id, agent.presentation).label.replace(/^Execution harness: /, "");
   const access = ACCESS_LABELS[agent.catalog_relationship ?? (agent.visibility === "global" ? "global" : "available")];
-  const source = agent.config_driven ? "Deployment configuration" : agent.catalog_created_by_you ? "Created by you" : "Created in CAIPE";
+  const source = agent.config_driven ? "Deployment configuration" : agent.catalog_created_by_you ? "Created by you" : `Created in ${getConfig("appName")}`;
   const canEdit = !agent.config_driven && agent.permissions?.can_write === true;
   const subagents = (agent.subagents?.length || 0) + (agent.allowed_remote_agents?.length || 0);
   const actionError = error && <div role="alert" className="text-xs text-destructive">{error}<Button type="button" variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button></div>;

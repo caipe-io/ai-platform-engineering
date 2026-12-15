@@ -68,10 +68,10 @@ export async function describeHelperPage(
   const agentLabel = (id: string) => safeLabel(visible.find(agent => String(agent._id) === id)?.name, bearer) ?? "Selected agent unavailable";
   const modelId = safeLabel(data.platform_llm?.id, bearer);
   const provider = safeLabel(data.platform_llm?.provider, bearer);
-  const helperName = safeLabel(getConfig("appName"), bearer) ?? "CAIPE";
+  const appName = safeLabel(getConfig("appName"), bearer);
   const fields = [
     {
-      label: `Show the ${helperName} helper`,
+      label: appName ? `Show the ${appName} helper` : "Show the helper",
       current: data.platform_helper_available ? (data.platform_helper_enabled ? "On" : "Off") : "Unavailable in this deployment",
       allowed: "On or Off when Platform MCP is enabled.",
     },

@@ -715,7 +715,7 @@ it("requires an explicit owner team and rejects user-only visibility for agent c
   const missing = await propose(request(ROUTE, { ...clone, changes: fields }));
   expect(await missing.json()).toEqual({ error: "Choose an eligible owner team before proposing a new agent." });
   const privateCopy = await propose(request(ROUTE, { ...clone, changes: { ...fields, visibility: "private" } }));
-  expect(await privateCopy.json()).toEqual({ error: "CAIPE creates team-owned agents through this flow. User-only visibility is unavailable." });
+  expect(await privateCopy.json()).toEqual({ error: "New agents are team-owned in this flow. User-only visibility is unavailable." });
   expect(mockInsert).not.toHaveBeenCalled();
 });
 

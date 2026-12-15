@@ -961,7 +961,7 @@ export function SetupWizardDialog({
                                   {!deployed && (
                                     <details className="mt-2 text-xs">
                                       <summary className="cursor-pointer text-primary">How to enable</summary>
-                                      <p className="mt-2 leading-relaxed text-muted-foreground">Ask your deployment administrator to enable this feature, then restart or redeploy CAIPE UI. {feature.deployment}</p>
+                                      <p className="mt-2 leading-relaxed text-muted-foreground">Ask your deployment administrator to enable this feature, then restart or redeploy the UI. {feature.deployment}</p>
                                       <a className="mt-2 inline-flex items-center gap-1 text-primary hover:underline" href={feature.docs} target="_blank" rel="noreferrer">Read deployment guide<ExternalLink className="h-3 w-3" /><span className="sr-only"> (opens in a new tab)</span></a>
                                     </details>
                                   )}
@@ -987,7 +987,7 @@ export function SetupWizardDialog({
                     <div className="space-y-4">
                       <div>
                         <h3 className="text-lg font-semibold">Which AI should your agent use?</h3>
-                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">A model is the AI that reads your messages and writes your agent’s replies. This choice applies to the starter agent, not to every agent in CAIPE.</p>
+                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">A model is the AI that reads your messages and writes your agent’s replies. This choice applies to the starter agent, not to every agent in {getConfig("appName")}.</p>
                       </div>
                       {models.length > 0 ? (
                         <div className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-5">
@@ -1227,7 +1227,7 @@ export function SetupWizardDialog({
                           className="mt-1 h-4 w-4 accent-primary"
                         />
                       </label>
-                      {!mcpServers.some((server) => server._id === "knowledge-base") && <p className="rounded-lg bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">Knowledge search is not available yet. Ask your administrator to deploy RAG and register the knowledge-base MCP server. <a href="https://caipe.io/docs/" target="_blank" rel="noreferrer" className="text-primary hover:underline">Open CAIPE documentation</a>, or continue without knowledge search.</p>}
+                      {!mcpServers.some((server) => server._id === "knowledge-base") && <p className="rounded-lg bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">Knowledge search is not available yet. Ask your administrator to deploy RAG and register the knowledge-base MCP server. <a href="https://caipe.io/docs/" target="_blank" rel="noreferrer" className="text-primary hover:underline">Open documentation</a>, or continue without knowledge search.</p>}
                       </div>}
                       {contextSection === "tools" && (
                       <div>
@@ -1490,7 +1490,7 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
                     {payload.state.status === "not_started" ? "Start setup" : payload.state.status === "completed" ? "Run setup again" : "Resume setup"}
                     <ChevronRight className="ml-2 h-4 w-4" />
                   </Button>
-                  {tourPolicy.loaded && tourPolicy.platformEnabled && tourPolicy.enabled && tourPolicy.enabledTours.includes("workspace") && <Button variant="ghost" onClick={() => requestProductTour(true)}><Compass className="mr-2 h-4 w-4" />Take CAIPE Tour</Button>}
+                  {tourPolicy.loaded && tourPolicy.platformEnabled && tourPolicy.enabled && tourPolicy.enabledTours.includes("workspace") && <Button variant="ghost" onClick={() => requestProductTour(true)}><Compass className="mr-2 h-4 w-4" />Take {getConfig("appName")} Tour</Button>}
                 </div>
                 <p className="flex items-center gap-2 text-xs text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-primary" />{setupStatusLabel(payload.state.status)} · Your progress is saved. Leave whenever you like.</p>
               </div>

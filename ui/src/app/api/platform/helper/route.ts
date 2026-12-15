@@ -119,7 +119,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     bearer_hash: opaqueSecretDigest(accessToken),
     subject: actor.subject,
     model,
-    app_name: getConfig("appName").trim().slice(0, 100) || "CAIPE",
+    app_name: getConfig("appName").trim().slice(0, 100) || "Platform",
     ...(resumeId ? { resume_change_id: resumeId } : { message: screenText(message).slice(0, MAX_MESSAGE_LENGTH) }),
     ...(images.length > 0 && { files: images.map(({ name, mime_type, data }) => ({ name, mime_type, data })) }),
     conversation_id,

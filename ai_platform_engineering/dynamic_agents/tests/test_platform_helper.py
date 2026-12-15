@@ -1,4 +1,4 @@
-"""The CAIPE browser helper owns its runtime and checkpoint namespace."""
+"""The browser helper owns its runtime and checkpoint namespace."""
 
 import asyncio
 import json
@@ -79,6 +79,8 @@ def test_admission_consumes_ticket_with_exact_verified_identity_and_expiry() -> 
     assert config.is_system and config.model == MODEL
     assert config.name == "Example Workspace Helper"
     assert config.system_prompt.startswith("You are the Example Workspace Helper.")
+    assert "Call whoami for questions about the signed-in account" in config.system_prompt
+    assert "search the product documentation" in config.system_prompt
     assert "50 results per list call" in config.system_prompt
     assert not config.allowed_tools and not config.allowed_remote_agents
     assert not config.interrupt_on
@@ -113,7 +115,7 @@ def test_helper_context_includes_only_allowlisted_advisory_chat_issues() -> None
 
 def test_helper_admission_requires_verified_browser_identity_and_only_accepts_ticket() -> None:
     db = MagicMock()
-    with pytest.raises(HTTPException):
+    with pytest.raises(HTTPException, match="A verified web session is required."):
         asyncio.run(admit_platform_helper_turn(db, PlatformHelperAdmission(ticket=TICKET), USER, None))
     db.__getitem__.assert_not_called()
     with pytest.raises(ValidationError):

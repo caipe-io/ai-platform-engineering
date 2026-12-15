@@ -503,7 +503,7 @@ async def test_helper_whoami_distinguishes_unverified_account_from_model(
     try:
         assert await whoami.ainvoke({}) == {
             "model": {"id": "example-model", "provider": "example-provider"},
-            "account_error": "The signed-in CAIPE account could not be verified.",
+            "account_error": "The signed-in account could not be verified.",
         }
     finally:
         platform_chat_token.reset(token)
