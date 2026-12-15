@@ -29,7 +29,12 @@ jest.mock("@/lib/platform-changes.server", () => ({
 jest.mock("@/lib/slack-suggestion-route.server", () => ({
   resolveSlackSuggestionRoute: (...args: unknown[]) => mockRoute(...args),
   appendSlackSuggestionRouteInstruction: (...args: unknown[]) => mockAppend(...args),
-  slackSuggestionRouteInstructionApplied: (...args: unknown[]) => mockReceipt(...args),
+  readSlackSuggestionRouteReceipt: (...args: unknown[]) => mockReceipt(...args),
+}));
+jest.mock("@/lib/webex-suggestion-route.server", () => ({
+  resolveWebexSuggestionRoute: (...args: unknown[]) => mockRoute(...args),
+  appendWebexSuggestionRouteInstruction: (...args: unknown[]) => mockAppend(...args),
+  readWebexSuggestionRouteReceipt: (...args: unknown[]) => mockReceipt(...args),
 }));
 jest.mock("@/lib/feedback-suggestions.server", () => ({
   suggestionCollection: async () => ({
@@ -61,7 +66,7 @@ beforeEach(() => {
   mockOwner.mockResolvedValue(agent);
   mockRoute.mockResolvedValue(route);
   mockAppend.mockResolvedValue(true);
-  mockReceipt.mockResolvedValue(false);
+  mockReceipt.mockResolvedValue(undefined);
   mockPropose.mockResolvedValue({ change_id: "change" });
 });
 afterEach(() => { process.env = env; });
@@ -105,10 +110,30 @@ it("applies exactly the owner's channel edit even with MCP off, and reconciles a
   expect((await post(input)).status).toBe(200);
   expect(mockAppend).toHaveBeenCalledWith(route, input.instruction, "owner", row._id);
   expect(mockUpdate.mock.calls[0][1].$set).toMatchObject({ status: "applied", instruction: input.instruction });
-  mockReceipt.mockResolvedValue(true);
+  mockReceipt.mockResolvedValue({ id: row._id, instruction: input.instruction });
   expect((await post(input)).status).toBe(200);
   expect(mockAppend).toHaveBeenCalledTimes(1);
   expect(mockPropose).not.toHaveBeenCalled();
+});
+
+it.each(["slack", "webex"])("reconciles the actual %s edit after a failed status write and rejects different text", async (source) => {
+  mockFindOne.mockResolvedValue({ ...row, source, botId: "primary" });
+  const input = await decision();
+  mockUpdate.mockRejectedValueOnce(new ApiError("Write unavailable", 503));
+  expect((await post(input)).status).toBe(503);
+
+  mockReceipt.mockResolvedValue({ id: row._id, instruction: input.instruction });
+  expect((await post({ ...input, instruction: "Include a short example." })).status).toBe(409);
+  expect(mockUpdate.mock.calls[1][1].$set).toEqual({ status: "applied", instruction: input.instruction });
+  expect(mockAppend).toHaveBeenCalledTimes(1);
+});
+
+it("does not claim success or change the draft when a legacy receipt has no verifiable instruction", async () => {
+  const input = await decision();
+  mockReceipt.mockResolvedValue({ id: row._id, instruction: null });
+  expect((await post(input)).status).toBe(409);
+  expect(mockUpdate.mock.calls[0][1].$set).toEqual({ status: "applied" });
+  expect(mockAppend).not.toHaveBeenCalled();
 });
 
 it("keeps an undecided global diff discoverable without exposing correction text in list results", async () => {
@@ -152,7 +177,10 @@ it("recovers a committed proposal if the suggestion status update fails", async 
   expect((await post(input)).status).toBe(503);
   const reserved = mockUpdate.mock.calls[0][1].$set;
   mockFindOne.mockResolvedValue({ ...row, ...reserved });
-  mockReadProposal.mockResolvedValue({ kind: "agent", resource_id: row.agentId, status: "pending" });
+  mockReadProposal.mockResolvedValue({
+    kind: "agent", operation: "update", resource_id: row.agentId, status: "pending",
+    diff: { system_prompt: { before: agent.system_prompt, after: agent.system_prompt + "\n\n" + input.instruction } },
+  });
   expect((await (await post(input)).json()).data.changeId).toBe(reserved.changeId);
   expect(mockPropose).toHaveBeenCalledTimes(1);
   expect(mockUpdate.mock.calls[2][1].$set.status).toBe("proposed");
@@ -167,6 +195,35 @@ it("reuses a reservation if proposal creation fails before the insert", async ()
   mockReadProposal.mockRejectedValueOnce(new ApiError("Missing", 404));
   expect((await (await post(input)).json()).data.changeId).toBe(reserved.changeId);
   expect(mockPropose.mock.calls[1][1]).toBe(mockPropose.mock.calls[0][1]);
+  expect(mockUpdate).toHaveBeenCalledTimes(2);
+});
+
+it("does not replace a reservation after an ambiguous proposal write", async () => {
+  const input = await decision("propose_global");
+  mockPropose.mockRejectedValueOnce(new ApiError("Write unavailable", 503));
+  expect((await post(input)).status).toBe(503);
+  expect(mockUpdate.mock.calls[0][0]).toMatchObject({ changeId: { $exists: false } });
+  mockFindOne.mockResolvedValue({ ...row, ...mockUpdate.mock.calls[0][1].$set });
+  mockReadProposal.mockRejectedValue(new ApiError("Missing", 404));
+
+  expect((await post({ ...input, instruction: "Include a short example." })).status).toBe(409);
+  expect((await post({ ...input, action: "dismiss" })).status).toBe(409);
+  expect((await post({ ...input, action: "apply_channel" })).status).toBe(409);
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(mockPropose).toHaveBeenCalledTimes(1);
+  expect(mockAppend).not.toHaveBeenCalled();
+});
+
+it("rejects a saved proposal whose prompt differs from its reservation", async () => {
+  const input = await decision("propose_global");
+  mockFindOne.mockResolvedValue({ ...row, changeId: "change", instruction: input.instruction });
+  mockReadProposal.mockResolvedValue({
+    kind: "agent", operation: "update", resource_id: row.agentId, status: "pending",
+    diff: { system_prompt: { before: agent.system_prompt, after: agent.system_prompt + "\n\nInclude a short example." } },
+  });
+  expect((await post(input)).status).toBe(409);
+  expect(mockUpdate).not.toHaveBeenCalled();
+  expect(mockPropose).not.toHaveBeenCalled();
 });
 
 it("dismisses without a write to either target", async () => {

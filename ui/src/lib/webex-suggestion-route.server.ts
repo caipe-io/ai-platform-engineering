@@ -6,7 +6,7 @@ import { readOpenFgaTuples } from "@/lib/rbac/openfga";
 import { webexBotInstallationAgentTuple } from "@/lib/rbac/webex-bot-openfga";
 import { webexWorkspaceRef } from "@/lib/rbac/webex-space-grant-store";
 import type { WebexSpaceAgentRouteDocument } from "@/lib/rbac/webex-space-route-store";
-import { pendingRouteSuggestionReceipts } from "@/lib/route-suggestion-receipts.server";
+import { pendingRouteSuggestionReceipts, routeSuggestionReceipt, type RouteSuggestionReceipt } from "@/lib/route-suggestion-receipts.server";
 import { callWebexBotAdmin } from "@/lib/webex-bot-admin";
 import { WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH } from "@/types/webex-rebac";
 
@@ -38,7 +38,7 @@ async function loadWebexSuggestionRoute(
   spaceId: string,
   agentId: string,
   botId: string,
-): Promise<{ route: WebexSuggestionRoute; receiptIds?: string[] } | null> {
+): Promise<{ route: WebexSuggestionRoute; receipts?: RouteSuggestionReceipt[] } | null> {
   const key = routeKey(workspaceId, spaceId, agentId, botId);
   if (!key) return null;
   const collection = await getRbacCollection<WebexSpaceAgentRouteDocument>("webexSpaceAgentRoutes");
@@ -67,7 +67,7 @@ async function loadWebexSuggestionRoute(
       channel_instructions: route.channel_instructions ?? "",
       revision: route.suggestion_revision,
     },
-    receiptIds: route.applied_suggestion_ids,
+    receipts: route.applied_suggestion_ids,
   };
 }
 
@@ -92,20 +92,21 @@ export async function reloadWebexSuggestionRoute(workspaceId: string, spaceId: s
   }
 }
 
-export async function webexSuggestionRouteInstructionApplied(
+export async function readWebexSuggestionRouteReceipt(
   workspaceId: string,
   spaceId: string,
   agentId: string,
   botId: string,
   suggestionId: string,
-): Promise<boolean> {
+) {
   const key = routeKey(workspaceId, spaceId, agentId, botId);
-  if (!key) return false;
+  if (!key) return undefined;
   const collection = await getRbacCollection<WebexSpaceAgentRouteDocument>("webexSpaceAgentRoutes");
-  return Boolean(await collection.findOne(
-    { ...key, applied_suggestion_ids: suggestionId },
-    { projection: { _id: 1 } },
-  ));
+  const route = await collection.findOne(
+    { ...key, $or: [{ applied_suggestion_ids: suggestionId }, { "applied_suggestion_ids.id": suggestionId }] },
+    { projection: { applied_suggestion_ids: 1 } },
+  );
+  return routeSuggestionReceipt(route?.applied_suggestion_ids, suggestionId);
 }
 
 export async function appendWebexSuggestionRouteInstruction(
@@ -115,21 +116,22 @@ export async function appendWebexSuggestionRouteInstruction(
   suggestionId: string,
 ): Promise<boolean> {
   const { workspace_id, space_id, agent_id, bot_id } = route;
-  const receiptExists = () => webexSuggestionRouteInstructionApplied(workspace_id, space_id, agent_id, bot_id, suggestionId);
-  if (await receiptExists()) return true;
+  const readReceipt = () => readWebexSuggestionRouteReceipt(workspace_id, space_id, agent_id, bot_id, suggestionId);
+  const text = instruction.trim();
+  const receipt = await readReceipt();
+  if (receipt) return receipt.instruction === text;
 
   const binding = await loadWebexSuggestionRoute(workspace_id, space_id, agent_id, bot_id);
-  if (!binding || binding.route.revision !== route.revision) return receiptExists();
+  if (!binding || binding.route.revision !== route.revision) return (await readReceipt())?.instruction === text;
   const current = binding.route;
 
-  const text = instruction.trim();
   if (!text) throw new ApiError("Space instruction is required", 400);
   const channelInstructions = [current.channel_instructions.trim(), text].filter(Boolean).join("\n\n");
   if (channelInstructions.length > WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH) {
     throw new ApiError(`Space instructions exceed ${WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH} characters`, 409);
   }
 
-  const receipts = await pendingRouteSuggestionReceipts(binding.receiptIds);
+  const receipts = await pendingRouteSuggestionReceipts(binding.receipts);
   const collection = await getRbacCollection<WebexSpaceAgentRouteDocument>("webexSpaceAgentRoutes");
   const result = await collection.updateOne(
     {
@@ -142,6 +144,7 @@ export async function appendWebexSuggestionRouteInstruction(
       feedback_suggestions: true,
       suggestion_revision: current.revision,
       applied_suggestion_ids: { $ne: suggestionId },
+      "applied_suggestion_ids.id": { $ne: suggestionId },
     },
     {
       $set: {
@@ -149,11 +152,11 @@ export async function appendWebexSuggestionRouteInstruction(
         suggestion_revision: randomUUID(),
         updated_by: actor,
         updated_at: new Date().toISOString(),
-        applied_suggestion_ids: [...receipts, suggestionId],
+        applied_suggestion_ids: [...receipts, { id: suggestionId, instruction: text }],
       },
     },
   );
-  if (result.modifiedCount !== 1) return receiptExists();
+  if (result.modifiedCount !== 1) return (await readReceipt())?.instruction === text;
   await reloadWebexSuggestionRoute(current.workspace_id, current.space_id, current.bot_id);
   return true;
 }

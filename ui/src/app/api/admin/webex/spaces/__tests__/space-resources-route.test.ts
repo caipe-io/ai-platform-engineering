@@ -146,6 +146,9 @@ function matchesFilter(row: Record<string, unknown>, filter: Record<string, unkn
     if (value && typeof value === "object" && "$nin" in (value as object)) {
       return !(value as { $nin: unknown[] }).$nin.includes(row[key]);
     }
+    if (value && typeof value === "object" && "$exists" in (value as object)) {
+      return Object.hasOwn(row, key) === (value as { $exists: boolean }).$exists;
+    }
     if (key.includes(".")) {
       const resolved = key.split(".").reduce<unknown>((acc, part) => {
         if (acc && typeof acc === "object") {
@@ -231,6 +234,11 @@ function createMockCollection(rows: Record<string, unknown>[]) {
         if (update.$set) Object.assign(row, update.$set);
       }
       return { matchedCount: matching.length, modifiedCount: matching.length };
+    }),
+    replaceOne: jest.fn(async (filter: Record<string, unknown>, replacement: Record<string, unknown>) => {
+      const index = rows.findIndex((candidate) => matchesFilter(candidate, filter));
+      if (index >= 0) rows[index] = replacement;
+      return { matchedCount: index >= 0 ? 1 : 0 };
     }),
     deleteOne: jest.fn(async (filter: Record<string, unknown>) => {
       const index = rows.findIndex((candidate) => matchesFilter(candidate, filter));
@@ -1079,6 +1087,86 @@ describe("Webex space ReBAC resource APIs", () => {
         channel_instructions: initialRoute.channel_instructions,
         applied_suggestion_ids: initialRoute.applied_suggestion_ids,
       });
+    });
+
+    it.each([
+      ["rebind", "PUT", { routes: [{ agent_id: "secondary-agent" }] }],
+      ["empty update", "PUT", { routes: [] }],
+      ["delete", "DELETE", { agent_id: initialRoute.agent_id }],
+    ] as const)("rejects a stale %s after a concurrent clear", async (_label, method, body) => {
+      const handlers = await import("../[workspaceId]/[spaceId]/routes/route");
+      const update = collection.updateOne.getMockImplementation()!;
+      collection.updateOne.mockImplementationOnce(async (...args) => {
+        const cleared = await handlers.PATCH(request(url, {
+          method: "PATCH",
+          body: JSON.stringify({
+            agent_id: initialRoute.agent_id,
+            suggestion_revision: initialRoute.suggestion_revision,
+            clear_channel_instructions: true,
+          }),
+        }), context());
+        expect(cleared.status).toBe(200);
+        return update(...args);
+      });
+
+      expect((await handlers[method](request(url, { method, body: JSON.stringify(body) }), context())).status).toBe(409);
+      expect(collection.rows).toHaveLength(1);
+      expect(collection.rows[0]).toMatchObject({ agent_id: initialRoute.agent_id, status: "active" });
+      expect(collection.rows[0]).not.toHaveProperty("channel_instructions");
+      expect(mockWriteOpenFgaTuples).not.toHaveBeenCalled();
+    });
+
+    it("leaves a successful clear intact when an earlier same-binding update fails", async () => {
+      const { PATCH, PUT } = await import("../[workspaceId]/[spaceId]/routes/route");
+      mockWriteOpenFgaTuples.mockImplementationOnce(async () => {
+        const cleared = await PATCH(request(url, {
+          method: "PATCH",
+          body: JSON.stringify({
+            agent_id: initialRoute.agent_id,
+            suggestion_revision: collection.rows[0].suggestion_revision,
+            clear_channel_instructions: true,
+          }),
+        }), context());
+        expect(cleared.status).toBe(200);
+        throw new Error("OpenFGA unavailable");
+      });
+
+      const updated = await PUT(request(url, {
+        method: "PUT", body: JSON.stringify({ routes: [{ agent_id: initialRoute.agent_id }] }),
+      }), context());
+      expect(updated.status).toBe(502);
+      expect(collection.rows[0]).not.toHaveProperty("channel_instructions");
+    });
+
+    it.each([
+      ["PUT", { routes: [] }],
+      ["DELETE", { agent_id: initialRoute.agent_id }],
+    ] as const)("does not restore a binding after a newer deletion succeeds during %s", async (method, body) => {
+      const handlers = await import("../[workspaceId]/[spaceId]/routes/route");
+      mockWriteOpenFgaTuples.mockImplementationOnce(async () => {
+        const deleted = await handlers.DELETE(request(url, {
+          method: "DELETE", body: JSON.stringify({ agent_id: initialRoute.agent_id }),
+        }), context());
+        expect(deleted.status).toBe(200);
+        throw new Error("OpenFGA unavailable");
+      });
+
+      expect((await handlers[method](request(url, { method, body: JSON.stringify(body) }), context())).status).toBe(502);
+      expect(collection.rows).toHaveLength(0);
+    });
+
+    it("restores an unchanged legacy binding after a failed deletion", async () => {
+      collection.rows[0]._id = "example-legacy-route-id";
+      mockWriteOpenFgaTuples.mockRejectedValueOnce(new Error("OpenFGA unavailable"));
+      const { DELETE } = await import("../[workspaceId]/[spaceId]/routes/route");
+
+      const deleted = await DELETE(request(url, {
+        method: "DELETE", body: JSON.stringify({ agent_id: initialRoute.agent_id }),
+      }), context());
+      expect(deleted.status).toBe(502);
+      expect(collection.rows).toEqual([{
+        ...initialRoute, _id: "example-legacy-route-id", suggestion_revision: expect.any(String),
+      }]);
     });
 
     it("clears instructions only once for a given revision and retains approval receipts", async () => {

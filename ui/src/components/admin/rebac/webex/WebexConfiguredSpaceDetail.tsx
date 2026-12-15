@@ -181,6 +181,7 @@ function WebexRouteEditorDialog({
               ariaLabel="Dynamic Agent"
               value={draft.agentId}
               onChange={(value) => {
+                if (value === draft.agentId) return;
                 setDraft({
                   agentId: value,
                   feedbackSuggestions: value === editingRoute?.agent_id && editingRoute.feedback_suggestions === true,

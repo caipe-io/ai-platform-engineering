@@ -5,8 +5,8 @@ import { getBySub } from "@/lib/service-accounts";
 import { callSlackBotAdmin } from "@/lib/slack-bot-admin";
 import {
   appendSlackSuggestionRouteInstruction,
+  readSlackSuggestionRouteReceipt,
   resolveSlackSuggestionRoute,
-  slackSuggestionRouteInstructionApplied,
 } from "@/lib/slack-suggestion-route.server";
 import { SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH } from "@/types/slack-rebac";
 
@@ -103,10 +103,11 @@ it("rejects routes without an active service account or a channel grant", async 
 
 it("keeps an old pending receipt after 100 approvals and prunes finalized or expired receipts", async () => {
   const pending = "example-pending-suggestion";
+  const oldReceipt = { id: pending, instruction: "Use short headings." };
   const approvedIds = [pending, ...Array.from({ length: 99 }, (_, index) => `example-suggestion-${index}`)];
   mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
     ...route,
-    applied_suggestion_ids: approvedIds,
+    applied_suggestion_ids: [oldReceipt, ...approvedIds.slice(1)],
   });
   mockFindSuggestions.mockReturnValue({ toArray: async () => [{ _id: pending }] });
   mockUpdateOne.mockResolvedValue({ modifiedCount: 1 });
@@ -127,13 +128,14 @@ it("keeps an old pending receipt after 100 approvals and prunes finalized or exp
       "execution_identity.service_account_sub": account,
       suggestion_revision: revision,
       applied_suggestion_ids: { $ne: suggestion },
+      "applied_suggestion_ids.id": { $ne: suggestion },
     }),
     expect.objectContaining({
       $set: expect.objectContaining({
         channel_instructions: "Use short headings.\n\nCite supporting material.",
         updated_by: actor,
         suggestion_revision: expect.any(String),
-        applied_suggestion_ids: [pending, suggestion],
+        applied_suggestion_ids: [oldReceipt, { id: suggestion, instruction: "Cite supporting material." }],
       }),
     }),
   );
@@ -144,9 +146,7 @@ it("keeps an old pending receipt after 100 approvals and prunes finalized or exp
   }));
 
   const persisted = mockUpdateOne.mock.calls[0][1].$set;
-  mockFindOne.mockImplementation(async ({ applied_suggestion_ids }) =>
-    persisted.applied_suggestion_ids.includes(applied_suggestion_ids) ? { _id: "example-route" } : null,
-  );
+  mockFindOne.mockResolvedValue({ applied_suggestion_ids: persisted.applied_suggestion_ids });
   await expect(appendSlackSuggestionRouteInstruction(
     { ...snapshot, revision: persisted.suggestion_revision }, "Use short headings.", actor, pending,
   )).resolves.toBe(true);
@@ -161,10 +161,23 @@ it("does not overwrite a concurrent route edit or apply the same suggestion agai
   expect(callSlackBotAdmin).not.toHaveBeenCalled();
 
   mockUpdateOne.mockClear();
-  mockFindOne.mockResolvedValue({ _id: "example-route" });
-  await expect(slackSuggestionRouteInstructionApplied(key.workspace_id, key.channel_id, key.agent_id, suggestion)).resolves.toBe(true);
+  const receipt = { id: suggestion, instruction: "Add a summary." };
+  mockFindOne.mockResolvedValue({ applied_suggestion_ids: [receipt] });
+  await expect(readSlackSuggestionRouteReceipt(key.workspace_id, key.channel_id, key.agent_id, suggestion)).resolves.toEqual(receipt);
   await expect(appendSlackSuggestionRouteInstruction(snapshot, "Add a summary.", actor, suggestion)).resolves.toBe(true);
-  expect(mockFindOne).toHaveBeenLastCalledWith({ ...key, applied_suggestion_ids: suggestion }, { projection: { _id: 1 } });
+  await expect(appendSlackSuggestionRouteInstruction(snapshot, "Add a title.", actor, suggestion)).resolves.toBe(false);
+  expect(mockFindOne).toHaveBeenLastCalledWith({
+    ...key, $or: [{ applied_suggestion_ids: suggestion }, { "applied_suggestion_ids.id": suggestion }],
+  }, { projection: { applied_suggestion_ids: 1 } });
+  expect(mockUpdateOne).not.toHaveBeenCalled();
+});
+
+it("recognizes legacy receipt IDs but cannot confirm their instruction", async () => {
+  mockFindOne.mockResolvedValue({ applied_suggestion_ids: [suggestion] });
+
+  await expect(readSlackSuggestionRouteReceipt(key.workspace_id, key.channel_id, key.agent_id, suggestion))
+    .resolves.toEqual({ id: suggestion, instruction: null });
+  await expect(appendSlackSuggestionRouteInstruction(snapshot, "Add a summary.", actor, suggestion)).resolves.toBe(false);
   expect(mockUpdateOne).not.toHaveBeenCalled();
 });
 

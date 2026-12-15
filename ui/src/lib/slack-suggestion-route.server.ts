@@ -4,7 +4,7 @@ import { ApiError } from "@/lib/api-error";
 import { getRbacCollection } from "@/lib/rbac/mongo-collections";
 import { readOpenFgaTuples } from "@/lib/rbac/openfga";
 import type { SlackChannelAgentRouteDocument } from "@/lib/rbac/slack-channel-route-store";
-import { pendingRouteSuggestionReceipts } from "@/lib/route-suggestion-receipts.server";
+import { pendingRouteSuggestionReceipts, routeSuggestionReceipt, type RouteSuggestionReceipt } from "@/lib/route-suggestion-receipts.server";
 import { getBySub } from "@/lib/service-accounts";
 import { callSlackBotAdmin } from "@/lib/slack-bot-admin";
 import { SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH } from "@/types/slack-rebac";
@@ -34,7 +34,7 @@ async function loadSlackSuggestionRoute(
   workspaceId: string,
   channelId: string,
   agentId: string,
-): Promise<{ route: SlackSuggestionRoute; receiptIds?: string[] } | null> {
+): Promise<{ route: SlackSuggestionRoute; receipts?: RouteSuggestionReceipt[] } | null> {
   const key = routeKey(workspaceId, channelId, agentId);
   if (!key) return null;
   const collection = await getRbacCollection<SlackChannelAgentRouteDocument>("slackChannelAgentRoutes");
@@ -66,7 +66,7 @@ async function loadSlackSuggestionRoute(
       channel_instructions: route.channel_instructions ?? "",
       revision: route.suggestion_revision,
     },
-    receiptIds: route.applied_suggestion_ids,
+    receipts: route.applied_suggestion_ids,
   };
 }
 
@@ -90,19 +90,20 @@ export async function reloadSlackSuggestionRoute(workspaceId: string, channelId:
   }
 }
 
-export async function slackSuggestionRouteInstructionApplied(
+export async function readSlackSuggestionRouteReceipt(
   workspaceId: string,
   channelId: string,
   agentId: string,
   suggestionId: string,
-): Promise<boolean> {
+) {
   const key = routeKey(workspaceId, channelId, agentId);
-  if (!key) return false;
+  if (!key) return undefined;
   const collection = await getRbacCollection<SlackChannelAgentRouteDocument>("slackChannelAgentRoutes");
-  return Boolean(await collection.findOne(
-    { ...key, applied_suggestion_ids: suggestionId },
-    { projection: { _id: 1 } },
-  ));
+  const route = await collection.findOne(
+    { ...key, $or: [{ applied_suggestion_ids: suggestionId }, { "applied_suggestion_ids.id": suggestionId }] },
+    { projection: { applied_suggestion_ids: 1 } },
+  );
+  return routeSuggestionReceipt(route?.applied_suggestion_ids, suggestionId);
 }
 
 export async function appendSlackSuggestionRouteInstruction(
@@ -112,23 +113,24 @@ export async function appendSlackSuggestionRouteInstruction(
   suggestionId: string,
 ): Promise<boolean> {
   const { workspace_id, channel_id, agent_id } = route;
-  const receiptExists = () => slackSuggestionRouteInstructionApplied(workspace_id, channel_id, agent_id, suggestionId);
-  if (await receiptExists()) return true;
+  const readReceipt = () => readSlackSuggestionRouteReceipt(workspace_id, channel_id, agent_id, suggestionId);
+  const text = instruction.trim();
+  const receipt = await readReceipt();
+  if (receipt) return receipt.instruction === text;
 
   const binding = await loadSlackSuggestionRoute(workspace_id, channel_id, agent_id);
   if (!binding || binding.route.revision !== route.revision || binding.route.service_account_sub !== route.service_account_sub) {
-    return receiptExists();
+    return (await readReceipt())?.instruction === text;
   }
   const current = binding.route;
 
-  const text = instruction.trim();
   if (!text) throw new ApiError("Channel instruction is required", 400);
   const channelInstructions = [current.channel_instructions.trim(), text].filter(Boolean).join("\n\n");
   if (channelInstructions.length > SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH) {
     throw new ApiError(`Channel instructions exceed ${SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH} characters`, 409);
   }
 
-  const receipts = await pendingRouteSuggestionReceipts(binding.receiptIds);
+  const receipts = await pendingRouteSuggestionReceipts(binding.receipts);
   const collection = await getRbacCollection<SlackChannelAgentRouteDocument>("slackChannelAgentRoutes");
   const result = await collection.updateOne(
     {
@@ -142,6 +144,7 @@ export async function appendSlackSuggestionRouteInstruction(
       "execution_identity.service_account_sub": current.service_account_sub,
       suggestion_revision: current.revision,
       applied_suggestion_ids: { $ne: suggestionId },
+      "applied_suggestion_ids.id": { $ne: suggestionId },
     },
     {
       $set: {
@@ -149,11 +152,11 @@ export async function appendSlackSuggestionRouteInstruction(
         suggestion_revision: randomUUID(),
         updated_by: actor,
         updated_at: new Date().toISOString(),
-        applied_suggestion_ids: [...receipts, suggestionId],
+        applied_suggestion_ids: [...receipts, { id: suggestionId, instruction: text }],
       },
     },
   );
-  if (result.modifiedCount !== 1) return receiptExists();
+  if (result.modifiedCount !== 1) return (await readReceipt())?.instruction === text;
   await reloadSlackSuggestionRoute(current.workspace_id, current.channel_id);
   return true;
 }

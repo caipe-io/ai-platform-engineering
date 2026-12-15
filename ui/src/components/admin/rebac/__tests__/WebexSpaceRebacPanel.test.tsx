@@ -1234,6 +1234,8 @@ it("opts a Webex space route into written feedback suggestions while keeping pri
   const feedback = within(editor).getByRole("checkbox", { name: "Draft suggestions from written Webex corrections" });
   expect(feedback).not.toBeChecked();
   fireEvent.click(feedback);
+  await pickAgent("Dynamic Agent", "incident-agent");
+  expect(feedback).toBeChecked();
 
   fireEvent.click(screen.getByRole("button", { name: "Update Agent" }));
 

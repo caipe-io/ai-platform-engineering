@@ -4,8 +4,8 @@ import { readOpenFgaTuples } from "@/lib/rbac/openfga";
 import { callWebexBotAdmin } from "@/lib/webex-bot-admin";
 import {
   appendWebexSuggestionRouteInstruction,
+  readWebexSuggestionRouteReceipt,
   resolveWebexSuggestionRoute,
-  webexSuggestionRouteInstructionApplied,
 } from "@/lib/webex-suggestion-route.server";
 import { WEBEX_SPACE_INSTRUCTIONS_MAX_LENGTH } from "@/types/webex-rebac";
 
@@ -118,6 +118,7 @@ it("preserves every pending approval receipt using a route revision and reloads 
       feedback_suggestions: true,
       suggestion_revision: revision,
       applied_suggestion_ids: { $ne: suggestion },
+      "applied_suggestion_ids.id": { $ne: suggestion },
     },
     {
       $set: {
@@ -125,7 +126,7 @@ it("preserves every pending approval receipt using a route revision and reloads 
         updated_by: actor,
         updated_at: expect.any(String),
         suggestion_revision: expect.any(String),
-        applied_suggestion_ids: [...pendingIds, suggestion],
+        applied_suggestion_ids: [...pendingIds, { id: suggestion, instruction: "Cite examples." }],
       },
     },
   );
@@ -146,12 +147,16 @@ it("fails closed when the route changes before an approval is applied", async ()
 });
 
 it("recovers retries using a receipt scoped to the same bot, space, and agent", async () => {
-  mockFindOne.mockResolvedValue({ _id: "example-route" });
+  const receipt = { id: suggestion, instruction: "Cite examples." };
+  mockFindOne.mockResolvedValue({ applied_suggestion_ids: [receipt] });
 
-  await expect(webexSuggestionRouteInstructionApplied(...args, suggestion)).resolves.toBe(true);
+  await expect(readWebexSuggestionRouteReceipt(...args, suggestion)).resolves.toEqual(receipt);
   await expect(appendWebexSuggestionRouteInstruction(snapshot, "Cite examples.", actor, suggestion)).resolves.toBe(true);
+  await expect(appendWebexSuggestionRouteInstruction(snapshot, "Cite headings.", actor, suggestion)).resolves.toBe(false);
 
-  expect(mockFindOne).toHaveBeenCalledWith({ ...key, applied_suggestion_ids: suggestion }, { projection: { _id: 1 } });
+  expect(mockFindOne).toHaveBeenCalledWith({
+    ...key, $or: [{ applied_suggestion_ids: suggestion }, { "applied_suggestion_ids.id": suggestion }],
+  }, { projection: { applied_suggestion_ids: 1 } });
   expect(mockUpdateOne).not.toHaveBeenCalled();
 });
 

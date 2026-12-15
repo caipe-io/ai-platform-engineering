@@ -6,12 +6,13 @@ SlackRouteEscalationConfig,
 SlackRouteExecutionIdentity,
 SlackRouteSideConfig,
 } from "@/types/slack-rebac";
+import type { RouteSuggestionReceipt } from "@/lib/route-suggestion-receipts.server";
 
 import { getRbacCollection } from "./mongo-collections";
 import { slackWorkspaceRef } from "./slack-channel-grant-store";
 
 export interface SlackChannelAgentRouteDocument extends SlackChannelAgentRoute {
-  applied_suggestion_ids?: string[];
+  applied_suggestion_ids?: RouteSuggestionReceipt[];
 }
 
 export interface SlackChannelAgentRouteInput {

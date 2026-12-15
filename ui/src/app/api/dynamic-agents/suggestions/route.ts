@@ -10,17 +10,17 @@ import { requireBotAgentOwner } from "@/lib/platform-mcp/bot-chat.server";
 import { platformMcpOrigin } from "@/lib/platform-mcp/config";
 import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
 import { originFromNextAuthUrl } from "@/lib/request-origin";
-import { assertPlatformSecretFree, platformResourceRevision } from "@/lib/platform-resource-state.server";
+import { assertPlatformSecretFree, platformResourceRevision, platformSafeView } from "@/lib/platform-resource-state.server";
 import { suggestionCollection, type SuggestionRecord } from "@/lib/feedback-suggestions.server";
 import {
   appendSlackSuggestionRouteInstruction,
+  readSlackSuggestionRouteReceipt,
   resolveSlackSuggestionRoute,
-  slackSuggestionRouteInstructionApplied,
 } from "@/lib/slack-suggestion-route.server";
 import {
   appendWebexSuggestionRouteInstruction,
+  readWebexSuggestionRouteReceipt,
   resolveWebexSuggestionRoute,
-  webexSuggestionRouteInstructionApplied,
 } from "@/lib/webex-suggestion-route.server";
 import { AGENT_SUGGESTION_INSTRUCTION_MAX_LENGTH, type AgentSuggestion } from "@/types/agent-suggestion";
 
@@ -32,7 +32,7 @@ async function ownerIdentity(request: NextRequest) {
     const origin = originFromNextAuthUrl();
     const site = request.headers.get("sec-fetch-site");
     if (!origin || request.headers.get("origin") !== origin || (site && site !== "same-origin")) {
-      throw new ApiError("Use your signed-in CAIPE browser on the same origin", 403);
+      throw new ApiError("Use your signed-in browser on the same origin", 403);
     }
   }
   return { ...identity, actor: platformActor(identity.user, identity.session) };
@@ -62,7 +62,7 @@ async function reviewBinding(row: SuggestionRecord) {
     if (!route) throw unavailable();
     return {
       channelId, revision: route.revision, instructions: route.channel_instructions,
-      applied: (id: string) => webexSuggestionRouteInstructionApplied(workspaceId, channelId, agentId, row.botId, id),
+      receipt: (id: string) => readWebexSuggestionRouteReceipt(workspaceId, channelId, agentId, row.botId, id),
       append: (text: string, actor: string, id: string) => appendWebexSuggestionRouteInstruction(route, text, actor, id),
     };
   }
@@ -70,7 +70,7 @@ async function reviewBinding(row: SuggestionRecord) {
   if (!route || route.service_account_sub !== row.serviceAccount) throw unavailable();
   return {
     channelId, revision: route.revision, instructions: route.channel_instructions,
-    applied: (id: string) => slackSuggestionRouteInstructionApplied(workspaceId, channelId, agentId, id),
+    receipt: (id: string) => readSlackSuggestionRouteReceipt(workspaceId, channelId, agentId, id),
     append: (text: string, actor: string, id: string) => appendSlackSuggestionRouteInstruction(route, text, actor, id),
   };
 }
@@ -148,56 +148,74 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   // Serialize decisions with agent edits and transfers, including a competing dismissal.
   return withAgentMutationLock(target.agentId, async () => {
-    const row = await suggestions.findOne({ ...filter, status: "pending" });
+    const pending = { ...filter, status: "pending" as const };
+    const row = await suggestions.findOne(pending);
     if (!row) throw conflict();
     const current = await reviewTarget(row, identity);
     if (action === "apply_channel" && !current.route) throw new ApiError("This feedback has no channel or space", 400);
-    const applied = await current.route?.applied(id);
-    // The proposal insert and suggestion update can acknowledge independently.
-    // Reconcile the first decision before accepting any competing action.
-    if (!applied && row.changeId) {
+    const receipt = await current.route?.receipt(id);
+    if (receipt) {
+      const saved = await suggestions.updateOne(pending, {
+        $set: { status: "applied", ...(receipt.instruction !== null && { instruction: receipt.instruction }) },
+        ...(row.changeId && { $unset: { changeId: "" } }),
+      });
+      if (!saved.matchedCount || action !== "apply_channel" || receipt.instruction !== instruction) throw conflict();
+      return privateResponse({});
+    }
+
+    let changeId = row.changeId;
+    if (row.changeId) {
       const previous = await readPlatformChange(row.changeId, identity.actor, { ...identity, request }).catch(error => {
         if (error instanceof ApiError && error.statusCode === 404) return null;
         throw error;
       });
       if (previous) {
-        if (previous.kind !== "agent" || previous.resource_id !== row.agentId) throw conflict();
-        const saved = await suggestions.updateOne({ ...filter, status: "pending", changeId: row.changeId }, {
+        const prompt = previous.diff?.system_prompt;
+        if (previous.kind !== "agent" || previous.operation !== "update" || previous.resource_id !== row.agentId ||
+          typeof prompt?.before !== "string" || prompt.after !== `${prompt.before}\n\n${row.instruction}`) throw conflict();
+        const saved = await suggestions.updateOne({ ...pending, changeId: row.changeId, instruction: row.instruction }, {
           $set: { status: "proposed" },
         });
         if (!saved.matchedCount || action !== "propose_global" || row.instruction !== instruction) throw conflict();
         requirePlatformBrowserApproval(request, identity.session);
         return privateResponse({ changeId: row.changeId });
       }
+      // A timed-out insert can still commit. Keep the reservation bound to its original decision.
+      if (action !== "propose_global" || row.instruction !== instruction) throw conflict();
     }
-    let changeId: string | undefined;
-    if (!applied) {
-      if (current.revision(id) !== revision) throw conflict();
-      if (action === "apply_channel") {
-        const saved = await current.route?.append(instruction, identity.actor.subject, id);
-        if (!saved) throw conflict();
-      } else if (action === "propose_global") {
-        requirePlatformBrowserApproval(request, identity.session);
-        if (!current.agent.system_prompt?.trim()) throw new ApiError("Configure an agent prompt first", 400);
-        const change = validatePlatformChangeInput({
-          kind: "agent", operation: "update", resource_id: row.agentId, expected_revision: current.agentRevision,
-          reason: "Apply an owner-reviewed chat correction to this agent across all conversations.",
-          changes: { system_prompt: `${current.agent.system_prompt}\n\n${instruction}` },
-        });
-        changeId = row.changeId ?? `chg_${randomUUID()}`;
-        const reservation = await suggestions.updateOne({ ...filter, status: "pending" }, {
+
+    if (current.revision(id) !== revision) throw conflict();
+    if (action === "apply_channel") {
+      const saved = await current.route?.append(instruction, identity.actor.subject, id);
+      if (!saved) throw conflict();
+    } else if (action === "propose_global") {
+      requirePlatformBrowserApproval(request, identity.session);
+      if (!current.agent.system_prompt?.trim()) throw new ApiError("Configure an agent prompt first", 400);
+      const prompt = `${current.agent.system_prompt}\n\n${instruction}`;
+      if (platformSafeView(prompt) !== prompt) {
+        throw new ApiError("The proposed prompt cannot be shown in full. Edit it in the agent settings.", 409);
+      }
+      const change = validatePlatformChangeInput({
+        kind: "agent", operation: "update", resource_id: row.agentId, expected_revision: current.agentRevision,
+        reason: "Apply an owner-reviewed chat correction to this agent across all conversations.",
+        changes: { system_prompt: prompt },
+      });
+      if (!changeId) {
+        changeId = `chg_${randomUUID()}`;
+        const reservation = await suggestions.updateOne({ ...pending, changeId: { $exists: false } }, {
           $set: { changeId, instruction },
         });
         if (!reservation.matchedCount) throw conflict();
-        await createPlatformChange({ ...identity, ...change, request }, changeId);
       }
+      await createPlatformChange({ ...identity, ...change, request }, changeId);
     }
-    const status = applied || action === "apply_channel" ? "applied" : changeId ? "proposed" : "dismissed";
-    const updated = await suggestions.updateOne({ ...filter, status: "pending" }, {
-      $set: { status, ...(!applied && action !== "dismiss" && { instruction }) },
-      ...(!changeId && row.changeId && { $unset: { changeId: "" } }),
+    const status = action === "apply_channel" ? "applied" : changeId ? "proposed" : "dismissed";
+    const updated = await suggestions.updateOne({
+      ...pending, ...(changeId ? { changeId, instruction } : { changeId: { $exists: false } }),
+    }, {
+      $set: { status, ...(action !== "dismiss" && { instruction }) },
     });
-    if (!updated.matchedCount || (applied && action !== "apply_channel")) throw conflict();
+    if (!updated.matchedCount) throw conflict();
     return privateResponse({ changeId });
   });
 });
