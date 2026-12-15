@@ -7,6 +7,25 @@ import os
 from pydantic import BaseModel, Field
 
 
+MINIMUM_SERVICE_TOKEN_LENGTH = 32
+PUBLIC_SERVICE_TOKENS = {
+  "caipe-scheduler-local-token",
+  "dev-only-not-a-real-token",
+}
+
+
+def validate_service_token(token: str) -> None:
+  """Reject absent, public, or weak credentials before scheduler startup."""
+  if (
+    len(token) < MINIMUM_SERVICE_TOKEN_LENGTH
+    or token in PUBLIC_SERVICE_TOKENS
+    or any(character.isspace() for character in token)
+  ):
+    raise ValueError(
+      "SCHEDULER_SERVICE_TOKEN must be a private value of at least 32 non-whitespace characters"
+    )
+
+
 class Settings(BaseModel):
   # ``kubernetes`` is the production backend. ``local`` is used by the
   # Docker Compose first-install path, where a Kubernetes API is not present.
@@ -73,6 +92,9 @@ class Settings(BaseModel):
   one_off_dispatch_batch_size: int = Field(default_factory=lambda: int(os.environ.get("ONE_OFF_DISPATCH_BATCH_SIZE", "50")))
   one_off_dispatch_concurrency: int = Field(default_factory=lambda: int(os.environ.get("ONE_OFF_DISPATCH_CONCURRENCY", "5")))
   one_off_claim_timeout_seconds: int = Field(default_factory=lambda: int(os.environ.get("ONE_OFF_CLAIM_TIMEOUT_SECONDS", "300")))
+
+  def require_private_service_token(self) -> None:
+    validate_service_token(self.service_token)
 
 
 _settings: Settings | None = None

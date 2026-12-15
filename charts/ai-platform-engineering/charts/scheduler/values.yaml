@@ -119,7 +119,8 @@ caipe:
   apiUrl: "http://caipe-ui:3000"
   chatPath: "/api/v1/chat/invoke"
 
-# Shared X-Scheduler-Token. Set existingSecret in production.
+# Shared X-Scheduler-Token. Set existingSecret in production. Operator-provided
+# values must contain at least 32 non-whitespace characters.
 serviceToken:
   existingSecret: ""
   existingSecretKey: "token"

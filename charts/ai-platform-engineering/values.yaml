@@ -1503,6 +1503,7 @@ scheduler:
   serviceToken:
     # To consume an operator-managed Secret, set existingSecret and mirror its
     # name/key under global.scheduler so the UI and scheduler MCP use it too.
+    # Operator-provided values must contain at least 32 non-whitespace characters.
     existingSecret: ""
     existingSecretKey: "token"
     value: ""

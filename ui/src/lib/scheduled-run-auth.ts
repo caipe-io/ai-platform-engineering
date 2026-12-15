@@ -8,8 +8,8 @@
  * This module is the platform-side of the doc's flow (steps 3-5): given a
  * validated scheduler call, it
  *
- *   1. loads the immutable owner and agent from the schedule DB record (never
- *      from runner-supplied request fields),
+ *   1. loads the immutable owner, agent, and message from schedule DB records
+ *      (never from runner-supplied request fields),
  *   2. resolves that owner's Keycloak ``sub``,
  *   3. mints a real owner-user bearer via Keycloak token exchange
  *      (RFC 8693, ``requested_subject`` impersonation) using a dedicated,
@@ -31,6 +31,12 @@ import { findUserIdByEmail } from "@/lib/rbac/keycloak-admin";
 
 const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
 const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
+const MINIMUM_SCHEDULER_TOKEN_LENGTH = 32;
+const PUBLIC_SCHEDULER_TOKENS = new Set([
+  "caipe-scheduler-local-token",
+  "dev-only-not-a-real-token",
+]);
+const ACTIVE_ONE_OFF_STATUSES = new Set(["claimed", "fired"]);
 
 // Minted owner tokens are cached per owner sub until shortly before expiry so a
 // burst of fires for one owner does not hammer Keycloak. Keyed by owner sub.
@@ -79,7 +85,7 @@ export function isSchedulerTokenValid(token: string | null | undefined): boolean
     process.env.SCHEDULER_SERVICE_TOKEN ||
     process.env.CAIPE_SCHEDULER_SERVICE_TOKEN ||
     "";
-  if (!expected) return false;
+  if (!isPrivateSchedulerToken(expected)) return false;
   const actualBuffer = Buffer.from(token);
   const expectedBuffer = Buffer.from(expected);
   if (actualBuffer.length !== expectedBuffer.length) return false;
@@ -88,8 +94,18 @@ export function isSchedulerTokenValid(token: string | null | undefined): boolean
 
 /** Whether the scheduler shared secret is configured at all (deployment check). */
 export function isSchedulerTokenConfigured(): boolean {
-  return Boolean(
-    process.env.SCHEDULER_SERVICE_TOKEN || process.env.CAIPE_SCHEDULER_SERVICE_TOKEN,
+  return isPrivateSchedulerToken(
+    process.env.SCHEDULER_SERVICE_TOKEN ||
+      process.env.CAIPE_SCHEDULER_SERVICE_TOKEN ||
+      "",
+  );
+}
+
+function isPrivateSchedulerToken(token: string): boolean {
+  return (
+    token.length >= MINIMUM_SCHEDULER_TOKEN_LENGTH &&
+    !PUBLIC_SCHEDULER_TOKENS.has(token) &&
+    !/\s/.test(token)
   );
 }
 
@@ -99,6 +115,21 @@ interface ScheduleRunDoc {
   owner_user_id?: string;
   agent_id?: string;
   title?: string | null;
+  message_template?: string;
+  attributes?: unknown;
+}
+
+interface ScheduleOneOffRunDoc {
+  one_off_run_id: string;
+  schedule_id: string;
+  owner_sub?: string;
+  owner_user_id?: string;
+  status?: string;
+  message_template?: string | null;
+  reason?: string | null;
+  metadata?: unknown;
+  retry_num?: number | null;
+  retry_limit?: number | null;
 }
 
 export interface ScheduledRunContext {
@@ -110,18 +141,94 @@ export interface ScheduledRunContext {
   agentId: string;
   /** Human-readable schedule title persisted at creation time. */
   scheduleTitle: string | null;
+  /** Complete authoritative prompt assembled from persisted schedule data. */
+  message: string;
+  /** Persisted schedule attributes forwarded to the agent runtime. */
+  attributes: Record<string, unknown>;
+  runType: "recurring" | "one_off";
+  oneOffRunId: string | null;
+  retryNum: number | null;
+  retryLimit: number | null;
+  retryReason: string | null;
+  oneOffMetadata: Record<string, unknown>;
+}
+
+function recordValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function normalizedJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizedJsonValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, normalizedJsonValue(entry)]),
+    );
+  }
+  return value;
+}
+
+function buildScheduledMessage(
+  scheduleMessage: string,
+  scheduleId: string,
+  oneOffRun: ScheduleOneOffRunDoc | null,
+): string | null {
+  let message = scheduleMessage;
+  const metadataLines = [
+    "",
+    "SCHEDULED_RUN_METADATA",
+    `schedule_id=${scheduleId}`,
+    `run_type=${oneOffRun ? "one_off" : "recurring"}`,
+  ];
+
+  if (oneOffRun) {
+    if (
+      oneOffRun.message_template !== null &&
+      oneOffRun.message_template !== undefined
+    ) {
+      if (
+        typeof oneOffRun.message_template !== "string" ||
+        !oneOffRun.message_template.trim()
+      ) {
+        return null;
+      }
+      message = oneOffRun.message_template;
+    }
+    metadataLines.push(`one_off_run_id=${oneOffRun.one_off_run_id}`);
+    if (typeof oneOffRun.retry_num === "number") {
+      metadataLines.push(`retry_num=${oneOffRun.retry_num}`);
+    }
+    if (typeof oneOffRun.retry_limit === "number") {
+      metadataLines.push(`retry_limit=${oneOffRun.retry_limit}`);
+    }
+    if (oneOffRun.reason) {
+      metadataLines.push(`retry_reason=${oneOffRun.reason}`);
+    }
+    const metadata = recordValue(oneOffRun.metadata);
+    if (Object.keys(metadata).length) {
+      metadataLines.push(
+        `one_off_metadata_json=${JSON.stringify(normalizedJsonValue(metadata))}`,
+      );
+    }
+  }
+
+  return [message, ...metadataLines].join("\n");
 }
 
 /**
- * Resolve the authoritative owner and agent of a schedule from the DB record,
+ * Resolve the authoritative owner, agent, and run message from DB records,
  * then map the owner to a Keycloak ``sub``.
  *
- * Run identity comes ONLY from the persisted schedule, never from
- * runner-supplied owner or agent fields. Returns ``null`` when the schedule or
- * the owner's Keycloak account cannot be found, so the caller fails closed.
+ * Run identity and prompt content come ONLY from persisted records, never from
+ * runner-supplied owner, agent, or message fields. Returns ``null`` when the
+ * schedule or owner's Keycloak account cannot be found, so the caller fails closed.
  */
 export async function resolveScheduledRunContext(
   scheduleId: string,
+  oneOffRunId?: string,
 ): Promise<ScheduledRunContext | null> {
   if (!scheduleId || !isMongoDBConfigured) return null;
 
@@ -135,11 +242,42 @@ export async function resolveScheduledRunContext(
   const email = (doc.owner_user_id || "").trim();
   const storedSub = (doc.owner_sub || "").trim();
   const agentId = (doc.agent_id || "").trim();
+  const scheduleMessage = typeof doc.message_template === "string"
+    ? doc.message_template
+    : "";
 
-  if (!email || !agentId) {
+  if (!email || !agentId || !scheduleMessage.trim()) {
     console.error(
-      `[scheduled-run-auth] schedule ${scheduleId} has no owner_user_id or agent_id`,
+      `[scheduled-run-auth] schedule ${scheduleId} has incomplete owner, agent, or message data`,
     );
+    return null;
+  }
+
+  let oneOffRun: ScheduleOneOffRunDoc | null = null;
+  if (oneOffRunId) {
+    const oneOffRuns = await getCollection<ScheduleOneOffRunDoc>(
+      "schedule_one_off_runs",
+    );
+    oneOffRun = await oneOffRuns.findOne({
+      one_off_run_id: oneOffRunId,
+      schedule_id: scheduleId,
+    });
+    if (
+      !oneOffRun ||
+      !ACTIVE_ONE_OFF_STATUSES.has(oneOffRun.status || "") ||
+      (oneOffRun.owner_sub && storedSub && oneOffRun.owner_sub !== storedSub) ||
+      (oneOffRun.owner_user_id && oneOffRun.owner_user_id !== email)
+    ) {
+      console.error(
+        `[scheduled-run-auth] active one-off run not found for schedule ${scheduleId}`,
+      );
+      return null;
+    }
+  }
+
+  const message = buildScheduledMessage(scheduleMessage, scheduleId, oneOffRun);
+  if (!message) {
+    console.error(`[scheduled-run-auth] schedule ${scheduleId} has an invalid message`);
     return null;
   }
 
@@ -158,6 +296,14 @@ export async function resolveScheduledRunContext(
     email,
     agentId,
     scheduleTitle: doc.title?.trim() || null,
+    message,
+    attributes: recordValue(doc.attributes),
+    runType: oneOffRun ? "one_off" : "recurring",
+    oneOffRunId: oneOffRun?.one_off_run_id || null,
+    retryNum: oneOffRun?.retry_num ?? null,
+    retryLimit: oneOffRun?.retry_limit ?? null,
+    retryReason: oneOffRun?.reason?.trim() || null,
+    oneOffMetadata: recordValue(oneOffRun?.metadata),
   };
 }
 

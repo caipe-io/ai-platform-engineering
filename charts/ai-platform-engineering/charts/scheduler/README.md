@@ -132,7 +132,7 @@ helm show values oci://ghcr.io/caipe-io/charts/scheduler --version 1.1.0
 | serviceAccount.name | string | `""` |  |
 | serviceToken.existingSecret | string | `""` |  |
 | serviceToken.existingSecretKey | string | `"token"` |  |
-| serviceToken.value | string | `""` |  |
+| serviceToken.value | string | `""` | Optional private token override containing at least 32 non-whitespace characters. |
 | tolerations | list | `[]` |  |
 | volumeMounts | list | `[]` |  |
 | volumes | list | `[]` |  |
