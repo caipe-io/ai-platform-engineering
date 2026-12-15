@@ -17,6 +17,21 @@ flowchart LR
 The bot calls the UI/BFF through `CAIPE_API_URL`. The BFF enforces access,
 creates or resumes conversations, and streams responses through Dynamic Agents.
 
+With RBAC enabled, the bot selects the route's execution identity before asking
+the BFF to authorize a channel invocation. The BFF checks the channel's agent
+assignment and the selected identity's permission to use the agent. A route can
+run as the linked Slack user or its configured service account. Reading channel
+grants through the integration API requires a separate CAIPE channel read
+permission. For thread replies, the bot restores the stored agent before
+selecting the route's execution identity. Routes that match the sender can
+supply a service account.
+
+Set `SLACK_MESSAGING_INTERNAL_TOKEN` to the same randomly generated token in
+the bot and BFF runtime secrets. Use at least 32 random bytes encoded as hex
+or unpadded base64url. The bot sends this credential only to its BFF for
+invocation authorization and thread lookup. Deploy the BFF and bot versions
+that support this flow together.
+
 ## Core Features
 
 An independent, deployment-level Harness Gateway switch is available for durable

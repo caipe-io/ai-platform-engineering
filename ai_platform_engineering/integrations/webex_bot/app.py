@@ -903,13 +903,14 @@ async def handle_webex_message(
     if parsed.is_direct:
         rebac_decision = None
     else:
-        rebac_decision = rebac.check_space_grant(
-            bot_id=parsed.bot_id,
-            workspace_id=parsed.workspace_id,
-            space_id=parsed.space_id,
-            agent_id=agent_id,
-            obo_token=obo_token.access_token,
-        )
+        grant_request = {
+            "bot_id": parsed.bot_id,
+            "workspace_id": parsed.workspace_id,
+            "space_id": parsed.space_id,
+            "agent_id": agent_id,
+            "obo_token": obo_token.access_token,
+        }
+        rebac_decision = await asyncio.to_thread(rebac.check_space_grant, **grant_request)
     if rebac_decision is not None and not rebac_decision.space_allowed:
         if (
             rebac_decision.reason == "missing_space_grant"
@@ -926,13 +927,9 @@ async def handle_webex_message(
                 team_slug=team_slug,
             )
             if repaired:
-                rebac_decision = WebexSpaceRebacDecision(
-                    allowed=True,
-                    space_allowed=True,
-                    reason="allowed",
-                )
+                rebac_decision = await asyncio.to_thread(rebac.check_space_grant, **grant_request)
 
-    if rebac_decision is not None and not rebac_decision.space_allowed:
+    if rebac_decision is not None and not rebac_decision.allowed:
         audit_reason = (
             "DENY_PDP_UNAVAILABLE"
             if rebac_decision.reason == "pdp_unavailable"
@@ -955,12 +952,14 @@ async def handle_webex_message(
             )
         if rebac_decision.reason == "missing_space_grant":
             return _ignore(rebac_decision.reason)
+        deny_message = (
+            f"You do not have access to agent *{agent_id}*."
+            if rebac_decision.reason == "agent_access_denied"
+            else "Could not verify access to this agent. Please try again later."
+        )
         return _deny(
             rebac_decision.reason,
-            deny_message=(
-                f"Agent *{agent_id}* is not assigned to this Webex space. "
-                f"Ask an admin to add it in the {APP_NAME} Admin panel."
-            ),
+            deny_message=deny_message,
             rebac_reason=rebac_decision.reason,
             keycloak_user_id=keycloak_user_id,
             team_slug=team_slug,

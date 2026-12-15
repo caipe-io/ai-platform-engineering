@@ -19,8 +19,10 @@ from loguru import logger
 
 if __package__:
   from .utils.harness_gateway import NativeConversation, stream_gateway
+  from .utils.messaging_internal import post_messaging_request
 else:
   from utils.harness_gateway import NativeConversation, stream_gateway
+  from utils.messaging_internal import post_messaging_request
 
 # Spec 104 Story 3 — per-request OBO token. The Slack handler thread sets
 # this BEFORE calling into the SSE client (directly or via utils/ai.py), so
@@ -235,6 +237,19 @@ class SSEClient:
       headers["Authorization"] = f"Bearer {token}"
     return headers
 
+  def get_slack_thread_agent(self, channel_id: str, thread_ts: str) -> str | None:
+    """Read the persisted route before binding an execution identity."""
+    result = post_messaging_request(
+      self.base_url, "/api/internal/messaging/slack-thread-agent",
+      {"channel_id": channel_id, "thread_ts": thread_ts}, provider="slack",
+    )
+    if "agent_id" not in result:
+      raise ValueError("Invalid Slack thread agent response")
+    agent_id = result["agent_id"]
+    if agent_id is None or (isinstance(agent_id, str) and agent_id):
+      return agent_id
+    raise ValueError("Invalid Slack thread agent")
+
   def create_conversation(
     self,
     title: str,
@@ -243,6 +258,7 @@ class SSEClient:
     idempotency_key: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
     bearer_token: Optional[str] = None,
+    verify_slack_thread_agent: bool = False,
   ) -> Dict[str, Any]:
     """Create or retrieve an existing conversation via the shared API.
 
@@ -259,6 +275,7 @@ class SSEClient:
         idempotency_key: Dedup key mapping integration identity to conversation_id
             (e.g. Slack thread_ts).
         metadata: Arbitrary metadata (channel_id, channel_name, etc.).
+        verify_slack_thread_agent: Reject a mismatched route when reopening a thread.
 
     Returns:
         Dict with ``conversation_id`` (str) and ``created`` (bool).
@@ -270,6 +287,8 @@ class SSEClient:
     headers = self._get_headers(bearer_token=bearer_token)
     # Conversation API expects JSON, not SSE
     headers["Accept"] = "application/json"
+    if verify_slack_thread_agent:
+      headers["X-CAIPE-Verify-Slack-Thread-Agent"] = "1"
 
     payload: Dict[str, Any] = {
       "title": title,
