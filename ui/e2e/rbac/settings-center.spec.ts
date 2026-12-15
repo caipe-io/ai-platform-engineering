@@ -163,11 +163,11 @@ async function installSettingsCenterMocks(
     }
 
     if (path === "/api/notifications/subscriptions" && method === "GET") {
-      await fulfillJson(route,{
+      await fulfillJson(route, {
         success: true,
         data: {
           global: {
-            channels: { in_app: true,web_push: false,webex: false,slack: false },
+            channels: { in_app: true, web_push: false, webex: false, slack: false },
           },
           sources: [],
           webPushPublicKey: null,
@@ -177,9 +177,9 @@ async function installSettingsCenterMocks(
     }
 
     if (path === "/api/notifications/channels" && method === "GET") {
-      await fulfillJson(route,{
+      await fulfillJson(route, {
         success: true,
-        data: { in_app: true,web_push: false,webex: false,slack: false },
+        data: { in_app: true, web_push: false, webex: false, slack: false },
       });
       return true;
     }
