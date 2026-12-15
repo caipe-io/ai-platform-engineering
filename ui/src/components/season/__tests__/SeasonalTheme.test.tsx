@@ -132,3 +132,17 @@ it("uses the admin default and remembers an opt-out for the event across reloads
   await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
   expect(screen.getByRole("button", { name: "Summer Holidays (Tropical)" })).toHaveAttribute("aria-pressed", "true");
 });
+
+it("shows layered winter snow and lights only when the winter theme is active", async () => {
+  offered = "holidays";
+  const { container } = render(shell());
+  const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
+  expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+  fireEvent.click(toggle);
+  const snow = container.querySelector(".seasonal-backdrop[data-season=holidays]");
+  expect(snow).toHaveAttribute("aria-hidden", "true");
+  expect(snow?.querySelectorAll(".seasonal-particle.lucide-snowflake")).toHaveLength(31);
+  expect(container.querySelector(".seasonal-lights[data-season=holidays]")).toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+});

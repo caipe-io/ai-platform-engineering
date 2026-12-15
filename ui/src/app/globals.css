@@ -913,12 +913,73 @@ pre code.hljs {
   pointer-events: none;
 }
 
+.seasonal-backdrop[data-season="holidays"] {
+  background:
+    radial-gradient(ellipse at 12% 8%, rgb(91 163 235 / 22%), transparent 48%),
+    radial-gradient(ellipse at 92% 80%, rgb(147 206 246 / 17%), transparent 44%);
+  color: color-mix(in srgb, #62aae9, currentColor 35%);
+}
+
+.seasonal-backdrop[data-season="holidays"] .seasonal-particle {
+  opacity: 0.52;
+  filter: drop-shadow(0 0 4px rgb(112 183 245 / 45%));
+}
+
+.seasonal-backdrop[data-season="holidays"] .seasonal-particle:nth-child(3n) {
+  opacity: 0.32;
+}
+
+.seasonal-lights[data-season="holidays"] {
+  height: 0.625rem;
+  border-image: linear-gradient(90deg, transparent, #9bc8ee 16%, #c5dcec 84%, transparent) 1;
+}
+
+.seasonal-lights[data-season="holidays"] .seasonal-bulb {
+  position: relative;
+  top: 2px;
+  width: 6px;
+  height: 9px;
+  border-radius: 70% 70% 80% 80%;
+  box-shadow: 0 0 5px currentColor, 0 1px 13px currentColor;
+}
+
+.seasonal-lights[data-season="holidays"] .seasonal-bulb:nth-child(even) {
+  top: 5px;
+}
+
+.seasonal-lights[data-season="holidays"] .seasonal-bulb::before {
+  position: absolute;
+  inset: -4px 2px auto;
+  height: 4px;
+  background: currentColor;
+  opacity: 0.65;
+  content: "";
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .seasonal-particle {
     animation-name: seasonal-drift;
     animation-timing-function: linear;
     animation-iteration-count: infinite;
   }
+
+  .seasonal-backdrop[data-season="holidays"] .seasonal-particle {
+    animation-name: seasonal-snowfall;
+  }
+
+  .seasonal-backdrop[data-season="holidays"] .seasonal-particle:nth-child(even) {
+    animation-name: seasonal-snowfall-alternate;
+  }
+}
+
+@keyframes seasonal-snowfall {
+  from { transform: translate3d(-12px, -85vh, 0) rotate(-15deg); }
+  to { transform: translate3d(24px, 100vh, 0) rotate(56deg); }
+}
+
+@keyframes seasonal-snowfall-alternate {
+  from { transform: translate3d(15px, -85vh, 0) rotate(20deg); }
+  to { transform: translate3d(-24px, 100vh, 0) rotate(-55deg); }
 }
 
 @keyframes seasonal-drift {

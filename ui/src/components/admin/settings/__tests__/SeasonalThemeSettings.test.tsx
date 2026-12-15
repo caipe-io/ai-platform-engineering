@@ -23,7 +23,7 @@ it("offers a neutral event and can turn an existing event off", async () => {
   await waitFor(() => expect(picker).toBeEnabled());
   expect(picker).toHaveValue("off");
   expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual([
-    "Off", "Celebration", "Halloween", "Summer Holidays (Tropical)",
+    "Off", "Celebration", "Halloween", "Summer Holidays (Tropical)", "Winter Holidays",
   ]);
   fireEvent.change(picker, { target: { value: "celebration" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Turn on by default for users" }));

@@ -1,6 +1,6 @@
 "use client";
 
-import { Ghost, Leaf, Sparkles, Star, Sun, TreePalm } from "lucide-react";
+import { Ghost, Leaf, Snowflake, Sparkles, Star, Sun, TreePalm } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { seasonalThemes, readSeasonalTheme, seasonalThemeChanged, type SeasonalThemeId } from "@/lib/seasonal-theme";
@@ -13,6 +13,7 @@ const looks = {
   celebration: { icon: Sparkles, particle: Star, bulbs: ["#e8c765", "#69b4aa", "#de9ba8", "#a897da"] },
   halloween: { particle: Leaf, icon: Ghost, bulbs: ["#f19848", "#a48ad2", "#ffbc68", "#81729e"] },
   tropical: { icon: TreePalm, particle: Sun, bulbs: ["#20b9ae", "#ff946f", "#ffd166", "#55b981"] },
+  holidays: { icon: Snowflake, particle: Snowflake, bulbs: ["#90c9ff", "#f9dda4", "#a6dedb", "#dfedff"] },
 };
 
 const SeasonalContext = createContext<{ theme: Exclude<SeasonalThemeId, "off">; enabled: boolean; toggle: () => void } | null>(null);
@@ -146,9 +147,13 @@ export function SeasonalLights() {
   if (!selection?.enabled) return null;
   const { bulbs } = looks[selection.theme];
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-x-3 bottom-0 flex h-2 justify-between border-t border-foreground/25">
+    <div
+      aria-hidden="true"
+      data-season={selection.theme}
+      className="seasonal-lights pointer-events-none absolute inset-x-3 bottom-0 flex h-2 justify-between border-t border-foreground/25"
+    >
       {Array.from({ length: 22 }, (_, i) => (
-        <span key={i} className="size-2 rounded-full bg-current shadow-[0_0_6px_currentColor]" style={{ color: bulbs[i % bulbs.length] }} />
+        <span key={i} className="seasonal-bulb size-2 rounded-full bg-current shadow-[0_0_6px_currentColor]" style={{ color: bulbs[i % bulbs.length] }} />
       ))}
     </div>
   );
@@ -163,14 +168,30 @@ const particles = [
   [57, 68, 13, 7, 19], [84, 72, 11, 1, 21],
 ];
 
+// A second layer adds depth with larger flakes and different drift speeds.
+const winterParticles = [
+  [3, 34, 19, 14, 27], [8, 53, 25, 8, 29], [13, 12, 18, 11, 20],
+  [18, 37, 15, 3, 19], [23, 69, 22, 7, 27], [27, 7, 16, 19, 24],
+  [39, 57, 25, 16, 28], [43, 77, 18, 17, 22], [46, 31, 15, 3, 20],
+  [59, 15, 26, 13, 24], [65, 65, 22, 1, 25], [69, 32, 17, 11, 20],
+  [75, 8, 23, 8, 29], [83, 43, 18, 16, 23], [90, 68, 25, 18, 27],
+  [93, 7, 17, 6, 21], [97, 31, 22, 14, 24],
+];
+
 export function SeasonalBackdrop() {
   const selection = useContext(SeasonalContext);
   if (!selection?.enabled) return null;
   const Particle = looks[selection.theme].particle;
+  const isWinter = selection.theme === "holidays";
+  const backdropParticles = isWinter ? [...particles, ...winterParticles] : particles;
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden text-foreground/30">
-      {particles.map(([x, y, size, delay, duration]) => (
-        <Particle key={x} strokeWidth={1.4} width={size} height={size} className="seasonal-particle absolute"
+    <div
+      aria-hidden="true"
+      data-season={selection.theme}
+      className="seasonal-backdrop pointer-events-none absolute inset-0 -z-10 overflow-hidden text-foreground/30"
+    >
+      {backdropParticles.map(([x, y, size, delay, duration]) => (
+        <Particle key={x} strokeWidth={isWinter ? 1.25 : 1.4} width={size} height={size} className="seasonal-particle absolute"
           style={{ left: x + "%", top: y + "%", animationDelay: -delay + "s", animationDuration: duration + "s" }} />
       ))}
     </div>

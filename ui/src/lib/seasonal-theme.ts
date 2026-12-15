@@ -3,6 +3,7 @@ export const seasonalThemes = {
   celebration: "Celebration",
   halloween: "Halloween",
   tropical: "Summer Holidays (Tropical)",
+  holidays: "Winter Holidays",
 } as const;
 
 export type SeasonalThemeId = keyof typeof seasonalThemes;

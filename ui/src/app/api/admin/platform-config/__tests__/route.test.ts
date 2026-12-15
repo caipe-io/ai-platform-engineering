@@ -85,9 +85,9 @@ describe("admin platform-config route", () => {
     const col = { findOne: jest.fn().mockResolvedValue({}), updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };
     mockGetCollection.mockResolvedValue(col);
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false });
-    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "tropical", seasonal_theme_default_on: true }) }));
-    expect((await response.json()).data).toMatchObject({ seasonal_theme: "tropical", seasonal_theme_default_on: true });
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "tropical", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays", seasonal_theme_default_on: true }) }));
+    expect((await response.json()).data).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
   });
 
   it("serves the configured event to the shell and hides an unknown event", async () => {
@@ -100,7 +100,7 @@ describe("admin platform-config route", () => {
     expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
   });
 
-  it.each(["automatic", "christmas", "holidays"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
+  it.each(["automatic", "christmas"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
     const { PATCH } = await import("../route");
     await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme }) }))).rejects.toMatchObject({ statusCode: 400 });
     expect(mockGetCollection).not.toHaveBeenCalled();
