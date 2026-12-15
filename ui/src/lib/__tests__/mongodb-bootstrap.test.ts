@@ -77,13 +77,13 @@ it('batches every definition by collection and bounds concurrent DDL', async () 
   expect(overlappingBuilds).toBe(0);
   expect(peakCollections).toBeGreaterThan(1);
   expect(peakCollections).toBeLessThanOrEqual(8);
-  expect(mockCreateIndexes).toHaveBeenCalledTimes(35);
-  expect(mockCreateIndexes.mock.calls.reduce((count, [, indexes]) => count + indexes.length, 0)).toBe(120);
+  expect(mockCreateIndexes).toHaveBeenCalledTimes(36);
+  expect(mockCreateIndexes.mock.calls.reduce((count, [, indexes]) => count + indexes.length, 0)).toBe(121);
   expect(mockCreateIndex).not.toHaveBeenCalled();
   expect(console.error).not.toHaveBeenCalled();
   await api.connectToDatabase();
   expect(mockConnect).toHaveBeenCalledTimes(1);
-  expect(mockCreateIndexes).toHaveBeenCalledTimes(35);
+  expect(mockCreateIndexes).toHaveBeenCalledTimes(36);
 });
 
 it('preserves unique, TTL and compound-key options in batches', async () => {
@@ -104,6 +104,9 @@ it('preserves unique, TTL and compound-key options in batches', async () => {
   expect(mockCreateIndexes).toHaveBeenCalledWith('publication_requests', expect.arrayContaining([
     { key: { status: 1, created_at: -1 } },
   ]));
+  expect(mockCreateIndexes).toHaveBeenCalledWith('app_assistant_completions', [
+    { key: { conversation_id: 1, message_id: 1 } },
+  ]);
   expect(mockCreateIndexes).toHaveBeenCalledWith('feedback', expect.arrayContaining([
     { key: { user_email: 1, created_at: -1 } },
     { key: { conversation_id: 1, created_at: -1 } },

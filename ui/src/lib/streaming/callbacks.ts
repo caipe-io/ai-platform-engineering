@@ -49,6 +49,8 @@ export interface StreamParams {
   resumeData?: string;
   /** Turn ID for request/response pairing */
   turnId?: string;
+  /** Host message ID for binding an app assistant reply to its saved row. */
+  assistantMessageId?: string;
   /** Client source identifier */
   source?: string;
   /** Additional properties forwarded to the backend */

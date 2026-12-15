@@ -86,6 +86,111 @@ describe("External App runtime route", () => {
     else process.env.AGENTIC_APP_TOKEN_SECRET = previousSecret;
   });
 
+  describe("assistant message-action destinations", () => {
+    const actionPath = ["api", "example", "flag"];
+    const context = (path: string[]) => ({
+      params: Promise.resolve({ appId: "example-app", path }),
+    });
+    const appRequest = (path = actionPath) => new NextRequest(
+      `https://host.example.test/api/agentic-apps/runtime/example-app/${path.join("/")}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action_id: "flag-answer" }),
+        headers: { "x-caipe-assistant-turn-id": "example-turn" },
+      },
+    );
+
+    beforeEach(() => {
+      mockGetConfiguredAgenticApp.mockReturnValue({
+        ...configuredApp,
+        manifest: {
+          ...configuredApp.manifest,
+          access: {
+            ...configuredApp.manifest.access,
+            policyActions: [{ action: "proxy:POST", defaultEffect: "allow" }],
+          },
+          ui: {
+            ...configuredApp.manifest.ui,
+            assistant: {
+              agentId: "example-agent",
+              streamPath: "/api/example/chat",
+              resumePath: "/api/example/resume",
+              hostOptions: { version: "1.0", messageActions: [
+                { id: "flag-answer", label: "Flag", icon: "flag", path: "/api/example/flag" },
+              ] },
+            },
+          },
+        },
+      });
+    });
+
+    it.each([
+      ["declared", actionPath],
+      ["trailing slash", [...actionPath, ""]],
+      ["case variant", ["api", "example", "FLAG"]],
+    ])("reserves the %s action path on the public gateway", async (_label, path) => {
+      const upstream = jest.spyOn(global, "fetch");
+      try {
+        const response = await POST(appRequest(path), context(path));
+        expect(response.status).toBe(403);
+        expect(upstream).not.toHaveBeenCalled();
+      } finally {
+        upstream.mockRestore();
+      }
+    });
+
+    it("still forwards ordinary app POSTs and drops caller-supplied turn headers", async () => {
+      const path = ["api", "example", "items"];
+      const upstream = jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response("{}"));
+      try {
+        const response = await POST(appRequest(path), context(path));
+        expect(response.status).toBe(200);
+        expect(String(upstream.mock.calls[0][0])).toBe("http://example-app.example.svc/api/example/items");
+        expect(new Headers(upstream.mock.calls[0][1]?.headers).has("x-caipe-assistant-turn-id")).toBe(false);
+      } finally {
+        upstream.mockRestore();
+      }
+    });
+
+    it("forwards host dispatch only to the verified action's declared path", async () => {
+      const upstream = jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response("{}"));
+      const authenticatedUser = await mockGetAuthenticatedUser();
+      try {
+        const mismatched = await proxyAgenticAppRequest(
+          appRequest(), context(actionPath), authenticatedUser, undefined,
+          { kind: "message-action", actionId: "other-action" },
+        );
+        expect(mismatched.status).toBe(403);
+        expect(upstream).not.toHaveBeenCalled();
+
+        const verified = await proxyAgenticAppRequest(
+          appRequest(), context(actionPath), authenticatedUser, undefined,
+          { kind: "message-action", actionId: "flag-answer" },
+        );
+        expect(verified.status).toBe(200);
+        expect(String(upstream.mock.calls[0][0])).toBe("http://example-app.example.svc/api/example/flag");
+      } finally {
+        upstream.mockRestore();
+      }
+    });
+
+    it("passes the proposed turn only on the host's declared resume path", async () => {
+      const path = ["api", "example", "resume"];
+      const upstream = jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response(""));
+      try {
+        const response = await proxyAgenticAppRequest(
+          appRequest(path), context(path),
+          await mockGetAuthenticatedUser(), undefined,
+          { kind: "resume", requestedTurnId: "proposed-turn" },
+        );
+        expect(response.status).toBe(200);
+        expect(new Headers(upstream.mock.calls[0][1]?.headers).get("x-caipe-assistant-turn-id")).toBe("proposed-turn");
+      } finally {
+        upstream.mockRestore();
+      }
+    });
+  });
+
   it("restores the embedded app's Next-Url after host route normalization", async () => {
     const upstream = jest.spyOn(global, "fetch").mockResolvedValueOnce(
       new Response("0:[]\n", { headers: { "content-type": "text/x-component" } }),
