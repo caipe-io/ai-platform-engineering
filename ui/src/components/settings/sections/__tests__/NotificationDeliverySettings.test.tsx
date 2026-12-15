@@ -126,4 +126,28 @@ describe("notification delivery settings", () => {
       ),
     );
   });
+
+  it("retries loading delivery settings after an initial failure", async () => {
+    let failSettings = true;
+    jest.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith("/channels")) return response({ in_app: true }) as Response;
+      if (failSettings) {
+        failSettings = false;
+        return {
+          ok: false,
+          json: async () => ({ success: false, error: "Service unavailable" }),
+        } as Response;
+      }
+      return response(view) as Response;
+    });
+    render(<NotificationDeliverySettings section="delivery" />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Service unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading notification delivery…");
+
+    expect(await screen.findByRole("switch", { name: "Enable Slack" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

@@ -112,6 +112,14 @@ export function NotificationDeliverySettings({
       .catch(() => undefined);
   }, [load]);
 
+  function retryLoad() {
+    setError(null);
+    void load().catch((reason) => setError(reason.message));
+    void jsonRequest("/api/notifications/channels")
+      .then(setAvailable)
+      .catch(() => undefined);
+  }
+
   async function save(patch: Record<string, unknown>): Promise<boolean> {
     setSaving(true);
     setError(null);
@@ -161,9 +169,18 @@ export function NotificationDeliverySettings({
   if (!view && section !== "status")
     return (
       <div className="space-y-4">
-      <p role="status" className="text-sm text-muted-foreground">
-        {error ?? "Loading notification delivery…"}
-      </p>
+      {error ? (
+        <div role="alert" className="space-y-2 text-sm text-destructive">
+          <p>{error}</p>
+          <Button size="sm" variant="outline" onClick={retryLoad}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading notification delivery…
+        </p>
+      )}
       {(section === "all" || section === "delivery") && expanded("delivery:channels") && chimeOption}
       </div>
     );
