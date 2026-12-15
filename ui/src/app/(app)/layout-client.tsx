@@ -1,6 +1,6 @@
 "use client";
 
-import { ChristmasSnow, ChristmasTheme } from "@/components/season/ChristmasTheme";
+import { SeasonalBackdrop, SeasonalTheme } from "@/components/season/SeasonalTheme";
 import { config } from "@/lib/config";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { SetupWizardGate } from "@/components/admin/settings/SetupWizard";
@@ -37,10 +37,10 @@ export function AppLayoutClient({
       initialCollapsed={initialNavigationCollapsed}
     >
       <HeaderBreadcrumbSlotProvider>
-        <ChristmasTheme pathname={pathname} route={config.christmasThemePath}>
+        <SeasonalTheme pathname={pathname} route={config.seasonalThemePath}>
           {/* Clip rather than hide overflow: iframe anchors/focus must never scroll Grid's chrome. */}
           <div className="app-shell-canvas isolate fixed inset-0 flex h-dvh overflow-clip bg-background noise-overlay">
-            <ChristmasSnow />
+            <SeasonalBackdrop />
             <ApplicationNavigationRail />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
               <AppHeader />
@@ -54,7 +54,7 @@ export function AppLayoutClient({
             </div>
             <ApplicationNavigationDrawer />
           </div>
-        </ChristmasTheme>
+        </SeasonalTheme>
       </HeaderBreadcrumbSlotProvider>
     </ApplicationNavigationProvider>
   );

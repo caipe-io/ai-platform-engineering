@@ -45,7 +45,7 @@ Control the application name, logo, tagline, and other branding elements.
 | `DESCRIPTION` | `Where Humans and AI agents collaborate...` | Description text used in metadata and UI |
 | `LOGO_URL` | `/logo.svg` | Logo image path (relative to `public/` or absolute URL) |
 | `LOGO_STYLE` | `default` | Logo rendering: `default` (original colors) or `white` (inverted for dark backgrounds) |
-| `CHRISTMAS_THEME_PATH` | unset | Show the Christmas switch on this route and its descendants. Use `/` for the whole shell. Decorations stay off until the user turns them on. The switch saves the choice in this browser and reduced motion keeps the snow still. |
+| `SEASONAL_THEME_PATH` | `/` | Route where a seasonal theme can be offered, including its descendants. Set an empty value to hide the switch throughout the deployment. |
 | `LOGO_THEMED` | unset | The grid logo (`LOGO_URL=/grid-neon-logo.svg`) is drawn as inline SVG that follows the accent gradient and light/dark theme. Set `false` to show it as the plain `LOGO_URL` image. The default CAIPE logo and custom logos are never redrawn |
 | `FAVICON_URL` | `/favicon.ico` | Browser tab favicon (relative or absolute URL) |
 | `SUPPORT_EMAIL` | `support@example.com` | Contact email shown in support/help links |
@@ -64,6 +64,10 @@ FAVICON_URL=/grid-favicon.png
 SUPPORT_EMAIL=support@grid.cisco.com
 SHOW_POWERED_BY=false
 ```
+
+### Seasonal themes
+
+In **Admin → Configuration → Defaults → Seasonal themes**, choose **Celebration**, **Winter holidays**, **Halloween**, **Christmas** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available in the upper-right header on the configured routes. Each browser starts with decorations off and remembers its selected event. Changing to a different event requires a new opt-in. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Reduced motion keeps background decorations still.
 
 ## Gradient Colors
 

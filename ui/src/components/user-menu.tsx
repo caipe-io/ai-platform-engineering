@@ -16,7 +16,7 @@ import { AnimatePresence,motion } from "framer-motion";
 import { Bug,ChevronDown,ChevronRight,ExternalLink,Info,Lightbulb,Loader2,LogIn,LogOut,Shield,Tag } from "lucide-react";
 import { signIn,useSession } from "next-auth/react";
 import { signOutWithFeedback } from "@/lib/sign-out";
-import { ChristmasHat } from "@/components/season/ChristmasTheme";
+import { SeasonalMark } from "@/components/season/SeasonalTheme";
 import Image from "next/image";
 import { NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { useCallback,useEffect,useRef,useState } from "react";
@@ -104,7 +104,7 @@ export function UserMenu(): React.ReactElement | null {
         onClick={() => setOpen((current) => !current)}
         type="button"
       >
-        <ChristmasHat>
+        <SeasonalMark>
           {session?.user?.image ? (
             <Image
               alt={displayName}
@@ -119,7 +119,7 @@ export function UserMenu(): React.ReactElement | null {
               {userInitials}
             </span>
           )}
-        </ChristmasHat>
+        </SeasonalMark>
         <ChevronDown className={cn("h-3 w-3 text-muted-foreground transition-transform",open && "rotate-180")} />
       </button>
 
@@ -134,7 +134,7 @@ export function UserMenu(): React.ReactElement | null {
           >
             <div className="border-b border-border p-3">
               <div className="flex items-center gap-3">
-                <ChristmasHat>
+                <SeasonalMark>
                   {session?.user?.image ? (
                     <Image
                       alt={displayName}
@@ -149,7 +149,7 @@ export function UserMenu(): React.ReactElement | null {
                       {userInitials}
                     </span>
                   )}
-                </ChristmasHat>
+                </SeasonalMark>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <p className="truncate text-sm font-medium">{displayName}</p>

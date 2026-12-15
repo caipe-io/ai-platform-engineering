@@ -66,8 +66,8 @@ export interface Config {
   logoStyle: 'default' | 'white';
   /** Themed inline SVG logo: true for any built-in logo, false never, null (unset) only for the grid logo */
   logoThemed: boolean | null;
-  /** Route prefix where the Christmas decorations switch is available. Empty disables it. */
-  christmasThemePath: string;
+  /** Route prefix where the seasonal theme decorations switch is available. Empty disables it. */
+  seasonalThemePath: string;
   /** Spinner/loading indicator color (CSS color value) */
   spinnerColor: string | null;
   /** Whether to show "Powered by OSS caipe.io" footer */
@@ -262,7 +262,7 @@ const DEFAULT_CONFIG: Config = {
   gradientTo: DEFAULT_GRADIENT_TO,
   logoStyle: 'default',
   logoThemed: null,
-  christmasThemePath: '',
+  seasonalThemePath: '/',
   spinnerColor: null,
   showPoweredBy: true,
   supportEmail: DEFAULT_SUPPORT_EMAIL,
@@ -471,7 +471,7 @@ export function getServerConfig(): Config {
     gradientTo: env('GRADIENT_TO') || DEFAULT_GRADIENT_TO,
     logoStyle,
     logoThemed,
-    christmasThemePath: env('CHRISTMAS_THEME_PATH') || '',
+    seasonalThemePath: process.env.SEASONAL_THEME_PATH ?? '/',
     spinnerColor: env('SPINNER_COLOR') || null,
     showPoweredBy,
     supportEmail: env('SUPPORT_EMAIL') || DEFAULT_SUPPORT_EMAIL,

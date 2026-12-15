@@ -46,7 +46,7 @@ import { useAdminTabGates } from "@/hooks/useAdminTabGates";
 import { usePlatformFeatures } from "@/hooks/use-platform-features";
 import { KNOWLEDGE_NAV_ITEMS } from "@/components/rag/KnowledgeSidebar";
 import { PERSONAL_SETTINGS_ROUTES } from "@/components/settings/settings-routes";
-import { ChristmasHat } from "@/components/season/ChristmasTheme";
+import { SeasonalMark } from "@/components/season/SeasonalTheme";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { config } from "@/lib/config";
 import type { AgenticAppNavigationSection,PublicAgenticApp } from "@/types/agentic-app";
@@ -752,7 +752,7 @@ function ApplicationBrand({
       href="/"
       onClick={applicationNavigation?.closeMobileNavigation}
     >
-      <ChristmasHat>
+      <SeasonalMark>
         <BrandLogo
           className="h-12 w-auto"
           logoStyle={config.logoStyle}
@@ -760,7 +760,7 @@ function ApplicationBrand({
           themed={config.logoThemed}
           src={config.logoUrl}
         />
-      </ChristmasHat>
+      </SeasonalMark>
       {!collapsed ? (
         <span className="brand-lockup relative min-w-0">
           <span
@@ -857,7 +857,7 @@ export function MobileApplicationBrand(): React.ReactElement {
       className="brand-link flex min-w-0 items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
       href="/"
     >
-      <ChristmasHat>
+      <SeasonalMark>
         <BrandLogo
           className="h-9 w-auto"
           logoStyle={config.logoStyle}
@@ -865,7 +865,7 @@ export function MobileApplicationBrand(): React.ReactElement {
           themed={config.logoThemed}
           src={config.logoUrl}
         />
-      </ChristmasHat>
+      </SeasonalMark>
       <span className="brand-lockup relative hidden min-w-0 sm:inline-block">
         <span className="gradient-text truncate text-lg font-bold">
           {config.appName}

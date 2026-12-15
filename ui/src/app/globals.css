@@ -914,14 +914,14 @@ pre code.hljs {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .christmas-snowflake {
-    animation-name: christmas-snow;
+  .seasonal-particle {
+    animation-name: seasonal-drift;
     animation-timing-function: linear;
     animation-iteration-count: infinite;
   }
 }
 
-@keyframes christmas-snow {
+@keyframes seasonal-drift {
   from { transform: translateY(-100vh); }
   to { transform: translate(10px, 100vh); }
 }

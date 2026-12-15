@@ -22,6 +22,7 @@ jest.mock("@/lib/api-middleware", () => {
   }
   return {
     ApiError,
+    successResponse: (data: unknown) => Response.json({ success: true, data }),
     withAuth: (...args: unknown[]) => mockWithAuth(...args),
     // Plain passthrough — pre-existing tests assert via `.rejects.toThrow`,
     // and the new ack-rejection test catches the error explicitly below.
@@ -77,6 +78,32 @@ describe("admin platform-config route", () => {
     mockRequireAdmin.mockResolvedValue(undefined);
     mockRequireResourcePermission.mockResolvedValue(undefined);
     mockWriteOpenFgaTuples.mockResolvedValue({ enabled: true, writes: 1, deletes: 0 });
+  });
+
+  it("defaults to off and saves only the selected seasonal event", async () => {
+    const { GET, PATCH } = await import("../route");
+    const col = { findOne: jest.fn().mockResolvedValue({}), updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };
+    mockGetCollection.mockResolvedValue(col);
+    expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_theme).toBe("off");
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays" }) }));
+    expect((await response.json()).data.seasonal_theme).toBe("holidays");
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", updated_by: "admin@example.com", updated_at: expect.any(Date) });
+  });
+
+  it("serves the configured event to the shell and hides an unknown event", async () => {
+    const { GET } = await import("@/app/api/platform/features/route");
+    const col = { findOne: jest.fn().mockResolvedValueOnce({ seasonal_theme: "halloween" }).mockResolvedValueOnce({ seasonal_theme: "unknown" }) };
+    mockGetCollection.mockResolvedValue(col);
+    const read = async () => (await (await GET(request("/api/platform/features"))).json()).data.seasonal_theme;
+    expect(await read()).toBe("halloween");
+    expect(await read()).toBe("off");
+    expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
+  });
+
+  it("rejects unsupported seasonal events", async () => {
+    const { PATCH } = await import("../route");
+    await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "automatic" }) }))).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockGetCollection).not.toHaveBeenCalled();
   });
 
   it("changes the runtime switch without overwriting selected tours", async () => {
