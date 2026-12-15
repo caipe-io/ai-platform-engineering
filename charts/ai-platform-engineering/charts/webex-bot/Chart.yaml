@@ -1,6 +1,6 @@
 apiVersion: v2
 name: webex-bot
 description: Webex bot integration for AI Platform Engineering using the CAIPE UI BFF
-version: 1.5.0-rc.10
-appVersion: 1.5.0-rc.10
+version: 1.5.0-rc.11
+appVersion: 1.5.0-rc.11
 type: application
