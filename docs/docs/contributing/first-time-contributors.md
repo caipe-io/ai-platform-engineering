@@ -9,6 +9,12 @@ description: How to claim a first issue, join the community, and submit a review
 2. Post a new comment containing only `/assign`. Once you appear under **Assignees**, add a short note explaining what you plan to change and any questions you have. If you need help claiming the issue, ask a maintainer in the issue thread.
 3. Keep the first PR focused on the issue. Open a draft when you want early feedback on your approach. [Contributing and DCO requirements](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md)
 
+## Keep or release your assignment
+
+- If you're blocked, ask for help on the issue. If you need to step away, post a new comment containing only `/unassign`. It removes only your own assignment on an open, unlocked `good first issue`.
+- After 14 days without issue activity, the bot checks in. Reply on the issue within 7 days to keep your assignment. If the issue stays quiet, the bot makes it available again.
+- Link your work by including `Fixes #123` in your PR description with the actual issue number. An open PR linked to close the issue pauses reminders and automatic release. Manual assignments and issues with multiple assignees are also exempt.
+
 ## Build trust with your first PR
 
 **Before we can merge your first PR, you must introduce yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) and join the conversation there.** [Get a CNCF Slack invite](https://inviter.co/cncf) if you need one.

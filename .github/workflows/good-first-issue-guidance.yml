@@ -39,6 +39,7 @@ jobs:
               '**New here? Welcome!**',
               '',
               '- If the issue is unassigned, comment `/assign` to claim it. Then share a short note about your approach.',
+              '- Need to step away? Comment `/unassign` to release your spot. If you get a reminder, reply with a progress update to keep working on it.',
               '- Introduce yourself in the [CAIPE Slack channel](https://cloud-native.slack.com/archives/C08N0AKR52S) and share what your PR will do. Find and join a community meeting through the [public LFX calendar](https://app.lfx.dev/projects/caipe/calendar).',
               '- Review the full diff for security risks, test your change, and disclose any AI assistance in your PR.',
               '',

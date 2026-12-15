@@ -33,6 +33,15 @@ organization membership.
 If automatic assignment fails, comment that you'd like to work on the issue so
 a maintainer can assign you.
 
+To step away, post a new comment containing only `/unassign`. This removes
+only your own assignment. Both commands work on open, unlocked issues labeled
+`good first issue`.
+
+After 14 quiet days, the bot may ask for an update. Reply on the issue within
+7 days to keep working on it, even if you just need help. Otherwise the bot
+releases the assignment. The check skips manual assignments, issues with
+multiple assignees, and issues linked to an open PR that will close them.
+
 For help with your first PR, including community introductions, security review,
 and coding agents, see the [first-time contributor guide](docs/docs/contributing/first-time-contributors.md).
 
