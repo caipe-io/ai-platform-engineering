@@ -6,8 +6,9 @@ description: How to claim or release a good first issue, respond to reminders, j
 ## Claim an issue
 
 1. [Browse available good first issues](https://github.com/caipe-io/ai-platform-engineering/issues?q=is%3Aissue%20is%3Aopen%20is%3Aunlocked%20label%3A%22good%20first%20issue%22%20no%3Aassignee). Read the discussion to see what others have tried.
-2. Post a new issue comment containing only `/assign`. You can do this without joining the GitHub organization or having a previous contribution.
-3. Check **Assignees** for your name. Share a short note about your approach, or ask a maintainer for help if the assignment failed.
+2. For your first contribution, we recommend introducing yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) before claiming the issue. Share your GitHub username, the issue link, and a sentence or two about your approach. [Get a CNCF Slack invite](https://inviter.co/cncf) if you need one.
+3. Post a new issue comment containing only `/assign`. You can claim an issue without a Slack introduction, maintainer approval, organization membership, or previous contributions.
+4. Check **Assignees** for your name. Share a short note about your approach, or ask a maintainer for help if the assignment failed.
 
 Use `/assign` and `/unassign` on open, unlocked issues labeled `good first issue`. Only unassigned issues can be claimed. Use a new comment on the issue each time. Editing a comment or posting on a PR won't trigger the workflow.
 
@@ -25,9 +26,8 @@ The bot skips manual assignments, issues with multiple assignees, and issues wit
 
 ## Build trust with your first PR
 
-**Before we can merge your first PR, you must introduce yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) and join the conversation there.** [Get a CNCF Slack invite](https://inviter.co/cncf) if you need one.
+**Before we can merge your first PR, you must introduce yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) and join the conversation there.** If you already introduced yourself when you picked up the issue, continue that conversation with a link to your PR.
 
-- Say hello, share a link to your issue or PR, and tell us what you're working on and why.
 - Ask for feedback on your approach, answer a question about your change, or join a related discussion in the channel.
 - Keep your first PR focused on one issue. Read the [contributing and DCO requirements](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md) before you commit.
 - In your PR description, link the issue, explain why you chose the approach, and list what you tested and what remains unverified. Reply to review questions with what you changed or learned. [Code review guide](../repo-ops/code-review.md)
