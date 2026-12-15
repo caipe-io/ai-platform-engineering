@@ -116,11 +116,19 @@ interface StreamingState {
   client: { abort: () => void };
   // For Dynamic Agents: adapter reference for backend cancellation
   streamAdapter?: StreamAdapter;
+  /** The user turn is saving and the stream can still be cancelled locally. */
+  awaitingAdmission?: boolean;
   /** View-only subscriptions must never send execution controls. */
   readOnly?: boolean;
   /** Keep the subscription and execution fence until the server confirms stop. */
   stopping?: boolean;
   stopError?: string;
+}
+
+interface SaveMessagesOptions {
+  assistantMessageId?: string;
+  skipNonFinal?: boolean;
+  requireSuccess?: boolean;
 }
 
 interface MessageHistoryState {
@@ -184,7 +192,7 @@ interface ChatState {
   setPendingMessage: (message: string | null) => void;
   consumePendingMessage: () => string | null;
   loadConversationsFromServer: (options?: { filter?: ConversationListFilter; append?: boolean }) => Promise<void>; // Load conversations from server (MongoDB mode only)
-  saveMessagesToServer: (conversationId: string, options?: { skipNonFinal?: boolean; requireSuccess?: boolean }) => Promise<void>; // Save messages to MongoDB after streaming
+  saveMessagesToServer: (conversationId: string, options?: SaveMessagesOptions) => Promise<void>; // Save messages to MongoDB after streaming
   loadMessagesFromServer: (conversationId: string, options?: { force?: boolean }) => Promise<void>; // Load messages from MongoDB when opening conversation
   loadOlderMessagesFromServer: (conversationId: string) => Promise<void>;
   evictOldMessageContent: (conversationId: string, messageIdsToEvict: string[]) => void; // Evict content from old messages to free memory
@@ -249,7 +257,7 @@ const PERIODIC_SAVE_EVENT_THRESHOLD = 20; // Save every 20 events during streami
 const pendingTurnSaves = new Map<string, { startedAt: number; count: number }>();
 const PENDING_SAVE_GRACE_MS = 5000; // 5 second grace period after streaming ends
 
-function saveCompletedTurn(state: ChatState, conversationId: string): void {
+function saveCompletedTurn(state: ChatState, conversationId: string, assistantMessageId?: string): void {
   const pending = pendingTurnSaves.get(conversationId) ?? { startedAt: Date.now(), count: 0 };
   pending.startedAt = Date.now();
   pending.count += 1;
@@ -257,7 +265,7 @@ function saveCompletedTurn(state: ChatState, conversationId: string): void {
 
   // Start saving while the completed turn is still current. A queued prompt can
   // append its own assistant message as soon as streaming stops.
-  void state.saveMessagesToServer(conversationId)
+  void state.saveMessagesToServer(conversationId, assistantMessageId ? { assistantMessageId } : undefined)
     .then(() => debugLog(`[ChatStore] Completed turn save for: ${conversationId.substring(0, 8)}`))
     .catch((error) => console.error('[ChatStore] Completed turn save failed:', error))
     .finally(() => {
@@ -688,14 +696,14 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           if (streamingState.readOnly) return;
           // Get conversation to check if it's a Dynamic Agent
           const conv = state.conversations.find((c: Conversation) => c.id === conversationId);
-          const persistentAdapter = streamingState.streamAdapter;
-          if (persistentAdapter?.canRecoverOnRefresh) {
+          const dispatchedAdapter = streamingState.awaitingAdmission ? undefined : streamingState.streamAdapter;
+          if (dispatchedAdapter?.canRecoverOnRefresh) {
             if (streamingState.stopping) return;
             const agentId = conv ? getAgentId(conv) : undefined;
             if (!agentId) return;
             const pending = { ...streamingState, stopping: true, stopError: undefined };
             set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, pending) });
-            void persistentAdapter.cancelStream(conversationId, agentId).catch((error) => {
+            void dispatchedAdapter.cancelStream(conversationId, agentId).catch((error) => {
               console.error('[ChatStore] Backend cancel failed:', error);
               return false;
             }).then((accepted) => {
@@ -711,12 +719,12 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           }
           
           // For Dynamic Agents, send backend cancel request before aborting client
-          if (streamingState.streamAdapter) {
+          if (dispatchedAdapter) {
             const agentId = conv ? getAgentId(conv) : undefined;
             if (agentId) {
               debugLog(`[ChatStore] Cancelling Dynamic Agent stream: conv=${conversationId.substring(0, 8)}, agent=${agentId}`);
               // Fire-and-forget backend cancel - the abort below will close the client connection
-              streamingState.streamAdapter.cancelStream(conversationId, agentId)
+              dispatchedAdapter.cancelStream(conversationId, agentId)
                 .then((cancelled) => {
                   debugLog(`[ChatStore] Backend cancel result: cancelled=${cancelled}`);
                 })
@@ -737,17 +745,18 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             streamingConversations: newMap,
             isStreaming: newMap.size > 0,
           });
-          // Mark the message as cancelled with interrupted status
           const msg = conv?.messages.find((m: ChatMessage) => m.id === streamingState.messageId);
           if (msg && !msg.isFinal) {
             // CRITICAL: Copy conversation-level streamEvents to the message for persistence.
             // During streaming, events are collected at conversation.streamEvents. When we cancel,
             // we must attach them to the message so historical messages render timelines correctly.
             const turnStreamEvents = conv?.streamEvents || [];
-            state.appendToMessage(conversationId, streamingState.messageId, "\n\n*Request cancelled*");
+            if (!streamingState.awaitingAdmission) {
+              state.appendToMessage(conversationId, streamingState.messageId, "\n\n*Request cancelled*");
+            }
             state.updateMessage(conversationId, streamingState.messageId, { 
               isFinal: true,
-              turnStatus: "interrupted",
+              turnStatus: streamingState.awaitingAdmission ? "cancelled" : "interrupted",
               streamEvents: turnStreamEvents.length > 0 ? turnStreamEvents : undefined,
             });
           }
@@ -755,7 +764,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           if (ephemeral) return;
 
           eventCountSinceLastSave.delete(conversationId);
-          saveCompletedTurn(get(), conversationId);
+          saveCompletedTurn(get(), conversationId, streamingState.messageId);
         }
       },
 
@@ -1242,13 +1251,14 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       // No localStorage cache, no "saved vs stale" tracking needed.
       //
       // Options:
+      //   assistantMessageId: Select a specific turn even if a newer turn has started.
       //   requireSuccess: Reject on a failed write so a new run cannot start
       //     without the persisted user turn needed to recover it after tab close.
       //   skipNonFinal: When true, skip saving assistant messages that don't have
       //     isFinal=true. Used by periodic saves during streaming to avoid writing
       //     stale intermediate content to MongoDB. The final save (after streaming
       //     ends) omits this flag so the correct final content is written.
-      saveMessagesToServer: async (conversationId: string, options?: { skipNonFinal?: boolean; requireSuccess?: boolean }) => {
+      saveMessagesToServer: async (conversationId: string, options?: SaveMessagesOptions) => {
         const storageMode = storageModeForStore();
         if (storageMode !== 'mongodb') return;
 
@@ -1279,15 +1289,19 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
 
         let savedCount = 0;
 
-        // Only save the current turn. A queued batch can contain several user
+        // Only save one turn. A queued batch can contain several user
         // bubbles sharing one turn ID and one assistant response.
         // Messages are append-only: older messages were already persisted by prior
         // saveMessagesToServer calls. Re-saving them all is wasteful and causes
         // request spam (one POST per message × every turn).
-        const lastAssistantMsg = lastAssistantIdx >= 0 ? conv.messages[lastAssistantIdx] : null;
-        if (lastAssistantMsg?.isReadOnlyReplay) return;
+        const assistantIdx = options?.assistantMessageId
+          ? conv.messages.findIndex(msg => msg.role === 'assistant' && msg.id === options.assistantMessageId)
+          : lastAssistantIdx;
+        if (options?.assistantMessageId && assistantIdx < 0) return;
+        const assistantMsg = assistantIdx >= 0 ? conv.messages[assistantIdx] : null;
+        if (assistantMsg?.isReadOnlyReplay) return;
         const messagesToSave: { msg: typeof conv.messages[0]; idx: number }[] = [];
-        const currentTurnId = lastAssistantMsg?.turnId;
+        const currentTurnId = assistantMsg?.turnId;
         if (currentTurnId) {
           conv.messages.forEach((message, index) => {
             if (message.role === 'user' && message.turnId === currentTurnId) {
@@ -1295,14 +1309,15 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             }
           });
         } else {
-          for (let index = conv.messages.length - 1; index >= 0; index -= 1) {
+          const lastUserIdx = options?.assistantMessageId ? assistantIdx - 1 : conv.messages.length - 1;
+          for (let index = lastUserIdx; index >= 0; index -= 1) {
             if (conv.messages[index].role === 'user') {
               messagesToSave.push({ msg: conv.messages[index], idx: index });
               break;
             }
           }
         }
-        if (lastAssistantMsg) messagesToSave.push({ msg: lastAssistantMsg, idx: lastAssistantIdx });
+        if (assistantMsg) messagesToSave.push({ msg: assistantMsg, idx: assistantIdx });
 
         for (const { msg, idx } of messagesToSave) {
           // PERIODIC SAVE GUARD: Skip non-final assistant messages during

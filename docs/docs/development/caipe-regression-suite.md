@@ -109,7 +109,7 @@ enough to determine which kind of evidence they provide.
 | CHAT-01 | core | New chat retains selected agent/runtime; rename, history, navigation and deep-link reload preserve actual completed messages |
 | CHAT-02 | core | Direct user view/edit sharing permits exactly the intended read/write actions; downgrade/revoke persists after reload and denies direct requests |
 | CHAT-03 | core | Team view/edit sharing, downgrade and actual Remove controls persist; outsider/revoked user is denied in UI, API and live replay |
-| CHAT-04 | core | Message ordering, concurrent viewers, feedback, retry and error recovery work without duplicate messages or producers |
+| CHAT-04 | core | Message ordering, concurrent viewers, feedback, retry and error recovery work without duplicate messages or producers. Stop while the first save is pending, start another turn, and reload. The stopped turn remains cancelled and the new turn is unaffected |
 | CHAT-05 | core | Archive/restore and permanent delete act only on owned fixtures; messages, runtime state and every conversation grant are cleaned; failed deletion remains visible |
 | WF-01 | core | Run a baseline-created workflow on the candidate; preserve inputs, agent/tool bindings, variables, outputs and saved history |
 | WF-02 | core | Create/edit/save/reload/run a disposable multi-step workflow; verify actual step outputs and data handoff using harmless tools |

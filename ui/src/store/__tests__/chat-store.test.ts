@@ -1215,6 +1215,27 @@ describe('chat-store', () => {
         'user-1', 'user-2', 'user-3', 'assistant-1',
       ]);
     });
+
+    it('persists the selected cancelled turn after a newer turn starts', async () => {
+      const conv = makeConversation({
+        id: 'example-chat',
+        messages: [
+          makeMessage({ id: 'first-prompt', role: 'user', turnId: 'first-turn' }),
+          makeMessage({ id: 'first-reply', role: 'assistant', turnId: 'first-turn', isFinal: true, turnStatus: 'cancelled' }),
+          makeMessage({ id: 'second-prompt', role: 'user', turnId: 'second-turn' }),
+          makeMessage({ id: 'second-reply', role: 'assistant', turnId: 'second-turn', isFinal: false }),
+        ],
+      });
+      useChatStore.setState({ conversations: [conv] });
+
+      await useChatStore.getState().saveMessagesToServer(conv.id, { assistantMessageId: 'first-reply' });
+
+      expect(mockApiClient.addMessage.mock.calls.map(([, message]) => message.message_id))
+        .toEqual(['first-prompt', 'first-reply']);
+      expect(mockApiClient.addMessage).toHaveBeenLastCalledWith(conv.id, expect.objectContaining({
+        metadata: expect.objectContaining({ turn_id: 'first-turn', turn_status: 'cancelled' }),
+      }));
+    });
   });
 
   // --------------------------------------------------------------------------
@@ -2152,6 +2173,35 @@ describe('chat-store', () => {
   // --------------------------------------------------------------------------
 
   describe('cancelConversationRequest', () => {
+    it('persists Stop before admission as cancelled without sending a backend cancel', async () => {
+      const conv = makeConversation({ id: 'example-chat', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [
+        makeMessage({ id: 'example-prompt', role: 'user', content: 'Add units.', turnId: 'example-turn' }),
+        makeMessage({ id: 'example-reply', role: 'assistant', content: '', turnId: 'example-turn' }),
+      ];
+      const cancelStream = jest.fn();
+      const abort = jest.fn();
+      useChatStore.setState({
+        conversations: [conv],
+        isStreaming: true,
+        streamingConversations: new Map([[conv.id, {
+          conversationId: conv.id, messageId: 'example-reply', client: { abort }, awaitingAdmission: true,
+          streamAdapter: { canRecoverOnRefresh: true, cancelStream } as unknown as StreamAdapter,
+        }]]),
+      });
+
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await jest.runAllTimersAsync();
+
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(cancelStream).not.toHaveBeenCalled();
+      expect(useChatStore.getState().isConversationStreaming(conv.id)).toBe(false);
+      expect(mockApiClient.addMessage).toHaveBeenCalledWith(conv.id, expect.objectContaining({
+        message_id: 'example-reply',
+        metadata: expect.objectContaining({ turn_id: 'example-turn', is_final: true, turn_status: 'cancelled' }),
+      }));
+    });
+
     it('retains the Engine subscription and draft until the dispatched work drains', async () => {
       const conv = makeConversation({ id: 'example-stop', participants: [{ type: 'agent', id: 'example-agent' }] });
       conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: 'partial', isFinal: false })];
