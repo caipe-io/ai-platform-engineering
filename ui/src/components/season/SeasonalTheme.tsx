@@ -3,15 +3,18 @@
 import { Snowflake } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { seasonalThemes, readSeasonalTheme, seasonalThemeChanged, type SeasonalThemeId } from "@/lib/seasonal-theme";
+import {
+  readSeasonalSnowStyle, readSeasonalTheme, seasonalThemeChanged, seasonalThemes,
+  type SeasonalSnowStyle, type SeasonalThemeId,
+} from "@/lib/seasonal-theme";
 import { Button } from "@/components/ui/button";
 
 // Decorations adapted from the Apache-2.0-licensed vaesposito/TOME-updatedUX prototype.
 const legacyPreferenceKey = "caipe.seasonal-theme";
 const preferenceKey = "caipe.seasonal-theme.holidays";
-const bulbs = ["#76bdff", "#ffd28c", "#78dcca", "#d7eaff"];
+const bulbs = ["#E23B4A", "#3D9A62", "#F6D7A2", "#7EB6FF"];
 
-const SeasonalContext = createContext<{ enabled: boolean; toggle: () => void } | null>(null);
+const SeasonalContext = createContext<{ enabled: boolean; snowStyle: SeasonalSnowStyle; toggle: () => void } | null>(null);
 
 export function SeasonalTheme({
   children, pathname, route,
@@ -25,7 +28,7 @@ export function SeasonalTheme({
   const configured = scope.startsWith("/");
   const inScope = configured && pathname !== null &&
     (prefix === "/" || pathname === prefix || pathname.startsWith(prefix + "/"));
-  const [policy, setPolicy] = useState<{ theme: SeasonalThemeId; defaultOn: boolean } | null>(null);
+  const [policy, setPolicy] = useState<{ theme: SeasonalThemeId; defaultOn: boolean; snowStyle: SeasonalSnowStyle } | null>(null);
   const [preference, setPreference] = useState<boolean | null>(null);
   const theme = policy?.theme ?? "off";
   const enabled = preference ?? policy?.defaultOn ?? false;
@@ -44,6 +47,7 @@ export function SeasonalTheme({
           setPolicy({
             theme: readSeasonalTheme(payload?.data?.seasonal_theme),
             defaultOn: payload?.data?.seasonal_theme_default_on === true,
+            snowStyle: readSeasonalSnowStyle(payload?.data?.seasonal_snow_style),
           });
         }
       } catch {
@@ -94,7 +98,7 @@ export function SeasonalTheme({
   }
 
   return (
-    <SeasonalContext.Provider value={inScope && theme !== "off" ? { enabled, toggle } : null}>
+    <SeasonalContext.Provider value={inScope && policy && theme !== "off" ? { enabled, snowStyle: policy.snowStyle, toggle } : null}>
       {children}
     </SeasonalContext.Provider>
   );
@@ -149,11 +153,21 @@ export function SeasonalLights() {
   return (
     <div
       aria-hidden="true"
-      className="seasonal-lights pointer-events-none absolute inset-x-3 bottom-0 flex h-2 justify-between border-t border-foreground/25"
+      className="seasonal-lights pointer-events-none absolute inset-x-0 -bottom-1.5 z-40 h-4"
     >
-      {Array.from({ length: 22 }, (_, i) => (
-        <span key={i} className="seasonal-bulb" style={{ color: bulbs[i % bulbs.length] }} />
-      ))}
+      <div className="absolute inset-x-3 top-0 h-px bg-foreground/25" />
+      <div className="flex h-full items-start justify-between px-3">
+        {Array.from({ length: 22 }, (_, index) => {
+          const color = bulbs[index % bulbs.length];
+          return (
+            <span
+              key={index}
+              className="mt-0.5 size-2 rounded-full"
+              style={{ background: color, boxShadow: `0 0 6px ${color}` }}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -184,11 +198,17 @@ export function SeasonalSnow() {
     <div
       aria-hidden="true"
       className="seasonal-snow-overlay pointer-events-none absolute inset-0 z-30 overflow-hidden text-foreground/30"
+      data-snow-style={selection.snowStyle}
     >
-      {[...particles, ...winterParticles].map(([x, y, size, delay, duration]) => (
-        <Snowflake key={x} strokeWidth={1.25} width={size} height={size} className="seasonal-particle absolute"
-          style={{ left: x + "%", top: y + "%", animationDelay: -delay + "s", animationDuration: duration + "s" }} />
-      ))}
+      {[...particles, ...winterParticles].map(([x, y, size, delay, duration]) => {
+        const style = { left: x + "%", top: y + "%", animationDelay: -delay + "s", animationDuration: duration + "s" };
+        const className = "seasonal-particle absolute";
+        if (selection.snowStyle === "light") {
+          const diameter = Math.round(size / 3);
+          return <span key={x} className={className} style={{ ...style, width: diameter, height: diameter }} />;
+        }
+        return <Snowflake key={x} strokeWidth={1.25} width={size} height={size} className={className} style={style} />;
+      })}
     </div>
   );
 }

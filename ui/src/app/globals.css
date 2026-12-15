@@ -929,45 +929,19 @@ pre code.hljs {
   opacity: 0.32;
 }
 
-.seasonal-lights {
-  height: 0.625rem;
-  border-image: linear-gradient(90deg, transparent, #9bc8ee 16%, #c5dcec 84%, transparent) 1;
+.seasonal-snow-overlay[data-snow-style="light"] {
+  background: none;
 }
 
-.seasonal-lights .seasonal-bulb {
-  position: relative;
-  top: 2px;
-  width: 6px;
-  height: 9px;
-  border-radius: 70% 70% 80% 80%;
-  background-color: currentColor;
-  background-image: radial-gradient(ellipse at 45% 35%, rgb(255 255 255 / 80%), transparent 72%);
+.seasonal-snow-overlay[data-snow-style="light"] .seasonal-particle {
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, #f8fbff 20%, rgb(140 183 234 / 85%) 55%, transparent);
+  filter: none;
+  opacity: 0.88;
 }
 
-.seasonal-lights .seasonal-bulb::after {
-  position: absolute;
-  inset: -12px -14px;
-  background: radial-gradient(
-    ellipse closest-side,
-    transparent 18%,
-    color-mix(in oklab, currentColor 70%, transparent) 30%,
-    color-mix(in oklab, currentColor 43%, transparent) 53%,
-    transparent 100%
-  );
-  content: "";
-}
-
-.seasonal-lights .seasonal-bulb:nth-child(even) {
-  top: 5px;
-}
-
-.seasonal-lights .seasonal-bulb::before {
-  position: absolute;
-  inset: -4px 2px auto;
-  height: 4px;
-  background: currentColor;
-  opacity: 0.65;
-  content: "";
+.seasonal-snow-overlay[data-snow-style="light"] .seasonal-particle:nth-child(3n) {
+  opacity: 0.55;
 }
 
 @media (prefers-reduced-motion: no-preference) {

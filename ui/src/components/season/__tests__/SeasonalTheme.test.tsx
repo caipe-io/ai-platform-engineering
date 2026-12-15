@@ -18,13 +18,18 @@ function shell(pathname = "/workspace", route = "/workspace") {
 
 let offered: string;
 let defaultOn: boolean;
+let snowStyle: string | undefined;
 const originalFetch = global.fetch;
 beforeEach(() => {
   offered = "holidays";
   defaultOn = false;
+  snowStyle = undefined;
   global.fetch = jest.fn(async () => ({
     ok: true,
-    json: async () => ({ success: true, data: { seasonal_theme: offered, seasonal_theme_default_on: defaultOn } }),
+    json: async () => ({
+      success: true,
+      data: { seasonal_theme: offered, seasonal_theme_default_on: defaultOn, seasonal_snow_style: snowStyle },
+    }),
   } as Response));
   localStorage.clear();
   jest.useFakeTimers().setSystemTime(new Date(2026, 11, 15));
@@ -131,7 +136,12 @@ it("adds winter snow, lights and Santa hats to the brand and avatar only when en
   expect(snow).toHaveAttribute("aria-hidden", "true");
   expect(snow).toHaveClass("pointer-events-none", "z-30");
   expect(snow?.querySelectorAll(".seasonal-particle.lucide-snowflake")).toHaveLength(31);
-  expect(container.querySelector(".seasonal-lights")).toBeInTheDocument();
+  const lights = container.querySelector(".seasonal-lights");
+  expect(lights).toHaveClass("pointer-events-none");
+  const bulbs = lights?.querySelectorAll("span");
+  expect(bulbs).toHaveLength(22);
+  expect(bulbs?.[0]).toHaveStyle({ background: "#E23B4A", boxShadow: "0 0 6px #E23B4A" });
+  expect(bulbs?.[1]).toHaveStyle({ background: "#3D9A62" });
   const hats = screen.getAllByTestId("seasonal-santa-hat");
   expect(hats).toHaveLength(2);
   for (const label of ["Brand", "Avatar"]) {
@@ -142,4 +152,23 @@ it("adds winter snow, lights and Santa hats to the brand and avatar only when en
   fireEvent.click(toggle);
   expect(container.querySelector(".seasonal-snow-overlay")).toBeNull();
   expect(screen.queryByTestId("seasonal-santa-hat")).toBeNull();
+});
+
+it("refreshes to Light snow without changing the user's decoration preference", async () => {
+  const { container } = render(shell());
+  const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
+  fireEvent.click(toggle);
+  expect(container.querySelector(".seasonal-snow-overlay")).toHaveAttribute("data-snow-style", "snowflakes");
+
+  snowStyle = "light";
+  await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
+  const snow = container.querySelector(".seasonal-snow-overlay");
+  expect(snow).toHaveAttribute("data-snow-style", "light");
+  expect(snow).toHaveClass("pointer-events-none");
+  expect(snow?.querySelectorAll("span.seasonal-particle")).toHaveLength(31);
+  expect(snow?.querySelector("svg")).toBeNull();
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.click(toggle);
+  expect(container.querySelector(".seasonal-snow-overlay")).toBeNull();
 });

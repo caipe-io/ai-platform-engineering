@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SeasonalThemeSettings } from "../SeasonalThemeSettings";
 
-let stored = { seasonal_theme: "off", seasonal_theme_default_on: false };
+let stored: { seasonal_theme: string; seasonal_theme_default_on: boolean; seasonal_snow_style?: string };
 let rejectSave = false;
 const originalFetch = global.fetch;
 
@@ -11,8 +11,9 @@ beforeEach(() => {
   global.fetch = jest.fn(async (_url, init) => {
     const write = init?.method === "PATCH";
     const ok = !(write && rejectSave);
-    if (write && ok) stored = JSON.parse(String(init?.body));
-    return { ok, json: async () => ({ success: ok, data: stored }) } as Response;
+    const changes = write ? JSON.parse(String(init?.body)) : null;
+    if (write && ok) stored = { ...stored, ...changes };
+    return { ok, json: async () => ({ success: ok, data: write ? changes : stored }) } as Response;
   });
 });
 afterEach(() => { global.fetch = originalFetch; });
@@ -39,6 +40,28 @@ it("offers Winter Holidays and can turn the theme off", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByText("Seasonal theme saved.");
   expect(stored).toEqual({ seasonal_theme: "off", seasonal_theme_default_on: false });
+});
+
+it("saves Light snow independently of the theme and reloads the selection", async () => {
+  stored = { seasonal_theme: "holidays", seasonal_theme_default_on: false };
+  const first = render(<SeasonalThemeSettings />);
+  const snowEffect = await screen.findByRole("combobox", { name: "Snow effect" });
+  expect(snowEffect).toHaveValue("snowflakes");
+
+  fireEvent.change(snowEffect, { target: { value: "light" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
+  await screen.findByText("Seasonal theme saved.");
+  expect(global.fetch).toHaveBeenLastCalledWith("/api/admin/platform-config", expect.objectContaining({
+    method: "PATCH",
+    body: JSON.stringify({ seasonal_snow_style: "light" }),
+  }));
+
+  first.unmount();
+  const { rerender } = render(<SeasonalThemeSettings />);
+  expect(await screen.findByRole("combobox", { name: "Snow effect" })).toHaveValue("light");
+  expect(screen.getByRole("checkbox", { name: "Turn on by default for users" })).not.toBeChecked();
+  rerender(<SeasonalThemeSettings readOnly />);
+  expect(screen.getByRole("combobox", { name: "Snow effect" })).toBeDisabled();
 });
 
 it("allows retry after a failed save and disables editing in View as", async () => {

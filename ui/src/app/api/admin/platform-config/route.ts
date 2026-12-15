@@ -1,4 +1,4 @@
-import { isSeasonalTheme, readSeasonalTheme } from "@/lib/seasonal-theme";
+import { isSeasonalSnowStyle, isSeasonalTheme, readSeasonalSnowStyle, readSeasonalTheme } from "@/lib/seasonal-theme";
 import { isCaipeTourEnabled, normalizeEnabledTours } from "@/lib/caipe-tour-policy";
 import { createHash } from "crypto";
 import { normalizeReleaseNotesOverride, validateReleaseNotesOverride, type ReleaseNotesOverride } from "@/lib/release-notes-override";
@@ -51,6 +51,7 @@ interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
   platform_llm?: unknown;
   seasonal_theme?: unknown;
   seasonal_theme_default_on?: unknown;
+  seasonal_snow_style?: unknown;
   caipe_tour?: { enabled?: unknown; enabled_tours?: unknown };
 }
 
@@ -347,6 +348,7 @@ async function getPlatformConfig(request: NextRequest) {
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
         seasonal_theme: seasonalTheme,
         seasonal_theme_default_on: seasonalTheme === "holidays" && doc?.seasonal_theme_default_on === true,
+        seasonal_snow_style: readSeasonalSnowStyle(doc?.seasonal_snow_style),
         caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
         release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
         slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
@@ -461,6 +463,10 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
         throw new ApiError('seasonal_theme_default_on must be a boolean', 400);
       }
       update.seasonal_theme_default_on = body.seasonal_theme_default_on;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'seasonal_snow_style')) {
+      if (!isSeasonalSnowStyle(body.seasonal_snow_style)) throw new ApiError('Unknown seasonal snow style', 400);
+      update.seasonal_snow_style = body.seasonal_snow_style;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'caipe_tour')) {
@@ -637,6 +643,7 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
           : {}),
         ...('seasonal_theme' in update ? { seasonal_theme: update.seasonal_theme } : {}),
         ...('seasonal_theme_default_on' in update ? { seasonal_theme_default_on: update.seasonal_theme_default_on } : {}),
+        ...('seasonal_snow_style' in update ? { seasonal_snow_style: update.seasonal_snow_style } : {}),
         ...((Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') || Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled_tours'))
           ? { caipe_tour: {
               ...(Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') ? { enabled: update['caipe_tour.enabled'] } : {}),

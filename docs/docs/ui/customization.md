@@ -67,7 +67,7 @@ SHOW_POWERED_BY=false
 
 ### Seasonal themes
 
-In **Admin → Configuration → Defaults → Seasonal themes**, choose **Winter Holidays** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available in the upper-right header on the configured routes. Turn on **Turn on by default for users** to show decorations automatically for the selected event. Each user can override that default from the header. Their browser remembers the choice for that event. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Winter Holidays adds glowing lights, Santa hats on the logo and avatar, and snowflakes over the app content. The snow overlay lets clicks through. Reduced motion keeps the snow still.
+In **Admin → Configuration → Defaults → Seasonal themes**, choose **Winter Holidays** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available in the upper-right header on the configured routes. Turn on **Turn on by default for users** to show decorations automatically for the selected event. Each user can override that default from the header. Their browser remembers the choice for that event. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Winter Holidays adds string lights, Santa hats on the logo and avatar, and snowfall over the app content. Under **Snow effect**, choose **Light snow** for small, softly drifting dots. Existing settings use **Snowflakes** by default. The snow overlay lets clicks through. Reduced motion keeps the snow still.
 
 ## Gradient Colors
 

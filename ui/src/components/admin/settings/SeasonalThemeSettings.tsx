@@ -5,18 +5,22 @@ import { SettingsCard } from "@/components/settings/shared/SettingsCard";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { getConfig } from "@/lib/config";
-import { isSeasonalTheme, readSeasonalTheme, seasonalThemeChanged, seasonalThemes, type SeasonalThemeId } from "@/lib/seasonal-theme";
+import {
+  isSeasonalSnowStyle, isSeasonalTheme, readSeasonalSnowStyle, readSeasonalTheme,
+  seasonalSnowStyles, seasonalThemeChanged, seasonalThemes, type SeasonalSnowStyle, type SeasonalThemeId,
+} from "@/lib/seasonal-theme";
 
-type ThemeSettings = { theme: SeasonalThemeId; defaultOn: boolean };
+type ThemeSettings = { theme: SeasonalThemeId; defaultOn: boolean; snowStyle: SeasonalSnowStyle };
 
 export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean }) {
   const [saved, setSaved] = useState<ThemeSettings | null>(null);
-  const [draft, setDraft] = useState<ThemeSettings>({ theme: "off", defaultOn: false });
+  const [draft, setDraft] = useState<ThemeSettings>({ theme: "off", defaultOn: false, snowStyle: "snowflakes" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const route = getConfig("seasonalThemePath")?.trim();
-  const unchanged = saved?.theme === draft.theme && saved.defaultOn === draft.defaultOn;
+  const unchanged = saved?.theme === draft.theme && saved.defaultOn === draft.defaultOn &&
+    saved.snowStyle === draft.snowStyle;
   const disabled = readOnly || saved === null || saving;
 
   useEffect(() => {
@@ -28,7 +32,11 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
         if (!response.ok || !payload.success) throw new Error("Could not load the seasonal theme.");
         if (request.signal.aborted) return;
         const theme = readSeasonalTheme(payload.data.seasonal_theme);
-        const value = { theme, defaultOn: theme !== "off" && payload.data.seasonal_theme_default_on === true };
+        const value = {
+          theme,
+          defaultOn: theme !== "off" && payload.data.seasonal_theme_default_on === true,
+          snowStyle: readSeasonalSnowStyle(payload.data.seasonal_snow_style),
+        };
         setSaved(value);
         setDraft(value);
       } catch {
@@ -41,7 +49,13 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (disabled || unchanged) return;
+    if (disabled || unchanged || !saved) return;
+    const eventChanged = saved.theme !== draft.theme;
+    const changes = {
+      ...(eventChanged ? { seasonal_theme: draft.theme } : {}),
+      ...(eventChanged || saved.defaultOn !== draft.defaultOn ? { seasonal_theme_default_on: draft.defaultOn } : {}),
+      ...(saved.snowStyle !== draft.snowStyle ? { seasonal_snow_style: draft.snowStyle } : {}),
+    };
     setSaving(true);
     setError("");
     setMessage("");
@@ -49,14 +63,11 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
       const response = await fetch("/api/admin/platform-config", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          seasonal_theme: draft.theme,
-          seasonal_theme_default_on: draft.defaultOn,
-        }),
+        body: JSON.stringify(changes),
       });
       const payload = await response.json();
-      if (!response.ok || !payload.success || payload.data?.seasonal_theme !== draft.theme ||
-        payload.data?.seasonal_theme_default_on !== draft.defaultOn) {
+      if (!response.ok || !payload.success ||
+        Object.entries(changes).some(([key, value]) => payload.data?.[key] !== value)) {
         throw new Error("Could not save the seasonal theme.");
       }
       setSaved(draft);
@@ -78,7 +89,7 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
           onChange={event => {
             const theme = event.target.value;
             if (!isSeasonalTheme(theme)) return;
-            setDraft(current => ({ theme, defaultOn: theme !== "off" && current.defaultOn }));
+            setDraft(current => ({ ...current, theme, defaultOn: theme !== "off" && current.defaultOn }));
             setMessage("");
             setError("");
           }}>
@@ -99,6 +110,27 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
           />
           Turn on by default for users
         </label>
+        {draft.theme === "holidays" && (
+          <div className="space-y-1">
+            <label htmlFor="seasonal-snow-style" className="block text-sm font-medium">Snow effect</label>
+            <Select
+              id="seasonal-snow-style"
+              name="seasonal_snow_style"
+              className="max-w-xs"
+              value={draft.snowStyle}
+              disabled={disabled}
+              onChange={event => {
+                const snowStyle = event.target.value;
+                if (!isSeasonalSnowStyle(snowStyle)) return;
+                setDraft(current => ({ ...current, snowStyle }));
+                setMessage("");
+                setError("");
+              }}
+            >
+              {Object.entries(seasonalSnowStyles).map(([style, label]) => <option key={style} value={style}>{label}</option>)}
+            </Select>
+          </div>
+        )}
         {!route?.startsWith("/") && <p className="text-sm text-muted-foreground">This deployment hides the seasonal switch on all routes.</p>}
         <Button type="submit" disabled={disabled || unchanged}>
           {saving ? "Saving…" : "Save theme"}

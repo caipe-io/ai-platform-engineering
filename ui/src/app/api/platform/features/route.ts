@@ -3,7 +3,7 @@ import {
   withAuth,
   withErrorHandler,
 } from "@/lib/api-middleware";
-import { readSeasonalTheme } from "@/lib/seasonal-theme";
+import { readSeasonalSnowStyle, readSeasonalTheme } from "@/lib/seasonal-theme";
 import { getServerConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
 import {
@@ -33,6 +33,7 @@ interface PlatformFeatureDocument extends Document {
   setup_wizard?: unknown;
   seasonal_theme?: unknown;
   seasonal_theme_default_on?: unknown;
+  seasonal_snow_style?: unknown;
 }
 
 function deploymentFeatures(): Record<PlatformFeatureKey, boolean> {
@@ -68,6 +69,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     return successResponse({
       seasonal_theme: seasonalTheme,
       seasonal_theme_default_on: seasonalTheme === "holidays" && document?.seasonal_theme_default_on === true,
+      seasonal_snow_style: readSeasonalSnowStyle(document?.seasonal_snow_style),
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],
