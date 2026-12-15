@@ -1447,7 +1447,12 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
             </div>
             <h2 id="setup-intro-title" className="text-3xl font-semibold tracking-tight sm:text-4xl">From an idea to<br className="hidden sm:block" /> your first agent.</h2>
             <p className="mt-4 max-w-md text-sm leading-7 text-muted-foreground">Choose its AI, give it a job, and try a conversation. We’ll guide you through each decision. Everything else can wait.</p>
-            {loading ? <div className="mt-6"><CAIPESpinner message="Loading setup status..." /></div> : error ? <p role="alert" className="mt-6 text-sm text-destructive">{error}</p> : payload && (
+            {loading ? <div role="status" className="mt-6"><CAIPESpinner message="Loading setup status..." /></div> : error ? (
+              <div className="mt-6 space-y-3">
+                <p role="alert" className="text-sm text-destructive">{error}</p>
+                <Button variant="outline" onClick={() => void load()}>Retry</Button>
+              </div>
+            ) : payload && (
               <div className="mt-7 space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <Button size="lg" disabled={readOnly} onClick={() => {
