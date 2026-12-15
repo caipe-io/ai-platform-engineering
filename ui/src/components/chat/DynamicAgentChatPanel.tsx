@@ -1597,6 +1597,7 @@ export function ChatPanel({
           conversationId: convId,
           agentId,
           turnId,
+          assistantMessageId: assistantMsgId,
           reasoningEffort: requestReasoningEffort,
           clientContext,
           forwardedProps: requestOptions,
@@ -2199,7 +2200,7 @@ export function ChatPanel({
       const callbacks = buildStreamCallbacks(activeConversationId, assistantMsgId, loopState, toolCallIdToName);
 
       await adapter.resumeStream(
-        { conversationId: activeConversationId, agentId: resumeAgentId, resumeData: formDataJson, reasoningEffort: requestReasoningEffort, clientContext, forwardedProps: requestOptions },
+        { conversationId: activeConversationId, agentId: resumeAgentId, resumeData: formDataJson, turnId, assistantMessageId: assistantMsgId, reasoningEffort: requestReasoningEffort, clientContext, forwardedProps: requestOptions },
         callbacks,
       );
 
@@ -2321,7 +2322,7 @@ export function ChatPanel({
     try {
       const callbacks = buildStreamCallbacks(activeConversationId, assistantMsgId, loopState, toolCallIdToName);
       await adapter.resumeStream(
-        { conversationId: activeConversationId, agentId: resumeAgentId, resumeData, reasoningEffort: requestReasoningEffort, clientContext, forwardedProps: requestOptions },
+        { conversationId: activeConversationId, agentId: resumeAgentId, resumeData, turnId, assistantMessageId: assistantMsgId, reasoningEffort: requestReasoningEffort, clientContext, forwardedProps: requestOptions },
         callbacks,
       );
       finalizeStreamLoop(activeConversationId, assistantMsgId, loopState);
