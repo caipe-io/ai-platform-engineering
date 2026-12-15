@@ -839,6 +839,32 @@ it("fixes stale Slack runtime diagnostics by deleting orphaned route metadata", 
   );
 });
 
+it("shows the last bot read failure separately from a healthy admin check", async () => {
+  const fetchDefault = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    const result = await fetchDefault(url, init);
+    if (!url.endsWith("/diagnostics")) return result;
+    const { data } = await result.json();
+    return response({
+      data: {
+        ...data,
+        warnings: [],
+        routes: [{ ...data.routes[1], warnings: [] }],
+      },
+    });
+  });
+
+  render(<SlackChannelRebacPanel />);
+  await expandChannelRow("incidents");
+  const summary = await screen.findByRole("button", { name: /Diagnostics.*1 authorized agent.*healthy/i });
+  expect(summary).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Admin authorization check")).toBeInTheDocument();
+  expect(screen.getByText("Last bot error (history)")).toBeInTheDocument();
+  expect(screen.getByText("OPENFGA_READ_FAILED")).toBeInTheDocument();
+  expect(screen.getByText("2026-05-18T07:50:00.000Z")).toBeInTheDocument();
+  expect(screen.getByText("OpenFGA tuple read failed")).toBeInTheDocument();
+});
+
 it("surfaces Slack runtime diagnostics warnings", async () => {
   render(<SlackChannelRebacPanel />);
   await expandChannelRow("incidents");

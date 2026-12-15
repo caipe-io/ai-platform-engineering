@@ -838,10 +838,7 @@ describe("Slack channel ReBAC APIs", () => {
     });
   });
 
-  it.each([
-    ["OPENFGA_READ_FAILED", null],
-    ["EXAMPLE_RUNTIME_ERROR", { reason_code: "EXAMPLE_RUNTIME_ERROR" }],
-  ])("reports stale route metadata with a %s audit event", async (reasonCode, lastRuntimeError) => {
+  it.each(["OPENFGA_READ_FAILED", "EXAMPLE_RUNTIME_ERROR"])("reports stale route metadata with a %s audit event", async (reasonCode) => {
     mockReadOpenFgaTuples.mockResolvedValue({
       tuples: [
         {
@@ -910,7 +907,7 @@ describe("Slack channel ReBAC APIs", () => {
           route_metadata: true,
         }),
       ],
-      last_runtime_error: lastRuntimeError && expect.objectContaining(lastRuntimeError),
+      last_runtime_error: expect.objectContaining({ reason_code: reasonCode }),
     });
     expect(body.data.warnings).toEqual(
       expect.arrayContaining([
@@ -922,7 +919,7 @@ describe("Slack channel ReBAC APIs", () => {
     );
   });
 
-  it.each(["OpenFGA tuple read failed: 400", ""])("clears the Slack audit error after recovery (%j)", async (message) => {
+  it.each(["OpenFGA tuple read failed: 400", ""])("keeps the Slack bot failure when only the admin read recovers (%j)", async (message) => {
     mockReadOpenFgaTuples.mockRejectedValue(new Error(message));
     mockCollections.slack_channel_agent_routes = createMockCollection([
       {
@@ -936,12 +933,12 @@ describe("Slack channel ReBAC APIs", () => {
       },
     ]);
     const runtimeError = {
-      resource_ref: `slack_channel:${workspaceAlias}--${channelId}`,
       reason_code: "OPENFGA_READ_FAILED",
       message: "OpenFGA tuple read failed",
-      ts: "2026-06-25T12:00:00.000Z",
+      ts: new Date().toISOString(),
     };
-    mockAuditQuery.mockResolvedValue([runtimeError]);
+    const subject = `slack_channel:${workspaceAlias}--${channelId}`;
+    mockAuditQuery.mockResolvedValue([{ ...runtimeError, resource_ref: subject }]);
     const { GET } = await import("../[workspaceId]/[channelId]/diagnostics/route");
     const { GET: listChannels } = await import("../route");
     const checkDiagnostics = () => GET(
@@ -958,16 +955,12 @@ describe("Slack channel ReBAC APIs", () => {
       error: message || "OpenFGA tuple read failed",
     });
     expect(body.data.warnings).toEqual(
-      expect.arrayContaining([expect.stringMatching(/Slack bot could not reach the authorization service/i)])
+      expect.arrayContaining([expect.stringMatching(/Admin service could not reach the authorization service/i)])
     );
-    expect(body.data.last_runtime_error).toMatchObject({
-      reason_code: runtimeError.reason_code,
-      message: runtimeError.message,
-      ts: runtimeError.ts,
-    });
+    expect(body.data.last_runtime_error).toMatchObject(runtimeError);
 
     mockReadOpenFgaTuples.mockResolvedValue({
-      tuples: [{ key: { user: runtimeError.resource_ref, relation: "user", object: "agent:incident-agent" } }],
+      tuples: [{ key: { user: subject, relation: "user", object: "agent:incident-agent" } }],
     });
     const recovered = await checkDiagnostics();
     expect(recovered.status).toBe(200);
@@ -975,7 +968,7 @@ describe("Slack channel ReBAC APIs", () => {
     expect(diagnostics).toMatchObject({
       openfga: { reachable: true, tuple_count: 1 },
       warnings: [],
-      last_runtime_error: null,
+      last_runtime_error: runtimeError,
     });
     expect(diagnostics.openfga).not.toHaveProperty("error");
 

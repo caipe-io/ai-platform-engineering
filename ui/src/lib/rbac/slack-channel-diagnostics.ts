@@ -78,7 +78,7 @@ function buildAmbiguousRouteWarnings(routes: ConnectorRuntimeRouteDiagnostic[]):
 
 const SLACK_DIAGNOSTICS_ADAPTER: ConnectorDiagnosticsAdapter = {
   kind: "slack_channel",
-  botLabel: "Slack bot",
+  botLabel: "Admin service",
   runtimeLabel: "Slack runtime",
   tupleNoun: "channel-agent",
   auditComponent: "slack_bot",
