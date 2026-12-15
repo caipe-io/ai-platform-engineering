@@ -87,7 +87,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-045 | `/knowledge-bases/ingestion-sources` | KB-03, KB-05 | Per-source status, incremental ingest and retry work | Foreign source, invalid connector and partial failure stay visible |
 | SCR-046 | `/native-extensions/[extensionId]/[[...path]]` | APP-04, APP-05, APP-06 | Trusted native entry receives correct host props/routes | Missing/mismatched module and disabled installation fail safely |
 | SCR-047 | `/settings` | SET-01, SET-02 | Personal defaults and accessible platform sections load | Foreign preferences and non-admin platform changes are denied |
-| SCR-048 | `/settings/[section]` | SET-01, SET-02, NOTIF-01 | Each registered section deep-links and autosaves correctly | Unknown section, failed save and View as cannot persist unauthorized state |
+| SCR-048 | `/settings/[section]` | SET-01, SET-02, NOTIF-01 | Each registered section deep-links and autosaves correctly. Appearance saves the personal Winter Holidays override | Unknown section, failed save and View as cannot persist unauthorized state |
 
 Historical SCR-005, SCR-007 through SCR-010 and SCR-025 through SCR-028 referred
 to former host-owned app/project routes. Their IDs are reserved; do not reuse

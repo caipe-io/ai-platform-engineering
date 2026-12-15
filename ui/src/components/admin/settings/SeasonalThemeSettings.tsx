@@ -81,7 +81,7 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
   }
 
   return (
-    <SettingsCard title="Seasonal themes" description="Offer Winter Holidays. Users can turn decorations on or off in the top-right corner.">
+    <SettingsCard title="Seasonal themes" description="Offer Winter Holidays. Users can turn decorations on or off in Appearance settings.">
       <form aria-label="Seasonal themes" onSubmit={save} className="space-y-3">
         <label htmlFor="seasonal-event" className="block text-sm font-medium">Featured event</label>
         <Select id="seasonal-event" name="seasonal_theme" className="max-w-xs" value={draft.theme}
@@ -131,7 +131,7 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
             </Select>
           </div>
         )}
-        {!route?.startsWith("/") && <p className="text-sm text-muted-foreground">This deployment hides the seasonal switch on all routes.</p>}
+        {!route?.startsWith("/") && <p className="text-sm text-muted-foreground">Seasonal decorations are disabled for this deployment.</p>}
         <Button type="submit" disabled={disabled || unchanged}>
           {saving ? "Saving…" : "Save theme"}
         </Button>

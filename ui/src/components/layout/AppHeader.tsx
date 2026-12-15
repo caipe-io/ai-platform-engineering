@@ -8,7 +8,7 @@ import { ApplicationNavigationSearchTrigger } from "@/components/layout/Applicat
 import { RunningChats } from "@/components/layout/RunningChats";
 import { GuardedNavigationLink, isOnHeaderDialogEditor } from "@/components/layout/GuardedNavigationLink";
 import { ReleaseUpgradeDialog } from "@/components/release/ReleaseUpgradeDialog";
-import { SeasonalLights, SeasonalSwitch } from "@/components/season/SeasonalTheme";
+import { SeasonalLights } from "@/components/season/SeasonalTheme";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
@@ -539,7 +539,6 @@ export function AppHeader() {
               </a>
             </Button>
           )}
-          <SeasonalSwitch />
           <RunningChats />
           <NotificationBell enabled={Boolean(session)} />
           <UserMenu />

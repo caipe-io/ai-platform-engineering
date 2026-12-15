@@ -66,7 +66,7 @@ export interface Config {
   logoStyle: 'default' | 'white';
   /** Themed inline SVG logo: true for any built-in logo, false never, null (unset) only for the grid logo */
   logoThemed: boolean | null;
-  /** Route prefix where the seasonal theme decorations switch is available. Empty disables it. */
+  /** Route prefix where seasonal decorations appear. Empty disables the feature. */
   seasonalThemePath: string;
   /** Spinner/loading indicator color (CSS color value) */
   spinnerColor: string | null;

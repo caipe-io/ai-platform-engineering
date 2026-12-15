@@ -7,14 +7,19 @@ import {
   readSeasonalSnowStyle, readSeasonalTheme, seasonalThemeChanged, seasonalThemes,
   type SeasonalSnowStyle, type SeasonalThemeId,
 } from "@/lib/seasonal-theme";
-import { Button } from "@/components/ui/button";
+import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
 
 // Decorations adapted from the Apache-2.0-licensed vaesposito/TOME-updatedUX prototype.
 const legacyPreferenceKey = "caipe.seasonal-theme";
 const preferenceKey = "caipe.seasonal-theme.holidays";
 const bulbs = ["#E23B4A", "#3D9A62", "#F6D7A2", "#7EB6FF"];
 
-const SeasonalContext = createContext<{ enabled: boolean; snowStyle: SeasonalSnowStyle; toggle: () => void } | null>(null);
+const SeasonalContext = createContext<{
+  enabled: boolean;
+  showDecorations: boolean;
+  snowStyle: SeasonalSnowStyle;
+  setEnabled: (enabled: boolean) => void;
+} | null>(null);
 
 export function SeasonalTheme({
   children, pathname, route,
@@ -28,13 +33,15 @@ export function SeasonalTheme({
   const configured = scope.startsWith("/");
   const inScope = configured && pathname !== null &&
     (prefix === "/" || pathname === prefix || pathname.startsWith(prefix + "/"));
+  // Users can control a scoped theme from Appearance even when that page has no decorations.
+  const shouldLoadPolicy = configured && (inScope || pathname === "/settings/appearance");
   const [policy, setPolicy] = useState<{ theme: SeasonalThemeId; defaultOn: boolean; snowStyle: SeasonalSnowStyle } | null>(null);
   const [preference, setPreference] = useState<boolean | null>(null);
   const theme = policy?.theme ?? "off";
   const enabled = preference ?? policy?.defaultOn ?? false;
 
   useEffect(() => {
-    if (!inScope) return;
+    if (!shouldLoadPolicy) return;
     let current: AbortController;
     async function refresh() {
       current?.abort();
@@ -65,7 +72,7 @@ export function SeasonalTheme({
       window.removeEventListener("focus", refresh);
       window.removeEventListener(seasonalThemeChanged, refresh);
     };
-  }, [inScope]);
+  }, [shouldLoadPolicy]);
 
   useEffect(() => {
     if (!configured) return;
@@ -86,9 +93,8 @@ export function SeasonalTheme({
     return () => window.removeEventListener("storage", onStorage);
   }, [configured]);
 
-  function toggle() {
+  function setEnabled(next: boolean) {
     if (theme === "off") return;
-    const next = !enabled;
     setPreference(next);
     try {
       window.localStorage.setItem(preferenceKey, next ? "on" : "off");
@@ -98,34 +104,32 @@ export function SeasonalTheme({
   }
 
   return (
-    <SeasonalContext.Provider value={inScope && policy && theme !== "off" ? { enabled, snowStyle: policy.snowStyle, toggle } : null}>
+    <SeasonalContext.Provider value={shouldLoadPolicy && policy && theme !== "off" ? {
+      enabled,
+      showDecorations: inScope && enabled,
+      snowStyle: policy.snowStyle,
+      setEnabled,
+    } : null}>
       {children}
     </SeasonalContext.Provider>
   );
 }
 
-export function SeasonalSwitch() {
+export function SeasonalThemePreference() {
   const selection = useContext(SeasonalContext);
   if (!selection) return null;
   const label = seasonalThemes.holidays;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      aria-pressed={selection.enabled}
-      title={label + " decorations"}
-      onClick={selection.toggle}
-      className="h-8 gap-1.5 rounded-full border px-2 text-xs font-semibold aria-pressed:border-primary/60 aria-pressed:bg-primary/15"
-    >
-      <Snowflake aria-hidden="true" className="size-4" />
-      <span className="sr-only sm:not-sr-only">{label}</span>
-    </Button>
+    <div className="mt-3 flex items-center justify-between gap-4 border-t border-border pt-3">
+      <span className="text-sm font-medium">{label}</span>
+      <SettingsSwitch checked={selection.enabled} label={label} onCheckedChange={selection.setEnabled} />
+    </div>
   );
 }
 
 export function SeasonalMark({ children }: { children: ReactNode }) {
   const selection = useContext(SeasonalContext);
-  if (!selection?.enabled) return <>{children}</>;
+  if (!selection?.showDecorations) return <>{children}</>;
   return (
     <span className="relative inline-flex shrink-0">
       {children}
@@ -149,7 +153,7 @@ export function SeasonalMark({ children }: { children: ReactNode }) {
 
 export function SeasonalLights() {
   const selection = useContext(SeasonalContext);
-  if (!selection?.enabled) return null;
+  if (!selection?.showDecorations) return null;
   return (
     <div
       aria-hidden="true"
@@ -193,7 +197,7 @@ const winterParticles = [
 
 export function SeasonalSnow() {
   const selection = useContext(SeasonalContext);
-  if (!selection?.enabled) return null;
+  if (!selection?.showDecorations) return null;
   return (
     <div
       aria-hidden="true"
