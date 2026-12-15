@@ -424,9 +424,12 @@ const sidebars: SidebarsConfig = {
       ],
     },
     {
-      type: 'doc',
-      id: 'contributing/index',
+      type: 'category',
       label: 'Contributing',
+      link: { type: 'doc', id: 'contributing/index' },
+      items: [
+        { type: 'doc', id: 'contributing/first-time-contributors', label: 'First-time contributor guide' },
+      ],
     },
   ],
   communitySidebar: [
