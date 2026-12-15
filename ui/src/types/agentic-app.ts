@@ -62,6 +62,8 @@ export interface AgenticAppInstallation {
     appManagedNotificationInbox?: boolean;
   };
   runtimeMountPath?: string;
+  /** Optional public /apps slug for the existing authenticated runtime. */
+  publicAppAlias?: string;
   runtimeOriginOverride?: string;
   /** Explicit operator approval of declared iframe host routes. */
   hostRouteClaims?: string[];
