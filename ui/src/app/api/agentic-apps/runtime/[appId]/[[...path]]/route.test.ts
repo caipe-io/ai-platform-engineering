@@ -299,6 +299,27 @@ describe("External App runtime route", () => {
     fetchMock.mockRestore();
   });
 
+  it.each(["admin", "user"])("signs the authenticated %s role independently of request headers", async (role) => {
+    mockGetAuthenticatedUser.mockResolvedValueOnce({
+      user: { role },
+      session: { sub: "stable-subject", role },
+    });
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response("ok"));
+    try {
+      const request = new NextRequest("https://host.example.test/api/agentic-apps/runtime/example-app", {
+        headers: { "x-caipe-roles": "admin" },
+      });
+      const response = await GET(request, { params: Promise.resolve({ appId: "example-app", path: [] }) });
+      expect(response.status).toBe(200);
+      const headers = new Headers(fetchMock.mock.calls[0][1]?.headers);
+      const token = headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+      const claims = await verifyAgenticAppToken(token, "example-app");
+      expect(claims.is_admin).toBe(role === "admin" ? true : undefined);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it("rejects unauthenticated non-MCP runtime requests after classifying the deployment route", async () => {
     mockGetAuthenticatedUser.mockRejectedValueOnce(new MockApiError("not signed in"));
 
