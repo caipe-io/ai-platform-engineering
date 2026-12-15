@@ -284,7 +284,8 @@ function DiagnosticsPanel({
   selectedCanManage: boolean;
 }) {
   const historicalReadError = adapter.connectorName === "Slack" &&
-    diagnostics?.last_runtime_error?.reason_code === "OPENFGA_READ_FAILED";
+    diagnostics?.openfga.reachable === true &&
+    diagnostics.last_runtime_error?.reason_code === "OPENFGA_READ_FAILED";
   const hasIssues = diagnosticsHasIssues(diagnostics, historicalReadError);
   const defaultOpen = hasIssues || historicalReadError;
   const diagnosticsKey = `${selected.workspace_id}/${selected.item_id}/${diagnostics ? "loaded" : "loading"}/${hasIssues ? "issues" : "ok"}`;

@@ -839,7 +839,7 @@ it("fixes stale Slack runtime diagnostics by deleting orphaned route metadata", 
   );
 });
 
-it("shows the last bot read failure separately from a healthy admin check", async () => {
+it.each([true, false])("shows the last bot read failure separately when admin reachability is %s", async (reachable) => {
   const fetchDefault = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const result = await fetchDefault(url, init);
@@ -848,21 +848,24 @@ it("shows the last bot read failure separately from a healthy admin check", asyn
     return response({
       data: {
         ...data,
-        warnings: [],
-        routes: [{ ...data.routes[1], warnings: [] }],
+        openfga: { reachable, tuple_count: reachable ? 1 : 0 },
+        warnings: reachable ? [] : ["Admin read failed"],
+        routes: reachable ? [{ ...data.routes[1], warnings: [] }] : [],
       },
     });
   });
 
   render(<SlackChannelRebacPanel />);
   await expandChannelRow("incidents");
-  const summary = await screen.findByRole("button", { name: /Diagnostics.*1 authorized agent.*healthy/i });
+  const summary = await screen.findByRole("button", {
+    name: reachable ? /Diagnostics.*1 authorized agent.*healthy/i : /Diagnostics.*1 issue.*review/i,
+  });
   expect(summary).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("Admin authorization check")).toBeInTheDocument();
-  expect(screen.getByText("Last bot error (history)")).toBeInTheDocument();
+  expect(screen.getByText(reachable ? "Last bot error (history)" : "Last error")).toBeInTheDocument();
   expect(screen.getByText("OPENFGA_READ_FAILED")).toBeInTheDocument();
   expect(screen.getByText("2026-05-18T07:50:00.000Z")).toBeInTheDocument();
-  expect(screen.getByText("OpenFGA tuple read failed")).toBeInTheDocument();
+  expect(screen.getByText("OpenFGA tuple read failed")).toHaveClass(reachable ? "text-muted-foreground" : "text-destructive");
 });
 
 it("surfaces Slack runtime diagnostics warnings", async () => {
