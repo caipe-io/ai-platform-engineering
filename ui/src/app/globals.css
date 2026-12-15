@@ -913,6 +913,19 @@ pre code.hljs {
   pointer-events: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .christmas-snowflake {
+    animation-name: christmas-snow;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+}
+
+@keyframes christmas-snow {
+  from { transform: translateY(-100vh); }
+  to { transform: translate(10px, 100vh); }
+}
+
 /* Noise texture overlay for depth */
 .noise-overlay::after {
   content: "";

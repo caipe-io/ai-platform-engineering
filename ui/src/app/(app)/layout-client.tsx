@@ -1,5 +1,7 @@
 "use client";
 
+import { ChristmasSnow, ChristmasTheme } from "@/components/season/ChristmasTheme";
+import { config } from "@/lib/config";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { SetupWizardGate } from "@/components/admin/settings/SetupWizard";
 import { ProductTourGate } from "@/components/onboarding/ProductTour";
@@ -35,21 +37,24 @@ export function AppLayoutClient({
       initialCollapsed={initialNavigationCollapsed}
     >
       <HeaderBreadcrumbSlotProvider>
-        {/* Clip rather than hide overflow: iframe anchors/focus must never scroll Grid's chrome. */}
-        <div className="app-shell-canvas fixed inset-0 flex h-dvh overflow-clip bg-background noise-overlay">
-          <ApplicationNavigationRail />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
-            <AppHeader />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
-                {children}
+        <ChristmasTheme pathname={pathname} route={config.christmasThemePath}>
+          {/* Clip rather than hide overflow: iframe anchors/focus must never scroll Grid's chrome. */}
+          <div className="app-shell-canvas isolate fixed inset-0 flex h-dvh overflow-clip bg-background noise-overlay">
+            <ChristmasSnow />
+            <ApplicationNavigationRail />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
+              <AppHeader />
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
+                  {children}
+                </div>
+                <ProductTourGate />
               </div>
-              <ProductTourGate />
+              <SetupWizardGate />
             </div>
-            <SetupWizardGate />
+            <ApplicationNavigationDrawer />
           </div>
-          <ApplicationNavigationDrawer />
-        </div>
+        </ChristmasTheme>
       </HeaderBreadcrumbSlotProvider>
     </ApplicationNavigationProvider>
   );

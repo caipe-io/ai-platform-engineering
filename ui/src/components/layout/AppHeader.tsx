@@ -8,6 +8,7 @@ import { ApplicationNavigationSearchTrigger } from "@/components/layout/Applicat
 import { RunningChats } from "@/components/layout/RunningChats";
 import { GuardedNavigationLink, isOnHeaderDialogEditor } from "@/components/layout/GuardedNavigationLink";
 import { ReleaseUpgradeDialog } from "@/components/release/ReleaseUpgradeDialog";
+import { ChristmasLights, ChristmasSwitch } from "@/components/season/ChristmasTheme";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
@@ -264,6 +265,7 @@ export function AppHeader() {
   return (
     <>
     <header className="relative z-50 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 bg-card/50 px-3 backdrop-blur-xl sm:flex-nowrap sm:px-4">
+      <ChristmasLights />
       <div className="flex min-h-14 min-w-0 shrink-0 items-center gap-1 sm:min-h-0">
         <ApplicationNavigationMenuButton />
         <MobileApplicationBrand />
@@ -537,6 +539,7 @@ export function AppHeader() {
               </a>
             </Button>
           )}
+          <ChristmasSwitch />
           <RunningChats />
           <NotificationBell enabled={Boolean(session)} />
           <UserMenu />
