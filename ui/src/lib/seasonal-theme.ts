@@ -1,8 +1,5 @@
 export const seasonalThemes = {
   off: "Off",
-  celebration: "Celebration",
-  halloween: "Halloween",
-  tropical: "Summer Holidays (Tropical)",
   holidays: "Winter Holidays",
 } as const;
 

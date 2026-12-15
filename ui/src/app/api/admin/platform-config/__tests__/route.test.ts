@@ -90,17 +90,17 @@ describe("admin platform-config route", () => {
     expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
   });
 
-  it("serves the configured event to the shell and hides an unknown event", async () => {
+  it("serves Winter Holidays to the shell and hides a retired theme", async () => {
     const { GET } = await import("@/app/api/platform/features/route");
-    const col = { findOne: jest.fn().mockResolvedValueOnce({ seasonal_theme: "halloween", seasonal_theme_default_on: true }).mockResolvedValueOnce({ seasonal_theme: "unknown" }) };
+    const col = { findOne: jest.fn().mockResolvedValueOnce({ seasonal_theme: "holidays", seasonal_theme_default_on: true }).mockResolvedValueOnce({ seasonal_theme: "halloween", seasonal_theme_default_on: true }) };
     mockGetCollection.mockResolvedValue(col);
     const read = async () => (await (await GET(request("/api/platform/features"))).json()).data;
-    expect(await read()).toMatchObject({ seasonal_theme: "halloween", seasonal_theme_default_on: true });
+    expect(await read()).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
     expect(await read()).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false });
     expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
   });
 
-  it.each(["automatic", "christmas"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
+  it.each(["automatic", "christmas", "celebration", "halloween", "tropical"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
     const { PATCH } = await import("../route");
     await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme }) }))).rejects.toMatchObject({ statusCode: 400 });
     expect(mockGetCollection).not.toHaveBeenCalled();

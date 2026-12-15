@@ -1,6 +1,6 @@
 "use client";
 
-import { SeasonalBackdrop, SeasonalTheme } from "@/components/season/SeasonalTheme";
+import { SeasonalSnow, SeasonalTheme } from "@/components/season/SeasonalTheme";
 import { config } from "@/lib/config";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { SetupWizardGate } from "@/components/admin/settings/SetupWizard";
@@ -40,11 +40,11 @@ export function AppLayoutClient({
         <SeasonalTheme pathname={pathname} route={config.seasonalThemePath}>
           {/* Clip rather than hide overflow: iframe anchors/focus must never scroll Grid's chrome. */}
           <div className="app-shell-canvas isolate fixed inset-0 flex h-dvh overflow-clip bg-background noise-overlay">
-            <SeasonalBackdrop />
             <ApplicationNavigationRail />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
               <AppHeader />
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip xl:flex-row">
+                <SeasonalSnow />
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
                   {children}
                 </div>

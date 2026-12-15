@@ -70,7 +70,7 @@ export function SeasonalThemeSettings({ readOnly = false }: { readOnly?: boolean
   }
 
   return (
-    <SettingsCard title="Seasonal themes" description="Choose an event to offer. Users can turn decorations on or off in the top-right corner.">
+    <SettingsCard title="Seasonal themes" description="Offer Winter Holidays. Users can turn decorations on or off in the top-right corner.">
       <form aria-label="Seasonal themes" onSubmit={save} className="space-y-3">
         <label htmlFor="seasonal-event" className="block text-sm font-medium">Featured event</label>
         <Select id="seasonal-event" name="seasonal_theme" className="max-w-xs" value={draft.theme}

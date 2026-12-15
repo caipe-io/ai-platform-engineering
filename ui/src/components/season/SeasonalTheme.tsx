@@ -1,22 +1,17 @@
 "use client";
 
-import { Ghost, Leaf, Snowflake, Sparkles, Star, Sun, TreePalm } from "lucide-react";
+import { Snowflake } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { seasonalThemes, readSeasonalTheme, seasonalThemeChanged, type SeasonalThemeId } from "@/lib/seasonal-theme";
 import { Button } from "@/components/ui/button";
 
 // Decorations adapted from the Apache-2.0-licensed vaesposito/TOME-updatedUX prototype.
-const preferenceKey = "caipe.seasonal-theme";
-type ThemePreferences = Partial<Record<Exclude<SeasonalThemeId, "off">, boolean>>;
-const looks = {
-  celebration: { icon: Sparkles, particle: Star, bulbs: ["#e8c765", "#69b4aa", "#de9ba8", "#a897da"] },
-  halloween: { particle: Leaf, icon: Ghost, bulbs: ["#f19848", "#a48ad2", "#ffbc68", "#81729e"] },
-  tropical: { icon: TreePalm, particle: Sun, bulbs: ["#20b9ae", "#ff946f", "#ffd166", "#55b981"] },
-  holidays: { icon: Snowflake, particle: Snowflake, bulbs: ["#90c9ff", "#f9dda4", "#a6dedb", "#dfedff"] },
-};
+const legacyPreferenceKey = "caipe.seasonal-theme";
+const preferenceKey = "caipe.seasonal-theme.holidays";
+const bulbs = ["#90c9ff", "#f9dda4", "#a6dedb", "#dfedff"];
 
-const SeasonalContext = createContext<{ theme: Exclude<SeasonalThemeId, "off">; enabled: boolean; toggle: () => void } | null>(null);
+const SeasonalContext = createContext<{ enabled: boolean; toggle: () => void } | null>(null);
 
 export function SeasonalTheme({
   children, pathname, route,
@@ -31,9 +26,9 @@ export function SeasonalTheme({
   const inScope = configured && pathname !== null &&
     (prefix === "/" || pathname === prefix || pathname.startsWith(prefix + "/"));
   const [policy, setPolicy] = useState<{ theme: SeasonalThemeId; defaultOn: boolean } | null>(null);
-  const [preferences, setPreferences] = useState<ThemePreferences>({});
+  const [preference, setPreference] = useState<boolean | null>(null);
   const theme = policy?.theme ?? "off";
-  const enabled = theme !== "off" && (preferences[theme] ?? policy?.defaultOn ?? false);
+  const enabled = preference ?? policy?.defaultOn ?? false;
 
   useEffect(() => {
     if (!inScope) return;
@@ -72,21 +67,16 @@ export function SeasonalTheme({
     if (!configured) return;
     function syncPreference() {
       try {
-        const saved: ThemePreferences = {};
-        const previousTheme = readSeasonalTheme(window.localStorage.getItem(preferenceKey));
-        if (previousTheme !== "off") saved[previousTheme] = true;
-        for (const event of Object.keys(looks) as (keyof typeof looks)[]) {
-          const choice = window.localStorage.getItem(`${preferenceKey}.${event}`);
-          if (choice === "on" || choice === "off") saved[event] = choice === "on";
-        }
-        setPreferences(saved);
+        const saved = window.localStorage.getItem(preferenceKey);
+        const legacy = window.localStorage.getItem(legacyPreferenceKey);
+        setPreference(saved === "on" || saved === "off" ? saved === "on" : legacy === "holidays" ? true : null);
       } catch {
         // Storage is optional. The switch still works during this visit.
       }
     }
     syncPreference();
     function onStorage(event: StorageEvent) {
-      if (event.key === null || event.key === preferenceKey || event.key.startsWith(preferenceKey + ".")) syncPreference();
+      if (event.key === null || event.key === preferenceKey || event.key === legacyPreferenceKey) syncPreference();
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -95,16 +85,16 @@ export function SeasonalTheme({
   function toggle() {
     if (theme === "off") return;
     const next = !enabled;
-    setPreferences(current => ({ ...current, [theme]: next }));
+    setPreference(next);
     try {
-      window.localStorage.setItem(`${preferenceKey}.${theme}`, next ? "on" : "off");
+      window.localStorage.setItem(preferenceKey, next ? "on" : "off");
     } catch {
       // The current shell retains the in-memory choice.
     }
   }
 
   return (
-    <SeasonalContext.Provider value={inScope && theme !== "off" ? { theme, enabled, toggle } : null}>
+    <SeasonalContext.Provider value={inScope && theme !== "off" ? { enabled, toggle } : null}>
       {children}
     </SeasonalContext.Provider>
   );
@@ -113,8 +103,7 @@ export function SeasonalTheme({
 export function SeasonalSwitch() {
   const selection = useContext(SeasonalContext);
   if (!selection) return null;
-  const Icon = looks[selection.theme].icon;
-  const label = seasonalThemes[selection.theme];
+  const label = seasonalThemes.holidays;
   return (
     <Button
       type="button"
@@ -124,7 +113,7 @@ export function SeasonalSwitch() {
       onClick={selection.toggle}
       className="h-8 gap-1.5 rounded-full border px-2 text-xs font-semibold aria-pressed:border-primary/60 aria-pressed:bg-primary/15"
     >
-      <Icon aria-hidden="true" className="size-4" />
+      <Snowflake aria-hidden="true" className="size-4" />
       <span className="sr-only sm:not-sr-only">{label}</span>
     </Button>
   );
@@ -133,28 +122,23 @@ export function SeasonalSwitch() {
 export function SeasonalMark({ children }: { children: ReactNode }) {
   const selection = useContext(SeasonalContext);
   if (!selection?.enabled) return <>{children}</>;
-  const Icon = looks[selection.theme].icon;
   return (
     <span className="relative inline-flex shrink-0">
       {children}
-      {selection.theme === "holidays" ? (
-        <svg
-          viewBox="0 0 96 72"
-          aria-hidden="true"
-          focusable="false"
-          data-testid="seasonal-santa-hat"
-          className="pointer-events-none absolute left-1/2 top-0 h-3/5 w-3/4 -translate-x-1/2 -translate-y-1/4"
-        >
-          <path d="M16 52 C20 22 36 6 62 20 C74 28 78 14 84 12 C86 26 74 34 66 38 C76 46 50 58 18 58 Z" fill="#E23B4A" />
-          <path d="M28 34 C36 18 52 16 64 26" fill="none" stroke="#F8FBFF" strokeOpacity="0.45" strokeWidth="2" />
-          <ellipse cx="36" cy="56" rx="26" ry="8" fill="#F4F7FB" />
-          <ellipse cx="30" cy="54" rx="10" ry="3" fill="#FFFFFF" fillOpacity="0.65" />
-          <circle cx="82" cy="16" r="8" fill="#F4F7FB" />
-          <circle cx="79" cy="13" r="2.2" fill="#FFFFFF" fillOpacity="0.8" />
-        </svg>
-      ) : (
-        <Icon aria-hidden="true" className="pointer-events-none absolute -right-1 -top-1 size-1/2 rounded-full bg-background text-foreground" />
-      )}
+      <svg
+        viewBox="0 0 96 72"
+        aria-hidden="true"
+        focusable="false"
+        data-testid="seasonal-santa-hat"
+        className="pointer-events-none absolute left-1/2 top-0 h-3/5 w-3/4 -translate-x-1/2 -translate-y-1/4"
+      >
+        <path d="M16 52 C20 22 36 6 62 20 C74 28 78 14 84 12 C86 26 74 34 66 38 C76 46 50 58 18 58 Z" fill="#E23B4A" />
+        <path d="M28 34 C36 18 52 16 64 26" fill="none" stroke="#F8FBFF" strokeOpacity="0.45" strokeWidth="2" />
+        <ellipse cx="36" cy="56" rx="26" ry="8" fill="#F4F7FB" />
+        <ellipse cx="30" cy="54" rx="10" ry="3" fill="#FFFFFF" fillOpacity="0.65" />
+        <circle cx="82" cy="16" r="8" fill="#F4F7FB" />
+        <circle cx="79" cy="13" r="2.2" fill="#FFFFFF" fillOpacity="0.8" />
+      </svg>
     </span>
   );
 }
@@ -162,11 +146,9 @@ export function SeasonalMark({ children }: { children: ReactNode }) {
 export function SeasonalLights() {
   const selection = useContext(SeasonalContext);
   if (!selection?.enabled) return null;
-  const { bulbs } = looks[selection.theme];
   return (
     <div
       aria-hidden="true"
-      data-season={selection.theme}
       className="seasonal-lights pointer-events-none absolute inset-x-3 bottom-0 flex h-2 justify-between border-t border-foreground/25"
     >
       {Array.from({ length: 22 }, (_, i) => (
@@ -195,20 +177,16 @@ const winterParticles = [
   [93, 7, 17, 6, 21], [97, 31, 22, 14, 24],
 ];
 
-export function SeasonalBackdrop() {
+export function SeasonalSnow() {
   const selection = useContext(SeasonalContext);
   if (!selection?.enabled) return null;
-  const Particle = looks[selection.theme].particle;
-  const isWinter = selection.theme === "holidays";
-  const backdropParticles = isWinter ? [...particles, ...winterParticles] : particles;
   return (
     <div
       aria-hidden="true"
-      data-season={selection.theme}
-      className="seasonal-backdrop pointer-events-none absolute inset-0 -z-10 overflow-hidden text-foreground/30"
+      className="seasonal-snow-overlay pointer-events-none absolute inset-0 z-30 overflow-hidden text-foreground/30"
     >
-      {backdropParticles.map(([x, y, size, delay, duration]) => (
-        <Particle key={x} strokeWidth={isWinter ? 1.25 : 1.4} width={size} height={size} className="seasonal-particle absolute"
+      {[...particles, ...winterParticles].map(([x, y, size, delay, duration]) => (
+        <Snowflake key={x} strokeWidth={1.25} width={size} height={size} className="seasonal-particle absolute"
           style={{ left: x + "%", top: y + "%", animationDelay: -delay + "s", animationDuration: duration + "s" }} />
       ))}
     </div>

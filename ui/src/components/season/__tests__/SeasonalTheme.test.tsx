@@ -1,6 +1,6 @@
 import { seasonalThemeChanged } from "@/lib/seasonal-theme";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { SeasonalMark, SeasonalLights, SeasonalBackdrop, SeasonalSwitch, SeasonalTheme } from "../SeasonalTheme";
+import { SeasonalMark, SeasonalLights, SeasonalSnow, SeasonalSwitch, SeasonalTheme } from "../SeasonalTheme";
 
 function shell(pathname = "/workspace", route = "/workspace") {
   return (
@@ -11,7 +11,7 @@ function shell(pathname = "/workspace", route = "/workspace") {
         <SeasonalMark><span>Avatar</span></SeasonalMark>
       </header>
       <SeasonalMark><span>Brand</span></SeasonalMark>
-      <SeasonalBackdrop />
+      <SeasonalSnow />
     </SeasonalTheme>
   );
 }
@@ -20,7 +20,7 @@ let offered: string;
 let defaultOn: boolean;
 const originalFetch = global.fetch;
 beforeEach(() => {
-  offered = "celebration";
+  offered = "holidays";
   defaultOn = false;
   global.fetch = jest.fn(async () => ({
     ok: true,
@@ -37,7 +37,7 @@ afterEach(() => {
 
 it("requires opt-in even in December and remembers both choices across reloads", async () => {
   const { container, unmount } = render(shell());
-  const toggle = await screen.findByRole("button", { name: "Celebration" });
+  const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
   expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect(container.querySelector("header > [aria-hidden], .seasonal-particle")).toBeNull();
   expect(screen.getByText("Brand").nextElementSibling).toBeNull();
@@ -97,57 +97,41 @@ it("keeps the switch usable when browser storage is blocked", async () => {
   expect(toggle).toHaveAttribute("aria-pressed", "true");
 });
 
-it("hides the switch until an admin offers an event and requires opt-in to each new event", async () => {
-  offered = "off";
+it("hides retired events even when an admin had turned them on by default", async () => {
+  defaultOn = true;
   const { container } = render(shell());
-  async function offer(value: string) {
-    offered = value;
-    await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
-  }
-  await offer("off");
+  expect(await screen.findByRole("button", { name: "Winter Holidays" })).toHaveAttribute("aria-pressed", "true");
+  offered = "celebration";
+  await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
   expect(screen.queryByRole("button")).toBeNull();
-  await offer("tropical");
-  const summer = screen.getByRole("button", { name: "Summer Holidays (Tropical)" });
-  expect(summer).toHaveAttribute("aria-pressed", "false");
-  fireEvent.click(summer);
-  expect(container.querySelector(".seasonal-particle")).toBeInTheDocument();
-  await offer("halloween");
-  const halloween = screen.getByRole("button", { name: "Halloween" });
-  expect(halloween).toHaveAttribute("aria-pressed", "false");
-  expect(container.querySelector(".seasonal-particle")).toBeNull();
-  fireEvent.click(halloween);
-  expect(container.querySelector(".seasonal-particle")).toBeInTheDocument();
-  await offer("off");
-  expect(screen.queryByRole("button")).toBeNull();
-  expect(container.querySelector("svg")).toBeNull();
+  expect(container.querySelector(".seasonal-snow-overlay")).toBeNull();
 });
 
 it("uses the admin default and remembers an opt-out for the event across reloads", async () => {
   defaultOn = true;
   const { unmount } = render(shell());
-  const toggle = await screen.findByRole("button", { name: "Celebration" });
+  const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
   expect(toggle).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-pressed", "false");
   unmount();
   render(shell());
-  expect(await screen.findByRole("button", { name: "Celebration" })).toHaveAttribute("aria-pressed", "false");
-  offered = "tropical";
-  await act(async () => { window.dispatchEvent(new Event(seasonalThemeChanged)); });
-  expect(screen.getByRole("button", { name: "Summer Holidays (Tropical)" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("button", { name: "Winter Holidays" })).toHaveAttribute("aria-pressed", "false");
+
 });
 
 it("adds winter snow, lights and Santa hats to the brand and avatar only when enabled", async () => {
   offered = "holidays";
   const { container } = render(shell());
   const toggle = await screen.findByRole("button", { name: "Winter Holidays" });
-  expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+  expect(container.querySelector(".seasonal-snow-overlay")).toBeNull();
   expect(screen.queryByTestId("seasonal-santa-hat")).toBeNull();
   fireEvent.click(toggle);
-  const snow = container.querySelector(".seasonal-backdrop[data-season=holidays]");
+  const snow = container.querySelector(".seasonal-snow-overlay");
   expect(snow).toHaveAttribute("aria-hidden", "true");
+  expect(snow).toHaveClass("pointer-events-none", "z-30");
   expect(snow?.querySelectorAll(".seasonal-particle.lucide-snowflake")).toHaveLength(31);
-  expect(container.querySelector(".seasonal-lights[data-season=holidays]")).toBeInTheDocument();
+  expect(container.querySelector(".seasonal-lights")).toBeInTheDocument();
   const hats = screen.getAllByTestId("seasonal-santa-hat");
   expect(hats).toHaveLength(2);
   for (const label of ["Brand", "Avatar"]) {
@@ -156,6 +140,6 @@ it("adds winter snow, lights and Santa hats to the brand and avatar only when en
     expect(hat).toHaveAttribute("aria-hidden", "true");
   }
   fireEvent.click(toggle);
-  expect(container.querySelector(".seasonal-backdrop")).toBeNull();
+  expect(container.querySelector(".seasonal-snow-overlay")).toBeNull();
   expect(screen.queryByTestId("seasonal-santa-hat")).toBeNull();
 });

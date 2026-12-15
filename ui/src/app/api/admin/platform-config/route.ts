@@ -328,6 +328,8 @@ async function getPlatformConfig(request: NextRequest) {
     const victoropsEnvFallback = process.env.SLACK_INTEGRATION_VICTOROPS_AGENT_ID || null;
     const ragIngestorLimits = normalizeRagIngestorLimits(doc?.rag_ingestor_limits);
     const platformLlm = normalizePlatformLlm(doc?.platform_llm);
+    const seasonalTheme = readSeasonalTheme(doc?.seasonal_theme);
+
 
     return NextResponse.json({
       success: true,
@@ -343,8 +345,8 @@ async function getPlatformConfig(request: NextRequest) {
         slack_victorops_escalation_agent_id: victoropsAgentId ?? victoropsEnvFallback,
         slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
-        seasonal_theme: readSeasonalTheme(doc?.seasonal_theme),
-        seasonal_theme_default_on: doc?.seasonal_theme_default_on === true,
+        seasonal_theme: seasonalTheme,
+        seasonal_theme_default_on: seasonalTheme === "holidays" && doc?.seasonal_theme_default_on === true,
         caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
         release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
         slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,

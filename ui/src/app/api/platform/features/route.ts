@@ -63,9 +63,11 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
       normalizeSetupWizardState(document?.setup_wizard).selection?.enabled_features,
     );
 
+    const seasonalTheme = readSeasonalTheme(document?.seasonal_theme);
+
     return successResponse({
-      seasonal_theme: readSeasonalTheme(document?.seasonal_theme),
-      seasonal_theme_default_on: document?.seasonal_theme_default_on === true,
+      seasonal_theme: seasonalTheme,
+      seasonal_theme_default_on: seasonalTheme === "holidays" && document?.seasonal_theme_default_on === true,
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],

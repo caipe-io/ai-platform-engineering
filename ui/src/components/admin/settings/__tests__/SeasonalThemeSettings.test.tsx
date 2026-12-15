@@ -17,23 +17,23 @@ beforeEach(() => {
 });
 afterEach(() => { global.fetch = originalFetch; });
 
-it("offers a neutral event and can turn an existing event off", async () => {
+it("offers Winter Holidays and can turn the theme off", async () => {
   const first = render(<SeasonalThemeSettings />);
   const picker = screen.getByLabelText("Featured event");
   await waitFor(() => expect(picker).toBeEnabled());
   expect(picker).toHaveValue("off");
   expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual([
-    "Off", "Celebration", "Halloween", "Summer Holidays (Tropical)", "Winter Holidays",
+    "Off", "Winter Holidays",
   ]);
-  fireEvent.change(picker, { target: { value: "celebration" } });
+  fireEvent.change(picker, { target: { value: "holidays" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Turn on by default for users" }));
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByText("Seasonal theme saved.");
-  expect(stored).toEqual({ seasonal_theme: "celebration", seasonal_theme_default_on: true });
+  expect(stored).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
   first.unmount();
   render(<SeasonalThemeSettings />);
   const reloaded = screen.getByLabelText("Featured event");
-  await waitFor(() => expect(reloaded).toHaveValue("celebration"));
+  await waitFor(() => expect(reloaded).toHaveValue("holidays"));
   expect(screen.getByRole("checkbox", { name: "Turn on by default for users" })).toBeChecked();
   fireEvent.change(reloaded, { target: { value: "off" } });
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
@@ -45,7 +45,7 @@ it("allows retry after a failed save and disables editing in View as", async () 
   const { rerender } = render(<SeasonalThemeSettings />);
   const picker = screen.getByLabelText("Featured event");
   await waitFor(() => expect(picker).toBeEnabled());
-  fireEvent.change(picker, { target: { value: "halloween" } });
+  fireEvent.change(picker, { target: { value: "holidays" } });
   rejectSave = true;
   fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
   await screen.findByRole("alert");
