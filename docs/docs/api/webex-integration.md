@@ -120,3 +120,15 @@ Common denial reasons:
 | `WEBEX_ROUTE_DENIED` | No enabled OpenFGA-backed route can handle the message |
 | `missing_space_grant` | The Webex space lacks the selected resource grant |
 | `pdp_unavailable` | UI BFF/OpenFGA decision path is unavailable |
+
+---
+
+## Reasoning effort command
+
+You can adjust the bot's reasoning effort directly from Webex using:
+
+```text
+effort <level>
+```
+
+Supported levels: `low`, `medium`, `high`, and `default` (resets to the configured default).
