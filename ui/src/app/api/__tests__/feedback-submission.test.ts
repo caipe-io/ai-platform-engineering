@@ -239,7 +239,50 @@ describe('feedback authentication', () => {
     expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
     expect(mockQueueSuggestion).toHaveBeenCalledWith(row, caller);
     expect(mockQueueSuggestion).toHaveBeenCalledTimes(1);
-    expect(mockInsertOne).toHaveBeenCalledWith(expect.objectContaining({ comment: 'Add units.', source: 'web' }));
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: expect.anything() }),
+      { $setOnInsert: expect.objectContaining({ comment: 'Add units.', source: 'web' }) },
+      { upsert: true },
+    );
+  });
+
+  it('distinguishes an ineligible browser correction from a queue outage', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockResolvedValue(null);
+    const response = await POST(makePostRequest({
+      conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', correctionText: 'Add units.',
+    }));
+    expect(await response.json()).toMatchObject({ success: true, suggestionQueued: false, suggestionRetryable: false });
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('retries queueing a saved browser correction without creating another rating or scores', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockResolvedValue({ agentId: 'example' });
+    mockQueueSuggestion.mockRejectedValueOnce(new Error('Queue unavailable')).mockResolvedValueOnce(true);
+    mockUpdateOne.mockResolvedValueOnce({ upsertedCount: 1 }).mockResolvedValueOnce({ upsertedCount: 0 });
+    const body = { conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike',
+      additionalFeedback: 'Add units.', correctionText: 'Add units.' };
+
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: false, suggestionRetryable: true });
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockUpdateOne).toHaveBeenCalledTimes(2);
+    expect(mockUpdateOne.mock.calls[1][0]).toEqual(mockUpdateOne.mock.calls[0][0]);
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockScore).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for a retry before saving browser feedback when the completed reply is missing', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockRejectedValue(new ApiError('The reply hasn’t been saved yet. Please try again.', 409));
+    const response = await POST(makePostRequest({
+      conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', correctionText: 'Add units.',
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ success: false });
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
   });
 
   it('denies browser impersonation and scores Webex against the verified thread and linked user', async () => {

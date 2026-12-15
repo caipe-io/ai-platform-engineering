@@ -13,7 +13,12 @@ const mockSuggest = jest.fn();
 const mockUpdate = jest.fn();
 const mockFind = jest.fn();
 
-jest.mock("@/lib/api-middleware", () => ({ requireConversationAccess: (...args: unknown[]) => mockAccess(...args) }));
+jest.mock("@/lib/api-middleware", () => ({
+  ApiError: class extends Error {
+    constructor(message: string, public statusCode: number) { super(message); }
+  },
+  requireConversationAccess: (...args: unknown[]) => mockAccess(...args),
+}));
 jest.mock("@/lib/rbac/conversation-implicit-authz", () => ({
   requireConversationResourcePermission: (...args: unknown[]) => mockPermission(...args),
 }));
@@ -62,6 +67,17 @@ it("checks a shared reader's access and derives the agent from the conversation"
   expect(mockFind.mock.calls[0][0]).toMatchObject({ role: "assistant", conversation_id: "chat", $or: [{ message_id: "reply" }] });
   mockPermission.mockRejectedValueOnce(new Error("Access denied"));
   await expect(resolveWebCorrection(web, browser)).rejects.toThrow("Access denied");
+});
+
+it("asks the browser to retry a correction until the final reply is saved", async () => {
+  mockAccess.mockResolvedValue({ conversation, access_level: "owner" });
+  mockFind.mockResolvedValue(null);
+  await expect(resolveWebCorrection(web, browser)).rejects.toMatchObject({
+    statusCode: 409, message: "The reply hasn’t been saved yet. Please try again.",
+  });
+  expect(mockAgent).not.toHaveBeenCalled();
+  mockFind.mockResolvedValue({ _id: "reply" });
+  await expect(resolveWebCorrection(web, browser)).resolves.toMatchObject({ source: "web", messageId: "reply" });
 });
 
 it.each([

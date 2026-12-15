@@ -41,16 +41,18 @@ export async function verifyWebexAssistantContext(
 // A responder can correct a shared reply without looking up or acquiring access
 // to the original user's conversation. The bot signs the canonical thread key.
 export async function verifyWebexFeedbackContext(
-  request: Request, auth: AuthResult, conversation: Conversation,
+  request: Request, auth: AuthResult, conversation: Conversation, routedAgentId: string,
 ): Promise<AssistantClientContext> {
   if (!conversation.idempotency_key || new URL(request.url).pathname !== "/api/feedback") {
     throw new ApiError("A stored Webex thread is required", 403);
   }
-  return verifyWebexContext(request, auth, conversation, conversation.idempotency_key);
+  // A route can change after the reply. Bind the proof to the bot's signed
+  // request, but attribute feedback only to the agent in the stored thread.
+  return verifyWebexContext(request, auth, conversation, conversation.idempotency_key, routedAgentId);
 }
 
 async function verifyWebexContext(
-  request: Request, auth: AuthResult, conversation: Conversation, signedConversationId: string,
+  request: Request, auth: AuthResult, conversation: Conversation, signedConversationId: string, feedbackRouteAgentId?: string,
 ): Promise<AssistantClientContext> {
   const session = auth.authenticatedUser?.session;
   const expectedClient = process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID?.trim() || "caipe-webex-bot";
@@ -80,7 +82,7 @@ async function verifyWebexContext(
       context.method !== request.method || context.path !== new URL(request.url).pathname ||
       context.bodyHash !== createHash("sha256").update(Buffer.from(body)).digest("hex") ||
       context.tokenHash !== createHash("sha256").update(auth.bearerToken).digest("hex") ||
-      context.conversationId !== signedConversationId || context.agentId !== agent ||
+      context.conversationId !== signedConversationId || !validId(agent) || context.agentId !== (feedbackRouteAgentId ?? agent) ||
       !validId(context.roomId) || !validId(context.spaceId) || !validId(context.threadId) ||
       context.roomId !== metadata.webex_room_id || context.spaceId !== metadata.webex_space_id ||
       context.threadId !== metadata.webex_message_id || typeof metadata.webex_is_direct !== "boolean" ||
@@ -95,6 +97,6 @@ async function verifyWebexContext(
   const team = context.kind === "group" && typeof context.botId === "string"
     ? await resolveWebexAssistantTeam(context.botId, context.spaceId as string) : undefined;
   return { client: "webex", kind: context.kind as "direct" | "group", conversationId: conversation._id,
-    agentId: agent!, roomId: context.roomId, spaceId: context.spaceId, threadId: context.threadId,
+    agentId: agent, roomId: context.roomId, spaceId: context.spaceId, threadId: context.threadId,
     ...(typeof context.botId === "string" ? { botId: context.botId } : {}), ...team };
 }

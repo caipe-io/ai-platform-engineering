@@ -171,8 +171,9 @@ it("uses ordinary written feedback for a locally stored conversation", async () 
   expect(mockSubmitFeedback.mock.calls[0][0]).not.toHaveProperty("correctionText");
 });
 
-it("keeps the correction when changing categories and reports a saved rating with an unqueued correction", async () => {
-  mockSubmitFeedback.mockResolvedValueOnce({ success: true, suggestionQueued: false });
+it("keeps the correction when changing categories and retries queueing without losing the draft", async () => {
+  mockSubmitFeedback.mockResolvedValueOnce({ success: true, suggestionQueued: false })
+    .mockResolvedValueOnce({ success: true, suggestionQueued: true });
   render(<ChatFeedback />);
   openNegative();
   fireEvent.change(correctionInput(), { target: { value: "Add the missing step." } });
@@ -186,20 +187,41 @@ it("keeps the correction when changing categories and reports a saved rating wit
     additionalFeedback: "Add the missing step.",
     correctionText: "Add the missing step.",
   }));
+  fireEvent.keyDown(correctionInput(), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  openNegative();
+  expect(correctionInput()).toHaveValue("Add the missing step.");
+  const retry = screen.getByRole("button", { name: "Retry correction" });
+  fireEvent.click(retry);
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback sent. We’ll draft a suggestion for the agent owner.");
+  expect(mockSubmitFeedback.mock.calls[1]).toEqual(mockSubmitFeedback.mock.calls[0]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("does not offer endless retries for replies that cannot receive suggestions", async () => {
+  mockSubmitFeedback.mockResolvedValueOnce({ success: true, suggestionQueued: false, suggestionRetryable: false });
+  render(<ChatFeedback />);
+  openNegative();
+  fireEvent.change(correctionInput(), { target: { value: "Add the missing step." } });
+  sendFeedback();
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved. No new suggestion was queued for this reply.");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("preserves a correction for retry when saving fails", async () => {
-  mockSubmitFeedback.mockResolvedValueOnce({ success: false, message: "Rating unavailable" });
+  mockSubmitFeedback.mockResolvedValueOnce({ success: false, message: "The reply hasn’t been saved yet. Please try again." })
+    .mockResolvedValueOnce({ success: true, suggestionQueued: true });
   render(<ChatFeedback />);
   openNegative();
   fireEvent.change(correctionInput(), { target: { value: "Use the default region." } });
   sendFeedback();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Rating unavailable");
+  expect(await screen.findByRole("alert")).toHaveTextContent("The reply hasn’t been saved yet. Please try again.");
   expect(correctionInput()).toHaveValue("Use the default region.");
   expect(screen.queryByRole("status")).toBeNull();
   sendFeedback();
-  expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved.");
+  expect(await screen.findByRole("status")).toHaveTextContent("Feedback sent. We’ll draft a suggestion for the agent owner.");
   expect(mockSubmitFeedback).toHaveBeenCalledTimes(2);
 });
 

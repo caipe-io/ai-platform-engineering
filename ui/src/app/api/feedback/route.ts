@@ -10,10 +10,12 @@
 
 import { ApiError, requireRbacPermission } from "@/lib/api-middleware";
 import { DEV_AUTH_SUBJECT } from "@/lib/auth/dev-auth-provider";
+import { opaqueSecretDigest } from "@/lib/auth/opaque-secret";
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { queueFeedbackSuggestion, resolveSlackFeedback, resolveWebCorrection, resolveWebexFeedback } from "@/lib/feedback-suggestions.server";
 import { isSlackConnector } from "@/lib/slack-connector.server";
 import { Langfuse } from "langfuse";
+import { ObjectId } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 
 import { authenticateChatStreamRequest } from "../v1/chat/_stream-auth";
@@ -84,6 +86,7 @@ interface FeedbackResponse {
   message: string;
   langfuseEnabled?: boolean;
   suggestionQueued?: boolean;
+  suggestionRetryable?: boolean;
 }
 
 async function authenticateFeedbackRequest(request: NextRequest) {
@@ -165,15 +168,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (body.reason) commentParts.push(body.reason);
     if (body.additionalFeedback) commentParts.push(body.additionalFeedback);
     const comment = commentParts.length > 0 ? commentParts.join(": ") : null;
+    const webCorrectionText = isMongoDBConfigured && source === "web" && body.feedbackType === "dislike" &&
+      body.conversationId && body.messageId && typeof body.correctionText === "string"
+      ? body.correctionText.trim()
+      : "";
 
     let correction = null;
     let suggestionQueued = false;
+    let suggestionRetryable = false;
     let feedbackSaved = false;
+    let feedbackAlreadySaved = false;
+    let webexDirect: boolean | undefined;
     if (caller?.webex) {
       if (!isMongoDBConfigured) throw new ApiError("Webex feedback requires stored conversations", 503);
       const verified = await resolveWebexFeedback(request, body, caller.auth);
       body.conversationId = verified.conversationId;
       body.userId = caller.auth.subject;
+      webexDirect = verified.direct;
       correction = verified.suggestion;
     } else if (caller && !caller.slack && isMongoDBConfigured && body.correctionText) {
       correction = await resolveWebCorrection(body, caller.auth);
@@ -236,6 +247,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                 user_email: userEmail,
                 ...(body.conversationId && { conversation_id: body.conversationId }),
                 channel_id: body.channelId || null,
+                ...(source === "webex" && { webex_is_direct: webexDirect }),
                 channel_name: slack ? body.channelName || null : null,
                 thread_ts: body.threadTs,
                 slack_permalink: slack ? body.slackPermalink || null : null,
@@ -249,7 +261,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             { upsert: true },
           );
         } else {
-          await feedbackColl.insertOne({
+          const feedback = {
             trace_id: body.traceId || null,
             source,
             rating,
@@ -264,7 +276,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             thread_ts: null,
             slack_permalink: null,
             created_at: now,
-          });
+          };
+          if (webCorrectionText) {
+            // Identical retries share a rating, including concurrent attempts after a queue failure.
+            const digest = opaqueSecretDigest(JSON.stringify([
+              source, caller?.auth.subject, body.conversationId, body.messageId, scoreValue, comment, webCorrectionText,
+            ]));
+            const result = await feedbackColl.updateOne(
+              { _id: new ObjectId(digest.slice(0, 24)) },
+              { $setOnInsert: feedback },
+              { upsert: true },
+            );
+            feedbackAlreadySaved = result.upsertedCount === 0;
+          } else {
+            await feedbackColl.insertOne(feedback);
+          }
         }
         feedbackSaved = true;
       } catch (err) {
@@ -276,6 +302,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       try {
         suggestionQueued = await queueFeedbackSuggestion(correction, caller.auth);
       } catch {
+        suggestionRetryable = true;
         console.warn("[Feedback API] Could not queue a suggestion for saved feedback");
       }
     }
@@ -284,7 +311,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const langfuse = getLangfuseClient();
     let langfuseEnabled = false;
 
-    if (langfuse && langfuseScoreTarget) {
+    if (langfuse && langfuseScoreTarget && !feedbackAlreadySaved && (!webCorrectionText || feedbackSaved)) {
       const metadata: Record<string, string> = {
         source,
       };
@@ -348,6 +375,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json<FeedbackResponse>({
       success: true,
       ...(correctionRequested && { suggestionQueued }),
+      ...(source === "web" && correctionRequested && !suggestionQueued && { suggestionRetryable }),
       message: "Feedback submitted successfully",
       langfuseEnabled,
     });

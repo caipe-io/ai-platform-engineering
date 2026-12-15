@@ -4,6 +4,16 @@ import re
 
 
 def parse_thread_feedback(text: str, bot_name: str | None = None) -> str | None:
+    """Extract a correction from a Webex message.
+
+    Args:
+        text: The incoming message text.
+        bot_name: The bot display name to recognize at the start of the message.
+
+    Returns:
+        The correction text, an empty string for a command without text, or
+        None when the message is not a correction command.
+    """
     candidate = text.strip()
     if bot_name:
         name = re.escape(re.sub(r"\s+\([^()\s@]+@[^()\s]+\)$", "", bot_name).strip())

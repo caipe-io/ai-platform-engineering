@@ -27,6 +27,7 @@ export interface FeedbackResponse {
   message: string;
   langfuseEnabled?: boolean;
   suggestionQueued?: boolean;
+  suggestionRetryable?: boolean;
 }
 
 // Feedback status response

@@ -973,10 +973,7 @@ async function getAdminStats(request: NextRequest) {
         fbFilter.user_email = userEmails.length === 1 ? userEmails[0] : { $in: userEmails };
       }
 
-      // Feedback is scoped by Slack channel name or authenticated user email,
-      // so scope it directly rather than via the conversation-shaped scope filter.
-      // Owned agents add a third clause: feedback rows have no agent field, so we
-      // match by the conversation_ids routed to those agents.
+      // Scope ratings separately because feedback rows have no agent field.
       if (nonAdminScope) {
         const fbScope: Record<string, unknown>[] = [];
         if (nonAdminChannelNames.length > 0) {
@@ -986,6 +983,11 @@ async function getAdminStats(request: NextRequest) {
               ? nonAdminChannelNames[0]
               : { $in: nonAdminChannelNames },
           });
+        }
+        // Group visibility covers counts only. Require a verified group reply
+        // so a space grant never includes DMs or unclassified feedback.
+        if (nonAdminWebexSpaceIds.length > 0) {
+          fbScope.push({ source: 'webex', webex_is_direct: false, channel_id: { $in: nonAdminWebexSpaceIds } });
         }
         if (nonAdminScope.ownerEmail) fbScope.push({ user_email: nonAdminScope.ownerEmail });
         if (ownedFeedbackConversationIds.length > 0) {

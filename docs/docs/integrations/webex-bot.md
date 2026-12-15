@@ -308,6 +308,11 @@ active grant for the selected bot installation and agent. With the setting off,
 the bot still records feedback in that space. Direct-message corrections can
 create owner suggestions for eligible agents.
 
+Corrections follow the agent that answered the thread. If the space switches
+agents, an old reply cannot create a suggestion for the new agent. A space
+read grant includes group feedback counts in Statistics. It does not grant
+access to direct messages, raw corrections, or the owner's suggestions.
+
 The agent owner can review and edit the private suggestion. **Apply to Webex
 space** appends approved guidance for the selected bot, space, and agent.
 Direct-message suggestions support a global proposal when enabled. Global

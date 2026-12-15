@@ -52,16 +52,16 @@ function post(path: string, body: object) {
   });
 }
 
-function webexRequest(direct: boolean) {
+function webexRequest(direct: boolean, routedAgentId = "example", signedAgentId = routedAgentId) {
   const body = {
     source: "webex", feedbackType: "dislike", value: "thread_correction", reason: "Always include units.",
-    agentId: "example", channelId: "space", workspaceId: "primary", botId: "bot", threadTs: "root", messageId: "event",
+    agentId: routedAgentId, channelId: "space", workspaceId: "primary", botId: "bot", threadTs: "root", messageId: "event",
   };
   const request = post("/api/feedback", body);
   const proof = Buffer.from(JSON.stringify({
     version: 1, client: "webex", kind: direct ? "direct" : "group", iat: Math.floor(Date.now() / 1000),
     method: "POST", path: "/api/feedback", roomId: "room", spaceId: "space", botId: "bot", threadId: "root",
-    conversationId: "webex:bot:space:root", agentId: "example",
+    conversationId: "webex:bot:space:root", agentId: signedAgentId,
     tokenHash: createHash("sha256").update(mockToken).digest("hex"),
     bodyHash: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
   })).toString("base64url");
@@ -162,7 +162,7 @@ run("Chat suggestion lifecycle with MongoDB", () => {
         webex_is_direct: direct, is_final: true,
       },
     });
-    const submit = () => feedback(webexRequest(direct));
+    const submit = () => feedback(webexRequest(direct, "secondary"));
     const unsigned = webexRequest(direct);
     unsigned.headers.delete("x-caipe-webex-signature");
     expect((await feedback(unsigned)).status).toBe(403);
@@ -174,16 +174,21 @@ run("Chat suggestion lifecycle with MongoDB", () => {
       await mockDb.collection("webex_space_team_mappings").insertOne({
         bot_id: "bot", webex_workspace_id: "primary", webex_space_id: "space", team_slug: "primary",
       });
+      await replaceWebexSpaceAgentRoutes("primary", "space", "bot", [{
+        workspace_id: "primary", space_id: "space", agent_id: "secondary", feedback_suggestions: true,
+      }], "admin");
       expect(await (await submit()).json()).toMatchObject({ success: true, suggestionQueued: false });
+      expect(await mockDb.collection("agent_suggestions").countDocuments()).toBe(0);
       await replaceWebexSpaceAgentRoutes("primary", "space", "bot", [{
         workspace_id: "primary", space_id: "space", agent_id: "example", feedback_suggestions: true,
       }], "admin");
     }
+    expect((await feedback(webexRequest(direct, "secondary", "example"))).status).toBe(403);
     expect(await (await submit()).json()).toMatchObject({ success: true, suggestionQueued: true });
-    await submit();
-    expect(await mockDb.collection("feedback").countDocuments({ user_id: "user", source: "webex" })).toBe(1);
+    await feedback(webexRequest(direct));
+    expect(await mockDb.collection("feedback").countDocuments({ user_id: "user", source: "webex", webex_is_direct: direct })).toBe(1);
     const { item, endpoint } = await readNotification();
-    expect(item.source).toBe("webex");
+    expect(item).toMatchObject({ source: "webex", agentId: "example" });
     expect(item.channelId).toBe(direct ? undefined : "space");
     const response = await decide(post(endpoint, {
       id: item.id, revision: item.revision, instruction: "Use units.", action: "apply_channel",

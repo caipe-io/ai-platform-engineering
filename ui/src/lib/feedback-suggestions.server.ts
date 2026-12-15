@@ -105,15 +105,15 @@ export async function resolveWebCorrection(body: Correction, auth: AuthResult): 
   // A quick rating can race the final transcript write.
   if (!await findReply()) {
     await delay(600);
-    if (!await findReply()) return null;
+    if (!await findReply()) throw new ApiError("The reply hasn’t been saved yet. Please try again.", 409);
   }
   return prepareSuggestion({ source: "web" }, agentId, conversationId, messageId, correctionText,
     ["web", conversationId, agentId, messageId, auth.subject]);
 }
 
 export async function resolveWebexFeedback(request: Request, body: Correction, auth: AuthResult) {
-  const { agentId, workspaceId, channelId, threadTs, messageId, reason, botId } = body;
-  if (!identifier(agentId) || !identifier(workspaceId) || !identifier(channelId) || !identifier(threadTs) ||
+  const { agentId: routedAgentId, workspaceId, channelId, threadTs, messageId, reason, botId } = body;
+  if (!identifier(routedAgentId) || !identifier(workspaceId) || !identifier(channelId) || !identifier(threadTs) ||
       !identifier(messageId) || !identifier(botId) || !auth.subject || body.feedbackType !== "dislike" ||
       body.value !== "thread_correction" || typeof reason !== "string" || !reason.trim()) {
     throw new ApiError("A written Webex thread correction is required", 400);
@@ -121,12 +121,15 @@ export async function resolveWebexFeedback(request: Request, body: Correction, a
   const conversation = await (await getCollection<Conversation>("conversations")).findOne({
     idempotency_key: `webex:${botId}:${channelId}:${threadTs}`, client_type: "webex", deleted_at: null,
     source: { $ne: "autonomous" }, "metadata.webex_space_id": channelId, "metadata.webex_bot_id": botId,
-    "metadata.webex_message_id": threadTs, participants: { $elemMatch: { type: "agent", id: agentId } },
+    "metadata.webex_message_id": threadTs,
   });
-  if (!conversation) throw new ApiError("Webex feedback does not match this thread", 403);
-  const proof = await verifyWebexFeedbackContext(request, auth, conversation);
+  if (conversation?.participants?.filter(p => p.type === "agent").length !== 1) {
+    throw new ApiError("Webex feedback does not match this thread", 403);
+  }
+  const proof = await verifyWebexFeedbackContext(request, auth, conversation, routedAgentId);
+  const agentId = proof.agentId;
   const direct = proof.kind === "direct";
-  if (proof.botId !== botId || proof.agentId !== agentId ||
+  if (proof.botId !== botId || !identifier(agentId) ||
       (direct ? conversation.owner_subject !== auth.subject : proof.workspaceId !== workspaceId)) {
     throw new ApiError("Webex feedback does not match this thread", 403);
   }
@@ -141,7 +144,7 @@ export async function resolveWebexFeedback(request: Request, body: Correction, a
     { source: "webex", workspaceId, channelId, botId, direct }, agentId, conversation._id, messageId, reason,
     ["webex", botId, conversation._id, agentId, messageId, auth.subject],
   ) : null;
-  return { conversationId: conversation._id, suggestion };
+  return { conversationId: conversation._id, direct, suggestion };
 }
 
 // Only the authenticated Slack integration can attest to the responder and reply.

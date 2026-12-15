@@ -1948,6 +1948,21 @@ describe('GET /api/admin/stats — non-admin scoping', () => {
     expect(msgHasAgent).toBe(true);
   });
 
+  it('includes only verified group ratings through a Webex space grant', async () => {
+    mockGetServerSession.mockResolvedValue(userSession());
+    mockGetReadableWebexSpaceIds.mockResolvedValue(['space-1']);
+    const { feedbackCol } = setupNonAdminCollections();
+
+    await GET(makeRequest('/api/admin/stats?source=webex'));
+
+    expect(feedbackCol.aggregate).toHaveBeenCalledTimes(4);
+    for (const [pipeline] of feedbackCol.aggregate.mock.calls) {
+      expect(JSON.stringify(pipeline[0].$match)).toContain(JSON.stringify({
+        source: 'webex', webex_is_direct: false, channel_id: { $in: ['space-1'] },
+      }));
+    }
+  });
+
   it('non-admin: feedback is scoped to owned-agent conversation ids', async () => {
     mockGetServerSession.mockResolvedValue(userSession());
     mockGetReadableSlackChannelNames.mockResolvedValue([]);

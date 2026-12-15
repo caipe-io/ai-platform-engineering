@@ -10,6 +10,7 @@ description: Correct an agent answer or report a product issue from CAIPE or an 
 Select **thumbs down** on a completed answer. Choose a reason, write a correction, or do both. Select **Submit Feedback** once. This works with product reporting disabled and never creates a ticket.
 
 - A reason alone records a rating. Written corrections on eligible saved chats automatically go to the individual agent owner for private review. Avoid sharing sensitive information.
+- If a reply is still saving or a suggestion cannot be queued, keep the form open and retry. Retrying the same correction preserves the original rating.
 - CAIPE drafts a suggested instruction from the screened correction without sending the transcript to the drafting model. If a draft is unavailable, the owner can write one or dismiss the correction. Suggestions expire after 30 days.
 - Owners receive a CAIPE notification by default. Other configured delivery channels are opt-in under notification settings. Open the notice or **Agents → Prompt suggestions** to review.
 - With [Platform MCP](./platform-mcp.md) enabled, **Propose global change** opens a prompt diff for separate approval. Otherwise the owner can copy the instruction into Agent Builder. A correction alone never changes a prompt.

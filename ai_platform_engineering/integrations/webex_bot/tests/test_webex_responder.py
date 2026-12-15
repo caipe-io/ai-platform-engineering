@@ -24,6 +24,7 @@ from ai_platform_engineering.integrations.webex_bot.a2a_client import (
     SSEEventType,
     WebexSSEClient,
 )
+from ai_platform_engineering.integrations.webex_bot.utils.feedback import parse_thread_feedback
 from ai_platform_engineering.integrations.webex_bot.utils.thread_ownership import ThreadOwnerCache
 from ai_platform_engineering.integrations.webex_bot.webex_responder import (
     WebexResponder,
@@ -712,6 +713,17 @@ def test_thread_feedback_submits_only_a_signed_feedback_request(
     assert acknowledgment in api.created[0]["markdown"]
     assert "Use the secondary region" not in api.created[0]["markdown"]
     assert not api.list_calls
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Please update the example.", None),
+    ("@Example Bot correction:", ""),
+    ("@Example Bot 👎 Use the secondary region.", "Use the secondary region."),
+])
+def test_parse_thread_feedback_distinguishes_empty_command_from_regular_message(
+    text: str, expected: str | None,
+) -> None:
+    assert parse_thread_feedback(text, "Example Bot") == expected
 
 
 @pytest.mark.parametrize(("parent_id", "reason", "instruction"), [

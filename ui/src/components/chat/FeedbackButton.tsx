@@ -88,6 +88,7 @@ export function FeedbackButton({
   const [positiveComment, setPositiveComment] = useState("");
   const [negativeReason, setNegativeReason] = useState("");
   const [correction, setCorrection] = useState("");
+  const [correctionNeedsRetry, setCorrectionNeedsRetry] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -122,7 +123,7 @@ export function FeedbackButton({
   const handleNegativeOpenChange = (open: boolean) => {
     if (submittingRef.current) return;
     if (open && disabled) return;
-    if (open && isDisliked) {
+    if (open && isDisliked && !correctionNeedsRetry) {
       setConfirmation("");
       onFeedbackChange?.({ type: null, submitted: false, showFeedbackOptions: false });
       return;
@@ -151,13 +152,17 @@ export function FeedbackButton({
       await onFeedbackSubmit?.(finalFeedback);
 
       if (rating.feedbackType === "dislike") {
-        let status = "Feedback saved.";
-        if (rating.correctionText && result.suggestionQueued === true) {
-          status = "Feedback sent. We’ll draft a suggestion for the agent owner.";
-        } else if (rating.correctionText) {
-          status = "Feedback saved. The correction couldn’t be queued for review.";
+        if (rating.correctionText && result.suggestionQueued !== true && result.suggestionRetryable !== false) {
+          setCorrectionNeedsRetry(true);
+          setConfirmation("Feedback saved. The correction couldn’t be queued for review.");
+          return;
         }
-        setConfirmation(status);
+        setConfirmation(!rating.correctionText
+          ? "Feedback saved."
+          : result.suggestionQueued
+            ? "Feedback sent. We’ll draft a suggestion for the agent owner."
+            : "Feedback saved. No new suggestion was queued for this reply.");
+        setCorrectionNeedsRetry(false);
         setCorrection("");
         setNegativeReason("");
         setNegativeOpen(false);
@@ -312,7 +317,7 @@ export function FeedbackButton({
                 className="w-full gap-2"
               >
                 {isSubmitting && <Loader2 className="h-3 w-3 animate-spin" />}
-                Submit Feedback
+                {correctionNeedsRetry && correctionText ? "Retry correction" : "Submit Feedback"}
               </Button>
             </form>
           </div>
