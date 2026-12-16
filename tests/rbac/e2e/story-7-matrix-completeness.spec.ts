@@ -75,7 +75,7 @@ function loadTestcaseNames(junitPath: string): Set<string> {
   return names;
 }
 
-test.describe("@rbac Story 7 — matrix completeness", () => {
+test.describe("@rbac Story 7 — matrix completeness", { tag: "@once" }, () => {
   test("every active matrix entry is exercised by a driver", async () => {
     const rows = loadMatrixRows();
     const jestNames = loadTestcaseNames(JEST_JUNIT);

@@ -4,10 +4,8 @@ import { test, expect } from "./persona-fixture";
 // subject regardless of the workspace in the route.
 const SLACK_WORKSPACE_ALIAS = process.env.SLACK_WORKSPACE_ALIAS || "CAIPE";
 
-test.describe("@rbac ReBAC graph and access checker", () => {
-  test("admins can query graph scopes and explain access decisions", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns graph/access-check smoke coverage");
-
+test.describe("@rbac ReBAC graph and access checker", { tag: "@admin-only" }, () => {
+  test("admins can query graph scopes and explain access decisions", async ({ apiContext }) => {
     // Staged change sets were removed; a Slack channel grant is the current
     // admin path that writes a direct relationship to OpenFGA.
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

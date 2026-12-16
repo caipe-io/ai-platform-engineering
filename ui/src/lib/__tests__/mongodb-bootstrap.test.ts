@@ -242,6 +242,52 @@ describe('individual recovery after a rejected batch', () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
+  it('keeps the newest turn in each duplicate compound-key group before retrying', async () => {
+    let attempts = 0;
+    mockCreateIndex.mockImplementation(async (name, keys) => {
+      if (name === 'turns' && 'turn_id' in keys && ++attempts === 1) throw { code: 11000 };
+      return 'created';
+    });
+    const groups = ['first', 'second'].map(id => ({
+      _id: { conversation_id: 'example', client_type: 'web', turn_id: id },
+      keepId: id,
+      count: 2,
+    }));
+    mockAggregate.mockReturnValue({ toArray: async () => groups });
+    mockDeleteMany.mockResolvedValue({ deletedCount: 1 });
+
+    await warmup();
+
+    expect(attempts).toBe(2);
+    expect(mockAggregate).toHaveBeenCalledWith('turns', [
+      { $sort: { _id: -1 } },
+      { $group: {
+        _id: { conversation_id: '$conversation_id', client_type: '$client_type', turn_id: '$turn_id' },
+        keepId: { $first: '$_id' },
+        count: { $sum: 1 },
+      } },
+      { $match: { count: { $gt: 1 } } },
+    ]);
+    expect(mockDeleteMany).toHaveBeenCalledTimes(groups.length);
+    for (const group of groups) {
+      expect(mockDeleteMany).toHaveBeenCalledWith('turns', { ...group._id, _id: { $ne: group.keepId } });
+    }
+  });
+
+  it('only retries unique indexes on duplicate errors and leaves an empty result untouched', async () => {
+    mockCreateIndex.mockImplementation(async name => {
+      if (name === 'users') throw { code: 11000 };
+      return 'created';
+    });
+
+    await warmup();
+
+    expect(mockCreateIndex.mock.calls.filter(([name, keys]) => isUserEmailIndex(name, keys))).toHaveLength(2);
+    expect(mockAggregate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteMany).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('duplicate-key recovery'), { code: 11000 });
+  });
+
   it.each([85, 86])('preserves handling of existing index conflicts (%s)', async code => {
     let attempts = 0;
     mockCreateIndex.mockImplementation(async (name, keys) => {

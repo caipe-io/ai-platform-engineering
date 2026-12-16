@@ -84,6 +84,7 @@ export default defineConfig({
   // One project per persona. The persona fixture
   // (tests/rbac/fixtures/keycloak.ts) is idempotent and cached, so the
   // same token can be reused across the spec set.
+  // Only the admin project provisions shared fixtures and reads the common JUnit reports.
   projects: [
     {
       name: "alice_admin",
@@ -92,21 +93,25 @@ export default defineConfig({
     },
     {
       name: "bob_chat_user",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "bob_chat_user" },
     },
     {
       name: "carol_kb_ingestor",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "carol_kb_ingestor" },
     },
     {
       name: "dave_no_role",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "dave_no_role" },
     },
     {
       name: "eve_dynamic_agent_user",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "eve_dynamic_agent_user" },
     },

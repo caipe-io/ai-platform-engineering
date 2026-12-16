@@ -256,13 +256,9 @@ describe('ApiError', () => {
     expect(err.code).toBe('VALIDATION_ERROR');
   });
 
-  it('name is ApiError', () => {
+  it('identifies itself as an ApiError and extends Error', () => {
     const err = new ApiError('test');
     expect(err.name).toBe('ApiError');
-  });
-
-  it('is instanceof Error', () => {
-    const err = new ApiError('test');
     expect(err instanceof Error).toBe(true);
   });
 });

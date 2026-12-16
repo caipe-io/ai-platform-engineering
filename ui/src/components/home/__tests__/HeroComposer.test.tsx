@@ -95,21 +95,13 @@ describe('HeroComposer', () => {
     mockCreateConversation.mockResolvedValue('new-conv-id')
   })
 
-  it('renders the heading and input', () => {
+  it('shows a concise empty composer with Send disabled', () => {
     render(<HeroComposer />)
     expect(screen.getByRole('heading', { name: 'What would you like to do today?' })).toBeInTheDocument()
     expect(screen.getByTestId('hero-composer-input')).toBeInTheDocument()
-  })
-
-  it('keeps the composer concise', () => {
-    render(<HeroComposer />)
     expect(
       screen.queryByText('Starts a new chat with the agent best suited to your request.'),
     ).not.toBeInTheDocument()
-  })
-
-  it('disables the send button when the input is empty', () => {
-    render(<HeroComposer />)
     expect(screen.getByTestId('hero-composer-send')).toBeDisabled()
   })
 

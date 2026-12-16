@@ -1,9 +1,7 @@
 import { test, expect } from "./identity-group-rebac-fixture";
 
-test.describe("@rbac Slack channel ReBAC", () => {
-  test("admins can grant a channel multiple resources and check access", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Slack channel ReBAC smoke coverage");
-
+test.describe("@rbac Slack channel ReBAC", { tag: "@admin-only" }, () => {
+  test("admins can grant a channel multiple resources and check access", async ({ apiContext }) => {
     const workspaceId = "TUS6SMOKE";
     const channelId = "CUS6SMOKE";
     const resourceId = `slack-agent-${Date.now()}`;
