@@ -1,3 +1,29 @@
+## 1.6.0 (2026-12-16)
+
+### Feat
+
+- **rag**: drain writers and monitor resumable storage migrations (#3633)
+- **feedback**: turn chat corrections into owner-reviewed agent suggestions (#3606)
+- **platform**: add Platform MCP and in-app Helper (#3588)
+- **victorops**: add routing-key REST alert action (#3631)
+- **ui**: offer Winter Holidays decorations through admin settings (#3621)
+
+### Fix
+
+- **autonomous**: clear run history when access is lost (#3646)
+- **search**: prevent stale resource results after query changes (#3578)
+- **ui**: associate operator profile validation errors with their fields (#3628)
+- **ci**: raise the stale operation limit and exempt tracking issues (#3576)
+- **setup-caipe**: unblock live-stack RBAC Playwright setup (#3525)
+- **autonomous**: preserve run history on background refresh failure (#3571)
+- **rag**: use the configured RAG endpoint for admin requests (#3641)
+- **ui**: include the RAG cutover in the 1.6 migration list (#3640)
+- **auth**: refresh stale Keycloak admin tokens on unauthorized reads (#3634)
+
+### Refactor
+
+- **repo**: explain current behavior in source comments (#3608)
+
 ## 1.5.0 (2026-12-15)
 
 ### Feat
