@@ -4,16 +4,14 @@
 
 import { NextRequest } from "next/server";
 
-const mockCheckPermission = jest.fn();
-const mockCheckOpenFgaTuple = jest.fn();
+const mockAuthorize = jest.fn();
 const mockCheckUniversalRebacRelationship = jest.fn();
 
-jest.mock("@/lib/rbac/keycloak-authz", () => ({
-  checkPermission: (...args: unknown[]) => mockCheckPermission(...args),
+jest.mock("@/lib/authz", () => ({
+  authorize: (...args: unknown[]) => mockAuthorize(...args),
 }));
 
 jest.mock("@/lib/rbac/openfga", () => ({
-  checkOpenFgaTuple: (...args: unknown[]) => mockCheckOpenFgaTuple(...args),
   checkUniversalRebacRelationship: (...args: unknown[]) =>
     mockCheckUniversalRebacRelationship(...args),
 }));
@@ -21,9 +19,9 @@ jest.mock("@/lib/rbac/openfga", () => ({
 jest.mock("@/lib/jwt-validation", () => ({
   validateLocalSkillsJWT: jest.fn(async () => null),
   validateBearerJWT: jest.fn(async () => ({
-    sub: "alice-sub",
-    email: "alice@example.com",
-    name: "Alice User",
+    sub: "test-user",
+    email: "test-user@example.com",
+    name: "Test User",
   })),
 }));
 
@@ -41,42 +39,39 @@ jest.mock("@/lib/auth-config", () => ({
   REQUIRED_ADMIN_GROUP: "",
 }));
 
-function request(path: string, init: RequestInit = {}): NextRequest {
-  return new NextRequest(new URL(path, "http://localhost:3000"), {
-    ...init,
-    headers: {
-      Authorization: "Bearer user-obo-token",
-      "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
-  });
+async function checkAccess(): Promise<Response> {
+  const { POST } = await import("../access-check/route");
+  return POST(
+    new NextRequest("https://example.test/api/integrations/slack/channels/T123456789/C123456789/access-check", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        resource: { type: "agent", id: "example-agent" },
+        action: "use",
+      }),
+    }),
+    { params: Promise.resolve({ workspaceId: "T123456789", channelId: "C123456789" }) },
+  );
 }
 
 describe("Slack runtime access-check route", () => {
   beforeEach(() => {
     jest.resetModules();
-    mockCheckPermission.mockReset();
-    mockCheckOpenFgaTuple.mockReset();
+    jest.replaceProperty(process, "env", { ...process.env, SLACK_WORKSPACE_ALIAS: "example" });
     mockCheckUniversalRebacRelationship.mockReset();
+    mockAuthorize.mockReset().mockImplementation(async ({ action }: { action: string }) => ({
+      decision: action === "read" ? "ALLOW" : "DENY",
+    }));
   });
 
-  // The bot only checks the channel→agent grant. User-level can_use is enforced
-  // downstream by the conversation creation API, not here.
-  it("allows when channel grant exists", async () => {
-    mockCheckUniversalRebacRelationship
-      .mockResolvedValueOnce({ allowed: true }); // channel→agent
-    const { POST } = await import("../access-check/route");
+  afterEach(() => jest.restoreAllMocks());
 
-    const response = await POST(
-      request("/api/integrations/slack/channels/T123456789/C123456789/access-check", {
-        method: "POST",
-        body: JSON.stringify({
-          resource: { type: "agent", id: "incident-agent" },
-          action: "use",
-        }),
-      }),
-      { params: Promise.resolve({ workspaceId: "T123456789", channelId: "C123456789" }) }
-    );
+  it("returns the channel grant to a caller with channel read access", async () => {
+    mockCheckUniversalRebacRelationship.mockResolvedValueOnce({ allowed: true });
+    const response = await checkAccess();
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -85,24 +80,21 @@ describe("Slack runtime access-check route", () => {
       channel_allowed: true,
       reason: "allowed",
     });
-    expect(mockCheckPermission).not.toHaveBeenCalled();
+    expect(mockAuthorize).toHaveBeenCalledWith({
+      subject: { type: "user", id: "test-user" },
+      resource: { type: "slack_channel", id: "example--C123456789" },
+      action: "read",
+    });
+    expect(mockCheckUniversalRebacRelationship).toHaveBeenCalledWith({
+      subject: { type: "slack_channel", id: "example--C123456789" },
+      resource: { type: "agent", id: "example-agent" },
+      action: "use",
+    });
   });
 
   it("denies when channel grant is missing", async () => {
-    mockCheckUniversalRebacRelationship
-      .mockResolvedValueOnce({ allowed: false }); // channel→agent denied
-    const { POST } = await import("../access-check/route");
-
-    const response = await POST(
-      request("/api/integrations/slack/channels/T123456789/C123456789/access-check", {
-        method: "POST",
-        body: JSON.stringify({
-          resource: { type: "agent", id: "incident-agent" },
-          action: "use",
-        }),
-      }),
-      { params: Promise.resolve({ workspaceId: "T123456789", channelId: "C123456789" }) }
-    );
+    mockCheckUniversalRebacRelationship.mockResolvedValueOnce({ allowed: false });
+    const response = await checkAccess();
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -111,5 +103,15 @@ describe("Slack runtime access-check route", () => {
       channel_allowed: false,
       reason: "missing_channel_grant",
     });
+  });
+
+  it("denies callers without channel read access before checking the grant", async () => {
+    mockAuthorize.mockResolvedValue({ decision: "DENY" });
+
+    const response = await checkAccess();
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).not.toHaveProperty("data");
+    expect(mockCheckUniversalRebacRelationship).not.toHaveBeenCalled();
   });
 });

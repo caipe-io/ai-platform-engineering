@@ -569,6 +569,13 @@ Two authorization paths:
 
 Routes that have not yet been rewritten inline no longer remain session-only: the deprecated `withAuth()` compatibility wrapper now uses `getAuthFromBearerOrSession()`, resolves the route family to a least-privilege RBAC policy, and calls `requireRbacPermission()` before invoking the handler. The old generic umbrella is now split for basic user surfaces: profile and identity-link routes use `self_profile#read/write`, user search uses `user_directory#read`, chat/model discovery uses `chat#invoke`, settings use `user_settings#read/write`, feedback uses `feedback#submit`, session files use `user_files#read/write`, AI assist uses `ai_assist#invoke`, credentials use `credential_vault#use`, and platform settings reads use `system_config#read`. Unmatched compatibility routes fall back to `admin_ui#view` for `GET` and `admin_ui#manage` for writes instead of a generic baseline-use capability. These user-surface capabilities map to organization-level OpenFGA relations (`can_read_self`, `can_manage_self`, `can_search_directory`, `can_chat`, `can_submit_feedback`, `can_use_files`, `can_use_ai_assist`, `can_use_credentials`) that derive from existing organization membership/admin relationships so upgrades preserve current access automatically.
 
+The shell reads navigation flags and the active seasonal theme through
+`GET /api/platform/features`. This endpoint uses `system_config#read`, backed by
+the organization `can_use` relationship, so members can load the shell policy.
+The full platform settings endpoint also checks `system_config:platform_settings`.
+Admin writes still require both the Admin UI capability and authorization on that
+settings object.
+
 **Skill authoring is a member self-service surface (2026-06-04 fix).** The coarse `withAuth` gate for the Skill Builder CRUD (`/api/skills/configs` POST/PUT/DELETE) and for minting the caller's own read-only catalog API keys (`/api/catalog-api-keys`) maps every `skill` capability — `skill#view`, `skill#invoke`, `skill#configure`, and `skill#delete` — to the member-level organization relation **`can_use`** (`member or admin`), not the admin-only `can_manage`. Per-skill mutation and deletion of an *existing* skill are still constrained per-resource by ownership inside the route handlers via `requireResourcePermission({ type: "skill", action: "write" | "delete" })`; the org gate only asserts "the Skill Builder exists for you at all." Before this fix `skill#configure`/`skill#delete` fell through `organizationRelationFor` to `can_manage`, so generic members hit `403 "You do not have permission to perform this action."` when creating a skill. Sharing a skill with a team in the builder uses the same member-accessible `GET /api/dynamic-agents/teams` "teams available for sharing" endpoint as the RAG KB / MCP / Dynamic-Agent editors; members pick from their own teams (org admins from all teams) and the save writes `team:<slug>#member user skill:<id>` grants.
 
 **Catalog credentials are catalog-read principals, not general user sessions.** The BFF accepts a catalog API key only after verifying that it is active, unexpired, has `catalog:read`, and resolves to an existing owner. Locally signed skills JWTs must carry the exact token type, `skills:read` scope, issuer, audience, and subject claims. Both principal types are restricted to `GET /api/skills`; shared RBAC and resource-authorization helpers reject them on all other routes. Catalog results use the credential owner's normal OpenFGA visibility instead of a synthetic-user bypass. `POST /api/skills/token` accepts only an active cookie-backed NextAuth session and requires the member-level `skill#invoke` capability before minting a caller-bound local token.
@@ -1449,7 +1456,7 @@ rather than CEL policy authoring.
 On MCP `tools/call`, when `CAIPE_AGENT_CONTEXT_HMAC_SECRET` is configured, the
 bridge also requires a signed `X-CAIPE-Agent-Context` header so it can enforce
 per-agent tool allowlists (`agent:<id> can_call tool:<server>/<tool>`). See
-[Agent context HMAC](./agent-context-hmac.md).
+[Agent context HMAC](../agent-context-hmac.md).
 
 For observability and compliance, the bridge also writes best-effort
 `openfga_rebac` events to audit-service for terminal authorization results:
@@ -1898,7 +1905,7 @@ user:<sub> can_use agent:<agent_id>
 agent:<agent_id> can_call tool:<server_id>/<tool_name>
 ```
 
-See [Agent context HMAC](./agent-context-hmac.md) for what the secret does, which
+See [Agent context HMAC](../agent-context-hmac.md) for what the secret does, which
 components must share it, and Helm/Compose wiring (including G1/G2 from PR #1967).
 
 The Web UI backend reconciles the second tuple family from each agent's
@@ -2062,7 +2069,7 @@ The grants are seeded for every bot service account by the keycloak chart's
 `KEYCLOAK_ADMIN_*` credentials to reach Keycloak — so realm-management
 privilege lives only in the BFF, never in a bot. This removed the bot's former
 `KEYCLOAK_SLACK_BOT_ADMIN_*` direct-Admin path (spec
-[2026-06-09-slack-bot-remove-direct-keycloak-admin](../../specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
+[2026-06-09-slack-bot-remove-direct-keycloak-admin](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
 JIT create moved first in #1781).
 
 The `resolve` endpoint whitelists the attribute names a bot may query
@@ -2102,7 +2109,7 @@ In Helm and GitOps installs, `charts/ai-platform-engineering/charts/slack-bot/te
 > client no longer has any `team-*` default scope, and Keycloak no longer
 > participates in team-identity negotiation.
 >
-> See [spec 2026-05-24-derive-team-from-channel](../../specs/2026-05-24-derive-team-from-channel/spec.md)
+> See [spec 2026-05-24-derive-team-from-channel](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-05-24-derive-team-from-channel/spec.md)
 > for the full demolition rationale. The `active_team` mechanism never
 > shipped to production, so no realm has legacy `team-*` scopes to
 > clean up — Phase 3 is a pure code/Helm/UI deletion.

@@ -160,3 +160,32 @@ describe('verified service-account client identity', () => {
     });
   });
 });
+
+describe('primary-only verification', () => {
+  beforeEach(() => {
+    process.env.OIDC_ISSUER = 'https://idp.example.com';
+    process.env.OIDC_ACCEPTED_AUDIENCES = 'example-api';
+  });
+
+  it('requires the issuer, audience, subject, and expiry', async () => {
+    await validateBearerJWT('example-token', { primaryOnly: true });
+    expect(capturedOptions).toMatchObject({
+      issuer: 'https://idp.example.com',
+      audience: ['example-api'],
+      requiredClaims: ['exp', 'sub'],
+    });
+  });
+
+  it('does not accept a key from another JWKS', async () => {
+    const fallback = jest.replaceProperty(process, 'env', {
+      ...process.env, OIDC_ADDITIONAL_JWKS: 'https://other.example.com/jwks',
+    });
+    const error = new Error('no applicable key found');
+    jest.mocked(jwtVerify).mockRejectedValueOnce(error);
+    try {
+      await expect(validateBearerJWT('example-token', { primaryOnly: true })).rejects.toBe(error);
+    } finally {
+      fallback.restore();
+    }
+  });
+});

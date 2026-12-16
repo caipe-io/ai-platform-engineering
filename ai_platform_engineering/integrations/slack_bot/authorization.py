@@ -246,31 +246,24 @@ async def _mint_unlinked_obo_token() -> str | None:
             return None
 
 def _slack_agent_channel_grant_check(
-  context: Any, channel_id: str | None, agent_id: str | None
+  context: Any, channel_id: str | None, agent_id: str | None, agent_match: Any = None
 ) -> str | None:
-    """Return a denial message when the channel does not have this agent assigned.
-
-    Only checks the channel→agent grant. User-level ``can_use`` is enforced
-    by the API when the conversation is created, so we don't duplicate it here.
-    Returns None when the channel grant is present (or RBAC is disabled / DM).
-    """
-    if not RBAC_ENABLED or context is None or not channel_id or not agent_id:
+    """Return a denial message unless the channel invocation is authorized."""
+    if not RBAC_ENABLED or (channel_id and is_dm_channel(channel_id)):
         return None
-    try:
-        if is_dm_channel(channel_id):
-            return None
-        workspace_id = context.get("slack_workspace_id") or slack_workspace_ref()
-        obo_token = context.get("obo_token")
-    except AttributeError:
-        return None
+    unavailable = "Could not verify access to this agent. Please try again later."
+    obo_token = _obo_token_from_context(context)
+    if not obo_token or not channel_id or not agent_id:
+        return unavailable
+    workspace_id = context.get("slack_workspace_id") or slack_workspace_ref()
 
     decision = get_slack_channel_rebac_evaluator().check_channel_grant(
         workspace_id=str(workspace_id),
         channel_id=str(channel_id),
         agent_id=str(agent_id),
-        obo_token=obo_token if isinstance(obo_token, str) else None,
+        obo_token=obo_token,
     )
-    if decision.channel_allowed:
+    if decision.allowed:
         return None
 
     logger.info(
@@ -279,7 +272,11 @@ def _slack_agent_channel_grant_check(
         agent_id,
         decision.reason,
     )
-    return f"Agent *{agent_id}* is not assigned to this channel. Ask an admin to add it in the {APP_NAME} Admin panel."
+    if decision.reason == "missing_channel_grant":
+        return f"Agent *{agent_id}* is not assigned to this channel. Ask an admin to add it in the {APP_NAME} Admin panel."
+    if decision.reason == "agent_access_denied":
+        return _agent_access_denied_text(agent_id, context, agent_match)
+    return unavailable
 
 
 def _post_ephemeral_for_event(

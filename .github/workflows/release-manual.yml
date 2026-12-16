@@ -73,6 +73,18 @@ jobs:
         if: steps.channel.outputs.is_final_release == 'true'
         run: python3 scripts/resolve_release_blog.py "$RELEASE_VERSION" --github-output "$GITHUB_OUTPUT"
 
+      - name: Verify stable release documentation
+        if: steps.channel.outputs.is_final_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES_VERSION: ${{ steps.release-post.outputs.version }}
+        run: |
+          if [[ "$NOTES_VERSION" == "$RELEASE_VERSION" ]]; then
+            node scripts/verify-release-docs.mjs "$NOTES_VERSION" HEAD
+          else
+            node scripts/verify-release-docs.mjs "$NOTES_VERSION" "$NOTES_VERSION" --series-post
+          fi
+
       - name: 🔍 Read current version
         id: validate
         run: |

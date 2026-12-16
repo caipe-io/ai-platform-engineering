@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import httpx
 from loguru import logger
 
 from authorization import (
@@ -147,6 +148,7 @@ def _match_channel_agents(
   user_id: str | None = None,
   listen: str | None = None,
   workspace_id: str | None = None,
+  agent_id: str | None = None,
 ) -> list[Any]:
   """Return agent matches from the selected route source.
 
@@ -161,6 +163,8 @@ def _match_channel_agents(
     user_id=user_id,
     listen=listen,
   )
+  if agent_id:
+    config_matches = [match for match in config_matches if match.agent_id == agent_id]
   mode = slack_agent_route_mode()
   if mode == "config":
     return config_matches
@@ -173,6 +177,8 @@ def _match_channel_agents(
     user_id=user_id,
     listen=listen,
   )
+  if agent_id:
+    route_matches = [match for match in route_matches if match.agent_id == agent_id]
   if route_matches:
     logger.info(
       "Using DB-backed Slack agent routes channel={} mode={} matches={}",
@@ -295,8 +301,19 @@ def handle_mention(
     bot_info = client.auth_test()
     bot_user_id = bot_info.get("user_id")
 
-    # Run normal match first to seed agent_id for conversation creation.
-    # Ownership may override this below once we have conv_metadata.
+    is_thread_reply = bool(event.get("thread_ts"))
+    verify_slack_thread_agent = RBAC_ENABLED and is_thread_reply
+    owner_id = None
+    if verify_slack_thread_agent:
+      try:
+        owner_id = sse_client.get_slack_thread_agent(channel_id, thread_ts)
+      except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Could not restore Slack thread route channel={} ({})", channel_id, type(exc).__name__)
+        if not is_bot:
+          _post_ephemeral_for_event(client, event, channel_id, user_id, "Could not verify this thread's agent. Please try again later.")
+        return
+
+    # A restored route must match the sender before it can supply an execution identity.
     matches = _match_channel_agents(
       channel_id,
       channel_config,
@@ -304,33 +321,16 @@ def handle_mention(
       bot_username=bot_username,
       bot_user_id=sender_bot_user_id,
       user_id=user_id,
-      listen="mention",
+      listen=None if owner_id else "mention",
       workspace_id=_event_workspace_id(event),
+      agent_id=owner_id,
     )
     agent_match = matches[0] if matches else None
-    agent_id = agent_match.agent_id if agent_match else (resolve_default_agent_id(config.defaults.default_agent_id) or "")
+    agent_id = owner_id or (
+      agent_match.agent_id if agent_match else (resolve_default_agent_id(config.defaults.default_agent_id) or "")
+    )
 
-    # Channel grant check uses the initial agent_id. Thread-ownership may
-    # override it below, but ownership only applies to replies on threads
-    # already established — the grant on the initial agent is sufficient.
-    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id)
-    if denial:
-      if is_bot:
-        logger.warning(
-          "Slack channel grant denied for bot/workflow @mention channel={} agent={} — silently dropping",
-          channel_id,
-          agent_id,
-        )
-      else:
-        _post_ephemeral_for_event(client, event, channel_id, user_id, denial)
-      return
-
-    # Apply the route's execution identity BEFORE create_conversation — the
-    # conversation's `can_use agent` check runs against whatever token is bound
-    # here. For service_account routes this mints the SA token and overwrites
-    # context["obo_token"]; obo_user routes keep the user/anon token already set
-    # by the middleware. Mirrors the same block in _route_to_agent (FR: routing
-    # identity must apply to @mentions, not just ambient messages).
+    # Select the execution identity before authorizing the invocation.
     if RBAC_ENABLED and context is not None and agent_match is not None:
       try:
         exec_id = agent_match.execution_identity
@@ -355,6 +355,13 @@ def handle_mention(
           agent_id,
           exc,
         )
+
+    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id, agent_match)
+    if denial:
+      if not is_bot:
+        _post_ephemeral_for_event(client, event, channel_id, user_id, denial)
+      return
+
     # SEC-3: bind OBO ONCE here (after the identity decision), unconditionally.
     # When RBAC is disabled or no agent_match, context["obo_token"] is absent
     # and _bind_obo_for_handler is a no-op; when RBAC enabled the SA token (if
@@ -367,6 +374,7 @@ def handle_mention(
         agent_id=agent_id,
         owner_id=user_email or user_id,
         idempotency_key=thread_ts,
+        verify_slack_thread_agent=verify_slack_thread_agent,
         metadata={
           "thread_ts": thread_ts,
           "channel_id": channel_id,
@@ -403,11 +411,8 @@ def handle_mention(
     conv_created = conv_result["created"]
     conv_metadata = conv_result.get("metadata", {})
 
-    # Thread ownership: resolve from in-memory cache (hot path) or server
-    # metadata (survives restarts). Only applies to thread replies — root
-    # messages establish ownership after they respond.
-    is_thread_reply = bool(event.get("thread_ts"))
-    if is_thread_reply:
+    # RBAC-enabled threads already selected their agent and execution identity.
+    if is_thread_reply and not RBAC_ENABLED:
       owner_id = session_manager.get_thread_owner(thread_ts) or conv_metadata.get("thread_owner_agent_id")
       if owner_id:
         session_manager.set_thread_owner(thread_ts, owner_id)  # warm cache on restart
@@ -664,7 +669,7 @@ def _route_to_agent(
 
     agent_id = agent_match.agent_id
 
-    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id)
+    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id, agent_match)
     if denial:
       logger.warning(
         "Slack channel grant denied for ambient message channel={} agent={} — silently dropping",

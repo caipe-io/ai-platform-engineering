@@ -25,7 +25,7 @@ const aliases = new Map(Object.entries({
 
 function isAutomation(name, email) {
   return /\[bot\]/i.test(name + email)
-    || /^(?:Claude(?: Code| Opus.*| Sonnet.*| Haiku.*)?|Cursor|Copilot|Grid|caipe-ci-bot)$/i.test(name)
+    || /^(?:Claude(?: Code| Opus.*| Sonnet.*| Haiku.*)?|Cursor|Copilot|Grid|caipe-ci-bot|fossabot)$/i.test(name)
     || /@(?:anthropic\.com|cursor\.com)$/i.test(email);
 }
 

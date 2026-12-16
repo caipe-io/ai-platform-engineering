@@ -1,3 +1,4 @@
+import { isSeasonalSnowStyle, isSeasonalTheme, readSeasonalSnowStyle, readSeasonalTheme } from "@/lib/seasonal-theme";
 import { isCaipeTourEnabled, normalizeEnabledTours } from "@/lib/caipe-tour-policy";
 import { createHash } from "crypto";
 import { normalizeReleaseNotesOverride, validateReleaseNotesOverride, type ReleaseNotesOverride } from "@/lib/release-notes-override";
@@ -48,6 +49,9 @@ interface PlatformConfigDoc extends PlatformDefaultAgentDocument {
   rag_default_search_team_slug?: unknown;
   rag_ingestor_limits?: unknown;
   platform_llm?: unknown;
+  seasonal_theme?: unknown;
+  seasonal_theme_default_on?: unknown;
+  seasonal_snow_style?: unknown;
   caipe_tour?: { enabled?: unknown; enabled_tours?: unknown };
 }
 
@@ -325,6 +329,8 @@ async function getPlatformConfig(request: NextRequest) {
     const victoropsEnvFallback = process.env.SLACK_INTEGRATION_VICTOROPS_AGENT_ID || null;
     const ragIngestorLimits = normalizeRagIngestorLimits(doc?.rag_ingestor_limits);
     const platformLlm = normalizePlatformLlm(doc?.platform_llm);
+    const seasonalTheme = readSeasonalTheme(doc?.seasonal_theme);
+
 
     return NextResponse.json({
       success: true,
@@ -340,6 +346,9 @@ async function getPlatformConfig(request: NextRequest) {
         slack_victorops_escalation_agent_id: victoropsAgentId ?? victoropsEnvFallback,
         slack_victorops_escalation_agent_source: victoropsAgentId ? 'db' : (victoropsEnvFallback ? 'env' : 'fallback'),
         release_notes: normalizeReleaseNotesConfig(doc?.release_notes),
+        seasonal_theme: seasonalTheme,
+        seasonal_theme_default_on: seasonalTheme === "holidays" && doc?.seasonal_theme_default_on === true,
+        seasonal_snow_style: readSeasonalSnowStyle(doc?.seasonal_snow_style),
         caipe_tour: { enabled: isCaipeTourEnabled(doc?.caipe_tour?.enabled), enabled_tours: normalizeEnabledTours(doc?.caipe_tour?.enabled_tours) },
         release_notes_allowed_repositories: getReleaseNotesAllowedRepositories(),
         slack_discovery_cache_ttl_minutes: slackDiscoveryTtlMinutes,
@@ -443,6 +452,21 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       for (const [key, value] of Object.entries(releaseNotesUpdate)) {
         update[`release_notes.${key}`] = value;
       }
+    }
+
+    if ('seasonal_theme' in body) {
+      if (!isSeasonalTheme(body.seasonal_theme)) throw new ApiError('Unknown seasonal theme', 400);
+      update.seasonal_theme = body.seasonal_theme;
+    }
+    if ('seasonal_theme_default_on' in body) {
+      if (typeof body.seasonal_theme_default_on !== 'boolean') {
+        throw new ApiError('seasonal_theme_default_on must be a boolean', 400);
+      }
+      update.seasonal_theme_default_on = body.seasonal_theme_default_on;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'seasonal_snow_style')) {
+      if (!isSeasonalSnowStyle(body.seasonal_snow_style)) throw new ApiError('Unknown seasonal snow style', 400);
+      update.seasonal_snow_style = body.seasonal_snow_style;
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'caipe_tour')) {
@@ -617,6 +641,9 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
         ...(Object.prototype.hasOwnProperty.call(update, 'slack_victorops_escalation_agent_id')
           ? { slack_victorops_escalation_agent_id: update.slack_victorops_escalation_agent_id }
           : {}),
+        ...('seasonal_theme' in update ? { seasonal_theme: update.seasonal_theme } : {}),
+        ...('seasonal_theme_default_on' in update ? { seasonal_theme_default_on: update.seasonal_theme_default_on } : {}),
+        ...('seasonal_snow_style' in update ? { seasonal_snow_style: update.seasonal_snow_style } : {}),
         ...((Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') || Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled_tours'))
           ? { caipe_tour: {
               ...(Object.prototype.hasOwnProperty.call(update, 'caipe_tour.enabled') ? { enabled: update['caipe_tour.enabled'] } : {}),

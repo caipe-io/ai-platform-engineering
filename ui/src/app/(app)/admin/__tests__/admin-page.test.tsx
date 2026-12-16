@@ -54,6 +54,7 @@ jest.mock('@/lib/config', () => ({
     ({
       auditLogsEnabled: true,
       appName: 'Example App',
+      seasonalThemePath: '/',
       feedbackEnabled: true,
       ssoEnabled: false,
     })[key] ?? true,
@@ -1163,10 +1164,11 @@ describe('Admin Dashboard Page', () => {
       ).toHaveAttribute("aria-expanded", "true");
     });
 
-    it("exposes connection guidance on the Defaults page", async () => {
+    it("exposes connection guidance and seasonal themes on the Defaults page", async () => {
       currentPathname = "/admin/configuration/defaults";
       render(<AdminPage />);
       expect(await screen.findByText("Connection guidance settings")).toBeInTheDocument();
+      expect(screen.getByLabelText("Featured event")).toBeInTheDocument();
       expect(screen.queryByText("CAIPE Tour controls")).not.toBeInTheDocument();
     });
 

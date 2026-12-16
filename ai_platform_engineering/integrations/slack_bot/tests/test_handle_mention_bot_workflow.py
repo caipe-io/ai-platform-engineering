@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pathlib
 import sys
-from unittest.mock import MagicMock
+from importlib import import_module
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -20,8 +21,13 @@ if str(_APP_DIR) not in sys.path:
     sys.path.insert(0, str(_APP_DIR))
 
 from .handler_test_utils import load_handler_module  # noqa: E402
+from ..utils.config_models import AgentBinding, ChannelConfig, ExecutionIdentity, UsersConfig  # noqa: E402
+from ..utils.obo_exchange import OboToken  # noqa: E402
+from ..utils.slack_rebac import SlackChannelRebacDecision, SlackChannelRebacEvaluator  # noqa: E402
 
 class _Client:
+    token = "test-slack-token"
+
     def __init__(self) -> None:
         self.ephemeral_posts: list[dict[str, object]] = []
         self.channel_posts: list[dict[str, object]] = []
@@ -42,9 +48,9 @@ class _Client:
         self.channel_posts.append(kwargs)
 
 
-def _load_slack_app(monkeypatch: pytest.MonkeyPatch):
+def _load_slack_app(monkeypatch: pytest.MonkeyPatch, *, rbac_enabled: bool = False):
     monkeypatch.syspath_prepend(str(_APP_DIR))
-    app_module = load_handler_module("channel_routing")
+    app_module = load_handler_module("channel_routing", rbac_enabled=rbac_enabled)
 
     # Isolate handle_mention from network-backed collaborators that aren't
     # under test here — the default agent lookup and thread-deletion check.
@@ -71,6 +77,148 @@ def _human_mention_event(text: str = "help me") -> dict[str, object]:
         "ts": "1700000000.000200",
         "text": text,
     }
+
+
+@pytest.mark.parametrize(
+    ("route_identity", "expected_token"),
+    [
+        (ExecutionIdentity(), "test-user-obo"),
+        (
+            ExecutionIdentity(mode="service_account", service_account_sub="example-service"),
+            "test-service-obo",
+        ),
+    ],
+    ids=["linked-user", "service-account-route"],
+)
+def test_slack_mention_authorizes_the_execution_identity_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch, route_identity: ExecutionIdentity, expected_token: str,
+) -> None:
+    routing = _load_slack_app(monkeypatch, rbac_enabled=True)
+    monkeypatch.setattr(
+        routing, "_match_channel_agents",
+        lambda *_args, **_kwargs: [AgentBinding(agent_id="example-agent", execution_identity=route_identity)],
+    )
+    monkeypatch.setattr(routing.utils, "get_channel_context", lambda *_args: {})
+    mint_service_token = AsyncMock(return_value=OboToken(
+        access_token="test-service-obo", token_type="Bearer", expires_in=300,
+    ))
+    monkeypatch.setattr(routing, "impersonate_service_account", mint_service_token)
+    post = MagicMock(return_value=SlackChannelRebacDecision(True, True, "allowed"))
+    monkeypatch.setattr(
+        import_module("authorization"),
+        "get_slack_channel_rebac_evaluator",
+        lambda: SlackChannelRebacEvaluator(base_url="https://example.test", post_check=post),
+    )
+    create = MagicMock(return_value={"conversation_id": "example-conversation", "created": True})
+    dispatch = MagicMock(return_value={"skipped": True})
+    calls = MagicMock()
+    calls.attach_mock(post, "authorize_invocation")
+    calls.attach_mock(create, "create_conversation")
+    calls.attach_mock(dispatch, "dispatch")
+    monkeypatch.setattr(routing.sse_client, "create_conversation", create)
+    monkeypatch.setattr(routing, "_call_ai", dispatch)
+
+    client = _Client()
+    routing.handle_mention(
+        _human_mention_event(), say=MagicMock(), client=client,
+        context={"obo_token": "test-user-obo", "slack_workspace_id": "example-workspace"},
+    )
+
+    post.assert_called_once_with(
+        "/api/internal/messaging/authorize-invocation",
+        {"provider": "slack", "workspace_id": "example-workspace", "channel_id": "C123", "agent_id": "example-agent"},
+        expected_token,
+    )
+    assert [call[0] for call in calls.mock_calls] == [
+        "authorize_invocation", "create_conversation", "dispatch",
+    ]
+    assert dispatch.call_args.kwargs["agent_id"] == "example-agent"
+    assert client.ephemeral_posts == []
+    if route_identity.service_account_sub:
+        mint_service_token.assert_awaited_once_with(route_identity.service_account_sub)
+    else:
+        mint_service_token.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("initial_mode", "owner_mode", "owner_eligible", "expected_token"),
+    [
+        ("service_account", "obo_user", True, "test-user-obo"),
+        ("obo_user", "service_account", True, "test-owner-obo"),
+        ("service_account", "service_account", True, "test-owner-obo"),
+        ("service_account", "service_account", False, "test-user-obo"),
+    ],
+    ids=["restore-user", "restore-service", "restore-different-service", "ineligible-owner-route"],
+)
+def test_restored_thread_uses_its_owners_eligible_execution_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    initial_mode: str,
+    owner_mode: str,
+    owner_eligible: bool,
+    expected_token: str,
+) -> None:
+    routing = _load_slack_app(monkeypatch, rbac_enabled=True)
+    channel_config = ChannelConfig(name="#example", agents=[
+        AgentBinding(
+            agent_id="example-initial",
+            users=UsersConfig(enabled=True, listen="mention"),
+            execution_identity=ExecutionIdentity(
+                mode=initial_mode, service_account_sub="example-initial-service",
+            ),
+        ),
+        AgentBinding(
+            agent_id="example-owner",
+            users=UsersConfig(enabled=True, listen="message", user_list=None if owner_eligible else ["U999"]),
+            execution_identity=ExecutionIdentity(
+                mode=owner_mode, service_account_sub="example-owner-service",
+            ),
+        ),
+    ])
+    monkeypatch.setattr(routing, "slack_agent_route_mode", lambda: "config")
+    monkeypatch.setattr(routing, "_configured_or_route_backed_channel", lambda *_args: channel_config)
+    monkeypatch.setattr(routing.utils, "get_channel_context", lambda *_args: {})
+    monkeypatch.setattr(routing.slack_context, "build_delta_context", lambda *_args, **_kwargs: "text")
+    owner_lookup = MagicMock(return_value="example-owner")
+    monkeypatch.setattr(routing.sse_client, "get_slack_thread_agent", owner_lookup)
+    mint = AsyncMock(return_value=OboToken(access_token="test-owner-obo", token_type="Bearer", expires_in=300))
+    monkeypatch.setattr(routing, "impersonate_service_account", mint)
+    post = MagicMock(return_value=SlackChannelRebacDecision(True, True, "allowed"))
+    monkeypatch.setattr(
+        import_module("authorization"), "get_slack_channel_rebac_evaluator",
+        lambda: SlackChannelRebacEvaluator(base_url="https://example.test", post_check=post),
+    )
+    create = MagicMock(return_value={
+        "conversation_id": "example-conversation", "created": False,
+        "metadata": {"thread_owner_agent_id": "example-owner"},
+    })
+    monkeypatch.setattr(routing.sse_client, "create_conversation", create)
+    token_at_dispatch: list[str | None] = []
+
+    def dispatch(**_kwargs: object) -> dict[str, bool]:
+        token_at_dispatch.append(import_module("sse_client").get_obo_token())
+        return {"skipped": True}
+
+    call_agent = MagicMock(side_effect=dispatch)
+    monkeypatch.setattr(routing, "_call_ai", call_agent)
+    event = {**_human_mention_event(), "thread_ts": "1700000000.000100"}
+    routing.handle_mention(event, say=MagicMock(), client=_Client(), context={
+        "obo_token": "test-user-obo", "slack_workspace_id": "example-workspace",
+    })
+
+    owner_lookup.assert_called_once_with("C123", "1700000000.000100")
+    post.assert_called_once_with(
+        "/api/internal/messaging/authorize-invocation",
+        {"provider": "slack", "workspace_id": "example-workspace", "channel_id": "C123", "agent_id": "example-owner"},
+        expected_token,
+    )
+    assert create.call_args.kwargs["agent_id"] == "example-owner"
+    assert create.call_args.kwargs["verify_slack_thread_agent"] is True
+    assert call_agent.call_args.kwargs["agent_id"] == "example-owner"
+    assert token_at_dispatch == [expected_token]
+    if expected_token == "test-owner-obo":
+        mint.assert_awaited_once_with("example-owner-service")
+    else:
+        mint.assert_not_called()
 
 
 def test_bot_mention_channel_grant_denied_silently_drops(monkeypatch: pytest.MonkeyPatch) -> None:

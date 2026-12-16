@@ -358,6 +358,7 @@ async function createIndexes(db: Db): Promise<void> {
     // Turns collection (per-turn persistence decoupled from messages)
     defineIndex('turns', { conversation_id: 1, client_type: 1, turn_id: 1 }, { unique: true }),
     defineIndex('turns', { conversation_id: 1, client_type: 1, created_at: 1 }),
+    defineIndex('app_assistant_completions', { conversation_id: 1, message_id: 1 }),
 
     // Slack metadata on conversations (for stats queries filtering by source)
     defineIndex('conversations', { source: 1, created_at: -1 }),

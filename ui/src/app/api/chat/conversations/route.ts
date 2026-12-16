@@ -24,6 +24,7 @@ import {
 } from '@/lib/rbac/conversation-implicit-authz';
 import { requireAgentUsePermission } from '@/lib/rbac/openfga-agent-authz';
 import { writeOpenFgaTuples } from '@/lib/rbac/openfga';
+import { slackThreadAgent } from '@/lib/slack-thread-agent';
 import { buildParticipants } from '@/types/a2a';
 import type { ClientType, Conversation, CreateConversationRequest, User } from '@/types/mongodb';
 import { VALID_CLIENT_TYPES } from '@/types/mongodb';
@@ -470,6 +471,12 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       idempotency_key: body.idempotency_key,
     });
     if (existing) {
+      if (body.client_type === 'slack' && request.headers.get('X-CAIPE-Verify-Slack-Thread-Agent') === '1' &&
+          (existing.client_type !== 'slack' || existing.deleted_at ||
+           existing.metadata?.channel_id !== body.metadata?.channel_id || slackThreadAgent(existing) !== body.agent_id)) {
+        // Reject a stale route before using its execution identity to grant conversation access.
+        return NextResponse.json({ success: false, error: 'Slack thread route changed' }, { status: 409 });
+      }
       // If the returning caller is a service account, ensure the writer grant exists
       // (write-if-missing). This heals conversations created before this fix was deployed.
       if (saSub) {

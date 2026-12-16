@@ -250,10 +250,19 @@ linked to its `webex_bot:<bot_id>` and physical
 `webex_space:<workspace>--<space>` objects. Team visibility remains attached to
 the physical space, while runtime agent authorization cannot cross bot IDs.
 
-For group messages, the runtime resolves the Webex person to a Keycloak user,
-mints that user's OBO token, and checks the bot installation's space/agent grant.
-The UI/BFF then enforces the user's own access when creating or resuming the
-Dynamic Agent conversation. For direct messages, the configured Webex user must
+For group messages, the runtime resolves the Webex person to a Keycloak user
+and mints that user's OBO token. Before dispatch, the UI/BFF verifies the bot,
+the installation's space-to-agent grant, and the user's permission to use the
+agent. Reading space grants through the integration API requires a separate
+CAIPE space read permission.
+
+Set `WEBEX_MESSAGING_INTERNAL_TOKEN` to the same randomly generated token in
+the bot and BFF runtime secrets. Use at least 32 random bytes encoded as hex
+or unpadded base64url. Use a distinct token for each provider. The Webex bot
+sends its token only to the BFF for invocation authorization. Deploy the BFF
+and bot versions that support this flow together.
+
+For direct messages, the configured Webex user must
 resolve to the same enabled Keycloak user, and the runtime checks that user's
 OBO token directly against the selected agent. Authorization or identity
 dependency failures fail closed.
