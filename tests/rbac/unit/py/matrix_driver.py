@@ -8,7 +8,7 @@ Responsibilities
 2. Parameterise over every `(route × persona)` for the **non-`ui_bff`**
    surfaces — i.e. the surfaces that pytest is responsible for. The Jest
    driver covers `ui_bff`; this driver covers
-   `mcp`, `dynamic_agents`, `rag`, `slack_bot`.
+   `mcp`, `dynamic_agents`, `rag`, `slack_bot`, `webex_bot`.
 3. Provide per-surface dispatch helpers (`call_mcp`,
    `call_da`, `call_rag`, `call_slack_event`). Each helper is a thin
    wrapper over `httpx`/`pytest` that:
@@ -73,7 +73,7 @@ MATRIX_YAML = REPO_ROOT / "tests" / "rbac" / "rbac-matrix.yaml"
 # drivers disjoint avoids double-execution (and double-counting in
 # the audit-log assertions).
 PYTHON_SURFACES: frozenset[str] = frozenset(
-    {"mcp", "dynamic_agents", "rag", "slack_bot"}
+    {"mcp", "dynamic_agents", "rag", "slack_bot", "webex_bot"}
 )
 
 
