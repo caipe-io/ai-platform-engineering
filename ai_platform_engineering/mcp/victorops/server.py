@@ -28,6 +28,7 @@ from tools import (
     api_public_v2_team_oncall,
     api_public_v1_oncall_current,
     orgs,
+    rest_alert,
 )
 
 def main():

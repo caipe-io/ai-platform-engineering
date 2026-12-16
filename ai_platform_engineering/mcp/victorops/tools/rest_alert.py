@@ -7,13 +7,15 @@ import json
 import logging
 import os
 from typing import Dict, Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from pydantic import BaseModel, Field
 
 
 logger = logging.getLogger("mcp_tools")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 DEFAULT_ENDPOINT_URL = (
     "https://alert.victorops.com/integrations/generic/20131114/alert"
@@ -41,8 +43,8 @@ def _allowed_routing_keys() -> set[str]:
 async def post_victorops_alert(alert: VictorOpsAlert) -> str:
     """Trigger, acknowledge, or resolve an alert through a routing key.
 
-    The endpoint key is an integration credential, not a data API key. In the
-    dev SRE Agent it is restricted to the development non-urgent routing key.
+    The endpoint key is an integration credential, not a data API key. The
+    deployment must provide a non-empty routing-key allowlist.
     """
 
     endpoint_key = os.getenv("VICTOROPS_REST_ENDPOINT_KEY")
@@ -50,7 +52,12 @@ async def post_victorops_alert(alert: VictorOpsAlert) -> str:
         return json.dumps({"error": "VICTOROPS_REST_ENDPOINT_KEY is not configured"}, indent=2)
 
     allowed_keys = _allowed_routing_keys()
-    if allowed_keys and alert.routing_key.lower() not in allowed_keys:
+    if not allowed_keys:
+        return json.dumps(
+            {"error": "VICTOROPS_ALLOWED_ROUTING_KEYS must contain at least one routing key"},
+            indent=2,
+        )
+    if alert.routing_key.lower() not in allowed_keys:
         return json.dumps(
             {
                 "error": "routing_key is not allowed for this environment",
@@ -60,6 +67,12 @@ async def post_victorops_alert(alert: VictorOpsAlert) -> str:
         )
 
     base_url = os.getenv("VICTOROPS_REST_ENDPOINT_URL", DEFAULT_ENDPOINT_URL).rstrip("/")
+    parsed_url = urlsplit(base_url)
+    if parsed_url.scheme.lower() != "https" or not parsed_url.netloc:
+        return json.dumps(
+            {"error": "VICTOROPS_REST_ENDPOINT_URL must be an https URL"},
+            indent=2,
+        )
     url = (
         f"{base_url}/{quote(endpoint_key, safe='')}/"
         f"{quote(alert.routing_key, safe='')}"
@@ -92,5 +105,6 @@ async def post_victorops_alert(alert: VictorOpsAlert) -> str:
             result = {"status": "success", "raw_response": response.text}
         return json.dumps(result, indent=2, default=str)
     except httpx.RequestError as exc:
-        logger.error("Splunk On-Call REST Endpoint request failed: %s", exc)
+        del exc
+        logger.error("Splunk On-Call REST Endpoint request failed")
         return json.dumps({"error": "Splunk On-Call REST Endpoint request failed"}, indent=2)
