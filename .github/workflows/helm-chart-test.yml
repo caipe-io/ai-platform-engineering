@@ -229,7 +229,6 @@ jobs:
           --set milvus.enabled=false \
           --set rag-server.enabled=true \
           --set agent-ontology.enabled=false \
-          --set rag-redis.enabled=false \
           --set neo4j.enabled=false
 
         # Test with custom resource limits
@@ -267,8 +266,10 @@ jobs:
           --set rag-stack.milvus.etcd.replicaCount=1 \
           --set rag-stack.milvus.pulsar.enabled=false \
           --set rag-stack.milvus.minio.mode=standalone \
-          --set rag-stack.rag-redis.persistence.storageClass=fast-ssd \
-          --set rag-stack.rag-redis.persistence.size=5Gi
+          --set caipe-redis.enabled=true \
+          --set caipe-redis.auth.existingSecret.name=example-cache-auth \
+          --set caipe-redis.persistence.storageClass=fast-ssd \
+          --set caipe-redis.persistence.size=5Gi
 
     - name: Test with different namespaces
       run: |

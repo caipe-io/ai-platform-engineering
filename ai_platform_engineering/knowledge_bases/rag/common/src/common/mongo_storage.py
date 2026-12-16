@@ -121,7 +121,6 @@ class MongoStorage:
 
   def __init__(self, database: Any | None = None, *, client: Any | None = None) -> None:
     self._setup_complete = False
-    self.migration_writes_blocked = False
     self.client = client
     if database is None:
       uri = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
@@ -133,8 +132,47 @@ class MongoStorage:
       database = self.client[os.getenv("MONGODB_DATABASE", "caipe")]
     self.db = database.with_options(read_preference=ReadPreference.PRIMARY)
 
-  async def setup(self, *, runtime: bool = True, allow_migration_read_only: bool = False) -> None:
+  async def _check_storage_origin(self) -> None:
+    # A Redis-only deployment and a new install both lack a MongoDB marker.
+    key = {"_id": "redis-to-mongo"}
+    states = self.db.rag_migration_state
+    marker = await states.find_one(key)
+    if marker and marker.get("digest") and marker.get("phase") in {"verified", "live"}:
+      return
+
+    recovery = (
+      "RAG startup refused. Return to CAIPE 1.6.x with the original Redis data and MongoDB database. "
+      "Complete and verify the RAG Redis migration on 1.6.x before upgrading to 1.7."
+    )
+    # A failed snapshot can leave a bare live marker after a pre-1.7 restart.
+    if marker and (marker.get("phase") != "live" or marker.get("digest")):
+      raise RuntimeError(recovery)
+    if await self.db.rag_migration_runs.find_one(key, {"_id": 1}):
+      raise RuntimeError(recovery)
+    if any(os.getenv(name) for name in ("REDIS_URL", "RAG_LEGACY_REDIS_URL")) or os.getenv("RAG_REDIS_MIGRATION_ENABLED", "").lower() == "true":
+      raise RuntimeError(recovery)
+    if marker:
+      # MongoDB-native 1.5/1.6 deployments have a live marker without a digest.
+      return
+    if os.getenv("RAG_INITIALIZE_MONGODB", "").lower() != "true":
+      raise RuntimeError(
+        f"{recovery} Only for a new RAG installation, set RAG_INITIALIZE_MONGODB=true "
+        "(Helm global.rag.mongodb.initialize=true) on first startup."
+      )
+    for name in ("rag_ingestion_sources", "rag_collections", "rag_datasources", "rag_jobs", "rag_commands", "rag_migration_snapshots.files"):
+      if await self.db[name].find_one({}, {"_id": 1}):
+        raise RuntimeError(recovery)
+    # Concurrent first-start replicas must never overwrite an import marker.
+    try:
+      await states.insert_one({**key, "phase": "live", "initialized_at": utcnow()})
+    except DuplicateKeyError:
+      if not await states.find_one({**key, "phase": "live", "initialized_at": {"$exists": True}}):
+        raise RuntimeError(recovery) from None
+
+  async def setup(self) -> None:
     await self.ping()
+    await self._check_storage_origin()
+
     for name in ("rag_datasources", "rag_ingestors", "rag_mcp_settings", "rag_ontology_state", "rag_ontology_statistics", "rag_ontology_examples", "rag_commands", "rag_previews", "rag_jobs", "rag_job_errors"):
       await self.db[name].create_index("expires_at", expireAfterSeconds=0)
     await self.db.rag_jobs.create_index([("datasource_id", 1), ("created_at", -1)])
@@ -144,23 +182,6 @@ class MongoStorage:
     await self.db.rag_commands.create_index([("queue", 1), ("state", 1), ("created_at", 1)])
     await self.db.rag_commands.create_index([("state", 1), ("lease_until", 1)])
     await self.db.rag_ontology_examples.create_index([("key", 1), ("sequence", 1)], unique=True)
-
-    if runtime and os.getenv("RAG_WRITES_PAUSED", "false").lower() != "true":
-      # Reserve a fresh database or activate a verified import. The unique
-      # identity prevents a runtime startup from overwriting an active import.
-      migration = self.db.rag_migration_state
-      enabled = os.getenv("RAG_REDIS_MIGRATION_ENABLED", "").lower() == "true"
-      try:
-        activated = await migration.update_one(
-          {"_id": "redis-to-mongo", "phase": {"$in": ["verified", "live"]}},
-          {"$set": {"phase": "live"}},
-          upsert=not enabled,
-        )
-        self.migration_writes_blocked = activated.matched_count != 1 and activated.upserted_id is None
-      except DuplicateKeyError:
-        self.migration_writes_blocked = not await migration.find_one({"_id": "redis-to-mongo", "phase": "live"})
-      if self.migration_writes_blocked and not allow_migration_read_only:
-        raise RuntimeError("RAG migration is unverified; start with writes paused and verify the imported snapshot")
 
     self._setup_complete = True
 
@@ -211,7 +232,7 @@ class MongoStorage:
   @asynccontextmanager
   async def admit_writer(self) -> AsyncIterator[bool]:
     """Serialize admission with pause across replicas. Leases cover crashes during long operations."""
-    if self.migration_writes_blocked or os.getenv("RAG_WRITES_PAUSED", "").lower() == "true":
+    if os.getenv("RAG_WRITES_PAUSED", "").lower() == "true":
       yield False
       return
     gate = self.db.rag_maintenance

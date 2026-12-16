@@ -396,7 +396,7 @@ async def process_space_ingestion(
   ingest_request: WebexIngestRequest,
   job_id: str,
 ) -> None:
-  """Process on-demand space ingestion from Redis (server already created datasource+job)."""
+  """Process on-demand space ingestion from the command queue (server already created datasource+job)."""
   try:
     datasource_id = f"webex-space-{ingest_request.space_id}"
 

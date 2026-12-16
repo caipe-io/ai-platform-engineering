@@ -1,9 +1,46 @@
-# RAG MongoDB persistence and migration
+# RAG MongoDB cutover before CAIPE 1.7
+
+CAIPE 1.7 removes the bundled RAG Redis service and the migration UI, API
+and CLI. Complete the cutover on 1.5.x or 1.6.x before upgrading. Keep
+the same MongoDB database, the verified external backup and the retained
+legacy volume through the rollback window. A fresh installation needs no
+migration. A verified deployment with working MongoDB ingestion can proceed
+directly to the retention and retirement checks in steps 6 and 7.
+
+This runbook describes the 1.6.x tools. Use the matching release checkout
+and images for every migration command. On 1.5.x, follow the
+[1.5.0 runbook](https://github.com/caipe-io/ai-platform-engineering/blob/1.5.0/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md).
+That UI uses manual writer and backup confirmations and lacks the 1.6.x
+drain check and cooperative stop controls.
 
 MongoDB owns RAG metadata, jobs/errors, MCP settings, ontology statistics,
 ingestion commands, and preview responses. Milvus and Neo4j retain their
-existing responsibilities. Normal RAG operation requires no Redis service. The
-RAG server includes the migration client for the explicit admin cutover.
+existing responsibilities. Normal RAG operation requires no Redis service. On
+1.6.x the RAG server includes the migration client for the explicit admin cutover.
+
+## Startup check in 1.7
+
+A direct upgrade from 1.4 skips migration. RAG checks MongoDB before
+creating indexes or starting normal work, even with writes paused. The
+`redis-to-mongo` record in `rag_migration_state` must show `verified` or
+`live` with the snapshot digest for a migrated installation. The 1.5.x
+and 1.6.x UI and CLI all use this record. Never create it by hand.
+
+A MongoDB-only 1.5.x or 1.6.x deployment can have a `live` record without
+a digest. RAG accepts that state only without a migration run or legacy
+connection settings. It cannot infer the history of an unrelated Redis
+instance. Check the original deployment and backup before upgrading.
+
+For a **new RAG database only**, set `global.rag.mongodb.initialize=true`
+in Helm or `RAG_INITIALIZE_MONGODB=true` in the environment for first
+startup. The new Compose example enables initialization. Remove this
+setting after startup. It records a MongoDB-native installation, never
+a completed import. If Redis contains prior RAG state, keep it disabled
+and complete the cutover on 1.6.x.
+
+The check runs in RAG. Helm does not query the database. A startup
+failure cannot protect a volume pruned during an upgrade. Before applying
+the chart, verify the installed PVC retention policy and external backup.
 
 ## Configuration
 
@@ -26,9 +63,8 @@ RAG server includes the migration client for the explicit admin cutover.
   optionally `uriKey` (default `RAG_LEGACY_REDIS_URL`). Point it at the dedicated
   legacy RAG store. The new platform Redis cache has its own lifecycle and PVC.
 - Compose reuses `caipe-mongodb`; include the `caipe-mongodb` profile or supply
-  an external URI. The development file builds Mongo-backed images. The
-  production file retains the legacy Redis service and volume for its pinned
-  published images until a Mongo-backed release becomes the default.
+  an external URI. Run the
+  matching 1.6.x Compose configuration and Mongo-backed images during cutover.
 - To run the cutover in development Compose, keep the old project name and
   enable `rag-legacy-migration` so `rag-redis` mounts the original
   `rag_redis_data` volume. Set `RAG_WRITES_PAUSED=true` and
@@ -89,11 +125,8 @@ protected database backups. Do not commit snapshots.
    alone is insufficient: Helm must record the retention annotation in an
    installed release **before** a later upgrade disables the dependency.
 5. Under **Admin → Security → Access operations
-   → Migrations**, choose **Review RAG migration** to open the guided
-   **RAG storage migration** entry, then choose **Drain legacy RAG**.
-   **Apply all** and bulk previews exclude this entry. After verification,
-   **Advanced controls → Show completed updates** displays the saved
-   record count and verification time, including cutovers completed on 1.5.
+   → Migrations**, open **RAG storage migration**. On 1.6.x, choose
+   **Review RAG migration** in the updates list. Choose **Drain legacy RAG**.
    The check briefly pauses writes on the dedicated legacy Redis service,
    rejects other connected clients or active jobs and records a digest. It
    requires Redis permission for `CLIENT LIST`, `CLIENT PAUSE WRITE` and
@@ -131,11 +164,15 @@ protected database backups. Do not commit snapshots.
    ingestors, and ontology agent. Confirm datasource ownership, jobs, preview,
    periodic/manual reload, and ontology behavior. Retain the original Redis
    backup and PVC through production acceptance.
-7. After acceptance, confirm the retained release manifest and backup before
-   disabling legacy Redis. Set `rag-stack.rag-redis.enabled=false` in the
-   parent chart or `rag-redis.enabled=false` in the standalone chart. Provision
-   the platform cache with its own storage. Preserve the migration backup
-   without eviction.
+7. Before upgrading, confirm the protected backup and the PVC retention
+   annotation in the installed release. Remove `global.rag.redis`, `global.rag.redisMigration`
+   and `rag-stack.rag-redis` overrides (standalone charts use `rag-redis`).
+   The 1.7 Helm upgrade removes the legacy workload and service. Verify
+   the retained PVC is still bound to the original volume. With Compose,
+   retire only the legacy Redis container and keep `rag_redis_data`.
+   Preserve the separate `caipe-redis` cache and its credentials. Keep
+   MongoDB migration markers and snapshots. Decide when to dispose of
+   retained storage separately after the rollback window.
 
 ## CLI cutover
 
@@ -163,7 +200,22 @@ error/example lists, pending commands, and absolute expiration times. Legacy
 queues without logical ingestor IDs are normalized to their addressed queues.
 Investigate any verification difference before allowing writes.
 
+## If 1.7 rejects an unfinished migration
+
+Stop the upgrade and keep both stores and the original backup. Version 1.7
+checks the migration state before creating indexes. An interrupted snapshot
+can leave a run record even if a later 1.5.x or 1.6.x restart marks the database
+`live`. A run without a verified snapshot digest still needs recovery.
+
+On 1.6.x, retry the same unfinished import if the destination accepts it.
+If the destination is already live, recover from the pre-cutover backup in
+isolation or migrate the verified Redis backup to an empty destination.
+Reconcile any subsequent writes and verify ingestion before switching over.
+Do not delete the run record or change the marker to bypass the check.
+
 ## Rollback after MongoDB accepts writes
+
+Use the migration tooling from a 1.6.x checkout or package for the reverse export, including when the MongoDB writes happened under 1.7.
 
 Restoring the original Redis snapshot loses changes made after cutover. Pause
 all MongoDB producers again, drain/terminate active work, and reverse-export
@@ -187,7 +239,7 @@ Only resume writers after verification. Preserve both backups independently.
 ## Validation
 
 - `RAG_TEST_MONGODB_URI` enables isolated real-database tests for claims,
-  counter concurrency, recovery, TTL visibility, and migration round trips.
+  counter concurrency, recovery, TTL visibility, and completed and interrupted cutover markers.
 - Run these tests against both MongoDB and the target DocumentDB version.
 - Record cold/restart recovery, command queue delay, database errors, and
   failed/expired worker leases during the deployment soak.

@@ -60,6 +60,7 @@ afterEach(() => {
 describe("admin platform-config route", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.replaceProperty(process, "env", { ...process.env, PLATFORM_CONFIG_CACHE_TTL_MS: "0" });
     process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES = "https://github.com/example/repository";
     delete process.env.DEFAULT_AGENT_ID;
     mockWithAuth.mockImplementation((_request, handler) =>
@@ -87,7 +88,7 @@ describe("admin platform-config route", () => {
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" });
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays", seasonal_theme_default_on: true }) }));
     expect((await response.json()).data).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date), bff_cache_revision: expect.any(String) });
   });
 
   it("saves a supported snow style without modifying the event or user default", async () => {
@@ -103,7 +104,7 @@ describe("admin platform-config route", () => {
     }));
     expect((await response.json()).data).toEqual({ seasonal_snow_style: "light" });
     expect(col.updateOne.mock.calls[0][1].$set).toEqual({
-      seasonal_snow_style: "light", updated_by: "admin@example.com", updated_at: expect.any(Date),
+      seasonal_snow_style: "light", updated_by: "admin@example.com", updated_at: expect.any(Date), bff_cache_revision: expect.any(String),
     });
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_snow_style).toBe("light");
   });
@@ -135,13 +136,15 @@ describe("admin platform-config route", () => {
     expect(mockGetCollection).not.toHaveBeenCalled();
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   it("changes the runtime switch without overwriting selected tours", async () => {
     const { GET, PATCH } = await import("../route");
     const col = { updateOne: jest.fn().mockResolvedValue({ acknowledged: true }), findOne: jest.fn().mockResolvedValue({ caipe_tour: { enabled: false, enabled_tours: ["chat"] } }) };
     mockGetCollection.mockResolvedValue(col);
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ caipe_tour: { enabled: false } }) }));
     expect((await response.json()).data.caipe_tour).toEqual({ enabled: false });
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ "caipe_tour.enabled": false, updated_at: expect.any(Date), updated_by: "admin@example.com" });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ "caipe_tour.enabled": false, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String) });
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.caipe_tour).toEqual({ enabled: false, enabled_tours: ["chat"] });
   });
 
@@ -180,7 +183,7 @@ describe("admin platform-config route", () => {
       });
       expect((await (await PATCH(patch(false))).json()).data).toEqual({ platform_helper_enabled: false });
       expect(col.updateOne.mock.calls[0][1].$set).toEqual({
-        platform_helper_enabled: false, updated_at: expect.any(Date), updated_by: "admin@example.com",
+        platform_helper_enabled: false, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String),
       });
       expect(await read()).toMatchObject({ platform_helper_enabled: false, platform_mcp_external_available: true });
       expect((await (await PATCH(patch(true))).json()).data).toEqual({ platform_helper_enabled: true });
@@ -224,7 +227,7 @@ describe("admin platform-config route", () => {
       }));
       expect((await response.json()).data).toEqual({ platform_helper_retention_days: 120 });
       expect(updateOne.mock.calls[0][1].$set).toEqual({
-        platform_helper_retention_days: 120, updated_at: expect.any(Date), updated_by: "admin@example.com",
+        platform_helper_retention_days: 120, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String),
       });
       expect(doc.platform_helper_knowledge).toEqual(legacy);
       expect((await read()).platform_helper_retention_days).toBe(120);
@@ -247,7 +250,7 @@ describe("admin platform-config route", () => {
     mockGetCollection.mockResolvedValue(col);
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ caipe_tour: { enabled_tours: [] } }) }));
     expect((await response.json()).data.caipe_tour.enabled_tours).toEqual([]);
-    expect(col.updateOne).toHaveBeenCalledWith({ _id: "platform_settings" }, { $set: { "caipe_tour.enabled_tours": [], updated_at: expect.any(Date), updated_by: "admin@example.com" } }, { upsert: true });
+    expect(col.updateOne).toHaveBeenCalledWith({ _id: "platform_settings" }, { $set: { "caipe_tour.enabled_tours": [], updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String) } }, { upsert: true });
   });
 
   it.each([null, {}, { enabled: "false" }, { enabled_tours: ["unknown"] }, { enabled_tours: ["__proto__"] }])("rejects an invalid tour policy: %p", async (policy) => {
@@ -282,6 +285,55 @@ describe("admin platform-config route", () => {
     await expect(GET(request("/api/admin/platform-config"))).rejects.toThrow("no read");
 
     expect(mockGetCollection).not.toHaveBeenCalled();
+  });
+
+  it("enforces current read permission and invalidates the cached response after a write", async () => {
+    process.env.PLATFORM_CONFIG_CACHE_TTL_MS = "10000";
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    let document = { schedule_editor_agent_id: "primary", bff_cache_revision: "initial" };
+    const findOne = jest.fn(async () => document);
+    const updateOne = jest.fn(async (_filter, update) => { document = { ...document, ...update.$set }; });
+    mockGetCollection.mockResolvedValue({ findOne, updateOne });
+    const { GET, PATCH } = await import("../route");
+    const path = "/api/admin/platform-config";
+
+    const first = await GET(request(path));
+    expect(first.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await first.json()).data.schedule_editor_agent_id).toBe("primary");
+    expect((await GET(request(path))).headers.get("x-caipe-cache")).toBe("hit");
+    expect(findOne).toHaveBeenCalledTimes(3);
+
+    mockRequireResourcePermission.mockRejectedValueOnce(new Error("access revoked"));
+    await expect(GET(request(path))).rejects.toThrow("access revoked");
+    expect(findOne).toHaveBeenCalledTimes(3);
+
+    await PATCH(request(path, { method: "PATCH", body: JSON.stringify({ schedule_editor_agent_id: "secondary" }) }));
+    const after = await GET(request(path));
+    expect(after.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await after.json()).data.schedule_editor_agent_id).toBe("secondary");
+  });
+
+  it("keeps deployment-specific defaults isolated for the same Mongo revision", async () => {
+    process.env.PLATFORM_CONFIG_CACHE_TTL_MS = "10000";
+    delete process.env.CAIPE_CACHE_REDIS_URL;
+    mockGetCollection.mockResolvedValue({ findOne: async () => ({ bff_cache_revision: "stable" }) });
+    const { GET } = await import("../route");
+    const read = () => GET(request("/api/admin/platform-config"));
+
+    process.env.CAIPE_PLATFORM_MCP_ENABLED = "false";
+    process.env.DEFAULT_AGENT_ID = "primary";
+    expect((await (await read()).json()).data.default_agent_id).toBe("primary");
+
+    process.env.DEFAULT_AGENT_ID = "secondary";
+    const second = await read();
+    expect(second.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await second.json()).data.default_agent_id).toBe("secondary");
+
+    process.env.CAIPE_PLATFORM_MCP_ENABLED = "true";
+    process.env.NEXTAUTH_URL = "https://platform.example.test";
+    const helper = await read();
+    expect(helper.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await helper.json()).data.platform_helper_available).toBe(true);
   });
 
   it("returns the env fallback when no DB default agent is configured", async () => {

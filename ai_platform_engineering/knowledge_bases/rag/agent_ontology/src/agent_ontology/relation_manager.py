@@ -381,7 +381,7 @@ class RelationCandidateManager:
 
   async def delete_candidate(self, relation_id: str):
     """
-    Delete a relation candidate completely (from both Redis and Graph DB).
+    Delete a relation candidate completely (from both MongoDB and the graph database).
     This removes:
     - Heuristic data from MongoDB
     - Relation structure/evaluation from Ontology DB
@@ -396,7 +396,7 @@ class RelationCandidateManager:
     await self.redis_client.delete(heuristic_key)
     await self.redis_client.delete(examples_key)
 
-    self.logger.debug(f"Deleted Redis keys for relation {relation_id}")
+    self.logger.debug(f"Deleted metadata keys for relation {relation_id}")
 
     # Delete from Ontology DB (relation structure/evaluation)
     await self.ontology_graph_db.remove_relation(None, properties={constants.ONTOLOGY_RELATION_ID_KEY: relation_id, constants.ONTOLOGY_VERSION_ID_KEY: self.ontology_version_id})
@@ -462,20 +462,20 @@ class RelationCandidateManager:
   # =========================================================================
 
   def _heuristic_key(self, relation_id: str) -> str:
-    """Get Redis key for heuristic metadata (scoped to ontology version)."""
+    """Get storage key for heuristic metadata (scoped to ontology version)."""
     return f"{self.heuristics_key_prefix}{self.ontology_version_id}:rel:{relation_id}"
 
   def _examples_key(self, relation_id: str) -> str:
-    """Get Redis key for examples list (scoped to ontology version)."""
+    """Get storage key for examples list (scoped to ontology version)."""
     return f"{self.heuristics_key_prefix}{self.ontology_version_id}:rel:{relation_id}:ex"
 
   async def _increment_count(self, relation_id: str, amount: int = 1) -> int:
-    """Atomically increment total_matches count (Redis HINCRBY)."""
+    """Atomically increment total_matches count."""
     key = self._heuristic_key(relation_id)
     return int(await self.redis_client.hincrby(key, "total_matches", amount))  # type: ignore
 
   async def _add_example(self, relation_id: str, entity_a_pk: str, entity_b_pk: str) -> int:
-    """Atomically add example (Redis RPUSH + LTRIM)."""
+    """Append an example and trim the list to its limit."""
 
     key = self._examples_key(relation_id)
     example = json.dumps({"a": entity_a_pk, "b": entity_b_pk})
@@ -486,7 +486,7 @@ class RelationCandidateManager:
     return int(await self.redis_client.llen(key))  # type: ignore
 
   async def _set_metadata(self, relation_id: str, entity_a_type: str, entity_b_type: str, entity_a_property: str, property_mappings: List[PropertyMapping], matching_entity_idkey: List[str]):
-    """Set heuristic metadata (Redis HMSET)."""
+    """Set heuristic metadata."""
 
     key = self._heuristic_key(relation_id)
     metadata = {"entity_a_type": entity_a_type, "entity_b_type": entity_b_type, "entity_a_property": entity_a_property, "property_mappings": json.dumps([pm.model_dump() for pm in property_mappings]), "matching_entity_idkey": json.dumps(matching_entity_idkey), "last_updated": str(int(time.time()))}

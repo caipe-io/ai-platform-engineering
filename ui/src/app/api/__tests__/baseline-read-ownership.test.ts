@@ -31,12 +31,6 @@ jest.mock("@/lib/rbac/resource-authz", () => ({
 jest.mock("@/lib/rbac/agent-ownership-scope", () => ({
   filterAgentsByOwnershipScopeForSession: async (_session: unknown, agents: unknown[]) => agents,
 }));
-// Exercise every route invocation, including stale-role reads after demotion.
-jest.mock("@/lib/server-response-cache", () => ({
-  createJsonResponseCacheStore: () => new Map(),
-  envTtlMs: () => 0,
-  withJsonResponseCache: async (_request: unknown, _store: unknown, load: () => Promise<Response>) => load(),
-}));
 
 // Keep the production tuple writer, ownership ledger and mutation-lock code.
 // Only storage/transport are in memory; this is not a live SSO/OpenFGA test.
@@ -105,16 +99,20 @@ jest.mock("@/lib/authz/engines/openfga-client", () => ({
   },
 }));
 
-const previousOrg = process.env.CAIPE_ORG_KEY;
 beforeEach(() => {
-  process.env.CAIPE_ORG_KEY = "example";
+  // Exercise read repairs on each request, including stale-role reads after demotion.
+  jest.replaceProperty(process, "env", {
+    ...process.env,
+    CAIPE_ORG_KEY: "example",
+    ADMIN_TAB_GATES_CACHE_TTL_MS: "0",
+    DYNAMIC_AGENTS_AVAILABLE_CACHE_TTL_MS: "0",
+  });
   mockTuples.clear();
   mockOwnership.clear();
   mockLocks.clear();
 });
 afterEach(() => {
-  if (previousOrg === undefined) delete process.env.CAIPE_ORG_KEY;
-  else process.env.CAIPE_ORG_KEY = previousOrg;
+  jest.restoreAllMocks();
   expect(mockLocks.size).toBe(0);
 });
 

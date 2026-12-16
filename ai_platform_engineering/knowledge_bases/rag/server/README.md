@@ -20,7 +20,9 @@ cd server
 uv sync
 ```
 
-2. Set environment variables (see Configuration below)
+2. Set environment variables (see Configuration below). Set `RAG_INITIALIZE_MONGODB=true`
+   only for the first start of a new database. For Redis-backed RAG, follow
+   the [cutover guide](../MONGODB_MIGRATION.md) on 1.6.x before upgrading.
 
 3. Start the server:
 ```bash

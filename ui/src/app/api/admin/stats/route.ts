@@ -14,12 +14,12 @@ import { resolveInsightsUserFilter } from '@/lib/rbac/insights-user-filter';
 import { requireAdminSurfaceManage } from '@/lib/rbac/require-openfga';
 import { getAgentsByIds, getAllAgents, getOwnedAgentConversationIds, getOwnedAgents, getReadableSlackChannelNames, getReadableWebexSpaceIds, type OwnedAgent } from '@/lib/rbac/user-insights-scope';
 import { INSIGHTS_QUERY_TIMEOUT_MS, withInsightsResponseCache } from '@/lib/insights-cache';
+import { getOrLoad } from '@/lib/server-cache';
 import { envTtlMs } from '@/lib/server-response-cache';
 import { ADMIN_STATS_SECTIONS,type AdminStatsOwnerType,type AdminStatsSection } from '@/types/admin-stats';
 import type { Collection,Document } from 'mongodb';
 import { NextRequest,NextResponse } from 'next/server';
 
-let botOwnerIdsCache: { expiresAt: number; promise: Promise<string[]> } | null = null;
 const TOP_USERS_PAGE_SIZE = 10;
 const VALID_TOP_USER_OWNER_STAGE = {
   $match: { _id: { $nin: [null, ''] } },
@@ -315,29 +315,22 @@ function parseRange(searchParams: URLSearchParams): {
 const BOT_OWNER_EXACT = ['unknown', 'USLACKBOT'];
 
 async function getBotOwnerIds(conversations: Collection<Document>): Promise<string[]> {
-  // Every independently loaded people/latency section needs the same global
-  // bot-owner lookup. Coalesce those concurrent requests and keep the result for
-  // the same short window as the stats response cache.
-  if (process.env.NODE_ENV !== 'test' && botOwnerIdsCache && botOwnerIdsCache.expiresAt > Date.now()) {
-    return botOwnerIdsCache.promise;
-  }
-
-  const promise = conversations.distinct('owner_id', {
-    'metadata.owner_is_bot': true,
-  }, { maxTimeMS: INSIGHTS_QUERY_TIMEOUT_MS }).then((ids) => ids.filter((id): id is string => typeof id === 'string' && id.length > 0));
-
-  if (process.env.NODE_ENV !== 'test') {
-    const cacheEntry = {
-      expiresAt: Date.now() + envTtlMs('ADMIN_STATS_CACHE_TTL_MS', 15_000),
-      promise,
-    };
-    botOwnerIdsCache = cacheEntry;
-    promise.catch(() => {
-      if (botOwnerIdsCache === cacheEntry) botOwnerIdsCache = null;
-    });
-  }
-
-  return promise;
+  const freshMs = envTtlMs('ADMIN_STATS_CACHE_TTL_MS', 15_000);
+  // The enclosing statistics loader already holds an Insights slot. The
+  // independent route pool allows even a single-slot deployment to progress.
+  const result = await getOrLoad({
+    namespace: 'insights.bot-owner-ids',
+    freshMs,
+    staleMs: freshMs,
+    loadPool: 'routes',
+    allowLocalOnContention: true,
+  }, { collection: conversations.namespace }, async () => {
+    const ids = await conversations.distinct('owner_id', {
+      'metadata.owner_is_bot': true,
+    }, { maxTimeMS: INSIGHTS_QUERY_TIMEOUT_MS });
+    return ids.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  });
+  return result.value;
 }
 
 const HUMAN_CONVERSATION_OWNER_MATCH: Document = {

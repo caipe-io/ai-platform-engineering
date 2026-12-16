@@ -35,6 +35,17 @@ The complete gateway/app contract is in `ui/app-sdk/README.md`.
 For routing, identity linking, and deployment configuration, see the
 [integration guide](../../../docs/docs/integrations/webex-bot.md).
 
+## Space discovery
+
+- Set `CAIPE_CACHE_REDIS_URL` to reuse complete group-space lists across
+  restarts. The bot keeps a bounded local cache when Redis is unavailable.
+- Snapshots are scoped to the bot ID and token fingerprint. Discovery uses
+  a one-hour TTL by default, capped at 24 hours. Failed scans and incomplete
+  pagination leave the previous snapshot intact.
+- A zero TTL requests a live scan. On success, the bot removes its local
+  snapshot and the reachable Redis copy. Other workers can retain local
+  snapshots until their TTL expires or they refresh.
+
 ## Reply limits
 
 - `WEBEX_MESSAGE_MAX_EDITS`: 1–20 edits per message; defaults to 10. One edit is

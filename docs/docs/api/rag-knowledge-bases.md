@@ -404,7 +404,7 @@ also requires the organization-level search capability.
 
 **Auth:** Bearer JWT — assigned trusted ingestor service, or organization admin. **Service:** RAG server.
 
-Creates or replaces the full datasource metadata record in Redis. Human source
+Creates or replaces the full datasource metadata record in MongoDB. Human source
 managers use the narrow `PATCH /v1/datasource/{datasource_id}` endpoint instead.
 When a trusted ingestor updates an existing record, authorization ownership
 fields are preserved from storage.
@@ -884,7 +884,7 @@ Bulk document ingestion into Milvus (and graph when enabled). Requires an existi
 
 **Auth:** New source: organization author capability + selected Owner-team membership. Existing source: datasource Owner access. **Service:** RAG server.
 
-Queues a new URL crawl on the webloader Redis queue; creates datasource and pending job.
+Creates a datasource and pending job, then queues a webloader command in MongoDB.
 
 **Request body:**
 
@@ -1138,7 +1138,7 @@ Streams the ontology agent response (status and headers forwarded). **Errors:** 
 
 ## MCP tools configuration (RAG server REST)
 
-Distinct from `/api/rag/tools` (MongoDB team tools). These endpoints configure **MCP search tools** stored in Redis and exposed on the embedded MCP HTTP app at `/mcp` when `ENABLE_MCP=true`.
+Distinct from `/api/rag/tools` (MongoDB team tools). These endpoints configure **MCP search tools** stored in MongoDB and exposed on the embedded MCP HTTP app at `/mcp` when `ENABLE_MCP=true`.
 
 Reserved tool IDs (cannot be created/deleted via REST; updates return conflict): `search`, `fetch_document`, `list_datasources_and_entity_types`.
 
@@ -1247,36 +1247,20 @@ Body `tool_id` must match path. Preserves `created_at`.
 
 **Auth:** None required. **Service:** RAG server.
 
-Returns process health, timestamp, optional error details, and a large `config` snapshot (Milvus, Redis, embeddings model, datasource list, graph settings when enabled).
+Returns readiness, a Unix timestamp and the graph RAG feature flag.
+If a required dependency is uninitialized, the server returns HTTP 503
+with `status: "unhealthy"` and an error in `details.error`.
 
-**Response `200`:**
+**Response `200`**
 
 ```json
 {
   "status": "healthy",
-  "timestamp": 1711363200,
+  "timestamp": 1742904000,
   "details": {},
-  "config": {
-    "graph_rag_enabled": true,
-    "search": {
-      "keys": ["document_id", "datasource_id", "title"]
-    },
-    "vector_db": {
-      "milvus": {
-        "uri": "http://localhost:19530",
-        "collections": ["rag_default"],
-        "index_params": {}
-      }
-    },
-    "embeddings": { "model": "text-embedding-3-small" },
-    "metadata_storage": { "redis": { "url": "redis://localhost:6379" } },
-    "ui_url": "http://localhost:9447",
-    "datasources": []
-  }
+  "config": { "graph_rag_enabled": false }
 }
 ```
-
-When dependencies are not initialized, `status` may be `unhealthy` with `details.error` set.
 
 ---
 

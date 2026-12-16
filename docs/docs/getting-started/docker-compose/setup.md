@@ -14,6 +14,20 @@ components. MongoDB is the default; DocumentDB is opt-in.
 - Git
 - An LLM provider key
 
+## Upgrading RAG to 1.7
+
+If your deployment stored RAG state in Redis, complete the
+[1.5.x or 1.6.x Redis-to-MongoDB cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md)
+and verify ingestion before switching to the 1.7 Compose file.
+
+1. Keep the same Compose project name, MongoDB URI, database, and volume.
+   Keep `RAG_INITIALIZE_MONGODB` unset when upgrading. The example enables
+   it for new deployments only. Remove it after the first successful start.
+2. Update `IMAGE_TAG` in your existing `.env` to a published Mongo-backed
+   release. Compose uses that explicit pin before the default in the new file.
+3. After verification, retire the legacy Redis container and keep the
+   original `rag_redis_data` volume and verified backup through rollback.
+
 ## Configure
 
 ```bash

@@ -70,7 +70,43 @@ def test_platform_cache_requires_eviction(cache_chart: Path) -> None:
     assert "requires redis.maxmemoryPolicy=allkeys-lru" in result.stderr
 
 
-@pytest.mark.parametrize("consumer", ["caipe-ui", "slack-bot"])
+@pytest.mark.parametrize("bot_enabled,cache_enabled", [(True, True), (True, False), (False, True)])
+def test_webex_cache_ingress_only_matches_enabled_bot(
+    cache_chart: Path, bot_enabled: bool, cache_enabled: bool
+) -> None:
+    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    chart["dependencies"] = [dep for dep in chart["dependencies"] if dep["name"] == "webex-bot"]
+    (cache_chart / "Chart.yaml").write_text(yaml.safe_dump(chart))
+    shutil.copytree(CHART / "charts" / "webex-bot", cache_chart / "charts" / "webex-bot")
+    result = render(cache_chart, {
+        "caipe-redis.enabled": "true",
+        "caipe-redis.auth.existingSecret.name": "example-cache-auth",
+        "tags.webex-bot": str(bot_enabled).lower(),
+        "webex-bot.nameOverride": "example-bot",
+        **({"webex-bot.cacheRedis.enabled": "true"} if cache_enabled else {}),
+        "webex-bot.cacheRedis.existingSecret.name": "example-cache-url",
+    })
+    assert result.returncode == 0, result.stderr
+    manifests = [item for item in yaml.safe_load_all(result.stdout) if item]
+    policy = next(item for item in manifests if item["kind"] == "NetworkPolicy")
+    peers = policy["spec"]["ingress"][0]["from"]
+    assert len(peers) == (3 if bot_enabled and cache_enabled else 2)
+    if bot_enabled and cache_enabled:
+        labels = {"app.kubernetes.io/name": "example-bot", "app.kubernetes.io/instance": "example"}
+        assert {"podSelector": {"matchLabels": labels}} in peers
+        assert any(
+            item["kind"] == "Deployment" and item["spec"]["selector"]["matchLabels"] == labels
+            for item in manifests
+        )
+
+
+def test_webex_cache_requires_url_secret() -> None:
+    result = render(CHART / "charts" / "webex-bot", {"global.image.tag": "example", "cacheRedis.enabled": "true"})
+    assert result.returncode != 0
+    assert "cacheRedis.existingSecret.name is required" in result.stderr
+
+
+@pytest.mark.parametrize("consumer", ["caipe-ui", "slack-bot", "webex-bot"])
 @pytest.mark.parametrize("enabled", [True, False])
 def test_consumers_receive_only_secret_url_when_enabled(consumer: str, enabled: bool) -> None:
     result = render(CHART / "charts" / consumer, {

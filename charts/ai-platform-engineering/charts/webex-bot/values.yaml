@@ -82,6 +82,13 @@ keycloakAdmin:
     name: ""
     key: "KC_PLATFORM_CLIENT_SECRET"
 
+# -- Optional shared cache for space discovery. Supply the connection URL via a Secret.
+cacheRedis:
+  enabled: false
+  existingSecret:
+    name: ""
+    key: CAIPE_CACHE_REDIS_URL
+
 existingSecret: "webex-bot-secrets"
 
 externalSecrets:

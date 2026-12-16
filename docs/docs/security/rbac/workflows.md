@@ -1226,22 +1226,15 @@ no `_id` / no endpoint), and the customisable AgentGateway base URL.
 
 ## RAG storage cutover
 
-Admin → Security → Access operations → Migrations lists RAG storage as a
-guided update. Choose **Review RAG migration** for the drain and backup
-checks. Under **Advanced controls → Show completed updates**, the list
-reads the verified record count and time from the RAG server's MongoDB
-`rag_migration_state` entry for `redis-to-mongo`. The same record covers
-1.5 cutovers and CLI verification. The tab checks RAG independently, so an
-unavailable schema list does not hide an active import or its stop control.
-The schema list API keeps its original response for older clients. Clients
-that handle manual rows can request `include_guided=true` and must exclude
-`kind: guided` from automatic plans and bulk actions.
+On 1.5.x and 1.6.x, a human organization admin can migrate a legacy Redis store from
+**Admin → Security → Access operations → Migrations**. Pause RAG writes first.
+The BFF checks migration permissions and RAG verifies the caller's organization
+admin grant. Schema bulk actions leave this operation alone.
 
-Running the migration requires a human
-organization admin and paused RAG writes. The BFF checks migration permissions,
-and the RAG API checks the caller's organization admin grant before accepting
-the request. The UI displays redacted progress and verification from the RAG
-database. Schema bulk actions leave this explicit operation alone.
+Complete the [1.5.x or 1.6.x cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md),
+resume writes and verify ingestion before upgrading. Version 1.7 removes this
+action and its API. An incomplete import blocks RAG startup even for an admin.
+The optional platform cache has no role in migration or recovery.
 
 ## 0.5.1 Schema Migration Tab
 

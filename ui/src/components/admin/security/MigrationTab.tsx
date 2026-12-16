@@ -32,10 +32,6 @@ import { refreshMigrationStatus } from "@/hooks/use-migration-status";
 import { schemaAreasNeedingVersionBootstrap } from "@/lib/rbac/migrations/schema-bootstrap";
 import { cn } from "@/lib/utils";
 
-import type { GuidedRagMigration } from "@/types/rag-storage-migration";
-
-import { RagStorageMigrationCard, useRagStorageMigration } from "./RagStorageMigrationCard";
-
 type MigrationKind = "implicit" | "explicit" | "index";
 type MigrationStatus = "not_started" | "planned" | "running" | "completed" | "failed";
 
@@ -69,8 +65,8 @@ interface MigrationListResponse {
   release: string;
   runtime: MigrationRuntime;
   schema_versions: MigrationSchemaVersion[];
-  migrations: (MigrationListItem | GuidedRagMigration)[];
-  completed_migrations: (MigrationListItem | GuidedRagMigration)[];
+  migrations: MigrationListItem[];
+  completed_migrations: MigrationListItem[];
 }
 
 interface MigrationBlockingStatus {
@@ -212,8 +208,6 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
 }
 
 function AdminMigrationTab() {
-  // Keep the status request and polling independent of the schema API and disclosure.
-  const rag = useRagStorageMigration();
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [schemaVersions, setSchemaVersions] = useState<MigrationSchemaVersion[]>([]);
   const [migrations, setMigrations] = useState<MigrationListItem[]>([]);
@@ -243,12 +237,6 @@ function AdminMigrationTab() {
   const [applyingAll, setApplyingAll] = useState(false);
   const [applyAllResult, setApplyAllResult] = useState<MigrationApplyAllResult | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const ragState = rag.status?.state;
-  const ragCompleted = ragState === "verified" || ragState === "live";
-  const ragPending = !!ragState && !ragCompleted && ragState !== "not_needed" && ragState !== "unconfigured";
-  const needsActivation = ragState === "verified";
-  const showRag = ragPending || needsActivation || (ragCompleted && showCompleted);
-  const ragError = rag.error;
   const visibleMigrations = useMemo(
     () => (showCompleted ? [...migrations, ...completedMigrations] : migrations),
     [completedMigrations, migrations, showCompleted],
@@ -293,7 +281,7 @@ function AdminMigrationTab() {
     [migrations],
   );
   const pendingImplementedCount = selectableBulkMigrations.length;
-  const allCurrent = schemaLoaded && !loading && !ragError && !!ragState && !ragPending && !needsActivation
+  const allCurrent = schemaLoaded && !loading
     && migrations.length === 0 && schemaVersionsNeedingMigration.length === 0;
   const automaticSummary = loading ? "Checking automatic updates…"
     : !schemaLoaded ? "Automatic update status unavailable."
@@ -314,8 +302,8 @@ function AdminMigrationTab() {
           .catch(() => null),
       ]);
       setSchemaVersions(data.schema_versions ?? []);
-      const pending = data.migrations.filter((entry) => entry.kind !== "guided");
-      const completed = (data.completed_migrations ?? []).filter((entry) => entry.kind !== "guided");
+      const pending = data.migrations;
+      const completed = data.completed_migrations ?? [];
       setSchemaLoaded(true);
       setMigrations(pending);
       setCompletedMigrations(completed);
@@ -588,7 +576,6 @@ function AdminMigrationTab() {
               setConfirmation("");
               setCopiedConfirmation(false);
               resetBulkPreview();
-              if (!rag.starting && !rag.checking) void rag.checkStatus();
               loadMigrations({ keepSelection: true }).catch((err) =>
                 setError(err instanceof Error ? err.message : "Failed to refresh updates"),
               );
@@ -610,7 +597,7 @@ function AdminMigrationTab() {
             </CardTitle>
             <CardDescription>
               {pendingImplementedCount > 0
-                ? `Apply all ${pendingImplementedCount} ${ragPending ? "automatic" : "pending"} update${pendingImplementedCount === 1 ? "" : "s"} in the right order, in one step.`
+                ? `Apply all ${pendingImplementedCount} pending update${pendingImplementedCount === 1 ? "" : "s"} in the right order, in one step.`
                 : automaticSummary}
             </CardDescription>
           </div>
@@ -626,29 +613,6 @@ function AdminMigrationTab() {
             {pendingImplementedCount > 0 ? `Apply all (${pendingImplementedCount})` : allCurrent ? "Up to date" : schemaLoaded ? "No automatic updates" : "Apply all"}
           </Button>
         </CardHeader>
-        {ragError && (
-          <CardContent role="alert" className="text-sm">
-            {ragError}
-          </CardContent>
-        )}
-        {(ragPending || needsActivation) && (
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <span role="status">{needsActivation
-              ? "RAG data verified. Review the steps to resume writes."
-              : ragState === "running"
-                ? "RAG migration in progress. Review progress or request a safe stop."
-                : ragState === "blocked"
-                  ? "RAG migration is blocked. Review the prerequisites before continuing."
-                  : "Redis to MongoDB migration pending. Start or resume it manually. Apply all skips this update."}</span>
-            <Button type="button" variant="outline" size="sm" onClick={() => {
-              setShowAdvanced(true);
-              if (ragCompleted) setShowCompleted(true);
-              requestAnimationFrame(() => document.getElementById("rag-storage-update")?.focus());
-            }}>
-              {needsActivation ? "Review next steps" : "Review RAG migration"}
-            </Button>
-          </CardContent>
-        )}
         {applyAllResult && (
           <CardContent className="space-y-3">
             <div
@@ -892,7 +856,7 @@ function AdminMigrationTab() {
                       disabled={selectableBulkMigrations.length === 0}
                       onChange={(event) => toggleAllPendingMigrations(event.target.checked)}
                     />
-                    Select all {ragPending ? "automatic" : "pending"} updates ({selectableBulkMigrations.length})
+                    Select all pending updates ({selectableBulkMigrations.length})
                   </label>
                   <p className="text-xs text-muted-foreground">
                     {selectedBulkMigrations.length} update{selectedBulkMigrations.length === 1 ? "" : "s"} selected for
@@ -919,15 +883,10 @@ function AdminMigrationTab() {
                   checked={showCompleted}
                   onChange={(event) => setShowCompleted(event.target.checked)}
                 />
-                Show completed updates ({completedMigrations.length + Number(ragCompleted)})
+                Show completed updates ({completedMigrations.length})
               </label>
             </div>
-            {showRag && (
-              <div id="rag-storage-update" tabIndex={-1}>
-                <RagStorageMigrationCard migration={rag} />
-              </div>
-            )}
-            {schemaLoaded && !showRag && ragState && !ragError && visibleMigrations.length === 0 && (
+            {schemaLoaded && visibleMigrations.length === 0 && (
               <Card>
                 <CardContent className="pt-6 text-sm text-muted-foreground">No pending updates.</CardContent>
               </Card>

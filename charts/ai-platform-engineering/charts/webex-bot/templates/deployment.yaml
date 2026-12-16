@@ -53,6 +53,13 @@ spec:
                  envFrom (ConfigMap), so these provide release-name-derived defaults
                  while still allowing operators to override via .Values.config. */}}
           env:
+            {{- if .Values.cacheRedis.enabled }}
+            - name: CAIPE_CACHE_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "cacheRedis.existingSecret.name is required" .Values.cacheRedis.existingSecret.name | quote }}
+                  key: {{ required "cacheRedis.existingSecret.key is required" .Values.cacheRedis.existingSecret.key | quote }}
+            {{- end }}
             - name: CAIPE_API_URL
               value: {{ index .Values.config "CAIPE_API_URL" | default (printf "http://%s-caipe-ui:3000" .Release.Name) | quote }}
             - name: KEYCLOAK_URL

@@ -788,9 +788,9 @@ simultaneously. Specifically:
   call the summary endpoint).
 - The Keycloak health hook polls
   `/api/admin/keycloak/migration-health/summary` every 60 s. The endpoint
-  shares an in-process 60 s TTL cache, so repeated polls do not trigger a
-  Keycloak Admin API round-trip and the existing full-fat panel is
-  unaffected.
+  checks migration admin access on every request. Authorized admins with
+  matching Keycloak settings share the realm status and counts for up to
+  60 seconds through the platform cache. The full panel reads live data.
 - **Color follows severity:** if any active source is red the whole pill
   is red, otherwise it is amber. The icon is a single `AlertTriangle`
   regardless of source.

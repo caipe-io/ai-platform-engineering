@@ -173,12 +173,21 @@ The request and app-verification contract is documented in `ui/app-sdk/README.md
 
 ### Web UI BFF RBAC Caches
 
-The Web UI backend uses short-lived in-process caches to keep repeated navigation from turning into repeated OpenFGA, MongoDB, and platform-health probes:
+The [platform cache](../../architecture/caching.md) shares short-lived read
+results across UI replicas when Redis is enabled. Each replica has a bounded
+local fallback.
 
-- OpenFGA store discovery is cached per BFF process. `OPENFGA_STORE_ID` still wins when set; otherwise the process discovers `OPENFGA_STORE_NAME` once and reuses that store id for tuple reads, tuple writes, and checks.
-- Selected JSON API responses such as admin tab gates, platform health, authorization stats, dynamic-agent availability, and platform config are cached by request URL plus caller headers. This keeps one browser refresh or a 1000-user benchmark from fanning out identical backend probes.
-- Cache entries are short-lived, bounded, and process-local. They are an availability/performance optimization only; Keycloak JWT validation, OpenFGA relationship data, MongoDB records, and the downstream services remain the sources of truth.
-- Endpoints that need fresh data can bypass the cache with `refresh=true`, and mutating routes still perform live authorization and persistence work.
+- Every protected read authenticates the caller. Admin navigation keys include
+  the current subject, organization admin check, simulation and feature flags.
+  The gates are navigation hints. Each protected action checks its own grant.
+- Available agents always pass current ownership, permission and app checks.
+  A successful grant repair lets the BFF skip a redundant write. A read can
+  repair member grants only. Login reconciliation owns privileged grants.
+- Platform settings require read permission on each request. A settings write
+  changes the revision used by both local and shared entries.
+- OpenFGA store discovery stays in process. `OPENFGA_STORE_ID` takes precedence
+  over discovery by `OPENFGA_STORE_NAME`. Bearer tokens and cookies stay out of
+  shared keys.
 
 The user-facing Connections & Secrets surface is hidden unless credential
 features are enabled and the signed-in Keycloak subject has
@@ -243,7 +252,7 @@ Two strictly-additive backfill migrations live in `ui/src/lib/rbac/migrations/re
 * **`data_source` → `knowledge_base` inheritance (`parent_kb`).** `data_source` gains `define parent_kb: [knowledge_base]` and inherits the matching content permissions through the 1:1 edge `data_source:<id> parent_kb knowledge_base:<id>`. **This retires the `mirrorKnowledgeBaseDiffToDataSource` mirror** (deleted from `openfga-owned-resources.ts`). Datasource settings are now the only Search-policy writer; the Admin team panel is a read-only team-centric view and cannot mint legacy `ingestor` or `manager` grants. This keeps Owner, Search, and publication approval in one canonical write path.
 * **Independent source configuration policy.** `ingestion_source:<id>` protects connector identity, credentials-adjacent settings, ownership, refresh/retry, and deletion. It deliberately has no inheritance edge to the same-ID `knowledge_base` / `data_source`: an Owner team may configure and reload the connector without being able to query it, while a different **Search** team may query indexed content without being able to replace the URL, channel, JQL, crawl settings, reload it, or change its Owner. Once an `ingestion_source` policy exists it is authoritative; server helpers use the legacy `data_source` grant only for pre-migration records with no source-policy tuples.
 * **`can_call` enforcement on custom MCP tool invocation.** The BFF (`ui/src/app/api/rag/[...path]/route.ts`) checks `Check(<principal>, can_call, mcp_tool:<tool_name>)` before forwarding `POST /v1/mcp/invoke` for a custom tool (`<principal>` is `user:<sub>`, or `agent:<id>` for agent-initiated calls via `X-Agent-Id`). Built-in tool names (no `mcp_tool` object) are not gated; org admins bypass. The tool create/update path now persists `owner_team_slug` / `shared_with_teams` / `creator_subject` to `MCPToolConfig` and reconciles owner + shared + creator; **DELETE removes all `mcp_tool:<id>` grants** (`deleteAllMcpToolRelationshipTuples`) so no orphan tuples remain.
-* **Persistence (config = source of truth).** `DataSourceInfo` persists the single optional management `owner_team_slug`, personal `owner_subject`, creator provenance, and the independent `search_with_teams` list in Redis. DB-managed connector rows persist the same split in Mongo as `IngestionSourceConfig`; their legacy management `shared_with_teams` list is always empty. OpenFGA is the enforcement projection: management goes to `ingestion_source`, while personal/search-team content access goes to `knowledge_base` and is inherited by `data_source`. Search teams receive `reader` only, never `ingestor` or `manager`; the same team may independently be selected as both Owner and Search. `/api/rag/sources` returns only source configs the caller can read, and `/api/rag/kbs/[id]/sharing` exposes the independent Search set for legacy/direct sources.
+* **Persistence (config = source of truth).** `DataSourceInfo` persists the single optional management `owner_team_slug`, personal `owner_subject`, creator provenance, and the independent `search_with_teams` list in MongoDB. DB-managed connector rows persist the same split as `IngestionSourceConfig`; their legacy management `shared_with_teams` list is always empty. OpenFGA is the enforcement projection: management goes to `ingestion_source`, while personal/search-team content access goes to `knowledge_base` and is inherited by `data_source`. Search teams receive `reader` only, never `ingestor` or `manager`; the same team may independently be selected as both Owner and Search. `/api/rag/sources` returns only source configs the caller can read, and `/api/rag/kbs/[id]/sharing` exposes the independent Search set for legacy/direct sources.
 
 **Ownership transfer (spec 2026-06-03, US3) — unified across shareable resource types.** Owner team is immutable on a normal edit but transferable via the editor's "Transfer ownership" affordance for agents, custom MCP tools, knowledge bases / datasources, and ingestion sources. They share `resolveShareableOwnershipWrite` (`ui/src/lib/rbac/shareable-resource.ts`): creator-set-once, the transfer guard (caller must hold `<type>:<id>#can_manage` or be org admin), explicit not-a-member confirmation, first-set membership, and owner/shared-team diff. The old owner team's grants and any temporary personal source-owner grant are revoked rather than orphaned. Each route persists its own config only after policy reconciliation and compensates on downstream failure. The `creator` tuple is never touched, preserving provenance across transfers.
 

@@ -27,6 +27,8 @@ def _render_rag_stack(set_values: dict[str, str] | None = None) -> list[dict]:
     "milvus.enabled=false",
     "--set",
     "agent-ontology.enabled=false",
+    "--set",
+    "global.rag.mongodb.existingSecret=test-mongodb",
   ]
   for key, value in (set_values or {}).items():
     command.extend(["--set", f"{key}={value}"])
@@ -130,7 +132,7 @@ def test_custom_environment_overrides_do_not_create_duplicate_names() -> None:
   overrides = {
     "INGESTOR_TYPE": "custom",
     "RAG_SERVER_URL": "http://rag.example.test:9446",
-    "REDIS_URL": "redis://redis.example.test:6379/1",
+    "INGESTOR_OIDC_CLIENT_ID": "test-ingestor",
     "LOG_LEVEL": "DEBUG",
     "SYNC_INTERVAL": "3600",
     "INIT_DELAY_SECONDS": "5",
@@ -195,6 +197,8 @@ def test_legacy_web_ingestor_sidecar_values_are_ignored() -> None:
       "template",
       "test",
       str(RAG_SERVER),
+      "--set",
+      "global.rag.mongodb.existingSecret=test-mongodb",
       "--set",
       "global.vpa.enabled=false",
       "--set",

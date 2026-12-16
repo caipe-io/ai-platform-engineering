@@ -23,7 +23,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-migration = ["redis==8.1.0"]
 # Heavy local embedding provider (~900MB due to PyTorch)
 huggingface = [
     "langchain-huggingface==1.2.2",

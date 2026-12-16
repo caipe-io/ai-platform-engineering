@@ -94,14 +94,11 @@ global:
   # RAG Stack configuration
   rag:
     writesPaused: false
-    redisMigration:
-      enabled: false
-      # Set for an authenticated or differently named legacy Redis source.
-      existingSecret: ""
-      uriKey: "RAG_LEGACY_REDIS_URL"
     mongodb:
       # Reuse the application database URI Secret; never place credentials here.
       existingSecret: ""
+      # -- Allow a first start with no RAG history. Leave false on upgrades.
+      initialize: false
       uriKey: "MONGODB_URI"
       database: "caipe"
       caConfigMap: ""
@@ -1865,7 +1862,7 @@ openfga-authz-bridge:
     allowRollupFlushSeconds: 60
 
 ######### RAG Stack configuration #########
-# RAG Stack - Complete stack including web, server, agent, Redis, and Milvus
+# RAG stack with MongoDB-backed server, agents, ingestors, and Milvus
 # Below values are only a subset of the values that are available in the rag-stack chart.
 # For more values, please refer to the rag-stack chart values.yaml file.
 rag-stack:
@@ -1894,16 +1891,6 @@ rag-stack:
 
   neo4j:
     enabled: true
-
-  rag-redis:
-    # Keep until the MongoDB cutover and retained-volume backup are verified.
-    enabled: true
-    image:
-      repository: "redis"
-      tag: "7.2-alpine"
-      pullPolicy: IfNotPresent
-    persistence:
-      enabled: false
 
   milvus:
     enabled: true

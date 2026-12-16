@@ -370,7 +370,7 @@ async def process_project_ingestion(
     ingest_request: JiraIngestRequest,
     job_id: str,
 ) -> None:
-    """Process on-demand project ingestion from Redis (server already created datasource+job)."""
+    """Process on-demand project ingestion from the command queue (server already created datasource+job)."""
     try:
         datasource_id = f"jira-{ingest_request.project_key.lower()}-{ingest_request.source_slug}"
 

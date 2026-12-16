@@ -16,7 +16,7 @@ from typing import Any, Callable
 import requests
 from pymongo.errors import PyMongoError
 
-from .cache import CacheLeaseLostError, CachePolicy, ServerCache
+from .cache import CacheLeaseLostError, CachePolicy, CacheResult, ServerCache
 
 logger = logging.getLogger(__name__)
 DIRECTORY_SCOPE = "slack:directory:read"
@@ -31,6 +31,9 @@ heavy_multiplication_x bell mega loudspeaker memo pushpin paperclip link hourgla
 construction hammer_and_wrench wrench gear bug lock unlock shield robot_face technologist male-technologist
 female-technologist see_no_evil hear_no_evil speak_no_evil thinking_face face_with_monocle slightly_smiling_face
 neutral_face confused sob tada sparkles""".split()
+
+ChannelResult = CacheResult[list[dict[str, Any]]]
+ChannelRequest = tuple[str, CachePolicy]
 
 
 class SlackDirectoryError(RuntimeError):
@@ -179,7 +182,7 @@ class SlackDirectoryService:
     self._collection_factory = collection_factory
     self._lock = threading.RLock()
     self._channel_lock = threading.Lock()
-    self._channel_refreshes: dict[tuple[str, str], Future[DirectorySnapshot]] = {}
+    self._channel_refreshes: dict[ChannelRequest, Future[ChannelResult]] = {}
     self._entries: dict[tuple[str, str], DirectorySnapshot] = {}
     self._cooldowns: dict[tuple[str, str], float] = {}
     self._ttl_memo: tuple[float, float] | None = None
@@ -431,82 +434,95 @@ class SlackDirectoryService:
 
   def channels(self, params: dict[str, str]) -> dict[str, Any]:
     token = self._token()
-    key = self._key("channels", token)
+    identity = self._key("channels", token)[1]
     ttl = self._channel_ttl()
-    with self._channel_lock:
-      entry = self._entries.get(key)
-      hit = bool(params.get("refresh") != "1" and ttl > 0 and entry and _now_ms() - entry.fetched_at < ttl * 1000)
-      if not hit:
+    policy = CachePolicy("slack:channels", fresh_seconds=ttl, stale_seconds=ttl, force_refresh=ttl > 0 and params.get("refresh") == "1")
+    # Redis I/O belongs inside the bounded worker wait. Fresh local readers
+    # can still use the snapshot during an explicit refresh.
+    result = None if policy.force_refresh else self._cache.get(policy, identity, local_only=True)
+    if result is None:
+      # A forced read must not join an ordinary worker returning a Redis hit.
+      key = (identity, policy)
+      with self._channel_lock:
         pending = self._channel_refreshes.get(key)
         if pending is None:
           pending = Future()
           self._channel_refreshes[key] = pending
-          threading.Thread(target=self._refresh_channels, args=(key, token, ttl, pending), daemon=True, name="slack-directory-channels").start()
-    if not hit:
+          threading.Thread(target=self._refresh_channels, args=(key, token, pending), daemon=True, name="slack-directory-channels").start()
       try:
-        # Uncached scans discard their result once their waiters finish.
-        # Allow a live read to finish within the BFF's 20-second deadline.
-        entry = pending.result(timeout=CHANNEL_LIVE_WAIT_SECONDS if ttl == 0 else CHANNEL_WAIT_SECONDS)
-      except FutureTimeoutError as exc:
+        # Live scans have no snapshot for a later poll. Allow them to finish
+        # within the BFF's 20-second deadline.
+        result = pending.result(timeout=CHANNEL_LIVE_WAIT_SECONDS if ttl == 0 else CHANNEL_WAIT_SECONDS)
+      except (FutureTimeoutError, CacheLeaseLostError) as exc:
         raise SlackDirectoryError("Slack channel directory refresh is still in progress", 503, retry_after=1) from exc
-    assert entry is not None
+    rows = result.value
+    if not isinstance(rows, list) or any(
+      not isinstance(row, dict) or row.get("is_member") is not True or row.get("is_archived")
+      or not isinstance(row.get("name"), str) or not row["name"]
+      or not isinstance(row.get("id"), str) or not row["id"]
+      for row in rows
+    ):
+      self._cache.invalidate(policy, identity)
+      raise SlackDirectoryError("Cached Slack channel directory snapshot was invalid")
     q = params.get("q", "").strip().lower()
     cursor = params.get("cursor", "")
     limit = _limit(params, 200, 500)
-    filtered = [row for row in entry.rows if q in row["name"].lower()]
+    filtered = [row for row in rows if q in row["name"].lower()]
     after = [row for row in filtered if not cursor or row["name"].casefold() > cursor.casefold()]
     page = after[:limit]
     more = len(after) > limit
     return {
       "channels": page,
       "total_matches": len(filtered),
-      "total_visible": len(entry.rows),
+      "total_visible": len(rows),
       "next_cursor": page[-1]["name"] if more else None,
       "has_more": more,
-      "cached": hit,
-      "fetched_at": entry.fetched_at,
+      "cached": result.state == "hit" and not policy.force_refresh,
+      "fetched_at": result.computed_at_ms,
       "scope": "member_only",
       "endpoint": "users.conversations",
       "query": {"q": q, "member_only": True, "limit": limit},
     }
 
-  def _refresh_channels(self, key: tuple[str, str], token: str, ttl: float, pending: Future[DirectorySnapshot]) -> None:
+  def _refresh_channels(self, key: ChannelRequest, token: str, pending: Future[ChannelResult]) -> None:
+    identity, policy = key
     try:
-      rows: dict[str, dict[str, Any]] = {}
-      cursor = ""
-      for _page in range(50):
-        data = self._call(token, "users.conversations", {"limit": "200", "exclude_archived": "true", "types": "public_channel,private_channel", "cursor": cursor})
-        for row in _directory_items(data.get("channels"), "channels"):
-          if row.get("is_archived") or row.get("is_member") is False:
-            continue
-          channel_id = row.get("id")
-          name = row.get("name")
-          members = row.get("num_members")
-          if (
-            not isinstance(channel_id, str) or not channel_id
-            or (name is not None and not isinstance(name, str))
-            or (members is not None and (type(members) is not int or members < 0))
-          ):
-            raise SlackDirectoryError("Slack returned an invalid channel; previous complete snapshot retained")
-          rows[channel_id] = {
-            "id": channel_id, "name": name or channel_id, "is_private": bool(row.get("is_private")),
-            "is_member": True, "num_members": members or 0,
-          }
-        cursor = _next_cursor(data)
-        if not cursor:
-          break
-      if cursor:
-        raise SlackDirectoryError("Slack channel directory exceeded the page limit; previous complete snapshot retained")
-      entry = DirectorySnapshot(rows=sorted(rows.values(), key=lambda row: row["name"].casefold()), fetched_at=_now_ms())
-      with self._channel_lock:
-        if ttl > 0:
-          self._entries[key] = entry
-        else:
-          self._entries.pop(key, None)
-        pending.set_result(entry)
-        del self._channel_refreshes[key]
+      result = self._cache.get_or_load(policy, identity, lambda: self._load_channels(token))
+      if policy.fresh_seconds == 0:
+        self._cache.invalidate(policy, identity)
     except Exception as exc:
       with self._channel_lock:
+        del self._channel_refreshes[key]
         pending.set_exception(exc)
-        if self._channel_refreshes.get(key) is pending:
-          del self._channel_refreshes[key]
+    else:
+      with self._channel_lock:
+        del self._channel_refreshes[key]
+        pending.set_result(result)
+
+  def _load_channels(self, token: str) -> list[dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    cursor = ""
+    for _page in range(50):
+      data = self._call(token, "users.conversations", {"limit": "200", "exclude_archived": "true", "types": "public_channel,private_channel", "cursor": cursor})
+      for row in _directory_items(data.get("channels"), "channels"):
+        if row.get("is_archived") or row.get("is_member") is False:
+          continue
+        channel_id = row.get("id")
+        name = row.get("name")
+        members = row.get("num_members")
+        if (
+          not isinstance(channel_id, str) or not channel_id
+          or (name is not None and not isinstance(name, str))
+          or (members is not None and (type(members) is not int or members < 0))
+        ):
+          raise SlackDirectoryError("Slack returned an invalid channel; previous complete snapshot retained")
+        rows[channel_id] = {
+          "id": channel_id, "name": name or channel_id, "is_private": bool(row.get("is_private")),
+          "is_member": True, "num_members": members or 0,
+        }
+      cursor = _next_cursor(data)
+      if not cursor:
+        break
+    if cursor:
+      raise SlackDirectoryError("Slack channel directory exceeded the page limit; previous complete snapshot retained")
+    return sorted(rows.values(), key=lambda row: row["name"].casefold())

@@ -9,6 +9,7 @@ import { PLATFORM_CONFIG_ID } from "@/lib/platform-default-agent";
 import { ApiError, getAuthFromBearerOrSession } from "@/lib/api-middleware";
 import { isValidReleaseNotesRef, parseReleaseNotesRepository } from "@/lib/release-notes-ref";
 import { approvedReleaseNotesRepository } from "@/lib/release-notes-config";
+import { getOrLoad, type CachePolicy } from "@/lib/server-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -22,26 +23,19 @@ const RAW_BASE_URL = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB
 // Curated posts include patch releases; an X-Y-0 post also covers its minor series.
 const RELEASE_FILE_PATTERN = /release-(\d+)-(\d+)-(\d+)\.mdx?$/i;
 
-const LISTING_TTL_MS = 10 * 60 * 1000;
-const CONTENT_TTL_MS = 10 * 60 * 1000;
-const COMPARE_TTL_MS = 10 * 60 * 1000;
+const RELEASE_TTL_MS = 10 * 60 * 1000;
+const RELEASE_CACHE = {
+  freshMs: RELEASE_TTL_MS,
+  staleMs: RELEASE_TTL_MS,
+  loadPool: "routes",
+  allowLocalOnContention: true,
+} as const;
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
 
 interface ReleaseFile {
   name: string;
   version: string;
-  rawUrl: string;
   localPath?: string;
-}
-
-interface CachedListing {
-  at: number;
-  files: ReleaseFile[];
-}
-
-interface CachedContent {
-  at: number;
-  body: string;
 }
 
 interface GithubCompareCommit {
@@ -64,18 +58,26 @@ interface CompareReleaseNotes {
   changelogUrl: string;
 }
 
-interface CachedCompare {
-  at: number;
-  notes: CompareReleaseNotes;
-}
+class ReleaseSourceUnavailable extends Error {}
 
-// Module-level caches keep us well under the unauthenticated GitHub rate limit
-// (the dialog is fetched once per user session). They are best-effort and reset
-// on cold start.
-let listingCache: CachedListing | null = null;
-const contentCache = new Map<string, CachedContent>();
-const compareCache = new Map<string, CachedCompare>();
-const compareRequests = new Map<string, Promise<CompareReleaseNotes | null>>();
+// A missing source can trigger a fallback, but must remain retryable.
+async function cachedReleaseSource<T>(
+  policy: Pick<CachePolicy, "namespace" | "maxEntries" | "localOnly">,
+  key: unknown,
+  load: () => Promise<T | null>,
+): Promise<T | null> {
+  try {
+    const result = await getOrLoad({ ...RELEASE_CACHE, ...policy }, key, async () => {
+      const value = await load();
+      if (value === null) throw new ReleaseSourceUnavailable();
+      return value;
+    });
+    return result.value;
+  } catch (error) {
+    if (error instanceof ReleaseSourceUnavailable) return null;
+    throw error;
+  }
+}
 
 export interface ReleaseNotesResponse {
   requestedVersion: string;
@@ -223,24 +225,12 @@ async function readGithubCompareReleaseNotes(
   previousCommit: string,
   latestCommit: string,
 ): Promise<CompareReleaseNotes | null> {
-  const cacheKey = JSON.stringify([repository.owner, repository.repository, previousCommit, latestCommit]);
-  const cached = compareCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < COMPARE_TTL_MS) return cached.notes;
-  const inProgress = compareRequests.get(cacheKey);
-  if (inProgress) return inProgress;
-
-  const request = fetchGithubCompareReleaseNotes(repository, previousCommit, latestCommit)
-    .then((notes) => {
-      if (notes) {
-        // Only one platform range is active; do not retain previous private ranges.
-        compareCache.clear();
-        compareCache.set(cacheKey, { at: Date.now(), notes });
-      }
-      return notes;
-    })
-    .finally(() => compareRequests.delete(cacheKey));
-  compareRequests.set(cacheKey, request);
-  return request;
+  // The active comparison may include private commit subjects.
+  return cachedReleaseSource(
+    { namespace: "release-notes.compare", localOnly: true, maxEntries: 1 },
+    { repository, previousCommit, latestCommit },
+    () => fetchGithubCompareReleaseNotes(repository, previousCommit, latestCommit),
+  );
 }
 
 async function fetchGithubCompareReleaseNotes(
@@ -285,7 +275,8 @@ async function fetchGithubCompareReleaseNotes(
       } finally {
         clearTimeout(timeout);
       }
-      const pageCommits = Array.isArray(payload.commits) ? payload.commits : [];
+      if (!Array.isArray(payload.commits)) return null;
+      const pageCommits = payload.commits;
       commits.push(
         ...pageCommits.filter(
           (commit): commit is GithubCompareCommit =>
@@ -338,13 +329,12 @@ function readMainIncrementReleaseNotes(requestedVersion: string): MainIncrementR
   }
 }
 
-function buildReleaseFile(name: string, rawUrl: string, localPath?: string): ReleaseFile | null {
+function buildReleaseFile(name: string, localPath?: string): ReleaseFile | null {
   const match = name.match(RELEASE_FILE_PATTERN);
   if (!match) return null;
   return {
     name,
     version: `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`,
-    rawUrl,
     localPath,
   };
 }
@@ -360,7 +350,7 @@ function listLocalReleaseFiles(): ReleaseFile[] | null {
       if (!fs.existsSync(dir)) continue;
       const entries = fs.readdirSync(dir);
       const files = entries
-        .map((name) => buildReleaseFile(name, `${RAW_BASE_URL}/${name}`, path.join(dir, name)))
+        .map((name) => buildReleaseFile(name, path.join(dir, name)))
         .filter((file): file is ReleaseFile => file !== null);
       if (files.length > 0) return files;
     } catch {
@@ -372,22 +362,17 @@ function listLocalReleaseFiles(): ReleaseFile[] | null {
 
 async function listGithubReleaseFiles(): Promise<ReleaseFile[] | null> {
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
     const response = await fetch(CONTENTS_API_URL, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(10000),
       headers: { Accept: "application/vnd.github+json" },
       cache: "no-store",
     });
-    clearTimeout(timeout);
     if (!response.ok) return null;
-    const entries: Array<{ name?: string; download_url?: string; type?: string }> = await response.json();
+    const entries: Array<{ name?: string; type?: string }> = await response.json();
     if (!Array.isArray(entries)) return null;
     const files = entries
       .filter((entry) => entry?.type === "file" && typeof entry.name === "string")
-      .map((entry) =>
-        buildReleaseFile(entry.name as string, entry.download_url || `${RAW_BASE_URL}/${entry.name}`),
-      )
+      .map((entry) => buildReleaseFile(entry.name as string))
       .filter((file): file is ReleaseFile => file !== null);
     return files.length > 0 ? files : null;
   } catch (err) {
@@ -397,16 +382,11 @@ async function listGithubReleaseFiles(): Promise<ReleaseFile[] | null> {
 }
 
 async function getReleaseFiles(): Promise<ReleaseFile[]> {
-  if (listingCache && Date.now() - listingCache.at < LISTING_TTL_MS) {
-    return listingCache.files;
-  }
-  // Prefer GitHub so deployed images (which do not bundle docs/) stay current;
-  // fall back to the local checkout for development.
-  const files = (await listGithubReleaseFiles()) ?? listLocalReleaseFiles() ?? [];
-  if (files.length > 0) {
-    listingCache = { at: Date.now(), files };
-  }
-  return files;
+  const files = await cachedReleaseSource(
+    { namespace: "release-notes.listing", maxEntries: 1 }, CONTENTS_API_URL, listGithubReleaseFiles,
+  );
+  // Only the local checkout can supply filesystem paths.
+  return files?.map(({ name, version }) => ({ name, version })) ?? listLocalReleaseFiles() ?? [];
 }
 
 /** The `x.y.0` post that covers a version's whole minor series. */
@@ -424,36 +404,32 @@ function selectReleaseCandidates(files: ReleaseFile[], requestedBase: string): R
   return [...versions].flatMap(version => files.filter(file => file.version === version));
 }
 
-async function readReleaseContent(file: ReleaseFile): Promise<{ body: string; source: "github" | "local" } | null> {
-  const cached = contentCache.get(file.name);
-  if (cached && Date.now() - cached.at < CONTENT_TTL_MS) {
-    return { body: cached.body, source: file.localPath ? "local" : "github" };
-  }
-
-  // GitHub raw is the source of truth for deployed images.
+async function fetchPublicReleaseContent(url: string): Promise<string | null> {
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const response = await fetch(file.rawUrl, {
-      signal: controller.signal,
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(10000),
       headers: { Accept: "text/plain" },
       cache: "no-store",
     });
-    clearTimeout(timeout);
-    if (response.ok) {
-      const body = await response.text();
-      contentCache.set(file.name, { at: Date.now(), body });
-      return { body, source: "github" };
-    }
+    if (!response.ok) return null;
+    const body = await response.text();
+    return parseReleaseNotesMarkdown(body).body ? body : null;
   } catch (err) {
     console.warn("[Release Notes API] GitHub raw fetch failed, trying local:", err);
+    return null;
   }
+}
+
+async function readReleaseContent(file: ReleaseFile): Promise<{ body: string; source: "github" | "local" } | null> {
+  const url = `${RAW_BASE_URL}/${encodeURIComponent(file.name)}`;
+  const body = await cachedReleaseSource(
+    { namespace: "release-notes.content", maxEntries: 64 }, url, () => fetchPublicReleaseContent(url),
+  );
+  if (body) return { body, source: "github" };
 
   if (file.localPath) {
     try {
-      const body = fs.readFileSync(file.localPath, "utf-8");
-      contentCache.set(file.name, { at: Date.now(), body });
-      return { body, source: "local" };
+      return { body: fs.readFileSync(file.localPath, "utf-8"), source: "local" };
     } catch {
       // fall through
     }
@@ -463,23 +439,20 @@ async function readReleaseContent(file: ReleaseFile): Promise<{ body: string; so
 
 
 type RepositoryMarkdownResult = { body: string } | { error: string };
-const repositoryMarkdownRequests = new Map<string, Promise<RepositoryMarkdownResult>>();
 
-async function readRepositoryMarkdown(cacheKey: string, url: string): Promise<RepositoryMarkdownResult> {
-  const cached = contentCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < CONTENT_TTL_MS) return { body: cached.body };
-  const pending = repositoryMarkdownRequests.get(cacheKey);
-  if (pending) return pending;
-  const request = (async (): Promise<RepositoryMarkdownResult> => {
-    try {
+async function readRepositoryMarkdown(url: string): Promise<RepositoryMarkdownResult> {
+  try {
+    const result = await getOrLoad({
+      ...RELEASE_CACHE, namespace: "release-notes.repository-markdown", localOnly: true, maxEntries: 16,
+    }, url, async () => {
       const token = process.env.RELEASE_NOTES_GITHUB_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.GITHUB_PERSONAL_ACCESS_TOKEN?.trim();
       const response = await fetch(url, {
         signal: AbortSignal.timeout(10000), cache: "no-store", redirect: "error",
         headers: { Accept: "application/vnd.github.raw+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
-      if (!response.ok) return { error: `Release Markdown could not be fetched (HTTP ${response.status}). Check the file, ref, and repository access.` };
+      if (!response.ok) throw new ReleaseSourceUnavailable(`Release Markdown could not be fetched (HTTP ${response.status}). Check the file, ref, and repository access.`);
       const reader = response.body?.getReader();
-      if (!reader) return { error: "Release Markdown is empty." };
+      if (!reader) throw new ReleaseSourceUnavailable("Release Markdown is empty.");
       const chunks: Uint8Array[] = [];
       let size = 0;
       try {
@@ -489,19 +462,21 @@ async function readRepositoryMarkdown(cacheKey: string, url: string): Promise<Re
           size += value.byteLength;
           if (size > MAX_RELEASE_NOTES_LENGTH) {
             await reader.cancel();
-            return { error: "Release Markdown exceeds 128 KiB." };
+            throw new ReleaseSourceUnavailable("Release Markdown exceeds 128 KiB.");
           }
           chunks.push(value);
         }
       } finally { reader.releaseLock(); }
       const body = Buffer.concat(chunks).toString("utf8");
-      contentCache.set(cacheKey, { at: Date.now(), body });
+      if (!parseReleaseNotesMarkdown(body).body) throw new ReleaseSourceUnavailable("Release Markdown has no content.");
       return { body };
-    } catch { return { error: "Release Markdown could not be fetched. Check repository access and try again." }; }
-  })();
-  repositoryMarkdownRequests.set(cacheKey, request);
-  try { return await request; }
-  finally { repositoryMarkdownRequests.delete(cacheKey); }
+    });
+    return result.value;
+  } catch (error) {
+    return { error: error instanceof ReleaseSourceUnavailable
+      ? error.message
+      : "Release Markdown could not be fetched. Check repository access and try again." };
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -544,8 +519,7 @@ export async function GET(request: NextRequest) {
           const encodedPath = override.markdown_path.split("/").map(encodeURIComponent).join("/");
           const ref = encodeURIComponent(override.markdown_ref);
           const url = `https://api.github.com/repos/${coords.owner}/${coords.repository}/contents/${encodedPath}?ref=${ref}`;
-          const cacheKey = JSON.stringify([repository, override.markdown_ref, override.markdown_path]);
-          const result = await readRepositoryMarkdown(cacheKey, url);
+          const result = await readRepositoryMarkdown(url);
           if ("error" in result) return NextResponse.json({ ...empty, error: result.error }, { status: 502, headers });
           content = result.body;
           changelogUrl = `${repository}/blob/${ref}/${encodedPath}`;

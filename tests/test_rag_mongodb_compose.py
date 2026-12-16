@@ -32,13 +32,13 @@ def test_rag_database_provider_selection(filename: str, provider: str | None, co
     text=True, capture_output=True, check=False,
   )
   assert result.returncode == 0, result.stderr
-  services = json.loads(result.stdout)["services"]
+  config = json.loads(result.stdout)
+  services = config["services"]
   assert services["rag-server"]["environment"]["MONGODB_URI"] == uri
-  if filename == "docker-compose.yaml":
-    assert services["rag-server"]["environment"]["REDIS_URL"] == "redis://rag-redis:6379/0"
-    assert services["rag-redis"]["volumes"][0]["source"] == "rag_redis_data"
-  else:
-    assert "rag-redis" not in services
+  assert "caipe-redis" not in services
+  assert "rag-redis" not in services
+  assert "rag_redis_data" not in config.get("volumes", {})
+  assert "REDIS_URL" not in services["rag-server"]["environment"]
   assert ("caipe-mongodb" in services) == (provider == "caipe-mongodb")
   assert ("caipe-documentdb" in services) == (provider == "caipe-documentdb")
 
@@ -56,27 +56,60 @@ def test_every_ingestor_receives_shared_database_configuration(filename: str, co
   for service in ingestors:
     assert service["environment"]["MONGODB_URI"] == "mongodb://example-mongodb:27017/example"
     assert service["environment"]["MONGODB_DATABASE"]
+    assert service["environment"]["RAG_INITIALIZE_MONGODB"] == "true"
 
 
-def test_dev_compose_reuses_original_redis_volume_for_admin_cutover(compose_project: Path) -> None:
+@pytest.mark.parametrize("filename", ["docker-compose.yaml", "docker-compose.dev.yaml"])
+def test_compose_pause_controls_all_rag_writers(filename: str, compose_project: Path) -> None:
   result = subprocess.run(
     [
       "docker", "compose", "--project-directory", str(compose_project),
-      "-f", str(ROOT / "docker-compose.dev.yaml"), "--env-file", str(ROOT / ".env.example"),
-      "--profile", "rag", "--profile", "rag-legacy-migration", "--profile", "web_ingestor",
+      "-f", str(ROOT / filename), "--env-file", str(compose_project / ".env"),
+      "--profile", "rag", "--profile", "graph_rag", "--profile", "web_ingestor",
       "config", "--format", "json",
     ],
     cwd=ROOT,
-    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true", "RAG_REDIS_MIGRATION_ENABLED": "true"},
+    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true", "NEXTAUTH_SECRET": "example"},
     text=True, capture_output=True, check=False,
   )
   assert result.returncode == 0, result.stderr
   services = json.loads(result.stdout)["services"]
-  assert services["rag-redis"]["volumes"][0]["source"] == "rag_redis_data"
-  server = services["rag-server"]["environment"]
-  assert server["RAG_LEGACY_REDIS_URL"] == "redis://rag-redis:6379/0"
-  assert server["RAG_REDIS_MIGRATION_ENABLED"] == "true"
-  assert server["RAG_WRITES_PAUSED"] == "true"
-  assert services["web_ingestor"]["environment"]["RAG_WRITES_PAUSED"] == "true"
-  assert services["web_ingestor"]["environment"]["RAG_REDIS_MIGRATION_ENABLED"] == "true"
-  assert "RAG_LEGACY_REDIS_URL" not in services["web_ingestor"]["environment"]
+  writers = [services["rag-server"], services["agent_ontology"], services["web_ingestor"]]
+  for writer in writers:
+    assert writer["environment"]["RAG_INITIALIZE_MONGODB"] == "false"
+    assert writer["environment"]["RAG_WRITES_PAUSED"] == "true"
+    assert "RAG_REDIS_MIGRATION_ENABLED" not in writer["environment"]
+    assert "RAG_LEGACY_REDIS_URL" not in writer["environment"]
+
+
+@pytest.mark.parametrize("filename", ["docker-compose.yaml", "docker-compose.dev.yaml"])
+def test_platform_cache_is_independent_of_rag_storage(filename: str, compose_project: Path) -> None:
+  cache_url = "redis://example-cache:6379/0"
+  result = subprocess.run(
+    [
+      "docker", "compose", "--project-directory", str(compose_project),
+      "-f", str(ROOT / filename), "--env-file", str(ROOT / ".env.example"),
+      "--profile", "*", "config", "--format", "json",
+    ],
+    cwd=ROOT,
+    env={**os.environ, "COMPOSE_PROFILES": "", "CAIPE_CACHE_REDIS_URL": cache_url, "CAIPE_CACHE_REDIS_PORT": "6380"},
+    text=True, capture_output=True, check=True,
+  )
+  config = json.loads(result.stdout)
+  services = config["services"]
+  assert "rag-redis" not in services
+  assert "rag_redis_data" not in config["volumes"]
+  cache_port = services["caipe-redis"]["ports"][0]
+  assert cache_port["host_ip"] == "127.0.0.1"
+  assert cache_port["target"] == 6379
+  assert cache_port["published"] == "6380"
+  assert services["langfuse-redis"]["ports"][0]["published"] == "6379"
+  assert any(mount.get("source") == "caipe_cache_data" for mount in services["caipe-redis"]["volumes"])
+  consumers = ["slack-bot", "webex-bot", "caipe-ui"]
+  if filename == "docker-compose.dev.yaml":
+    consumers.append("caipe-ui-prod")
+  for name in consumers:
+    assert services[name]["environment"]["CAIPE_CACHE_REDIS_URL"] == cache_url
+  for name in ("rag-server", "agent_ontology", "web_ingestor"):
+    assert services[name]["environment"]["MONGODB_URI"].startswith("mongodb")
+    assert "caipe-redis" not in services[name].get("depends_on", {})

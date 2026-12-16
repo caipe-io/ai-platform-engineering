@@ -141,6 +141,13 @@ spec:
             matchLabels:
               app.kubernetes.io/name: slack-bot
               app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- with index .Subcharts "webex-bot" }}
+        {{- if .Values.cacheRedis.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "webex-bot.selectorLabels" . | nindent 14 }}
+        {{- end }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 6379

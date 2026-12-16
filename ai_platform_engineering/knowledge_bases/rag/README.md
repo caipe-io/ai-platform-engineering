@@ -1,4 +1,5 @@
-For database settings, the staged Redis cutover, and rollback, see [MongoDB persistence migration](MONGODB_MIGRATION.md).
+For a new RAG database, set `RAG_INITIALIZE_MONGODB=true` only on first startup.
+Existing Redis-backed deployments must complete the [MongoDB cutover](MONGODB_MIGRATION.md) on 1.6.x first.
 
 # 🚀 CAIPE RAG
 
@@ -28,17 +29,16 @@ use these controls. The UI requires a signed-in admin session. RAG also checks
 organization management access and the `team:super-admins#admin` relation.
 Other users retain their existing access to the page and ingestors.
 The UI calls `/api/admin/rag/maintenance`, which forwards the signed-in
-user's token to `/v1/admin/maintenance`. These controls are independent
-of the optional storage migration.
+user's token to `/v1/admin/maintenance`. The pause applies to MongoDB-backed workloads across replicas.
 
 ### Configure the admin connection
 
-Maintenance and migration use the deployment's RAG server URL. Set
+Maintenance uses the deployment's RAG server URL. Set
 `RAG_SERVER_URL` in the UI service environment for Compose or in
-`caipe-ui.config` for Helm. Both routes accept HTTP or HTTPS, reject
-embedded credentials, queries and fragments, and refuse redirects.
+`caipe-ui.config` for Helm. The route accepts HTTP or HTTPS, rejects
+embedded credentials, queries and fragments, and refuses redirects.
 
-**These requests carry the administrator's bearer token.** Use HTTPS with
+**Maintenance requests carry the administrator's bearer token.** Use HTTPS with
 a trusted certificate or enforce mTLS between the UI and RAG workloads.
 For a service mesh, verify both workloads participate, the RAG port is
 intercepted and plaintext traffic is denied. An HTTP URL can work with

@@ -7,6 +7,8 @@ import fs from "fs";
 const mockGetCollection = jest.fn();
 const mockAuth = jest.fn();
 
+jest.mock("redis", () => ({ createClient: jest.fn() }));
+
 jest.mock("@/lib/api-middleware", () => ({
   ApiError: jest.requireActual("@/lib/api-error").ApiError,
   getAuthFromBearerOrSession: (...args: unknown[]) => mockAuth(...args),
@@ -106,6 +108,7 @@ afterEach(() => {
 describe("/api/release-notes", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.CAIPE_CACHE_REDIS_URL;
     process.env.RELEASE_NOTES_ALLOWED_REPOSITORIES = "https://github.com/example/repository";
     mockAuth.mockResolvedValue({ user: { role: "user" }, session: { role: "user" } });
   });
@@ -135,6 +138,28 @@ describe("/api/release-notes", () => {
     expect(githubUrls).toContain(
       "https://api.github.com/repos/caipe-io/ai-platform-engineering/contents/docs/releases?ref=main",
     );
+  });
+
+  it("derives public post URLs from the canonical repository and file name", async () => {
+    const name = "2026-05-26-release-0-5-0.md";
+    await callGet("0.5.0", [{ name, type: "file", download_url: "https://example.test/other.md" }]);
+    expect(githubUrls.at(-1)).toBe(`${RAW_BASE}/${name}`);
+  });
+
+  it("keeps checkout fallbacks out of the shared listing and content caches", async () => {
+    jest.resetModules();
+    const { GET } = await import("../route");
+    mockGithub();
+    global.fetch = jest.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: false })
+      .mockImplementation(global.fetch);
+    jest.spyOn(fs, "existsSync").mockImplementation((file) => String(file).endsWith("docs/releases"));
+    jest.spyOn(fs, "readdirSync").mockReturnValue(["2026-05-26-release-0-5-0.md"] as never);
+    jest.spyOn(fs, "readFileSync").mockReturnValue("Local example" as never);
+    const read = async () => (await GET(new NextRequest("https://example.test/api/release-notes?version=0.5.0"))).json();
+    expect(await read()).toMatchObject({ source: "local", body: "Local example" });
+    expect(await read()).toMatchObject({ source: "github", title: "Release 0.5.0 — Admin UI Polish" });
+    expect(await read()).toMatchObject({ source: "github" });
+    expect(global.fetch).toHaveBeenCalledTimes(4);
   });
 
   it("resolves a patch version to its minor series post", async () => {
@@ -293,6 +318,38 @@ describe("/api/release-notes", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect((await response.json()).body).toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps only the active private comparison and repository Markdown in process", async () => {
+    jest.resetModules();
+    process.env.CAIPE_CACHE_REDIS_URL = "redis://example.test:6379";
+    const { createClient } = await import("redis");
+    const { GET } = await import("../route");
+    const repository = "https://github.com/example/repository";
+    const config = { repository_url: repository, previous_commit: "primary", latest_commit: "secondary" };
+    const findOne = jest.fn().mockResolvedValue({ release_notes: config });
+    mockGetCollection.mockResolvedValue({ findOne });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ commits: [] }) });
+    const read = () => GET(new NextRequest("https://example.test/api/release-notes?version=1.0.0&compare=platform"));
+    await Promise.all([read(), read()]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    config.latest_commit = "other";
+    expect((await read()).status).toBe(200);
+    config.latest_commit = "secondary";
+    expect((await read()).status).toBe(200);
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+
+    findOne.mockResolvedValue({ release_notes: { override: {
+      source: "repository", release_version: "1.0.0", markdown_repository: repository,
+      markdown_ref: "primary", markdown_path: "docs/notes.md",
+    } } });
+    global.fetch = jest.fn().mockResolvedValueOnce(new Response("<!-- truncate -->"))
+      .mockResolvedValueOnce(new Response("Example notes"));
+    expect((await read()).status).toBe(502);
+    expect(await (await read()).json()).toMatchObject({ source: "repository-markdown", body: "Example notes" });
+    expect((await read()).status).toBe(200);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(createClient).not.toHaveBeenCalled();
   });
 
   it.each([401, 403])("rejects denied compare readers before DB/network work (%s)", async (status) => {

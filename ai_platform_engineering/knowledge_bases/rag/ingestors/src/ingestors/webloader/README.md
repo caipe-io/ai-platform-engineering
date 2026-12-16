@@ -5,7 +5,7 @@ The Webloader ingestor is a specialized ingestor that crawls and ingests web pag
 ## Overview
 
 The Webloader operates differently from other ingestors:
-- **Event-Driven**: Listens to Redis queue for ingestion requests from the RAG server
+- **Event-Driven**: Claims ingestion requests that the RAG server queues in MongoDB
 - **Concurrent Processing**: Handles multiple URL ingestion tasks simultaneously
 - **Automatic Reloading**: Periodically re-ingests datasources to keep content fresh
 - **Scrapy-Powered**: Uses Scrapy with Playwright for robust web scraping
@@ -13,18 +13,19 @@ The Webloader operates differently from other ingestors:
 
 ## Architecture
 
-The Webloader must run **alongside the RAG server** with access to the **same Redis instance**. The flow is:
+The Webloader and RAG server use the same MongoDB database for ingestion commands and job state.
 
 1. User sends URL ingestion request to RAG server
-2. Server creates datasource and job, then pushes request to Redis queue
-3. Webloader picks up request from Redis queue
+2. Server creates the datasource and job, then queues the request in MongoDB
+3. Webloader claims the request from its MongoDB queue
 4. Webloader processes URL and ingests content
-5. Webloader updates job status via Redis
+5. Webloader updates the job status in MongoDB
 
 ## Required Environment Variables
 
 - `RAG_SERVER_URL` - URL of the RAG server (default: `http://localhost:9446`)
-- `REDIS_URL` - Redis connection URL (default: `redis://localhost:6379`)
+- `MONGODB_URI` - MongoDB URI shared with the RAG server
+- `MONGODB_DATABASE` - Shared database name (default: `caipe`)
 
 ## Optional Environment Variables
 
@@ -104,7 +105,7 @@ In addition to `ScrapySettings`, the URL ingestion request supports:
 - Minimum reload interval is 60 seconds (enforced automatically)
 - Only datasources that are due for reload are refreshed (based on `last_updated` timestamp)
 - Manual reloads reset the timer for that datasource
-- Can be triggered on-demand via Redis
+- Can be triggered on demand through the RAG server
 
 ### 6. Concurrent Processing
 - Processes multiple URLs simultaneously
@@ -150,7 +151,7 @@ When crawling sites that redirect (e.g., `legacy.example.com` → `docs.example.
 
 ## Running with Docker Compose
 
-The Webloader should be part of your main deployment and have access to the same Redis instance as the RAG server.
+The Webloader should be part of your main deployment and have access to the same MongoDB database as the RAG server.
 
 ```bash
 # The Webloader typically runs automatically with the main stack
@@ -159,20 +160,13 @@ docker compose up --build webloader
 
 ## Deployment Requirements
 
-### Critical: Redis Access
-The Webloader **MUST** have access to the same Redis instance as the RAG server. It uses Redis for:
-- Receiving URL ingestion requests from the server
-- Job status updates and progress tracking
-- Coordinating with the RAG server
-
 ### Network Configuration
-- Must be on the same network as the RAG server
-- Must be able to reach Redis
+- Reach the RAG server and its MongoDB database
 - Needs outbound internet access to crawl URLs
 
 ## Commands
 
-The Webloader responds to three types of commands via Redis:
+The Webloader handles three queued commands.
 
 1. **INGEST_URL**: Ingest a specific URL
 2. **RELOAD_DATASOURCE**: Reload a specific datasource
@@ -185,15 +179,13 @@ These commands are sent by the RAG server API, not directly by users.
 Check logs for:
 - URL ingestion progress
 - Error messages for failed crawls
-- Redis connection status
+- MongoDB connection status
 - Active task count
 
 Example log output:
 ```
 INFO: Starting Webloader Ingestor...
-INFO: Starting Redis listener on redis://localhost:6379 queue: webloader_queue
-INFO: Max concurrent ingestion tasks: 5
-INFO: Received message from Redis: {...}
+INFO: Listening for webloader commands on ingestor:webloader:webloader:primary:requests (max_tasks=5)
 INFO: Processing URL ingestion request: https://example.com (active tasks: 1)
 INFO: Completed URL ingestion for https://example.com
 ```
