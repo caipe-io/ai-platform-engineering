@@ -295,7 +295,7 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
       const guided = [...data.migrations, ...(data.completed_migrations ?? [])].find((entry) => entry.kind === "guided");
       setRagState(guided?.rag_state);
       setRagError(data.rag_transport_error
-        ? "Configure HTTPS or a verified mTLS origin for UI access to RAG, then refresh updates."
+        ? "Check the configured RAG server URL and transport settings, then refresh updates."
         : data.rag_check_failed ? "Could not verify RAG migration status. Check admin access and the RAG connection, then refresh updates." : undefined);
       setMigrations(pending);
       setCompletedMigrations(completed);
