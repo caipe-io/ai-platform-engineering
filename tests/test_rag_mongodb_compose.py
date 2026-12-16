@@ -56,6 +56,7 @@ def test_every_ingestor_receives_shared_database_configuration(filename: str, co
   for service in ingestors:
     assert service["environment"]["MONGODB_URI"] == "mongodb://example-mongodb:27017/example"
     assert service["environment"]["MONGODB_DATABASE"]
+    assert service["environment"]["RAG_INITIALIZE_MONGODB"] == "true"
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yaml", "docker-compose.dev.yaml"])
@@ -63,18 +64,19 @@ def test_compose_pause_controls_all_rag_writers(filename: str, compose_project: 
   result = subprocess.run(
     [
       "docker", "compose", "--project-directory", str(compose_project),
-      "-f", str(ROOT / filename), "--env-file", str(ROOT / ".env.example"),
+      "-f", str(ROOT / filename), "--env-file", str(compose_project / ".env"),
       "--profile", "rag", "--profile", "graph_rag", "--profile", "web_ingestor",
       "config", "--format", "json",
     ],
     cwd=ROOT,
-    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true"},
+    env={**os.environ, "COMPOSE_PROFILES": "", "RAG_WRITES_PAUSED": "true", "NEXTAUTH_SECRET": "example"},
     text=True, capture_output=True, check=False,
   )
   assert result.returncode == 0, result.stderr
   services = json.loads(result.stdout)["services"]
   writers = [services["rag-server"], services["agent_ontology"], services["web_ingestor"]]
   for writer in writers:
+    assert writer["environment"]["RAG_INITIALIZE_MONGODB"] == "false"
     assert writer["environment"]["RAG_WRITES_PAUSED"] == "true"
     assert "RAG_REDIS_MIGRATION_ENABLED" not in writer["environment"]
     assert "RAG_LEGACY_REDIS_URL" not in writer["environment"]

@@ -298,6 +298,7 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | global.rag.mongodb.caKey | string | `"global-bundle.pem"` |  |
 | global.rag.mongodb.database | string | `"caipe"` |  |
 | global.rag.mongodb.existingSecret | string | `""` |  |
+| global.rag.mongodb.initialize | bool | `false` | Allow a first start with no RAG history. Leave false on upgrades. |
 | global.rag.mongodb.uriKey | string | `"MONGODB_URI"` |  |
 | global.rag.openfga.httpUrl | string | `""` |  |
 | global.rag.writesPaused | bool | `false` |  |

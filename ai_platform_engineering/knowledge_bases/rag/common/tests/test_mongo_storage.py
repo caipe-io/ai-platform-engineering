@@ -29,6 +29,7 @@ async def isolated(test: Callable[[MongoStorage], Awaitable[None]], *, setup: bo
   storage = MongoStorage(client[name], client=client)
   try:
     if setup:
+      await storage.db.rag_migration_state.insert_one({"_id": "redis-to-mongo", "phase": "live"})
       await storage.setup()
     await test(storage)
   finally:
@@ -153,6 +154,50 @@ def test_claim_scope_survives_callback_tasks_and_release_fails_incomplete_job():
   asyncio.run(isolated(scenario))
 
 
+@pytest.mark.parametrize("paused", ["true", "false"])
+def test_direct_redis_upgrade_stops_before_any_writes(monkeypatch, paused: str) -> None:
+  monkeypatch.delenv("RAG_INITIALIZE_MONGODB", raising=False)
+  monkeypatch.setenv("RAG_WRITES_PAUSED", paused)
+
+  async def scenario(storage: MongoStorage) -> None:
+    with pytest.raises(RuntimeError, match="Return to CAIPE 1.6"):
+      await storage.setup()
+    assert not storage._setup_complete
+    assert await storage.db.list_collection_names() == []
+
+  asyncio.run(isolated(scenario, setup=False))
+
+
+def test_new_database_requires_initialization_only_once(monkeypatch) -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    monkeypatch.setenv("RAG_INITIALIZE_MONGODB", "true")
+    await asyncio.gather(storage.setup(), MongoStorage(storage.db).setup())
+    marker = await storage.db.rag_migration_state.find_one({"_id": "redis-to-mongo"})
+    assert marker["phase"] == "live" and "digest" not in marker
+    monkeypatch.delenv("RAG_INITIALIZE_MONGODB")
+    await MongoStorage(storage.db).setup()
+    assert await storage.db.rag_migration_state.find_one({}) == marker
+
+  asyncio.run(isolated(scenario, setup=False))
+
+
+@pytest.mark.parametrize("legacy", ["REDIS_URL", "RAG_LEGACY_REDIS_URL", "rag_ingestion_sources", "rag_jobs", "rag_migration_snapshots.files"])
+def test_initialization_rejects_legacy_or_existing_data(monkeypatch, legacy: str) -> None:
+  monkeypatch.setenv("RAG_INITIALIZE_MONGODB", "true")
+
+  async def scenario(storage: MongoStorage) -> None:
+    if legacy.isupper():
+      monkeypatch.setenv(legacy, "redis://rag-redis")
+    else:
+      await storage.db[legacy].insert_one({"_id": "existing"})
+    with pytest.raises(RuntimeError, match="Return to CAIPE 1.6"):
+      await storage.setup()
+    assert await storage.db.rag_migration_state.find_one({}) is None
+    assert "rag_commands" not in await storage.db.list_collection_names()
+
+  asyncio.run(isolated(scenario, setup=False))
+
+
 @pytest.mark.parametrize("phase", ["verified", "live"])
 def test_setup_preserves_completed_migration_data_and_artifacts(phase: str) -> None:
   async def scenario(storage: MongoStorage) -> None:
@@ -185,7 +230,7 @@ def test_setup_preserves_completed_migration_data_and_artifacts(phase: str) -> N
     assert await storage.db["rag_migration_snapshots.files"].find_one({"_id": snapshot["_id"]}) == snapshot
     assert await storage.db["rag_migration_snapshots.chunks"].find_one({"_id": chunk["_id"]}) == chunk
 
-  asyncio.run(isolated(scenario))
+  asyncio.run(isolated(scenario, setup=False))
 
 
 def test_setup_accepts_unmigrated_live_database() -> None:
@@ -216,7 +261,9 @@ def test_setup_requires_verified_migration_when_prior_import_is_unfinished(phase
 
 
 @pytest.mark.parametrize("live_marker", [False, True])
-def test_setup_requires_completed_migration_when_prior_run_interrupted_during_snapshot(live_marker: bool) -> None:
+def test_setup_requires_completed_migration_when_prior_run_interrupted_during_snapshot(live_marker: bool, monkeypatch) -> None:
+  monkeypatch.setenv("RAG_INITIALIZE_MONGODB", "true")
+
   async def scenario(storage: MongoStorage) -> None:
     run = {"_id": "redis-to-mongo", "stage": "snapshot", "snapshot_id": "retained-snapshot"}
     await storage.db.rag_migration_runs.insert_one(run)

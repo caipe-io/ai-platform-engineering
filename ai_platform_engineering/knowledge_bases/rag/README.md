@@ -1,4 +1,5 @@
-For database settings and upgrade prerequisites, see [RAG MongoDB persistence](MONGODB_MIGRATION.md).
+For a new RAG database, set `RAG_INITIALIZE_MONGODB=true` only on first startup.
+Existing Redis-backed deployments must complete the [MongoDB cutover](MONGODB_MIGRATION.md) on 1.6.x first.
 
 # 🚀 CAIPE RAG
 

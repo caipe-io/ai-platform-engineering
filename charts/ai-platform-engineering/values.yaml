@@ -97,6 +97,8 @@ global:
     mongodb:
       # Reuse the application database URI Secret; never place credentials here.
       existingSecret: ""
+      # -- Allow a first start with no RAG history. Leave false on upgrades.
+      initialize: false
       uriKey: "MONGODB_URI"
       database: "caipe"
       caConfigMap: ""

@@ -43,6 +43,8 @@ global:
       password: dummy_password
     mongodb:
       existingSecret: ""
+      # -- Allow a first start with no RAG history. Leave false on upgrades.
+      initialize: false
       uriKey: "MONGODB_URI"
       database: "caipe"
       caConfigMap: ""

@@ -1,3 +1,7 @@
+{{- $storage := ((.Values.global | default dict).rag | default dict) -}}
+{{- if or (hasKey $storage "redis") (($storage.redisMigration | default dict).enabled) -}}
+{{- fail "Legacy RAG Redis settings detected. Complete and verify the migration on 1.6.x and confirm PVC retention before removing global.rag.redis and global.rag.redisMigration." -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -103,7 +107,7 @@ spec:
             {{- end }}
             # All other configuration via env map (OPENFGA_HTTP, AUDIT_SERVICE_URL handled above)
             {{- range $key, $value := .Values.env }}
-            {{- if not (has $key (list "OPENFGA_HTTP" "AUDIT_SERVICE_URL" "MONGODB_URI" "MONGODB_DATABASE" "MONGODB_TLS_CA_FILE" "RAG_WRITES_PAUSED")) }}
+            {{- if not (has $key (list "OPENFGA_HTTP" "AUDIT_SERVICE_URL" "MONGODB_URI" "MONGODB_DATABASE" "MONGODB_TLS_CA_FILE" "RAG_INITIALIZE_MONGODB" "RAG_WRITES_PAUSED")) }}
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}

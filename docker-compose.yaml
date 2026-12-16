@@ -610,6 +610,7 @@ services:
       - LOG_LEVEL=DEBUG
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
@@ -902,6 +903,7 @@ services:
       - LOG_LEVEL=DEBUG
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - NEO4J_ADDR=neo4j://neo4j:7687
       - NEO4J_ONTOLOGY_ADDR=neo4j://neo4j-ontology:7688
@@ -935,6 +937,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - RAG_SERVER_URL=http://rag-server:9446
       - WEBLOADER_MAX_INGESTION_TASKS=${WEBLOADER_MAX_INGESTION_TASKS:-5}
@@ -967,6 +970,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
@@ -999,6 +1003,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - RAG_SERVER_URL=http://rag-server:9446
     env_file: [.env]
@@ -1027,6 +1032,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}
@@ -1058,6 +1064,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MONGODB_URI=${MONGODB_URI:-mongodb://${MONGODB_ROOT_USERNAME:-admin}:${MONGODB_ROOT_PASSWORD:-changeme}@caipe-mongodb:27017/${MONGODB_DATABASE:-caipe}?authSource=admin}
       - MONGODB_DATABASE=${MONGODB_DATABASE:-caipe}
+      - RAG_INITIALIZE_MONGODB=${RAG_INITIALIZE_MONGODB:-false}
       - RAG_WRITES_PAUSED=${RAG_WRITES_PAUSED:-false}
       - RAG_SERVER_URL=http://rag-server:9446
       - SYNC_INTERVAL=${SYNC_INTERVAL:-86400}

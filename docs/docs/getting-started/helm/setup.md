@@ -21,6 +21,14 @@ If you don't have a Kubernetes cluster yet, see [Cluster Setup](./cluster-setup.
 
 ---
 
+## Starting RAG on 1.7
+
+For the first start of a **new** RAG database, set
+`global.rag.mongodb.initialize=true`. Remove this setting after the
+first successful start. Leave it disabled for existing deployments.
+The RAG process reads the database marker using its application credentials.
+Helm needs no access to MongoDB.
+
 ## Upgrading RAG to 1.7
 
 Deployments that previously stored RAG state in Redis must complete the
@@ -28,7 +36,9 @@ Deployments that previously stored RAG state in Redis must complete the
 and verify ingestion before applying the 1.7 chart. Keep the existing
 `global.rag.mongodb` Secret, database, and CA settings during the upgrade.
 
-Remove the legacy `rag-stack.rag-redis` and `global.rag.redisMigration`
+Do not jump straight from 1.4. A RAG startup error cannot undo Helm
+resource deletion. Remove the legacy `rag-stack.rag-redis`, `global.rag.redis`
+and `global.rag.redisMigration`
 values. Preserve the verified external backup and check the installed pre-upgrade
 manifest for the `helm.sh/resource-policy: keep` annotation on any legacy
 Redis PVC before an upgrade prunes the Redis workload. The optional

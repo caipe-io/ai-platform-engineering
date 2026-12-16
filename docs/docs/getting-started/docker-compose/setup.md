@@ -21,6 +21,8 @@ If your deployment stored RAG state in Redis, complete the
 and verify ingestion before switching to the 1.7 Compose file.
 
 1. Keep the same Compose project name, MongoDB URI, database, and volume.
+   Keep `RAG_INITIALIZE_MONGODB` unset when upgrading. The example enables
+   it for new deployments only. Remove it after the first successful start.
 2. Update `IMAGE_TAG` in your existing `.env` to a published Mongo-backed
    release. Compose uses that explicit pin before the default in the new file.
 3. After verification, retire the legacy Redis container and keep the

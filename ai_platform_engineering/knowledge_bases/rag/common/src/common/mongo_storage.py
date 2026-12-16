@@ -132,18 +132,46 @@ class MongoStorage:
       database = self.client[os.getenv("MONGODB_DATABASE", "caipe")]
     self.db = database.with_options(read_preference=ReadPreference.PRIMARY)
 
+  async def _check_storage_origin(self) -> None:
+    # A Redis-only deployment and a new install both lack a MongoDB marker.
+    key = {"_id": "redis-to-mongo"}
+    states = self.db.rag_migration_state
+    marker = await states.find_one(key)
+    if marker and marker.get("digest") and marker.get("phase") in {"verified", "live"}:
+      return
+
+    recovery = (
+      "RAG startup refused. Return to CAIPE 1.6.x with the original Redis data and MongoDB database. "
+      "Complete and verify the RAG Redis migration on 1.6.x before upgrading to 1.7."
+    )
+    # A failed snapshot can leave a bare live marker after a pre-1.7 restart.
+    if marker and (marker.get("phase") != "live" or marker.get("digest")):
+      raise RuntimeError(recovery)
+    if await self.db.rag_migration_runs.find_one(key, {"_id": 1}):
+      raise RuntimeError(recovery)
+    if any(os.getenv(name) for name in ("REDIS_URL", "RAG_LEGACY_REDIS_URL")) or os.getenv("RAG_REDIS_MIGRATION_ENABLED", "").lower() == "true":
+      raise RuntimeError(recovery)
+    if marker:
+      # MongoDB-native 1.5/1.6 deployments have a live marker without a digest.
+      return
+    if os.getenv("RAG_INITIALIZE_MONGODB", "").lower() != "true":
+      raise RuntimeError(
+        f"{recovery} Only for a new RAG installation, set RAG_INITIALIZE_MONGODB=true "
+        "(Helm global.rag.mongodb.initialize=true) on first startup."
+      )
+    for name in ("rag_ingestion_sources", "rag_collections", "rag_datasources", "rag_jobs", "rag_commands", "rag_migration_snapshots.files"):
+      if await self.db[name].find_one({}, {"_id": 1}):
+        raise RuntimeError(recovery)
+    # Concurrent first-start replicas must never overwrite an import marker.
+    try:
+      await states.insert_one({**key, "phase": "live", "initialized_at": utcnow()})
+    except DuplicateKeyError:
+      if not await states.find_one({**key, "phase": "live", "initialized_at": {"$exists": True}}):
+        raise RuntimeError(recovery) from None
+
   async def setup(self) -> None:
     await self.ping()
-    migration_filter = {"_id": "redis-to-mongo"}
-    migration = await self.db.rag_migration_state.find_one(migration_filter, {"phase": 1, "digest": 1}) or {}
-    if migration.get("digest"):
-      ready = migration.get("phase") in {"verified", "live"}
-    else:
-      # A pre-1.7 runtime can mark a fresh database live even after snapshot capture
-      # fails. Only a database without a migration run can lack a snapshot digest.
-      ready = (not migration or migration.get("phase") == "live") and not await self.db.rag_migration_runs.find_one(migration_filter, {"_id": 1})
-    if not ready:
-      raise RuntimeError("Complete and verify the RAG Redis migration on 1.6.x before starting this release")
+    await self._check_storage_origin()
 
     for name in ("rag_datasources", "rag_ingestors", "rag_mcp_settings", "rag_ontology_state", "rag_ontology_statistics", "rag_ontology_examples", "rag_commands", "rag_previews", "rag_jobs", "rag_job_errors"):
       await self.db[name].create_index("expires_at", expireAfterSeconds=0)

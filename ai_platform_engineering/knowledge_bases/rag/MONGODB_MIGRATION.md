@@ -18,6 +18,30 @@ ingestion commands, and preview responses. Milvus and Neo4j retain their
 existing responsibilities. Normal RAG operation requires no Redis service. On
 1.6.x the RAG server includes the migration client for the explicit admin cutover.
 
+## Startup check in 1.7
+
+A direct upgrade from 1.4 skips migration. RAG checks MongoDB before
+creating indexes or starting normal work, even with writes paused. The
+`redis-to-mongo` record in `rag_migration_state` must show `verified` or
+`live` with the snapshot digest for a migrated installation. The 1.5.x
+and 1.6.x UI and CLI all use this record. Never create it by hand.
+
+A MongoDB-only 1.5.x or 1.6.x deployment can have a `live` record without
+a digest. RAG accepts that state only without a migration run or legacy
+connection settings. It cannot infer the history of an unrelated Redis
+instance. Check the original deployment and backup before upgrading.
+
+For a **new RAG database only**, set `global.rag.mongodb.initialize=true`
+in Helm or `RAG_INITIALIZE_MONGODB=true` in the environment for first
+startup. The new Compose example enables initialization. Remove this
+setting after startup. It records a MongoDB-native installation, never
+a completed import. If Redis contains prior RAG state, keep it disabled
+and complete the cutover on 1.6.x.
+
+The check runs in RAG. Helm does not query the database. A startup
+failure cannot protect a volume pruned during an upgrade. Before applying
+the chart, verify the installed PVC retention policy and external backup.
+
 ## Configuration
 
 - `MONGODB_URI`: existing application MongoDB or Amazon DocumentDB URI.
@@ -101,11 +125,8 @@ protected database backups. Do not commit snapshots.
    alone is insufficient: Helm must record the retention annotation in an
    installed release **before** a later upgrade disables the dependency.
 5. Under **Admin → Security → Access operations
-   → Migrations**, choose **Review RAG migration** to open the guided
-   **RAG storage migration** entry, then choose **Drain legacy RAG**.
-   **Apply all** and bulk previews exclude this entry. After verification,
-   **Advanced controls → Show completed updates** displays the saved
-   record count and verification time, including cutovers completed on 1.5.
+   → Migrations**, open **RAG storage migration**. On 1.6.1, choose
+   **Review RAG migration** in the updates list. Choose **Drain legacy RAG**.
    The check briefly pauses writes on the dedicated legacy Redis service,
    rejects other connected clients or active jobs and records a digest. It
    requires Redis permission for `CLIENT LIST`, `CLIENT PAUSE WRITE` and
@@ -144,7 +165,7 @@ protected database backups. Do not commit snapshots.
    periodic/manual reload, and ontology behavior. Retain the original Redis
    backup and PVC through production acceptance.
 7. Before upgrading, confirm the protected backup and the PVC retention
-   annotation in the installed release. Remove `global.rag.redisMigration`
+   annotation in the installed release. Remove `global.rag.redis`, `global.rag.redisMigration`
    and `rag-stack.rag-redis` overrides (standalone charts use `rag-redis`).
    The 1.7 Helm upgrade removes the legacy workload and service. Verify
    the retained PVC is still bound to the original volume. With Compose,

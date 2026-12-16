@@ -111,6 +111,7 @@ helm show values oci://ghcr.io/caipe-io/charts/rag-stack --version 1.1.0
 | global.rag.mongodb.caKey | string | `"global-bundle.pem"` |  |
 | global.rag.mongodb.database | string | `"caipe"` |  |
 | global.rag.mongodb.existingSecret | string | `""` |  |
+| global.rag.mongodb.initialize | bool | `false` | Allow a first start with no RAG history. Leave false on upgrades. |
 | global.rag.mongodb.uriKey | string | `"MONGODB_URI"` |  |
 | global.rag.neo4j.host | string | `"rag-neo4j"` |  |
 | global.rag.neo4j.password | string | `"dummy_password"` |  |

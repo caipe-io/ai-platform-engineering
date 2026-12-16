@@ -80,12 +80,14 @@ Get RAG Server URL with per-ingestor override support
 {{- $global := .Values.global | default dict -}}
 {{- $rag := $global.rag | default dict -}}
 {{- $mongo := $rag.mongodb | default dict -}}
+- name: RAG_INITIALIZE_MONGODB
+  value: {{ $mongo.initialize | default false | quote }}
 - name: RAG_WRITES_PAUSED
   value: {{ $rag.writesPaused | default false | quote }}
 - name: MONGODB_URI
   valueFrom:
     secretKeyRef:
-      name: {{ tpl (required "global.rag.mongodb.existingSecret must identify the application MongoDB URI Secret" $mongo.existingSecret) . | quote }}
+      name: {{ tpl (required "global.rag.mongodb.existingSecret must identify the application MongoDB URI Secret. Redis-backed RAG must migrate on 1.6.x before upgrading" $mongo.existingSecret) . | quote }}
       key: {{ $mongo.uriKey | default "MONGODB_URI" | quote }}
 - name: MONGODB_DATABASE
   value: {{ $mongo.database | default "caipe" | quote }}
