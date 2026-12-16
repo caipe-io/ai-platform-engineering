@@ -33,22 +33,18 @@ of the optional storage migration.
 
 ### Configure the admin connection
 
-Maintenance and migration use the same RAG server URL as ingestion. They forward
-the signed-in administrator's bearer token, so they require a protected connection.
+Maintenance and migration use the deployment's RAG server URL. Set
+`RAG_SERVER_URL` in the UI service environment for Compose or in
+`caipe-ui.config` for Helm. Both routes accept HTTP or HTTPS, reject
+embedded credentials, queries and fragments, and refuse redirects.
 
-- **HTTPS** — Set the UI's `RAG_SERVER_URL` to an HTTPS endpoint with a trusted
-  certificate. Use the final URL directly. Both admin routes reject redirects.
-- **Transparent mesh mTLS** — Verify that the UI and RAG workloads participate in
-  the mesh, strict mTLS is enforced, and the RAG port is intercepted. Then set
-  `RAG_ADMIN_MTLS_ORIGIN` on the UI to the exact HTTP origin, including the
-  non-default port, such as `http://rag.example.test:9446`. Omit paths and
-  trailing slashes. This setting records the operator's verification. It cannot
-  enable or detect encryption.
-
-Use the UI service environment in Compose or `caipe-ui.config` in Helm. Plain
-HTTP, including the default Compose endpoint and localhost, returns 503 before
-the UI sends any admin token unless the exact origin is verified as above.
-Ordinary ingestion keeps its existing connection settings.
+**These requests carry the administrator's bearer token.** Use HTTPS with
+a trusted certificate or enforce mTLS between the UI and RAG workloads.
+For a service mesh, verify both workloads participate, the RAG port is
+intercepted and plaintext traffic is denied. An HTTP URL can work with
+transparent mTLS. Without transport protection, HTTP exposes the token
+to anyone able to observe the traffic. Restrict unencrypted local testing
+to an isolated network with disposable credentials.
 
 ### Drain and resume
 

@@ -27,7 +27,6 @@ function request(body?: unknown, contentType = "application/json") {
 
 beforeEach(() => {
   jest.replaceProperty(process, "env", { ...process.env, RAG_SERVER_URL: "https://rag.example.test/" });
-  delete process.env.RAG_ADMIN_MTLS_ORIGIN;
   jest.spyOn(global, "fetch").mockImplementation(mockFetch.mockReset());
   mockAuth.mockReset().mockResolvedValue({ user, session });
   jest.mocked(requireRbacPermission).mockReset();
@@ -79,39 +78,32 @@ it("redacts backend denials and refuses incomplete drain counts", async () => {
   expect((await GET(request())).status).toBe(502);
 });
 
-it.each(["http://localhost:9446", "http://rag-server:9446"])("blocks both admin methods on unprotected %s", async (server) => {
-  process.env.RAG_SERVER_URL = server;
-  const read = await GET(request());
-  expect(read.status).toBe(503);
-  expect(await read.json()).toMatchObject({ code: "RAG_ADMIN_TRANSPORT" });
-  expect((await POST(request(pause))).status).toBe(503);
-  expect(mockFetch).not.toHaveBeenCalled();
-});
-
-it("forwards credentials only to the exact operator-verified mesh origin", async () => {
-  const server = "http://rag.example.test:9446";
-  process.env.RAG_ADMIN_MTLS_ORIGIN = server;
-  process.env.RAG_SERVER_URL = "http://rag.example.test:9447";
-  expect((await POST(request(pause))).status).toBe(503);
-  process.env.RAG_SERVER_URL = "http://other.example.test:9446";
-  expect((await GET(request())).status).toBe(503);
-  expect(mockFetch).not.toHaveBeenCalled();
-
-  process.env.RAG_SERVER_URL = server + "/";
-  mockFetch.mockResolvedValueOnce(Response.json({ paused: false }));
-  const result = await GET(request());
-  expect(result.status).toBe(200);
-  expect(mockFetch).toHaveBeenCalledWith(`${server}/v1/admin/maintenance`, expect.objectContaining({
-    redirect: "error",
-    headers: expect.objectContaining({ Authorization: "Bearer example-access-token" }),
-  }));
-});
+it.each(["http://localhost:9446", "http://rag-server:9446", "https://rag.example.test/api"])(
+  "uses the configured endpoint %s for both admin methods without following redirects",
+  async (server) => {
+    process.env.RAG_SERVER_URL = server + "/";
+    mockFetch.mockResolvedValueOnce(Response.json({ paused: false }))
+      .mockResolvedValueOnce(Response.json({ paused: false }, { status: 200 }));
+    expect((await GET(request())).status).toBe(200);
+    expect((await POST(request(pause))).status).toBe(200);
+    for (const method of ["GET", "POST"]) {
+      expect(mockFetch).toHaveBeenCalledWith(`${server}/v1/admin/maintenance`, expect.objectContaining({
+        method,
+        redirect: "error",
+        headers: expect.objectContaining({ Authorization: "Bearer example-access-token" }),
+      }));
+    }
+  },
+);
 
 it.each([
   "malformed", "ftp://rag.example.test", "https://user@rag.example.test",
-  "https://rag.example.test/path?param=value", "https://rag.example.test/path#fragment",
+  "http://user:password@rag.example.test", "http://rag-server:9446?x=1", "https://rag.example.test/path#fragment",
 ])("rejects unsafe admin URL %s before sending a token", async (server) => {
   process.env.RAG_SERVER_URL = server;
-  expect((await GET(request())).status).toBe(503);
+  const result = await GET(request());
+  expect(result.status).toBe(503);
+  expect(await result.json()).toMatchObject({ code: "RAG_ADMIN_TRANSPORT" });
+  expect((await POST(request(pause))).status).toBe(503);
   expect(mockFetch).not.toHaveBeenCalled();
 });
