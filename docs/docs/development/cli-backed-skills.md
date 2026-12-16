@@ -26,11 +26,13 @@ Checked against the code in this repo:
 
 - **Skill files are read-only text.**
   - `ancillary_files` are copied into `/skills/<source>/<skill>/...` by `build_skills_files` (`dynamic_agents/services/skills.py`).
-  - The backend is `ReadOnlySkillsBackend`; it answers every write, edit and upload with an error (`services/skills_backend.py`).
+  - On the default `store` backend (`default_runtime_backend`), skills are served by `ReadOnlySkillsBackend`, which answers every write, edit and upload with an error (`services/skills_backend.py`).
+  - On the `state` backend the files live in the conversation's state: an edit changes that conversation's copy, not the skill.
   - The agent can read a script. Nothing executes it.
 - **No shell tool.**
   - Built-in tools are `fetch_url`, `curl`, `current_datetime`, `user_info`, `wait`, `request_user_input`, `self_identity` and the workflow tools (`services/builtin_tools.py`).
-  - `curl` runs the `curl` binary with `subprocess.run(args)` and no shell. Its `allowed_domains`, `https_only` and SSRF checks apply to the first URL in the command.
+  - `curl` runs the `curl` binary with `subprocess.run(args)` and no shell, so `; id` in a command is passed to curl as arguments, not run.
+  - Its `allowed_domains` and SSRF checks apply to the first URL only; `https_only` checks every URL. Other curl flags such as `-K` and `-o` are passed through.
 - **The `sandbox` backend is not implemented.**
   - `models.py` accepts `type: "sandbox"`.
   - `agent_runtime.py` only branches on `store`; any other value uses the default state backend.
@@ -164,6 +166,8 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
 
 Typed inputs come from the Python signature; the result is the returned dict.
 
+To check the server on its own, probe it from the MCP Servers page, or call one tool with `POST /api/mcp-servers/test-tool` (HTTP servers only). A chat tests the model as well: the model can drop `; id` before calling the tool.
+
 :::caution[Access]
 The Add Server form has no visibility or team field, so a server registered in the UI is owner-private. Where private resources are enforced, the platform's authorization layer can deny it, and the agent loads no tools from it (`MCP tool access denied`, or `loaded 0 tools from 0/1 MCP servers` in the dynamic-agents log). If that happens, check the server's access grants with your administrator before debugging the wrapper.
 :::
@@ -180,8 +184,8 @@ The Add Server form has no visibility or team field, so a server registered in t
 
 Notes:
 
-- **Workflow.** A step is `{agent_id, prompt, on_error, config_override}` (`ui/src/types/workflow-config.ts`). It invokes a dynamic agent, not a command. The workflow service source is not in this repo, so this reflects its stored config type only.
-- **`stdio`.** `build_mcp_connections` in `services/mcp_client.py` turns `command`, `args` and `env` into a stdio connection. Treat it as dev only: the binary must exist in the dynamic-agents image and runs with that service's privileges.
+- **Workflow.** A step is `{type, display_text, agent_id, prompt, on_error, retry?, config_override?}`, and a parallel group holds several steps (`ui/src/types/workflow-config.ts`). It invokes a dynamic agent, not a command. A one-step workflow that asked the example agent to resolve a name returned the addresses. The workflow service source is not in this repo, so this reflects its stored config type only.
+- **`stdio`.** `build_mcp_connections` in `services/mcp_client.py` turns `command`, `args` and `env` into a stdio connection. Treat it as dev only: the binary must exist in the dynamic-agents image and runs with that service's privileges. In testing, a registered `python3` server ran as the dynamic-agents user, so anyone who can register an MCP server can run commands there.
 
 ## Security expectations
 
@@ -190,6 +194,9 @@ Notes:
 - Keep credentials out of prompts, `SKILL.md` and `ancillary_files`. Skill text is sent to the model.
 - Put the CLI's credential in the MCP server's own environment. The [MCP guide](./creating-mcp-server.md) reads keys from environment variables and mounts them with `secretKeyRef` in Kubernetes.
 - For per-user or stored credentials, use `credential_sources` on the MCP server record. Kinds are `secret_ref`, `provider_connection` and `caller_token`; each is injected as an `env` var or a `header` (`models.py`).
+  - Resolution runs only when `USE_IMPERSONATION_TOKENS=true` (`services/mcp_client.py`).
+  - Use `target: header` for an HTTP server. A `secret_ref` and a `caller_token` header both reached the example server in testing.
+  - `target: env` is for `stdio` servers. On an HTTP server it stopped the whole server from loading (`unexpected keyword argument 'env'`).
 - The wrapper above passes the CLI only `PATH`.
 - The ACP threat model warns that tool arguments and results "can contain secrets or personal data" and that there is "no universal content redaction or model DLP guarantee".
 
@@ -204,6 +211,7 @@ Notes:
 
 - The platform audits authorization decisions, not CLI invocations. DA "writes no audit of its own"; decisions go to `audit-service`.
 - If `audit-service` is unavailable, "producers log a warning and drop the audit batch".
+- In a test deployment, the gateway logged each tool-call decision (`openfga_rebac`, `can_call`), and the Admin audit view showed no event for the chat or the tool call.
 - If you need a record of each command, log it in the MCP server: caller, tool, validated arguments, exit code.
 
 ### Allowed commands
