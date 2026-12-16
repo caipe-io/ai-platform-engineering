@@ -860,3 +860,32 @@ it("rejects an image when the upload exceeds the per-turn image count", async ()
   expect((await ask({ files: Array(4).fill(screenshot) })).status).toBe(400);
   expect(mockInsert).not.toHaveBeenCalled();
 });
+
+it.each(["platform_helper_turn_tickets", "platform_helper_history"])(
+  "screens a serialized token before writing %s",
+  async collection => {
+    const response = await ask({ message: JSON.stringify({ token: "synthetic-marker" }) });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(mockInsert).toHaveBeenCalledWith(collection, expect.objectContaining({
+      message: '{"token":"[redacted]"}',
+    }));
+  },
+);
+
+it("holds a serialized credential across streamed lines until its whole value can be masked", async () => {
+  mockProxy.mockResolvedValue(streamFrames([
+    ["RUN_STARTED", {}],
+    ["TEXT_MESSAGE_START", { messageId: "message" }],
+    ["TEXT_MESSAGE_CONTENT", { messageId: "message", delta: 'Example {"authToken"\n' }],
+    ["TEXT_MESSAGE_CONTENT", { messageId: "message", delta: ':\n"synthetic-marker",\n"headers": {\n' }],
+    ["TEXT_MESSAGE_CONTENT", { messageId: "message", delta: '"custom": "private-header"\n' }],
+    ["TEXT_MESSAGE_CONTENT", { messageId: "message", delta: '}, "count": 1}\n' }],
+    ["TEXT_MESSAGE_END", { messageId: "message" }],
+    ["RUN_FINISHED", {}],
+  ]));
+  const response = await (await ask()).text();
+  expect(response).toContain("[redacted]");
+  expect(response).toContain("count");
+  expect(response).not.toMatch(/synthetic-marker|private-header/);
+});

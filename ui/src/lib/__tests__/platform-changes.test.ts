@@ -885,3 +885,23 @@ it("rejects service identities and malformed bearer headers", async () => {
   expect(mockAuth).toHaveBeenCalledTimes(1);
   expect(mockInsert).not.toHaveBeenCalled();
 });
+
+it.each(["token", "auth_token", "authToken", "client_key", "webhook_url", "access_key", "id_token"])(
+  "screens serialized %s during inspection",
+  async key => {
+    resource.system_prompt = JSON.stringify({ [key]: "synthetic-marker" });
+    const response = await inspect(request("/api/platform/resources/inspect", { kind: "agent", resource_id: AGENT }));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.resource.system_prompt).toBe(JSON.stringify({ [key]: "[redacted]" }));
+  },
+);
+
+it.each([
+  JSON.stringify({ token: "synthetic-marker" }),
+  JSON.stringify({ auth_token: "synthetic-marker" }),
+  JSON.stringify({ message: JSON.stringify({ password: "synthetic-marker" }) }),
+])("blocks serialized credentials before proposal insertion (%#)", async text => {
+  const response = await propose(request(ROUTE, { ...update, changes: { system_prompt: text } }));
+  expect(response.status).toBe(400);
+  expect(mockInsert).not.toHaveBeenCalled();
+});

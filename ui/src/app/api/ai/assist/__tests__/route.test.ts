@@ -26,12 +26,12 @@ jest.mock("@/lib/server/assistant-suggest-da");
 const configuredModel = { id: "configured-model", provider: "configured-provider" };
 const registeredModel = { id: "registered-model", provider: "registered-provider" };
 
-function conversationTitleRequest() {
+function conversationTitleRequest(message = "Plan the example release checks") {
   return new NextRequest("https://example.test/api/ai/assist", {
     method: "POST",
     body: JSON.stringify({
       task: "conversation-title",
-      context: { current_value: "Plan the example release checks" },
+      context: { current_value: message },
     }),
   });
 }
@@ -65,5 +65,16 @@ it("uses the selected Platform LLM for the conversation title", async () => {
   expect(fetchAssistantSuggest).toHaveBeenCalledWith({}, expect.objectContaining({
     model: configuredModel,
     user_message: '{"first_message":"Plan the example release checks"}',
+  }), expect.any(Number));
+});
+
+it("masks a serialized auth token before sending it to the selected title model", async () => {
+  mockFindSettings.mockResolvedValueOnce({ platform_llm: configuredModel });
+  const message = JSON.stringify({ auth_token: "synthetic-marker", note: "check schedule" });
+  const response = await POST(conversationTitleRequest(message));
+  await response.text();
+  expect(fetchAssistantSuggest).toHaveBeenCalledWith({}, expect.objectContaining({
+    model: configuredModel,
+    user_message: JSON.stringify({ first_message: '{"auth_token":"[redacted]","note":"check schedule"}' }),
   }), expect.any(Number));
 });

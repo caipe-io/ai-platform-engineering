@@ -36,12 +36,8 @@ export function agentBuiltinToolEnabled(agent: Record<string, unknown> | null, t
   return tools?.[toolId]?.enabled === true;
 }
 
-const SECRET_FIELD = /(?:^|_)(?:credentials?|secrets?|pass(?:word|phrase)|(?:api|access|private|client)_?key|(?:access|refresh|id|service|auth)_?token|authorization|cookie|headers?|webhook_?url)(?:_|$)/i;
+const SECRET_FIELD = /(?:^|_)(?:credentials?|(?:client_?)?secrets?|pass(?:word|phrase)|(?:api|access|private|client)_?key|(?:access|refresh|id|service|auth|private)_?token|authorization|cookie|headers?|webhook_?url)(?:_|$)/i;
 const CREDENTIAL_LABEL = String.raw`(?:api[_-]?key|(?:access|refresh|private|service)[_-]?token|client[_-]?secret|password|passphrase|secret|private[_-]?key)`;
-// Object-key filtering cannot inspect serialized credentials embedded in text.
-const QUOTED_SECRET = new RegExp(
-  String.raw`((["'])(?:${CREDENTIAL_LABEL}|authorization|cookie|x-auth-token)\2\s*:\s*)(?:"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|[^"'\s,;}]+)`, "gi",
-);
 const SECRET_ASSIGNMENT = new RegExp(
   String.raw`\b(${CREDENTIAL_LABEL}\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s,;]+)`, "gi",
 );
@@ -55,8 +51,81 @@ const PRIVATE_KEY_BOUNDARY = /-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
 const MAX_VIEW_TEXT_LENGTH = 32_000;
 const MAX_VIEW_VALUES = 1_000;
 
+const MASKED_VALUE = '"[redacted]"';
+const MAX_ENCODING_DEPTH = 4;
+
+/** Find the end of one value without parsing or reformatting the surrounding prompt. */
+function credentialValueEnd(text: string, start: number): number | undefined {
+  if (start === text.length) return;
+  if (!/["'\[{]/.test(text[start])) {
+    let end = start;
+    while (end < text.length && !/[\s,;}\]]/.test(text[end])) end++;
+    return end > start ? end : undefined;
+  }
+  let quote = "";
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (quote) {
+      if (char === "\\") i++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "{" || char === "[") {
+      depth++;
+    } else if (char === "}" || char === "]") {
+      depth--;
+    }
+    if (!quote && !depth) return i + 1;
+  }
+  // Truncation can leave a string or container open. Never emit its suffix.
+}
+
+/** A prompt can contain prose, fragments, duplicate keys and multiple JSON documents. */
+function* serializedCredentials(text: string) {
+  // Start only at unescaped quotes. Escaped keys belong to a nested encoding.
+  const fields = /(?<!\\)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')\s*(?::\s*|$)/g;
+  for (let match; (match = fields.exec(text));) {
+    const key = match[1].slice(1, -1).replace(/\\u([\da-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    if (!isSecretField(key)) continue;
+    const start = fields.lastIndex;
+    const end = credentialValueEnd(text, start);
+    yield { keyStart: match.index, start, end };
+    if (end === undefined) return;
+    fields.lastIndex = end;
+  }
+}
+
+function redactSerializedFields(text: string, depth = 0): string {
+  let result = "";
+  let offset = 0;
+  for (const { start, end } of serializedCredentials(text)) {
+    if (start === text.length) break;
+    result += text.slice(offset, start) + MASKED_VALUE;
+    offset = end ?? text.length;
+  }
+  result += text.slice(offset);
+  if (!result.includes("\\")) return result;
+
+  // A log message can itself contain stringified JSON. Decode only string
+  // literals, and keep the original spelling of every unchanged value.
+  return result.replace(/"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g, literal => {
+    if (!/\\["\\u]/.test(literal)) return literal;
+    if (depth >= MAX_ENCODING_DEPTH) return MASKED_VALUE;
+    let decoded: string;
+    try {
+      decoded = JSON.parse(literal);
+    } catch (error) {
+      if (error instanceof SyntaxError) return MASKED_VALUE;
+      throw error;
+    }
+    const screened = redactSerializedFields(decoded, depth + 1);
+    return screened === decoded ? literal : JSON.stringify(screened);
+  });
+}
+
 export function redactPlatformText(value: string): string {
-  return redactSecrets(value.replace(QUOTED_SECRET, '$1"[redacted]"'))
+  return redactSecrets(redactSerializedFields(value))
     .replace(SECRET_ASSIGNMENT, "$1[redacted]")
     .replace(CREDENTIAL_HEADER, "$1[redacted]")
     .replace(AUTHORIZATION_VALUE, "$1[redacted]")
@@ -68,11 +137,15 @@ export function platformSafeTextBoundary(text: string): number {
   const end = text.lastIndexOf("\n") + 1;
   const complete = text.slice(0, end);
   const credentialStart = complete.search(INCOMPLETE_CREDENTIAL);
+  let safeEnd = end;
+  for (const { keyStart, end: valueEnd } of serializedCredentials(complete)) {
+    if (valueEnd === undefined) safeEnd = keyStart;
+  }
   let openKeyStart = end;
   for (const match of complete.matchAll(PRIVATE_KEY_BOUNDARY)) {
     openKeyStart = match[1] === "BEGIN" ? match.index : end;
   }
-  return Math.min(openKeyStart, credentialStart < 0 ? end : credentialStart);
+  return Math.min(safeEnd, openKeyStart, credentialStart < 0 ? end : credentialStart);
 }
 
 function isSecretField(key: string): boolean {
