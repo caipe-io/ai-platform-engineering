@@ -33,19 +33,16 @@ of the optional storage migration.
 
 ### Configure the admin connection
 
-Both the maintenance and migration UI routes send a human bearer token. Before
-using either route, configure the UI's `RAG_SERVER_URL` with a trusted HTTPS
-endpoint and a certificate the UI trusts. In Compose, set the URL in the
-environment for `caipe-ui`. In Helm use `caipe-ui.config.RAG_SERVER_URL`.
+The maintenance and migration routes use the same RAG server URL as
+ingestion. Both forward the signed-in user's bearer token. Protect this
+connection in production with HTTPS or strict service mesh mTLS. For HTTPS,
+set `RAG_SERVER_URL` on the UI to a trusted endpoint. For transparent mTLS,
+verify that both workloads participate in the mesh and that the RAG port
+is intercepted. An HTTP URL alone does not indicate whether the mesh
+encrypts the connection. Plain HTTP without a mesh exposes tokens to
+anyone who can observe that traffic.
 
-If a service mesh enforces strict mTLS on this hop, verify both workloads
-participate and the RAG port is intercepted. Only then set the UI's
-`RAG_ADMIN_MTLS_ORIGIN` to the exact HTTP origin, including the port
-(for example `http://rag-server:9446`), through `caipe-ui.config` or a
-Compose service override. This setting attests to existing encryption.
-It cannot enable or detect mTLS. Plain HTTP defaults without this explicit
-configuration leave the two admin routes unavailable. Other RAG routes
-retain their own transport settings. Protect the whole service in production.
+### Drain and resume
 
 The shared MongoDB gate stops new mutations, command claims, scheduled reloads,
 cleanup and ontology runs. Admitted work keeps its leases and can finish.

@@ -69,7 +69,7 @@ protected database backups. Do not commit snapshots.
 
 ## Staged cutover
 
-1. Verify the [protected UI connection](README.md#configure-the-admin-connection)
+1. For production, verify the [protected UI connection](README.md#configure-the-admin-connection)
    and deploy matching UI and RAG server versions before starting a drain.
    Inventory **all** writers: RAG server, every structured and document
    ingestor replica, ontology agent, scheduled ingestion, and cleanup jobs.

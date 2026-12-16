@@ -22,15 +22,6 @@ export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) =
           setStatus(null);
           setUnavailable(true);
         }
-        if (response.status === 503) {
-          const problem = await response.json().catch(() => null);
-          if (problem?.code === "RAG_ADMIN_TRANSPORT") {
-            if (!signal?.aborted && requestId === latest.current) {
-              setError("Configure HTTPS or a verified mTLS origin for UI access to RAG, then refresh status.");
-            }
-            return;
-          }
-        }
         throw new Error();
       }
       const { data } = await response.json() as { data: T };
