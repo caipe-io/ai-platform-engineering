@@ -710,6 +710,15 @@ async def check_publication_request_apply_access(
   raise HTTPException(status_code=403, detail="A valid publication approval is required")
 
 
+async def is_maintenance_super_admin(user_context: UserContext) -> bool:
+  """Require the reserved team's admin relation in addition to the organization grant."""
+  try:
+    return await _openfga_check_object(user_context, "admin", "team", "super-admins")
+  except Exception as exc:
+    logger.warning("Maintenance team check failed (%s)", type(exc).__name__)
+    raise HTTPException(status_code=503, detail="Authorization service is temporarily unavailable") from exc
+
+
 async def authorize_org_admin(user_context: UserContext, *, allow_unsafe_bypass: bool = True) -> None:
   """Require the OpenFGA organization-management grant.
 

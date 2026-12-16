@@ -2,8 +2,9 @@ import type { NextRequest } from "next/server";
 
 import { ApiError, successResponse, withErrorHandler } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
-import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
+import { getRagAdminUrl } from "@/lib/rag-admin-transport.server";
 import {
+  RAG_MIGRATION_EVENTS,
   RAG_MIGRATION_FAILURES,
   RAG_MIGRATION_REASONS,
   RAG_MIGRATION_STAGES,
@@ -20,6 +21,10 @@ function isOneOf<T extends string>(values: readonly T[], value: unknown): value 
   return typeof value === "string" && values.some((entry) => entry === value);
 }
 
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function readMigrationStatus(payload: unknown): RagStorageMigrationStatus {
   if (!payload || typeof payload !== "object" ||
       !("state" in payload) || !isOneOf(RAG_MIGRATION_STATES, payload.state) ||
@@ -27,6 +32,29 @@ function readMigrationStatus(payload: unknown): RagStorageMigrationStatus {
     throw new ApiError("RAG returned an invalid migration status.", 502, "RAG_MIGRATION_INVALID_RESPONSE");
   }
   const status: RagStorageMigrationStatus = { state: payload.state, writes_paused: payload.writes_paused };
+  if ("run_id" in payload && typeof payload.run_id === "string" && /^[0-9a-f]{32}$/.test(payload.run_id)) status.run_id = payload.run_id;
+  if ("stopping" in payload && payload.stopping === true) status.stopping = true;
+  if ("scanned" in payload && isCount(payload.scanned)) status.scanned = payload.scanned;
+  if ("progress" in payload && payload.progress && typeof payload.progress === "object") {
+    const { completed, total, entries, size } = payload.progress as Record<string, unknown>;
+    if (isCount(completed) && isCount(total) && completed <= total && isCount(entries) && isCount(size) && entries <= size) {
+      status.progress = { completed, total, entries, size };
+    }
+  }
+  if ("activity" in payload && Array.isArray(payload.activity)) {
+    status.activity = payload.activity.slice(-16).flatMap((item) =>
+      isOneOf(RAG_MIGRATION_EVENTS, item?.name) && typeof item.at === "string" && Number.isFinite(Date.parse(item.at))
+        ? [{ name: item.name, at: new Date(item.at).toISOString() }] : []);
+  }
+  if ("drained" in payload && typeof payload.drained === "boolean") status.drained = payload.drained;
+  if ("drain_id" in payload && typeof payload.drain_id === "string" && /^[0-9a-f]{32}$/.test(payload.drain_id)) {
+    status.drain_id = payload.drain_id;
+  }
+  if (["ready", "failed", "stopped"].includes(status.state) &&
+      (status.drained === undefined || (status.drained && !status.drain_id))) {
+    return { state: "blocked", reason: "upgrade_required", writes_paused: status.writes_paused };
+  }
+  if ("active_jobs" in payload && isCount(payload.active_jobs)) status.active_jobs = payload.active_jobs;
   if ("stage" in payload && isOneOf(RAG_MIGRATION_STAGES, payload.stage)) status.stage = payload.stage;
   if ("reason" in payload && isOneOf(RAG_MIGRATION_REASONS, payload.reason)) status.reason = payload.reason;
   if ("failure_code" in payload && isOneOf(RAG_MIGRATION_FAILURES, payload.failure_code)) {
@@ -62,18 +90,27 @@ function migrationHandler(method: "GET" | "POST") {
         throw new ApiError("JSON confirmation is required.", 415, "RAG_MIGRATION_CONFIRMATION_REQUIRED");
       }
       const confirmation = await request.json().catch(() => null);
-      if (confirmation?.legacy_writers_stopped !== true || confirmation?.backup_verified !== true) {
-        throw new ApiError("Confirm that legacy writers are stopped and the backup is verified.", 400, "RAG_MIGRATION_CONFIRMATION_REQUIRED");
+      if (confirmation?.action === "stop" && Object.keys(confirmation).length === 2 &&
+          typeof confirmation.run_id === "string" && /^[0-9a-f]{32}$/.test(confirmation.run_id)) {
+        body = JSON.stringify({ action: "stop", run_id: confirmation.run_id });
+      } else if (confirmation?.action === "drain" && Object.keys(confirmation).length === 1) {
+        body = JSON.stringify({ action: "drain" });
+      } else if (confirmation?.backup_verified === true && Object.keys(confirmation).length === 2 &&
+          typeof confirmation.drain_id === "string" && /^[0-9a-f]{32}$/.test(confirmation.drain_id)) {
+        body = JSON.stringify({ backup_verified: true, drain_id: confirmation.drain_id });
+      } else {
+        throw new ApiError("Choose a maintenance action or confirm the external backup.", 400, "RAG_MIGRATION_CONFIRMATION_REQUIRED");
       }
-      body = JSON.stringify({ legacy_writers_stopped: true, backup_verified: true });
     }
 
+    const server = getRagAdminUrl();
     let response: Response;
     try {
-      response = await fetch(`${getRagServerUrl().replace(/\/+$/, "")}${MIGRATION_PATH}`, {
+      response = await fetch(`${server}${MIGRATION_PATH}`, {
         method,
         headers: {
           Authorization: `Bearer ${session.accessToken}`,
+          "X-RAG-Migration-Version": "2",
           ...(body ? { "Content-Type": "application/json" } : {}),
         },
         body,
@@ -94,8 +131,7 @@ function migrationHandler(method: "GET" | "POST") {
     if (response.status !== (method === "POST" ? 202 : 200)) {
       throw new ApiError("The RAG migration service is temporarily unavailable.", 503, "RAG_MIGRATION_UNAVAILABLE");
     }
-    const snapshot = readMigrationStatus(await response.json().catch(() => null));
-    return successResponse(snapshot, response.status);
+    return successResponse(readMigrationStatus(await response.json().catch(() => null)), response.status);
   });
 
   return async (request: NextRequest) => {
