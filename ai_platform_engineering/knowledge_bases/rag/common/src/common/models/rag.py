@@ -205,6 +205,7 @@ class DataSourceInfo(OwnedResourceMixin, BaseModel):
   default_chunk_size: Optional[int] = Field(default=10000, description="Default chunk size for this data source, applies to all documents unless overridden")
   default_chunk_overlap: Optional[int] = Field(default=2000, description="Default chunk overlap for this data source, applies to all documents unless overridden")
   reload_interval: int = Field(default=DEFAULT_RELOAD_INTERVAL, description="Reload interval in seconds. Used to calculate fresh_until and next reload time.")
+  auto_reload_enabled: bool = Field(True, description="Whether the datasource is eligible for automatic reloads.")
   search_with_teams: List[str] = Field(
     default_factory=list,
     description="Teams explicitly granted Search access, independent from the management owner team.",

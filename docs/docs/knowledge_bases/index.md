@@ -97,6 +97,22 @@ Users can create these sources from the CAIPE UI when the corresponding ingestor
 - Jira
 - Webex
 
+### Automatic reloads
+
+- Set **Auto-reload interval (seconds)** when adding a Web, Slack, Confluence,
+  Jira, or Webex source. Source managers can use **Edit reload interval** on
+  the datasource card to change it. Turn off **Automatic reload** and save
+  to switch to manual reloads.
+- The card shows the interval, next eligible run, and last successful run.
+  The next eligible time is based on the source's last update. Actual start
+  time depends on ingestor availability and any work already in progress.
+- Ingestion history shows **Automatic** or **Manual** when the trigger was
+  recorded.
+- Configuration-seeded sources show their schedule as read only. Set
+  `reload_interval` or `auto_reload_enabled: false` in application
+  configuration. The **Ingestors** list shows the schedule mode and any
+  deployment-managed interval reported by the worker.
+
 ### Configuration-seeded sources
 
 Operators can declare the same web and collaboration sources in the

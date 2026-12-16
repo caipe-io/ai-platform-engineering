@@ -10,7 +10,7 @@ import aiohttp
 import tenacity
 from common.models.rag import DataSourceInfo, DocumentMetadata, StructuredEntity
 from common.models.server import AuthHeader, DocumentIngestRequest, IngestorPingRequest, ExploreDataEntityRequest
-from common.job_manager import JobStatus, JobInfo
+from common.job_manager import CURRENT_JOB_TRIGGER, JobStatus, JobInfo
 from common.mongo_storage import CURRENT_CLAIM
 from common.constants import (
   DATASOURCE_SCHEDULE_CHECK_INTERVAL,
@@ -646,6 +646,8 @@ class Client:
       params["message"] = message
     if total is not None:
       params["total"] = str(total)  # Convert to string for query params
+    if (trigger := CURRENT_JOB_TRIGGER.get()) is not None:
+      params["trigger"] = trigger.value
 
     headers = await self._get_auth_headers()
 
@@ -917,6 +919,8 @@ class IngestorBuilder:
 
       # Fetch all datasources for this ingestor
       datasources = await client.list_datasources(ingestor_id=client.ingestor_id)
+      if self._datasource_scheduled:
+        datasources = [ds for ds in datasources if ds.auto_reload_enabled]
 
       if self._datasource_scheduled and self._last_sync_time is None:
         # Run once at worker startup so persisted sources perform their own due
@@ -1029,7 +1033,8 @@ class IngestorBuilder:
     logger.info(f"Starting ingestor: {self._name} (type: {self._type}, schedule: {schedule_mode}, sync_interval: {self._sync_interval}s, init_delay: {self._init_delay}s, exit_after_first_sync: {exit_after_first_sync})")
 
     # Create and initialize RAG client
-    client = Client(self._name, self._type, self._description, self._metadata)
+    metadata = {**self._metadata, "schedule_mode": schedule_mode, "sync_interval": self._sync_interval, "exit_after_first_sync": exit_after_first_sync}
+    client = Client(self._name, self._type, self._description, metadata)
     startup_task: asyncio.Task | None = None
 
     async def ensure_startup_running() -> None:

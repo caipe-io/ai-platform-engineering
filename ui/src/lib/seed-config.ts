@@ -18,6 +18,7 @@ import { BUILTIN_MCP_CREDENTIAL_SOURCES } from "@/lib/rbac/agentgateway-mcp-disc
 import { computeIngestionSourceId } from "@/lib/ingestion-source-id";
 import {
   extractIngestionSourceTypeFields,
+  optionalBoolean,
   optionalInteger,
   validateSourceSpecificInputFields,
 } from "@/lib/ingestion-source-config";
@@ -718,6 +719,7 @@ export async function seedRagSources(
     let defaultChunkSize: number;
     let defaultChunkOverlap: number;
     let reloadInterval: number;
+    let autoReloadEnabled: boolean | undefined;
     try {
       defaultChunkSize =
         optionalInteger(
@@ -736,6 +738,7 @@ export async function seedRagSources(
       reloadInterval =
         optionalInteger(sourceData.reload_interval, "reload_interval", 60) ??
         86400;
+      autoReloadEnabled = optionalBoolean(sourceData.auto_reload_enabled, "auto_reload_enabled");
     } catch (error) {
       console.warn(
         `[seed-config] Skipping invalid rag source ${sourceData.name ?? sourceId}:`,
@@ -826,6 +829,7 @@ export async function seedRagSources(
           default_chunk_size: defaultChunkSize,
           default_chunk_overlap: defaultChunkOverlap,
           reload_interval: reloadInterval,
+          ...(autoReloadEnabled === false ? { auto_reload_enabled: false } : {}),
           visibility,
           owner_team_slug: ownerTeamSlug,
           search_with_teams: persistedSearchTeamSlugs,
@@ -842,6 +846,7 @@ export async function seedRagSources(
       default_chunk_size: defaultChunkSize,
       default_chunk_overlap: defaultChunkOverlap,
       reload_interval: reloadInterval,
+      auto_reload_enabled: autoReloadEnabled ?? true,
       status: configChanged ? "pending" : (existing?.status ?? "pending"),
       visibility,
       shared_with_teams: [],

@@ -475,18 +475,38 @@ describe("<IngestionSourceForm /> — edit", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("submits only mutable fields on save (no identity/source_type)", async () => {
+  it("saves the visible reload interval without changing source identity", async () => {
     const user = userEvent.setup();
     const onSave = jest.fn().mockResolvedValue(undefined);
     render(<IngestionSourceForm open onClose={jest.fn()} onSave={onSave} initial={initial} />);
 
+    const interval = screen.getByRole("spinbutton", { name: /auto-reload interval/i });
+    expect(interval).toBeVisible();
+    expect(interval).toHaveValue(86_400);
+    await user.clear(interval);
+    await user.type(interval, "3600");
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     const payload = onSave.mock.calls[0][0];
+    expect(payload.reload_interval).toBe(3600);
     expect(payload).not.toHaveProperty("source_type");
     expect(payload).not.toHaveProperty("channel_id");
     expect(payload).not.toHaveProperty("source_id");
+  });
+
+  it("lets source managers remove the automatic schedule", async () => {
+    const user = userEvent.setup();
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    render(<IngestionSourceForm open onClose={jest.fn()} onSave={onSave} initial={initial} />);
+
+    await user.click(screen.getByRole("checkbox", { name: "Automatic reload" }));
+    expect(screen.getByText("Manual reloads only.")).toBeVisible();
+    expect(screen.queryByRole("spinbutton", { name: /auto-reload interval/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ auto_reload_enabled: false }));
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("reload_interval");
   });
 
   it("keeps requested Search access selected while approval is pending", async () => {

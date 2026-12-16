@@ -130,6 +130,8 @@ async def test_trusted_ingestor_cannot_replace_existing_authorization_policy(
   existing.shared_with_teams = ["shared-team"]
   existing.search_with_teams = ["search-team"]
   existing.search_with_users = ["search-user"]
+  existing.reload_interval = 3600
+  existing.auto_reload_enabled = False
   storage.get_datasource_info.return_value = existing
 
   incoming = _datasource()
@@ -155,6 +157,8 @@ async def test_trusted_ingestor_cannot_replace_existing_authorization_policy(
   assert incoming.shared_with_teams == ["shared-team"]
   assert incoming.search_with_teams == ["search-team"]
   assert incoming.search_with_users == ["search-user"]
+  assert incoming.reload_interval == 3600
+  assert incoming.auto_reload_enabled is False
   storage.store_datasource_info.assert_awaited_once_with(incoming)
 
 

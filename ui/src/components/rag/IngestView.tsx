@@ -27,11 +27,8 @@ import { useToast } from "@/components/ui/toast";
 import { Permission, useRagPermissions } from "@/hooks/useRagPermissions";
 import {
   cn,
-  DEFAULT_RELOAD_INTERVAL,
   formatFreshUntil,
-  formatNextReload,
   formatRelativeTime,
-  isRefreshOverdue,
 } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import Image from "next/image";
@@ -90,6 +87,7 @@ import type {
 import type { RagCollectionWithPermissions } from "@/types/rag-collection";
 import { BulkEditSourcesModal } from "./BulkEditSourcesModal";
 import { DatasourceAccessBadges } from "./DatasourceAccessBadges";
+import { DatasourceReloadStatus, formatReloadInterval } from "./DatasourceReloadStatus";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { DatasourceAccessFields } from "./DatasourceAccessFields";
 import { WorkspacePageActions } from "@/components/layout/WorkspacePageActions";
@@ -170,6 +168,20 @@ const IconRenderer = ({
 };
 
 // Status badge component with consistent styling
+function getIngestorScheduleLabel(ingestor: IngestorInfo): string {
+  const { schedule_mode: mode, sync_interval: seconds, exit_after_first_sync: oneRun } = ingestor.metadata ?? {};
+  if (oneRun === true || (mode === "fixed" && seconds === 0)) {
+    return "Single run per invocation · Deployment managed";
+  }
+  if (mode === "datasource" || ingestor.ingestor_type === "webloader" || supportsScheduledReload(ingestor.ingestor_type)) {
+    return "Follows datasource intervals";
+  }
+  if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
+    return `Sync interval · Every ${formatReloadInterval(seconds)} · Deployment managed`;
+  }
+  return "Sync interval · Not reported";
+}
+
 const StatusBadge = ({ status }: { status: string }) => {
   const getStatusConfig = (status: string) => {
     switch (status) {
@@ -2899,17 +2911,14 @@ export default function IngestView() {
                           ),
                         );
 
-                      // Get reload interval (first-class field or default)
-                      const dsReloadInterval =
-                        ds.reload_interval ?? DEFAULT_RELOAD_INTERVAL;
-                      const hasReloadInterval =
-                        supportsReload &&
-                        ds.reload_interval !== undefined &&
-                        ds.reload_interval !== null;
-                      const isOverdue = isRefreshOverdue(
-                        ds.last_updated,
-                        dsReloadInterval,
-                      );
+                      const reloadInterval = supportsReload
+                        ? (ds.reload_interval ?? sourceConfig?.reload_interval)
+                        : undefined;
+                      const canEditReloadInterval =
+                        reloadInterval != null &&
+                        !isConfigDriven &&
+                        (canManageSourceConfig ||
+                          (ds.has_source_config && rowPermissions?.can_manage_source));
 
                       // Find latest completed job for metrics display
                       const completedJob = jobs.find(
@@ -3088,9 +3097,14 @@ export default function IngestView() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground shrink-0"
+                                    className={cn(
+                                      "shrink-0 text-muted-foreground hover:text-foreground",
+                                      canEditReloadInterval ? "h-6 gap-1 px-1.5 text-xs" : "h-5 w-5 p-0",
+                                    )}
                                     title={isConfigDriven ? "View Datasource" : "Manage Datasource"}
-                                    aria-label={isConfigDriven ? "View Datasource" : "Manage Datasource"}
+                                    aria-label={canEditReloadInterval
+                                      ? `Edit reload interval for ${displayName || ds.datasource_id}`
+                                      : isConfigDriven ? "View Datasource" : "Manage Datasource"}
                                     disabled={
                                       openingSourceConfigId === ds.datasource_id
                                     }
@@ -3109,6 +3123,7 @@ export default function IngestView() {
                                     ) : (
                                       <Settings className="h-3.5 w-3.5" />
                                     )}
+                                    {canEditReloadInterval && "Edit reload interval"}
                                   </Button>
                                 )}
                                 {loadingAccessDetails ? (
@@ -3159,22 +3174,31 @@ export default function IngestView() {
                                 <span>
                                   Updated {formatRelativeTime(ds.last_updated)}
                                 </span>
-                                {hasReloadInterval && (
-                                  <>
-                                    <span className="text-border">|</span>
-                                    <span
-                                      className={
-                                        isOverdue ? "text-amber-500" : ""
-                                      }
-                                    >
-                                      {formatNextReload(
-                                        ds.last_updated,
-                                        dsReloadInterval,
-                                      )}
-                                    </span>
-                                  </>
-                                )}
                               </div>
+                              {reloadInterval != null && (
+                                <DatasourceReloadStatus
+                                  reloadInterval={reloadInterval}
+                                  enabled={(ds.auto_reload_enabled ?? sourceConfig?.auto_reload_enabled) !== false}
+                                  configDriven={isConfigDriven}
+                                  lastUpdated={ds.last_updated}
+                                  jobs={dataSourceJobs[ds.datasource_id]}
+                                  loadingJobs={loadingJobs}
+                                />
+                              )}
+                              {!supportsReload && supportsFileReupload && (
+                                <p className="mt-2 text-xs text-muted-foreground">
+                                  Reload schedule · Manual only
+                                </p>
+                              )}
+                              {!supportsReload && !supportsFileReupload && (
+                                <DatasourceReloadStatus
+                                  deploymentManaged
+                                  reloadInterval={ds.reload_interval && ds.reload_interval > 0 ? ds.reload_interval : undefined}
+                                  lastUpdated={ds.last_updated}
+                                  jobs={dataSourceJobs[ds.datasource_id]}
+                                  loadingJobs={loadingJobs}
+                                />
+                              )}
                             </div>
 
                             <div className="flex items-center gap-3 shrink-0">
@@ -3344,23 +3368,6 @@ export default function IngestView() {
                                         </p>
                                         <p className="text-foreground">
                                           {ds.default_chunk_overlap}
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">
-                                          Reload Interval
-                                        </p>
-                                        <p className="text-foreground">
-                                          {(() => {
-                                            const interval =
-                                              ds.reload_interval ??
-                                              DEFAULT_RELOAD_INTERVAL;
-                                            if (interval >= 86400)
-                                              return `${Math.round(interval / 86400)}d`;
-                                            if (interval >= 3600)
-                                              return `${Math.round(interval / 3600)}h`;
-                                            return `${interval}s`;
-                                          })()}
                                         </p>
                                       </div>
                                     </div>
@@ -3548,6 +3555,13 @@ export default function IngestView() {
                                                                 job.status
                                                               }
                                                             />
+                                                            <Badge variant="outline" className="shrink-0">
+                                                              {job.trigger === "automatic"
+                                                                ? "Automatic"
+                                                                : job.trigger === "manual"
+                                                                  ? "Manual"
+                                                                  : "Trigger unknown"}
+                                                            </Badge>
                                                           </div>
 
                                                           {isJobActive &&
@@ -4528,6 +4542,9 @@ export default function IngestView() {
                                       {isOnline ? "Online" : "Offline"}
                                     </Badge>
                                   </div>
+                                  <p className="text-xs text-muted-foreground mt-0.5">
+                                    {getIngestorScheduleLabel(ingestor)}
+                                  </p>
                                   <p className="text-xs text-muted-foreground mt-0.5">
                                     Last seen:{" "}
                                     {ingestor.last_seen

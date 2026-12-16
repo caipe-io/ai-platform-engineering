@@ -34,6 +34,9 @@ function buildIngestTriggerPayload(
     default_chunk_size: doc.default_chunk_size,
     default_chunk_overlap: doc.default_chunk_overlap,
     reload_interval: doc.reload_interval,
+    ...(doc.config_driven || doc.auto_reload_enabled === false
+      ? { auto_reload_enabled: doc.auto_reload_enabled ?? true }
+      : {}),
   };
   switch (doc.source_type) {
     case "slack_channel":
@@ -81,7 +84,8 @@ function buildIngestTriggerPayload(
         search_user_subjects: doc.search_with_users ?? [],
         ownership_preprovisioned: true,
         config_managed: true,
-        reload_interval: doc.reload_interval,
+        reload_interval: common.reload_interval,
+        auto_reload_enabled: common.auto_reload_enabled,
         settings: {
           ...(doc.settings ?? { crawl_mode: "single" }),
           chunk_size: doc.default_chunk_size,
