@@ -12,6 +12,7 @@ import { TaskDetailsDialog } from "../TaskDetailsDialog";
 import type { AutonomousTask } from "../types";
 
 const mockListDelayedRuns = jest.fn();
+const mockListScheduledChats = jest.fn();
 const mockScheduleOneOff = jest.fn();
 const mockRestoreVersion = jest.fn();
 const mockRunHistory = jest.fn();
@@ -23,6 +24,7 @@ jest.mock("../RunHistory", () => ({
 }));
 jest.mock("../api", () => ({
   autonomousApi: {
+    listScheduledChats: (...args: unknown[]) => mockListScheduledChats(...args),
     listDelayedRuns: (...args: unknown[]) => mockListDelayedRuns(...args),
     scheduleOneOff: (...args: unknown[]) => mockScheduleOneOff(...args),
     restoreVersion: (...args: unknown[]) => mockRestoreVersion(...args),
@@ -62,6 +64,7 @@ const props = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockListDelayedRuns.mockResolvedValue({ items: [] });
+  mockListScheduledChats.mockResolvedValue([]);
   mockScheduleOneOff.mockResolvedValue({ one_off_run_id: "run-example" });
   mockRestoreVersion.mockResolvedValue({ task });
 });
@@ -565,4 +568,186 @@ it("does not clear a newer intent when an earlier duplicate POST finishes", asyn
     finish[2]({ one_off_run_id: "second-run" });
   });
   expect(oneOffRequests.size).toBe(0);
+});
+
+const migratedTask: AutonomousTask = {
+  ...task,
+  attributes: { project: "example", delivery: { mode: "digest" } },
+  migration: {
+    source: "scheduler",
+    schedule_id: task.id,
+    migrated_at: "2026-12-01T00:00:00Z",
+    events: [
+      {
+        event_type: "paused",
+        occurred_at: "2026-11-30T10:00:00Z",
+        detail: "Paused by owner",
+      },
+    ],
+  },
+  last_run: {
+    status: "failed",
+    started_at: "2026-11-30T09:00:00Z",
+    error: "The previous runner timed out.",
+  },
+};
+
+it("loads a long previous-chat history only after its tab opens inside the bounded modal", async () => {
+  const user = userEvent.setup();
+  mockListScheduledChats.mockResolvedValue(
+    Array.from({ length: 120 }, (_, index) => ({
+      id: `previous-chat-${index}`,
+      title: `Previous report ${index}`,
+      created_at: "2026-11-30T09:00:00Z",
+    })),
+  );
+  render(<TaskDetailsDialog {...props} task={migratedTask} />);
+  expect(mockListScheduledChats).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("tab", { name: "Previous chats" }));
+  const history = await screen.findByRole("list", {
+    name: "Previous scheduled chats",
+  });
+  expect(within(history).getAllByRole("link")).toHaveLength(120);
+  expect(
+    within(history).getByRole("link", { name: "Previous report 119" }),
+  ).toHaveAttribute("href", "/chat/previous-chat-119");
+  expect(screen.getByTestId("task-details-scroll")).toContainElement(history);
+  expect(screen.getByTestId("task-details-scroll")).toHaveClass(
+    "overflow-y-auto",
+  );
+  expect(screen.getByRole("dialog")).toHaveClass(
+    "max-h-[85dvh]",
+    "overflow-hidden",
+  );
+  expect(
+    screen.getByRole("tab", { name: "Previous chats (120)" }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+it("retries previous-chat failures and ignores a response superseded by a tab change", async () => {
+  const user = userEvent.setup();
+  let finishOld!: (value: unknown) => void;
+  mockListScheduledChats
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("History unavailable"))
+    .mockResolvedValue([
+      {
+        id: "fresh-chat",
+        title: "Most recent saved chat",
+        created_at: "2026-11-30T09:00:00Z",
+      },
+    ]);
+  render(<TaskDetailsDialog {...props} task={migratedTask} />);
+  await user.click(screen.getByRole("tab", { name: "Previous chats" }));
+  await user.click(screen.getByRole("tab", { name: "Details" }));
+  await user.click(screen.getByRole("tab", { name: "Previous chats" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "History unavailable",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Retry loading previous chats" }),
+  );
+  expect(
+    await screen.findByRole("link", { name: "Most recent saved chat" }),
+  ).toBeInTheDocument();
+  await act(async () => {
+    finishOld([]);
+  });
+  expect(
+    screen.getByRole("link", { name: "Most recent saved chat" }),
+  ).toBeInTheDocument();
+});
+
+it("keeps Scheduler attributes, the saved last failure and events in task details", async () => {
+  const user = userEvent.setup();
+  render(<TaskDetailsDialog {...props} task={migratedTask} />);
+  expect(
+    screen.getByRole("region", { name: "Last Scheduler run" }),
+  ).toHaveTextContent("The previous runner timed out.");
+  expect(screen.getByText("project:").nextElementSibling).toHaveTextContent(
+    "example",
+  );
+  expect(screen.getByText("delivery:").nextElementSibling).toHaveTextContent(
+    '{"mode":"digest"}',
+  );
+  await user.click(screen.getByRole("tab", { name: /Version history/ }));
+  await user.click(screen.getByText("2026-11-30T10:00:00Z: paused"));
+  expect(screen.getByText(/"detail": "Paused by owner"/)).toHaveClass(
+    "max-h-48",
+    "overflow-auto",
+  );
+});
+
+it.each([
+  ["ok", "success"],
+  ["error", "failed"],
+])("keeps the saved Scheduler %s result visible after a newer Autonomous run", (legacyStatus, status) => {
+  const timestamp = "2026-11-30T09:00:00Z";
+  render(
+    <TaskDetailsDialog
+      {...props}
+      task={{
+        ...migratedTask,
+        migration: {
+          ...migratedTask.migration!,
+          last_run: {
+            ts: timestamp,
+            status: legacyStatus,
+            error: legacyStatus === "error" ? "Previous Scheduler failure" : null,
+          },
+        },
+        last_run: {
+          run_id: "native-run",
+          status: "failed",
+          started_at: "2026-12-01T10:00:00Z",
+          error: "New Autonomous failure",
+        },
+      }}
+    />,
+  );
+  const preservedRun = screen.getByRole("region", { name: "Last Scheduler run" });
+  expect(preservedRun).toHaveTextContent(status);
+  expect(within(preservedRun).getByText(status)).toHaveClass("capitalize");
+  expect(preservedRun.querySelector("time")).toHaveAttribute("datetime", timestamp);
+  expect(preservedRun).toHaveTextContent(new Date(timestamp).toLocaleString());
+  expect(preservedRun).not.toHaveTextContent("New Autonomous failure");
+  if (legacyStatus === "error") {
+    expect(preservedRun).toHaveTextContent("Previous Scheduler failure");
+    expect(within(preservedRun).getByText(status).parentElement).toHaveClass("text-destructive");
+  } else {
+    expect(within(preservedRun).getByText(status).parentElement).toHaveClass("text-muted-foreground");
+  }
+});
+
+it("shows imported one-off retry and runner details without changing native scheduling controls", async () => {
+  const user = userEvent.setup();
+  mockListDelayedRuns.mockResolvedValue({
+    items: [
+      {
+        one_off_run_id: "imported-run",
+        run_at: "2026-11-30T09:00:00Z",
+        status: "failed",
+        retry_num: 1,
+        retry_limit: 2,
+        http_status: 503,
+        job_name: "previous-runner",
+      },
+    ],
+  });
+  render(<TaskDetailsDialog {...props} task={migratedTask} view="one-offs" />);
+  expect(await screen.findByText("Retry 1 of 2")).toBeInTheDocument();
+  expect(screen.getByText("HTTP 503")).toBeInTheDocument();
+  await user.click(screen.getByText("Run details", { exact: true }));
+  expect(
+    screen.getByText("Previous runner job: previous-runner"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Run ID: imported-run")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Schedule one-off run" }),
+  ).toBeInTheDocument();
 });

@@ -8,6 +8,7 @@ import type {
   TaskRunSummary,
   DelayedRun,
   TaskSaveResult,
+  ScheduledChat,
 } from "./types";
 // Note: ``TaskRun`` is exported because consumers like ``RunHistory``
 // type-narrow on it. Keep this barrel-style re-export below in mind
@@ -98,6 +99,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const autonomousApi = {
+  listScheduledChats: (id: string): Promise<ScheduledChat[]> =>
+    request(`/tasks/${encodeURIComponent(id)}/scheduled-chats`),
   listDelayedRuns: (id: string): Promise<{ items: DelayedRun[] }> =>
     request(`/tasks/${encodeURIComponent(id)}/one-off-runs`),
   scheduleOneOff: (

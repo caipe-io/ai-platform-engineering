@@ -1,0 +1,14 @@
+{{- /* Migration must enable both owners and disable legacy execution. */ -}}
+{{- $truthy := list "1" "on" "t" "true" "y" "yes" -}}
+{{- $autonomous := index .Values "autonomous-agents" | default dict -}}
+{{- $config := $autonomous.config | default dict -}}
+{{- $ui := index .Values "caipe-ui" | default dict -}}
+{{- $uiConfig := $ui.config | default dict -}}
+{{- $migrate := has (lower (toString ($config.SCHEDULER_MIGRATION_ENABLED | default "false"))) $truthy -}}
+{{- $uiMigrate := has (lower (trim (toString ($uiConfig.SCHEDULER_MIGRATION_ENABLED | default "false")))) $truthy -}}
+{{- if ne $migrate $uiMigrate -}}
+{{- fail "SCHEDULER_MIGRATION_ENABLED must match in caipe-ui and autonomous-agents." -}}
+{{- end -}}
+{{- if and $migrate (dig "scheduler" "enabled" false (.Values.global | default dict)) -}}
+{{- fail "Scheduler migration requires global.scheduler.enabled=false." -}}
+{{- end -}}

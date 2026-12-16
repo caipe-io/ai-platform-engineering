@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # Cron and interval tasks may not fire more frequently than this. Webhook
     # tasks are event-driven and deliberately exempt.
     minimum_schedule_interval_seconds: int = Field(default=1800, ge=1)
+    scheduler_migration_enabled: bool = False
+    scheduler_schedules_collection: str = "schedules"
+    scheduler_one_off_runs_collection: str = "schedule_one_off_runs"
+    scheduler_users_collection: str = "users"
     mongodb_delayed_runs_collection: str = "autonomous_delayed_runs"
     schedule_dispatch_concurrency: int = Field(default=5, ge=1)
     schedule_dispatch_batch_size: int = Field(default=100, ge=1)

@@ -94,6 +94,7 @@ export function isSchedulerTokenConfigured(): boolean {
 }
 
 interface ScheduleRunDoc {
+  execution_backend?: string;
   schedule_id: string;
   owner_sub?: string;
   owner_user_id?: string;
@@ -131,6 +132,10 @@ export async function resolveScheduledRunContext(
     console.error(`[scheduled-run-auth] schedule not found: ${scheduleId}`);
     return null;
   }
+
+  // A migrated schedule has exactly one execution owner. Even a leftover
+  // CronJob or in-flight legacy runner must not start another agent run.
+  if (doc.execution_backend === "autonomous") return null;
 
   const email = (doc.owner_user_id || "").trim();
   const storedSub = (doc.owner_sub || "").trim();

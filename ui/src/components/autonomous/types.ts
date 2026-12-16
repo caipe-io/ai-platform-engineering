@@ -157,6 +157,8 @@ export interface AutonomousTask {
    * was exposed on the wire.
    */
   owner_sub?: string | null;
+  attributes?: Record<string, unknown>;
+  edit_agent_id?: string | null;
   active_one_off_count?: number;
   metadata?: Record<string, unknown>;
   version?: number;
@@ -170,6 +172,13 @@ export interface AutonomousTask {
   }>;
   created_at?: string;
   updated_at?: string;
+  migration?: {
+    source: string;
+    schedule_id: string;
+    migrated_at: string;
+    last_run?: Record<string, unknown>;
+    events?: Record<string, unknown>[];
+  } | null;
   last_run?: {
     run_id?: string;
     status?: TaskStatus;
@@ -186,8 +195,18 @@ export interface DelayedRun {
   reason?: string | null;
   message_template?: string | null;
   metadata?: Record<string, unknown>;
+  retry_num?: number | null;
+  retry_limit?: number | null;
+  job_name?: string | null;
+  http_status?: number | null;
   error?: string | null;
   completed_at?: string | null;
+}
+
+export interface ScheduledChat {
+  id: string;
+  title: string;
+  created_at: string;
 }
 
 /** A mutation result kept separate so one-time secrets never enter task state. */

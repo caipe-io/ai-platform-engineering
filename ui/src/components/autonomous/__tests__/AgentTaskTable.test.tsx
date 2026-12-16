@@ -167,3 +167,38 @@ it.each([
   ]);
   expect(screen.getByText(`At 9:00 AM on ${day}`)).toBeInTheDocument();
 });
+
+it("opens the preserved Scheduler failure instead of an empty native run history", async () => {
+  const user = userEvent.setup();
+  show([
+    {
+      ...task,
+      migration: {
+        source: "scheduler",
+        schedule_id: task.id,
+        migrated_at: "2026-12-01T00:00:00Z",
+      },
+      last_run: {
+        status: "failed",
+        started_at: "2026-11-30T09:00:00Z",
+        error: "The previous runner timed out.",
+      },
+    },
+  ]);
+  await user.click(
+    screen.getByRole("button", {
+      name: `View failed last run for ${task.name}`,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("tab", { name: "Details" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(
+    within(dialog).getByRole("region", { name: "Last Scheduler run" }),
+  ).toHaveTextContent("The previous runner timed out.");
+  expect(
+    within(dialog).queryByRole("list", { name: "Saved runs" }),
+  ).not.toBeInTheDocument();
+});

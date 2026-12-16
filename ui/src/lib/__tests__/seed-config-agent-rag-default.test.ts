@@ -9,6 +9,7 @@ const mockGetCollection = jest.fn(async (name: string) => {
       replaceOne,
     };
   }
+  if (name === "mcp_servers") return { find: () => ({ toArray: async () => [] }) };
   throw new Error(`unexpected collection ${name}`);
 });
 

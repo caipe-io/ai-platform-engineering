@@ -83,6 +83,15 @@ describe("scheduled-run-auth", () => {
     expect(mockFindUserIdByEmail).not.toHaveBeenCalled();
   });
 
+  it("rejects a legacy runner after the schedule has moved to Autonomous", async () => {
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue({
+      schedule_id: "sched_example", execution_backend: "autonomous",
+      owner_sub: "owner-sub", owner_user_id: "owner@example.com", agent_id: "agent-example",
+    }) });
+    await expect(resolveScheduledRunContext("sched_example")).resolves.toBeNull();
+    expect(mockFindUserIdByEmail).not.toHaveBeenCalled();
+  });
+
   it("fails closed when the persisted schedule has no agent", async () => {
     mockGetCollection.mockResolvedValue({
       findOne: jest.fn().mockResolvedValue({

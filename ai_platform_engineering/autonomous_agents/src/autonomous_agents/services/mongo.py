@@ -493,7 +493,7 @@ class MongoService:
             raise TaskNotFoundError(task_id)
         if task.revision != previous.revision:
             raise TaskConflictError(task_id)
-        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation", "next_run_at"}
+        server_fields = {"id", "revision", "owner_id", "owner_sub", "created_at", "updated_at", "version", "versions", "last_ack", "last_run", "schedule_generation", "next_run_at", "migration"}
         before = previous.model_dump(mode="json", exclude=server_fields)
         after = task.model_dump(mode="json", exclude=server_fields)
         # Credentials are never versioned. Restoring a definition preserves
@@ -553,6 +553,16 @@ class MongoService:
                 {"task_revision": {"$lt": revision}}, {"task_revision": {"$exists": False}},
             ]})
         try:
+            migration = doc.get("migration") or {}
+            if deleting and migration.get("source") == "scheduler":
+                # Persist the retained source's deletion receipt before native
+                # cleanup can remove the last retryable deletion marker.
+                await self._require_primary()[self.settings.scheduler_schedules_collection].update_one(
+                    {"schedule_id": migration["schedule_id"], "autonomous_task_deleted_at": {"$exists": False}},
+                    {"$set": {"execution_backend": "autonomous", "autonomous_task_id": task_id,
+                              "autonomous_task_deleted_at": datetime.now(timezone.utc)},
+                     "$unset": {"autonomous_migration_pending": ""}},
+                )
             await self._delayed_runs().update_many(
                 query, {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc)}},
             )

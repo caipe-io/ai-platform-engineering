@@ -40,6 +40,11 @@ class TestRenderSystemPrompt:
         result = _render_system_prompt(prompt, ctx)
         assert result == "Value: ''."
 
+    def test_renders_migrated_schedule_attributes(self) -> None:
+        ctx = ClientContext(source="scheduler", attributes={"project": "example"})
+        result = _render_system_prompt("Report for {{ client_context.attributes.project }}", ctx)
+        assert result == "Report for example"
+
     def test_missing_nested_key_no_crash(self):
         """Accessing nested missing keys doesn't crash (ChainableUndefined)."""
         prompt = "Value: '{{ client_context.foo.bar }}'."
