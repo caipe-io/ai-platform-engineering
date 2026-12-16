@@ -983,6 +983,7 @@ async def handle_webex_message(
                 "bot_id": parsed.bot_id,
                 "person_email": parsed.person_email,
                 "is_direct": parsed.is_direct,
+                "explicit_invocation": explicit_invocation,
             }
         )
 

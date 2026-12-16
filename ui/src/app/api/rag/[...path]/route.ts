@@ -4,6 +4,7 @@ import {
   handleApiError,
   requireRbacPermission,
 } from "@/lib/api-middleware";
+import { getServerConfig } from "@/lib/config";
 import { checkOpenFgaTuple } from "@/lib/rbac/openfga";
 import {
   deleteAllDataSourceRelationshipTuples,
@@ -1673,14 +1674,40 @@ async function constrainSearchBody(
   };
 }
 
+function ragHealthUnavailable(code: "RAG_DISABLED" | "RAG_SERVER_UNAVAILABLE") {
+  return NextResponse.json({ status: "unhealthy", code }, { status: 503 });
+}
+
+async function probeRagHealth(targetUrl: URL) {
+  const signal = AbortSignal.timeout(3000);
+  try {
+    const response = await fetch(targetUrl.toString(), { method: "GET", signal });
+    if ([502, 503, 504].includes(response.status)) {
+      return ragHealthUnavailable("RAG_SERVER_UNAVAILABLE");
+    }
+    const data = await response.json();
+    return NextResponse.json(data, { status: response.status });
+  } catch (error) {
+    if (signal.aborted || error instanceof TypeError) {
+      return ragHealthUnavailable("RAG_SERVER_UNAVAILABLE");
+    }
+    throw error;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   try {
     const { path } = await params;
-    const ragServerUrl = getRagServerUrl();
     const targetPath = path.join("/");
+    const isHealthProbe = request.method === "GET" && targetPath === "healthz";
+    if (isHealthProbe && !getServerConfig().ragEnabled) {
+      return ragHealthUnavailable("RAG_DISABLED");
+    }
+
+    const ragServerUrl = getRagServerUrl();
     const targetUrl = new URL(`${ragServerUrl}/${targetPath}`);
 
     const searchParams = request.nextUrl.searchParams;
@@ -1688,14 +1715,9 @@ export async function GET(
       targetUrl.searchParams.append(key, value);
     });
 
-    if (request.method === "GET" && targetPath === "healthz") {
-      // assisted-by Codex Codex-sonnet-4-6
-      // Health is a readiness probe, not a data operation. Keep KB/query/admin
-      // routes RBAC-gated, but let UI status checks verify that RAG is up even
-      // when the browser session has no downstream Keycloak access token.
-      const response = await fetch(targetUrl.toString(), { method: "GET" });
-      const data = await response.json();
-      return NextResponse.json(data, { status: response.status });
+    if (isHealthProbe) {
+      // The readiness probe reports service availability independently of the caller's token.
+      return await probeRagHealth(targetUrl);
     }
 
     const { headers, session } = await getAuthorizedRagContext(

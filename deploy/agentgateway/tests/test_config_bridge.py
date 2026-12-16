@@ -701,6 +701,50 @@ def test_seed_config_from_bootstrap_publishes_agentgateway_readable_file(tmp_pat
 SHIPPED_CONFIG_PATH = BRIDGE_PATH.parent / "config.yaml"
 
 
+@pytest.mark.parametrize("name", ["config.yaml", "config.caipe-rbac.yaml"])
+def test_seed_config_from_bootstrap_resolves_shipped_policy_merges(tmp_path: Path, name: str) -> None:
+    config_path = tmp_path / "generated" / "config.yaml"
+    bootstrap_path = SHIPPED_CONFIG_PATH.with_name(name)
+    bootstrap = bootstrap_path.read_text(encoding="utf-8")
+
+    assert bridge.seed_config_from_bootstrap(config_path, bootstrap_path) is True
+
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config == yaml.safe_load(bootstrap)
+    policies = next(
+        route["policies"]
+        for bind in config["binds"]
+        for listener in bind["listeners"]
+        for route in listener.get("routes", [])
+        if bridge._route_path(route) == "/mcp/autonomous"
+    )
+    assert "<<" not in policies
+    assert policies["extAuthz"]["failureMode"] == {"denyWithStatus": 403}
+    assert policies["transformations"]["request"]["set"]["authorization"]
+
+
+@pytest.mark.parametrize("bootstrap", ["binds: [\n", "- invalid root\n"])
+def test_seed_config_from_bootstrap_rejects_invalid_input(tmp_path: Path, bootstrap: str) -> None:
+    config_path = tmp_path / "generated" / "config.yaml"
+    bootstrap_path = tmp_path / "bootstrap.yaml"
+    bootstrap_path.write_text(bootstrap, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="AgentGateway bootstrap"):
+        bridge.seed_config_from_bootstrap(config_path, bootstrap_path)
+
+    assert not config_path.exists()
+    assert not bridge._reconcile_ok_path(config_path).exists()
+
+
+def test_seed_config_from_bootstrap_keeps_existing_config(tmp_path: Path) -> None:
+    config_path = tmp_path / "generated.yaml"
+    config_path.write_text('{"binds": []}\n', encoding="utf-8")
+
+    assert bridge.seed_config_from_bootstrap(config_path, SHIPPED_CONFIG_PATH) is False
+
+    assert config_path.read_text(encoding="utf-8") == '{"binds": []}\n'
+
+
 def _builtin_route(server_id: str, host: str) -> dict:
     return {
         "matches": [{"path": {"pathPrefix": f"/mcp/{server_id}"}}],

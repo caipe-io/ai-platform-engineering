@@ -197,6 +197,12 @@ def get_builtin_tool_definitions() -> list[BuiltinToolDefinition]:
             enabled_by_default=True,
             config_fields=[],
         ),
+        BuiltinToolDefinition(
+            id="platform_management",
+            name="Platform management",
+            description="Propose changes to this agent in supported chats for the authorized user to review.",
+            enabled_by_default=False,
+        ),
     ]
 
 

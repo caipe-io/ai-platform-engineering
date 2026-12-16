@@ -950,6 +950,8 @@ caipe-ui:
     KEYCLOAK_RESOURCE_SERVER_ID: "caipe-platform"
     # NextAuth URL (non-sensitive)
     NEXTAUTH_URL: "http://localhost:3000"
+    CAIPE_PLATFORM_MCP_ENABLED: "false"
+    CAIPE_PLATFORM_MCP_OAUTH_ENABLED: "false"
     # Node environment
     NODE_ENV: "production"
     # Branding configuration

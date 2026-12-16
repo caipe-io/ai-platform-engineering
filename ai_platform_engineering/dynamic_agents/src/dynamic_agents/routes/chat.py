@@ -1,5 +1,6 @@
 """Chat endpoint for Dynamic Agents with SSE streaming."""
 
+import json
 import logging
 from contextlib import AsyncExitStack, aclosing
 from typing import Any, AsyncGenerator, Literal
@@ -14,6 +15,8 @@ from dynamic_agents.auth.authz import (
     require_agent_use_permission,
     require_autonomous_permission,
 )
+from dynamic_agents.auth.identity import get_verified_user
+from dynamic_agents.auth.token_context import platform_chat_token
 from dynamic_agents.config import get_settings
 from dynamic_agents.log_config import conversation_id_var
 from dynamic_agents.models import ChatRequest, ClientContext, DynamicAgentConfig, InputFile, UserContext
@@ -22,6 +25,18 @@ from dynamic_agents.services.execution_lease import NativeThreadBusyError, reser
 from dynamic_agents.services.llm_clients import LLMConfigError
 from dynamic_agents.services.model_capabilities import supports_reasoning_effort
 from dynamic_agents.services.mongo import MongoDBService, get_mongo_service
+from dynamic_agents.services.platform_helper import (
+    PlatformHelperAdmission,
+    admit_platform_helper_turn,
+    helper_navigation_scope,
+)
+from dynamic_agents.services.platform_helper_page import helper_page_scope
+from dynamic_agents.services.platform_mcp import helper_proposal_scope
+from dynamic_agents.services.platform_review import (
+    PLATFORM_REVIEW_REQUIRED_MESSAGE,
+    PLATFORM_REVIEW_TYPE,
+    PlatformReviewResumeError,
+)
 from dynamic_agents.services.runtime_cache import (
     RuntimeCapacityError,
     RuntimeInitError,
@@ -354,7 +369,10 @@ async def _generate_sse_events(
 
         # Stream response with trace_id for Langfuse tracing
         async with reserve_native_thread(mongo._db if mongo else None, agent_config, session_id, uuid4().hex):
-            with app_context_scope(agent_config.app_context_prompt, client_context.model_dump() if client_context else None):
+            with (
+                app_context_scope(agent_config.app_context_prompt, client_context.model_dump() if client_context else None),
+                helper_proposal_scope(),
+            ):
                 async with aclosing(
                     runtime.stream(
                         message,
@@ -400,6 +418,9 @@ async def _generate_sse_events(
         logger.warning("Agent output request failed for agent %s", agent_config.id)
         for frame in encoder.on_run_error(_output_error_message(exc)):
             yield frame
+    except PlatformReviewResumeError as exc:
+        for frame in encoder.on_run_error(str(exc), code=exc.code):
+            yield frame
     except NativeThreadBusyError:
         logger.info("Native conversation is busy: %s", session_id)
         for frame in encoder.on_run_error(CONVERSATION_BUSY_ERROR, code="conversation_busy"):
@@ -408,6 +429,52 @@ async def _generate_sse_events(
         logger.exception(f"Error streaming from agent '{agent_config.name}'")
         for frame in encoder.on_run_error(GENERIC_AGENT_ERROR):
             yield frame
+
+
+@router.post("/platform-helper/stream", include_in_schema=False)
+async def start_platform_helper(
+    request: PlatformHelperAdmission,
+    user: UserContext = Depends(get_verified_user),
+    mongo: MongoDBService = Depends(get_mongo_service),
+) -> StreamingResponse:
+    """Redeem one same-origin browser turn and run the platform-owned agent."""
+    if not get_settings().caipe_api_url:
+        raise HTTPException(404, "The platform helper is unavailable.")
+    turn = await admit_platform_helper_turn(mongo._db, request, user, platform_chat_token.get())
+    assert user.sub is not None
+
+    async def helper_frames() -> AsyncGenerator[str, None]:
+        with (
+            helper_navigation_scope(turn.navigation_targets),
+            helper_page_scope(request.ticket if turn.page_id else None),
+            helper_proposal_scope(),
+        ):
+            common = dict(
+                agent_config=turn.agent_config(),
+                mcp_servers=[],
+                session_id=turn.session_id(user.sub),
+                user=user,
+                encoder=get_encoder("agui"),
+                mongo=mongo,
+            )
+            if turn.resume_change_id:
+                events = _generate_resume_sse_events(
+                    **common,
+                    resume_data=json.dumps({"type": PLATFORM_REVIEW_TYPE, "change_id": turn.resume_change_id}),
+                )
+            else:
+                events = _generate_sse_events(
+                    **common, message=turn.user_message(), files=list(turn.files) or None, turn_id=turn.turn_id,
+                )
+            async with aclosing(events) as frames:
+                async for frame in frames:
+                    yield frame
+
+    return StreamingResponse(
+        helper_frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/stream/start")
@@ -529,7 +596,10 @@ async def _generate_resume_sse_events(
 
         # Resume streaming with form data
         async with reserve_native_thread(mongo._db if mongo else None, agent_config, session_id, uuid4().hex):
-            with app_context_scope(agent_config.app_context_prompt, client_context.model_dump() if client_context else None):
+            with (
+                app_context_scope(agent_config.app_context_prompt, client_context.model_dump() if client_context else None),
+                helper_proposal_scope(),
+            ):
                 async with aclosing(runtime.resume(session_id, user.email, resume_data, trace_id, encoder)) as frames:
                     async for frame in frames:
                         yield frame
@@ -550,6 +620,9 @@ async def _generate_resume_sse_events(
     except (ToolCallRecoveryError, StructuredResponseError) as exc:
         logger.warning("Agent output request failed for agent %s", agent_config.id)
         for frame in encoder.on_run_error(_output_error_message(exc)):
+            yield frame
+    except PlatformReviewResumeError as exc:
+        for frame in encoder.on_run_error(str(exc), code=exc.code):
             yield frame
     except NativeThreadBusyError:
         logger.info("Native conversation is busy: %s", session_id)
@@ -574,6 +647,7 @@ async def chat_resume_stream(
     - {"type": "form_input", "values": {...}} for form submissions
     - {"type": "form_input", "dismissed": true} for form dismissals
     - {"type": "tool_approval", "decision": "approve"|"reject"|"edit", ...}
+    - {"type": "platform_change", "change_id": "..."} for a decided platform proposal
 
     Body field ``protocol`` selects the wire format:
         - "custom" (default): legacy SSE event types
@@ -717,6 +791,11 @@ async def chat_invoke(
                 agent=agent,
             )
 
+    except PlatformReviewResumeError:
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "error": PLATFORM_REVIEW_REQUIRED_MESSAGE, "code": "platform_review_required"},
+        )
     except NativeThreadBusyError:
         return JSONResponse(status_code=409, content={"success": False, "error": "Conversation is active or owned by another runtime"})
     except RuntimeInitError as exc:

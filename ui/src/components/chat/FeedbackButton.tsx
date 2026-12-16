@@ -258,7 +258,7 @@ export function FeedbackButton({
         </AnimatePresence>
 
         <p className="text-[10px] text-muted-foreground/60 mb-2 text-center break-words">
-          Feedback is shared with your platform engineering team to help improve the experience.
+          Feedback is shared with the {getConfig("appName")} team to help improve the experience.
         </p>
 
         {submitError && <p role="alert" className="text-xs text-destructive">{submitError}</p>}

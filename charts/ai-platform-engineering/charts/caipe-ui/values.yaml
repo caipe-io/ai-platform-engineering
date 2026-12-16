@@ -222,6 +222,8 @@ config:
   BUILTIN_SKILL_IDS: "none"
   # NextAuth URL (non-sensitive)
   NEXTAUTH_URL: "http://localhost:3000"
+  CAIPE_PLATFORM_MCP_ENABLED: "false"
+  CAIPE_PLATFORM_MCP_OAUTH_ENABLED: "false"
   # Optional host-owned secondary auth; every resource requires an audience binding.
   CAIPE_SECONDARY_OIDC_JWKS_URI: ""
   CAIPE_SECONDARY_OIDC_ISSUER: ""

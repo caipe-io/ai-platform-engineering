@@ -2,6 +2,7 @@
 
 // assisted-by Codex Codex-sonnet-4-6
 
+import { getConfig } from "@/lib/config";
 import { AuthGuard } from "@/components/auth-guard";
 import { ConversationsTab } from "@/components/dynamic-agents/ConversationsTab";
 import { DynamicAgentsTab } from "@/components/dynamic-agents/DynamicAgentsTab";
@@ -21,6 +22,7 @@ import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
 import { useAdminTabGates } from "@/hooks/useAdminTabGates";
+import { MCP_SERVERS_TITLE_ID } from "@/lib/product-tour-catalog";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
 import { usePathname,useRouter,useSearchParams } from "next/navigation";
 import React from "react";
@@ -165,7 +167,7 @@ function DynamicAgentsPageContent() {
   const modelsHref = hrefForTab("model-providers");
   const currentHref = hrefFor(new URLSearchParams(searchParams.toString()));
   const selectedResourceName = activeTab === "agents" && creatingAgent
-    ? "Create CAIPE Agent"
+    ? `Create ${getConfig("appName")} Agent`
     : activeTab === "agents" && selectedAgentId
     ? selectedAgentName
     : activeTab === "mcp-servers" && selectedServerId
@@ -222,6 +224,7 @@ function DynamicAgentsPageContent() {
             actionsClassName={activeTab === "agents" ? "w-full xl:w-auto" : undefined}
             description={activeDescription}
             title={activeNavigationItem.label}
+            titleId={activeTab === "mcp-servers" && !selectedServerId ? MCP_SERVERS_TITLE_ID : undefined}
           />
         )}
         navigation={(

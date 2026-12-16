@@ -6,6 +6,7 @@ import {
 import { readSeasonalSnowStyle, readSeasonalTheme } from "@/lib/seasonal-theme";
 import { getServerConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
+import { readPlatformHelperEnabled } from "@/lib/platform-mcp/helper-settings.server";
 import {
   normalizeSetupWizardState,
   SETUP_WIZARD_CONFIG_ID,
@@ -70,6 +71,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
       seasonal_theme: seasonalTheme,
       seasonal_theme_default_on: seasonalTheme === "holidays" && document?.seasonal_theme_default_on === true,
       seasonal_snow_style: readSeasonalSnowStyle(document?.seasonal_snow_style),
+      helper_enabled: await readPlatformHelperEnabled().catch(() => undefined),
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],

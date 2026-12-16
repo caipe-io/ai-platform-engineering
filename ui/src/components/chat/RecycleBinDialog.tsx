@@ -16,10 +16,9 @@ TooltipContent,
 TooltipProvider,
 TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, type TrashedConversation } from "@/lib/api-client";
 import { cn,truncateText } from "@/lib/utils";
 import { useChatStore } from "@/store/chat-store";
-import type { Conversation } from "@/types/mongodb";
 import {
 AlertTriangle,
 ArchiveRestore,
@@ -36,6 +35,11 @@ interface RecycleBinDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRestored?: () => void;
+  portalContainer?: HTMLElement | null;
+}
+
+function trashKey(item: TrashedConversation) {
+  return `${item.kind ?? "chat"}:${item._id}`;
 }
 
 /** Calculate days remaining before auto-purge */
@@ -61,21 +65,23 @@ export function formatDeletedAt(deletedAt: Date | string): string {
   return `${diffDays}d ago`;
 }
 
-export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinDialogProps) {
-  const [trashedConversations, setTrashedConversations] = useState<Conversation[]>([]);
+export function RecycleBinDialog({ open, onOpenChange, onRestored, portalContainer }: RecycleBinDialogProps) {
+  const [trashedConversations, setTrashedConversations] = useState<TrashedConversation[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [confirmPurgeId, setConfirmPurgeId] = useState<string | null>(null);
-  const { loadConversationsFromServer } = useChatStore();
+  const [error, setError] = useState<string | null>(null);
+  const loadConversationsFromServer = useChatStore(state => state.loadConversationsFromServer);
 
   const loadTrash = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const response = await apiClient.getTrash({ page_size: 100 });
       setTrashedConversations(response?.items || []);
     } catch (error) {
       console.error("[RecycleBin] Failed to load trash:", error);
-      setTrashedConversations([]);
+      setError("Could not load archived conversations.");
     } finally {
       setLoading(false);
     }
@@ -89,30 +95,34 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
     }
   }, [open, loadTrash]);
 
-  const handleRestore = async (id: string) => {
-    setActionInProgress(id);
+  const handleRestore = async (item: TrashedConversation) => {
+    const key = trashKey(item);
+    setActionInProgress(key);
+    setError(null);
     try {
-      await apiClient.restoreConversation(id);
-      // Remove from local trash list
-      setTrashedConversations((prev) => prev.filter((c) => c._id !== id));
-      // Refresh the sidebar conversations
-      await loadConversationsFromServer();
+      await apiClient.restoreConversation(item._id, item.kind);
+      setTrashedConversations((prev) => prev.filter((c) => trashKey(c) !== key));
+      if (item.kind !== "platform-helper") await loadConversationsFromServer();
       onRestored?.();
     } catch (error) {
       console.error("[RecycleBin] Failed to restore:", error);
+      setError("Could not restore the conversation.");
     } finally {
       setActionInProgress(null);
     }
   };
 
-  const handlePermanentDelete = async (id: string) => {
-    setActionInProgress(id);
+  const handlePermanentDelete = async (item: TrashedConversation) => {
+    const key = trashKey(item);
+    setActionInProgress(key);
+    setError(null);
     try {
-      await apiClient.permanentDeleteConversation(id);
-      setTrashedConversations((prev) => prev.filter((c) => c._id !== id));
+      await apiClient.permanentDeleteConversation(item._id, item.kind);
+      setTrashedConversations((prev) => prev.filter((c) => trashKey(c) !== key));
       setConfirmPurgeId(null);
     } catch (error) {
       console.error("[RecycleBin] Failed to permanently delete:", error);
+      setError("Could not permanently delete the conversation.");
     } finally {
       setActionInProgress(null);
     }
@@ -122,7 +132,7 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" portalContainer={portalContainer}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ArchiveRestore className="h-5 w-5 text-muted-foreground" />
@@ -137,12 +147,13 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
             Deleted conversations are kept for {RETENTION_DAYS} days before being permanently removed.
           </DialogDescription>
         </DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : trashCount === 0 ? (
+        ) : trashCount === 0 && !error ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <ArchiveRestore className="h-10 w-10 text-muted-foreground/30 mb-3" />
             <p className="text-sm text-muted-foreground">Archive is empty</p>
@@ -154,13 +165,14 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
           <ScrollArea className="max-h-[400px] pr-2">
             <div className="space-y-1">
               {trashedConversations.map((conv) => {
+                const key = trashKey(conv);
                 const remaining = daysRemaining(conv.deleted_at!);
                 const isExpiringSoon = remaining <= 2;
-                const isBeingActedOn = actionInProgress === conv._id;
+                const isBeingActedOn = actionInProgress === key;
 
                 return (
                   <div
-                    key={conv._id}
+                    key={key}
                     className={cn(
                       "group flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors",
                       "border-border/50 hover:bg-muted/50",
@@ -174,6 +186,7 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
                         <p className="text-sm font-medium truncate">
                           {truncateText(conv.title || "Untitled", 35)}
                         </p>
+                        {conv.kind === "platform-helper" && <Badge variant="secondary" className="shrink-0 text-xs">Helper</Badge>}
                       </div>
                       <div className="flex items-center gap-2 mt-0.5">
                         <Clock className="h-3 w-3 text-muted-foreground/60" />
@@ -207,7 +220,9 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
                                   variant="ghost"
                                   size="icon"
                                   className="h-7 w-7 text-green-600 hover:text-green-700 hover:bg-green-500/10"
-                                  onClick={() => handleRestore(conv._id)}
+                                  aria-label="Restore conversation"
+                                  disabled={actionInProgress !== null}
+                                  onClick={() => void handleRestore(conv)}
                                 >
                                   <RotateCcw className="h-3.5 w-3.5" />
                                 </Button>
@@ -218,13 +233,14 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
                             </Tooltip>
                           </TooltipProvider>
 
-                          {confirmPurgeId === conv._id ? (
+                          {confirmPurgeId === key ? (
                             <div className="flex items-center gap-1">
                               <Button
                                 variant="destructive"
                                 size="sm"
                                 className="h-7 text-xs px-2"
-                                onClick={() => handlePermanentDelete(conv._id)}
+                                disabled={actionInProgress !== null}
+                                onClick={() => void handlePermanentDelete(conv)}
                               >
                                 Confirm
                               </Button>
@@ -245,7 +261,9 @@ export function RecycleBinDialog({ open, onOpenChange, onRestored }: RecycleBinD
                                     variant="ghost"
                                     size="icon"
                                     className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-500/10"
-                                    onClick={() => setConfirmPurgeId(conv._id)}
+                                    aria-label="Delete permanently"
+                                    disabled={actionInProgress !== null}
+                                    onClick={() => setConfirmPurgeId(key)}
                                   >
                                     <AlertTriangle className="h-3.5 w-3.5" />
                                   </Button>

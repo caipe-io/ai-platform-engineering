@@ -726,21 +726,20 @@ def write_config_atomically(path: Path, config: dict[str, Any]) -> bool:
 
 
 def seed_config_from_bootstrap(config_path: Path, bootstrap_path: Path | None) -> bool:
-    """Copy the static bootstrap config before AgentGateway is available."""
+    """Publish the resolved static bootstrap config before AgentGateway is available."""
 
     if config_path.exists() or bootstrap_path is None or not bootstrap_path.exists():
         return False
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w",
-        encoding="utf-8",
-        dir=config_path.parent,
-        delete=False,
-    ) as handle:
-        handle.write(bootstrap_path.read_text(encoding="utf-8"))
-        tmp_path = Path(handle.name)
-    tmp_path.chmod(PUBLISHED_CONFIG_MODE)
-    tmp_path.replace(config_path)
+    try:
+        config = yaml.safe_load(bootstrap_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        raise ValueError(f"Invalid AgentGateway bootstrap YAML at {bootstrap_path}") from None
+    if not isinstance(config, dict):
+        raise ValueError(f"AgentGateway bootstrap config at {bootstrap_path} must be a mapping")
+
+    # Resolving YAML merge keys preserves inherited policies for AgentGateway's parser.
+    if not write_config_atomically(config_path, config):
+        return False
     LOGGER.info("Seeded AgentGateway config from %s", bootstrap_path)
     _mark_reconcile_ok(config_path)
     return True

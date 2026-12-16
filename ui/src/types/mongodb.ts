@@ -77,6 +77,7 @@ export interface Participant {
 export interface Conversation {
   _id: string; // UUID for shareable links (server-generated)
   title: string;
+  title_manually_set?: boolean;
   client_type: ClientType; // Top-level: 'webui' | 'slack' (promoted from metadata)
   owner_id: string; // User email
   owner_subject?: string; // Keycloak subject for schema-versioned ownership checks
@@ -397,6 +398,7 @@ export interface CreateConversationRequest {
   agent_id: string; // Required: every conversation targets a dynamic agent
   owner_id?: string; // Optional: trusted callers (e.g. Slack bot) can set on behalf of user
   idempotency_key?: string; // Maps integration-specific identity (e.g. Slack thread_ts) to conversation_id used by UI/checkpoints
+  existing_only?: boolean; // Resolve a bot thread without creating a conversation.
   metadata?: Record<string, unknown>; // Optional: arbitrary key/values from client
   tags?: string[];
   // Optional: caller-declared origin. Only 'api' is honored here — it marks a
@@ -415,6 +417,8 @@ export interface CreateConversationResponse {
 
 export interface UpdateConversationRequest {
   title?: string;
+  /** Apply an automatic title only while the current title is still provisional. */
+  expected_title?: string;
   tags?: string[];
   is_archived?: boolean;
   is_pinned?: boolean;

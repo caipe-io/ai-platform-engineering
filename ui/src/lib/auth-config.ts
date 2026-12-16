@@ -3,6 +3,8 @@ import type { NextAuthOptions } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import { createSession, getStoredSession, refreshSession, revokeSession, SESSION_FORMAT, SESSION_MAX_AGE, SessionExpiredError } from './auth-token-store';
 import { accessTokenExpiry, exchangeRefreshToken } from './auth-token-refresh';
+import { ApiError } from "./api-error";
+import { opaqueSecretDigest } from "./auth/opaque-secret";
 import { isMongoDBConfigured } from './mongodb';
 
 /**
@@ -366,6 +368,49 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
 const browserOidcIssuer = process.env.OIDC_ISSUER?.replace(/\/+$/, "");
 const serverOidcIssuer = (process.env.OIDC_DISCOVERY_URL || process.env.OIDC_ISSUER)?.replace(/\/+$/, "");
 const hasSplitOidcEndpoints = Boolean(browserOidcIssuer && serverOidcIssuer && browserOidcIssuer !== serverOidcIssuer);
+const userInfoGroupGrants = new Map<string, number>();
+const USERINFO_GROUP_GRANT_MS = 15_000;
+const MAX_USERINFO_GROUP_GRANTS = 512;
+
+export async function hasRequiredBearerGroup(
+  accessToken: string,
+  subject: string | undefined,
+  verifiedClaims: Record<string, unknown> = {},
+): Promise<boolean> {
+  if (!REQUIRED_GROUP || hasRequiredGroup(extractGroups(verifiedClaims))) return true;
+  if (!subject || !serverOidcIssuer) return false;
+  const lookup = opaqueSecretDigest(JSON.stringify([subject, accessToken]));
+  if ((userInfoGroupGrants.get(lookup) ?? 0) > Date.now()) return true;
+  userInfoGroupGrants.delete(lookup);
+
+  // Bind UserInfo group claims to the subject of the already verified access token.
+  const realm = serverOidcIssuer.replace(/\/\.well-known\/openid-configuration$/, "");
+  let response: Response;
+  try {
+    response = await fetch(`${realm}/protocol/openid-connect/userinfo`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    throw new ApiError("Sign-in group information is temporarily unavailable.", 503, "AUTH_BACKEND_ERROR");
+  }
+  if (response.status === 401 || response.status === 403) return false;
+  if (!response.ok) throw new ApiError("Sign-in group information is temporarily unavailable.", 503, "AUTH_BACKEND_ERROR");
+
+  const claims: unknown = await response.json().catch(() => null);
+  if (!claims || typeof claims !== "object" || !("sub" in claims) || claims.sub !== subject) return false;
+  const allowed = hasRequiredGroup(extractGroups(claims as Record<string, unknown>));
+  if (allowed) {
+    if (userInfoGroupGrants.size >= MAX_USERINFO_GROUP_GRANTS) {
+      const oldest = userInfoGroupGrants.keys().next().value;
+      if (oldest !== undefined) userInfoGroupGrants.delete(oldest);
+    }
+    userInfoGroupGrants.set(lookup, Date.now() + USERINFO_GROUP_GRANT_MS);
+  }
+  return allowed;
+}
 
 export const authOptions: NextAuthOptions = {
   providers: [

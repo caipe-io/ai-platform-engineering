@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from dynamic_agents.auth.token_context import current_user_token
-from dynamic_agents.models import ClientContext, DynamicAgentConfig, MCPServerConfig, UserContext
+from dynamic_agents.auth.token_context import current_user_token, platform_chat_token
+from dynamic_agents.config import get_settings
+from dynamic_agents.models import BuiltinToolsConfig, ClientContext, DynamicAgentConfig, MCPServerConfig, UserContext
 from dynamic_agents.services.agent_runtime import AgentRuntime
 from dynamic_agents.services.mcp_client import build_mcp_connection_config
 from dynamic_agents.services.runtime_cache import AgentRuntimeCache, RuntimeCapacityError
@@ -154,6 +155,31 @@ async def test_request_token_precedes_legacy_user_fields(cache: AgentRuntimeCach
         assert anonymous._auth_bearer is None
     finally:
         current_user_token.reset(token)
+        await cache.clear()
+
+
+async def test_cache_rebuilds_when_platform_chat_eligibility_changes(
+    cache: AgentRuntimeCache, agent: DynamicAgentConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "caipe_api_url", "http://example.test")
+    agent.builtin_tools = BuiltinToolsConfig.model_validate({"platform_management": {"enabled": True}})
+    verified = current_user_token.set("request-token")
+    available = platform_chat_token.set(None)
+    try:
+        plain = await cache.get_or_create(agent, [], "example-chat")
+        platform_chat_token.set("request-token")
+        interactive = await cache.get_or_create(agent, [], "example-chat")
+        assert interactive is not plain
+        assert interactive._platform_mcp_available
+        assert await cache.get_or_create(agent, [], "example-chat") is interactive
+        platform_chat_token.set(None)
+        disabled = await cache.get_or_create(agent, [], "example-chat")
+        assert disabled is not interactive
+        assert not disabled._platform_mcp_available
+        assert len(cache._cache) == 1
+    finally:
+        platform_chat_token.reset(available)
+        current_user_token.reset(verified)
         await cache.clear()
 
 
