@@ -22,18 +22,10 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from dynamic_agents.services.context_usage import CONTEXT_USAGE_EVENT
-from dynamic_agents.services.platform_mcp import (
-    platform_proposal_stream_result,
-    platform_tool_stream_approvals,
-    platform_tool_stream_args,
-    platform_tool_stream_content,
-)
-from dynamic_agents.services.platform_review import PLATFORM_REVIEW_RESOLUTION
 from dynamic_agents.services.stream_encoders import FrameT, StreamEncoder
 from dynamic_agents.services.stream_encoders.langgraph_helpers import (
     LangGraphStreamHelper,
     normalize_tool_message_content,
-    tool_result_was_rejected,
     truncate_tool_result,
 )
 from dynamic_agents.services.structured_response import STRUCTURED_OUTPUT_EVENT
@@ -175,10 +167,10 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
         }
         if interrupt_type == "tool_approval":
             payload["tool_name"] = tool_name
-            payload["tool_args"] = platform_tool_stream_args(tool_name, tool_args)
+            payload["tool_args"] = tool_args or {}
             payload["allowed_decisions"] = allowed_decisions or ["approve", "edit", "reject"]
             if tool_approvals and len(tool_approvals) > 1:
-                payload["tool_approvals"] = platform_tool_stream_approvals(tool_approvals)
+                payload["tool_approvals"] = tool_approvals
             payload["allowed_decisions"] = allowed_decisions or ["approve", "edit", "reject"]
         else:
             payload["prompt"] = prompt
@@ -271,8 +263,10 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
             rejected_tool_call_ids: set[str] = set()
             for msg in messages:
                 tc_id = getattr(msg, "tool_call_id", None)
-                if tc_id and tool_result_was_rejected(msg):
-                    rejected_tool_call_ids.add(tc_id)
+                if tc_id:
+                    content = normalize_tool_message_content(getattr(msg, "content", ""))
+                    if "rejected" in content.lower() and not getattr(msg, "additional_kwargs", {}).get("harness_tool_completed"):
+                        rejected_tool_call_ids.add(tc_id)
 
             for msg in messages:
                 # Handle AIMessage with tool_calls
@@ -282,7 +276,7 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
                         tc_info = LangGraphStreamHelper.extract_tool_call(tc)
                         tool_name = tc_info["name"]
                         tool_call_id = tc_info["id"]
-                        args = platform_tool_stream_args(tool_name, tc_info["args"])
+                        args = tc_info["args"]
 
                         # Skip rejected tools (see pre-scan comment above)
                         if tool_call_id in rejected_tool_call_ids:
@@ -305,7 +299,7 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
 
                 # Handle ToolMessage (tool results)
                 tool_call_id = getattr(msg, "tool_call_id", None)
-                if tool_call_id and not getattr(msg, "additional_kwargs", {}).get(PLATFORM_REVIEW_RESOLUTION):
+                if tool_call_id:
                     # Skip rejected tools — already suppressed above
                     if tool_call_id in rejected_tool_call_ids:
                         logger.debug(f"[sse:tool_end] SUPPRESSED (rejected) id={tool_call_id[:8]}...")
@@ -319,7 +313,7 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
                     # scanners (e.g. the Webex thread map) see the tool's textual
                     # response regardless of LLM transport.
                     raw_content = getattr(msg, "content", "")
-                    content = platform_tool_stream_content(msg, normalize_tool_message_content(raw_content))
+                    content = normalize_tool_message_content(raw_content)
                     error = None
                     if content.startswith("ERROR: "):
                         error = content
@@ -331,8 +325,8 @@ class CustomStreamEncoder(StreamEncoder[FrameT]):
                     }
                     if error:
                         tool_end_data["error"] = error
-                    elif stream_result := platform_proposal_stream_result(msg, namespace) or truncate_tool_result(content):
-                        tool_end_data["result"] = stream_result
+                    elif content:
+                        tool_end_data["result"] = truncate_tool_result(content)
                     results.append(self._frame("tool_end", tool_end_data))
 
         return results

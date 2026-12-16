@@ -4,7 +4,7 @@
 import type { Collection, Document } from 'mongodb';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, hasRequiredBearerGroup, isBootstrapAdmin } from '@/lib/auth-config';
+import { authOptions, isBootstrapAdmin } from '@/lib/auth-config';
 import { getConfig } from '@/lib/config';
 import { reconcileConversationOwnerIdentity } from '@/lib/conversation-owner-identity';
 import { getCollection } from '@/lib/mongodb';
@@ -16,7 +16,6 @@ import {
   validateLocalSkillsJWT,
 } from '@/lib/jwt-validation';
 import { verifyCatalogApiKey } from '@/lib/catalog-api-keys';
-import { platformMcpRequestIdentity } from '@/lib/platform-mcp/request-identity.server';
 import { ApiError } from '@/lib/api-error';
 import type { AuthFailureAction, AuthFailureReason } from '@/lib/auth-error';
 import { CredentialError } from '@/lib/credentials/errors';
@@ -554,15 +553,7 @@ export async function withAuth<T>(
  */
 export async function getAuthFromBearerOrSession(
   request: NextRequest,
-  options: {
-    strictOidcBearer?: boolean;
-    requireDirectOidcUser?: boolean;
-    linkedBot?: { audience: string; client: string };
-    oidcResource?: { audience: string; scope: string };
-  } = {},
 ): Promise<{ user: { email: string; name: string; role: string }; session: SessionAuthSession }> {
-  const platformIdentity = platformMcpRequestIdentity(request);
-  if (platformIdentity) return platformIdentity;
   const authHeader = request.headers.get('Authorization');
   const catalogKey = request.headers.get('X-Caipe-Catalog-Key');
 
@@ -652,16 +643,8 @@ export async function getAuthFromBearerOrSession(
     // instead of a generic 500 / "Unauthorized" with no actionable hint.
     let identity: Awaited<ReturnType<typeof validateBearerJWT>>;
     try {
-      identity = options.strictOidcBearer || options.requireDirectOidcUser || options.oidcResource || options.linkedBot
-        ? await validateBearerJWT(token, {
-          primaryOnly: true,
-          ...(options.requireDirectOidcUser && { requireDirectOidcUser: true }),
-          ...(options.oidcResource && { resource: options.oidcResource }),
-          ...(options.linkedBot && { linkedBot: options.linkedBot }),
-        })
-        : await validateBearerJWT(token);
+      identity = await validateBearerJWT(token);
     } catch (err) {
-      if (err instanceof ApiError) throw err;
       throw classifyBearerError(err);
     }
     // Bearer users get 'user' role by default; admin escalation is session-only.
@@ -674,9 +657,6 @@ export async function getAuthFromBearerOrSession(
     const user = { email: identity.email, name: identity.name, role: 'user' };
     const bearerSession = {
       role: 'user',
-      ...(options.strictOidcBearer ? {
-        isAuthorized: identity.isServiceAccount !== true && await hasRequiredBearerGroup(token, identity.sub, identity.verifiedClaims),
-      } : {}),
       accessToken: token,
       sub: identity.sub,
       org: identity.org,
@@ -690,7 +670,7 @@ export async function getAuthFromBearerOrSession(
       authMethod: 'bearer' as const,
       user: { email: identity.email, name: identity.name },
     };
-    if (bearerSession.isAuthorized !== false && process.env.NODE_ENV !== 'test') {
+    if (process.env.NODE_ENV !== 'test') {
       await persistKeycloakSubMapping(bearerSession, user);
     }
     return {

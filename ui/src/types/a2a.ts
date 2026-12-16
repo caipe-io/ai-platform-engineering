@@ -14,7 +14,6 @@ export type ConversationAccessLevel = "owner" | "shared" | "shared_readonly" | "
 export interface Conversation {
   id: string;
   title: string;
-  titleManuallySet?: boolean;
   createdAt: Date;
   updatedAt: Date;
   messages: ChatMessage[];

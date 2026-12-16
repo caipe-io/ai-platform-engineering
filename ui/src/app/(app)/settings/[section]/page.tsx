@@ -4,8 +4,6 @@ import {
   findSettingsRouteBySegment,
   PERSONAL_SETTINGS_ROUTES,
 } from "@/components/settings/settings-routes";
-import { getConfig } from "@/lib/config";
-import { platformMcpOAuth } from "@/lib/platform-mcp/config";
 import { notFound } from "next/navigation";
 
 export default async function SettingsSectionPage({
@@ -18,8 +16,6 @@ export default async function SettingsSectionPage({
   if (!route) notFound();
 
   const settingsHref = PERSONAL_SETTINGS_ROUTES[0].href;
-  const isConnect = route.id === "connect";
-  const appName = getConfig("appName");
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto">
@@ -30,12 +26,10 @@ export default async function SettingsSectionPage({
             { label: "Settings",href: settingsHref },
             { label: route.label,href: route.href },
           ]}
-          description={isConnect
-            ? `Sign in to your ${appName} account from Codex or Claude Code. Create agents, build skills, and manage workflows in ${appName} from your client.`
-            : route.description}
+          description={route.description}
           title={route.label}
         />
-        <SettingsWorkspace activeRouteId={route.id} connectEndpoint={isConnect ? platformMcpOAuth()?.resource : undefined} />
+        <SettingsWorkspace activeRouteId={route.id} />
       </div>
     </main>
   );

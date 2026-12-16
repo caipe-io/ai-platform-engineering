@@ -176,8 +176,6 @@ interface AgentTimelineProps {
 
   /** When true, keep timeline expanded (e.g. waiting for HITL input) */
   pendingHitl?: boolean;
-  /** Keep replies and tools visible in their original order around a platform review. */
-  preserveContentOrder?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -199,7 +197,6 @@ export function AgentTimeline({
   isDeletingFile,
   deletingFilePath,
   pendingHitl = false,
-  preserveContentOrder = false,
 }: AgentTimelineProps) {
   const { segments, finalAnswer, isStreaming, hasTools } = data;
 
@@ -276,7 +273,7 @@ export function AgentTimeline({
   const hasMeaningfulSegments = segments.some(s => s.type !== "done" && s.type !== "status");
   
   // Should show timeline content (always show when streaming to include final answer as thinking)
-  const showTimeline = preserveContentOrder || isStreaming || machineryExpanded;
+  const showTimeline = isStreaming || machineryExpanded;
   
   // Streaming content display logic:
   // - If streaming with NO tools yet: show content as streaming text (like normal message)
@@ -322,7 +319,7 @@ export function AgentTimeline({
     <SubagentLookupContext.Provider value={getSubagentInfo}>
       <div className="space-y-3">
         {/* Summary bar - only shown when NOT streaming and has meaningful timeline segments */}
-        {!preserveContentOrder && !isStreaming && hasMeaningfulSegments && (
+        {!isStreaming && hasMeaningfulSegments && (
           <TimelineSummary
             expanded={machineryExpanded}
             onToggle={() => setMachineryExpanded(!machineryExpanded)}
@@ -411,7 +408,7 @@ export function AgentTimeline({
         )}
 
         {/* Warnings & Errors summary (only when collapsed) */}
-        {!showTimeline && hasWarningsOrErrors && (
+        {!machineryExpanded && hasWarningsOrErrors && (
           <WarningsSummary warningCount={warningCount} errorCount={errorCount} />
         )}
       </div>

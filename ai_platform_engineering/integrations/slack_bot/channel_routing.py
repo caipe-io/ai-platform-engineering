@@ -14,7 +14,6 @@ from authorization import (
   _agent_access_denied_text,
   _bind_obo_for_handler,
   _log_stage,
-  _obo_token_from_context,
   _post_ephemeral_for_event,
   _slack_agent_channel_grant_check,
 )
@@ -24,7 +23,6 @@ from conversation import (
   _msg_link,
   _record_message_turns,
   _track_interaction,
-  resume_platform_review,
 )
 from handler_dependencies import ChannelRoutingDependencies
 from personal_routing import handle_dm_message
@@ -36,7 +34,6 @@ from utils.dispatch_identity import apply_execution_identity
 from utils.file_ingest import download_slack_files
 from utils.obo_exchange import impersonate_service_account
 from utils.platform_settings import resolve_default_agent_id
-from utils.prompt_proposal import parse_slack_prompt_decision, submit_prompt_decision
 from utils.session_manager import SessionManager
 from utils.slack_agent_routes import (
   get_slack_agent_route_resolver,
@@ -303,13 +300,6 @@ def handle_mention(
 
     bot_info = client.auth_test()
     bot_user_id = bot_info.get("user_id")
-    decision = parse_slack_prompt_decision(event.get("text"), bot_user_id)
-    if decision and (is_bot or event.get("subtype") or not user_id or not (context or {}).get("keycloak_user_id")):
-      return
-    review_bearer = _obo_token_from_context(context) if decision else None
-    if decision and (not event.get("thread_ts") or not review_bearer or context.get("unlinked_fallback")):
-      _post_ephemeral_for_event(client, event, channel_id, user_id, "Use the confirmation in the original review thread.")
-      return
 
     is_thread_reply = bool(event.get("thread_ts"))
     verify_slack_thread_agent = RBAC_ENABLED and is_thread_reply
@@ -340,8 +330,8 @@ def handle_mention(
       agent_match.agent_id if agent_match else (resolve_default_agent_id(config.defaults.default_agent_id) or "")
     )
 
-    # Review decisions use the linked sender. Agent turns use the route's execution identity.
-    if not decision and RBAC_ENABLED and context is not None and agent_match is not None:
+    # Select the execution identity before authorizing the invocation.
+    if RBAC_ENABLED and context is not None and agent_match is not None:
       try:
         exec_id = agent_match.execution_identity
         should_proceed = apply_execution_identity(
@@ -372,17 +362,19 @@ def handle_mention(
         _post_ephemeral_for_event(client, event, channel_id, user_id, denial)
       return
 
-    if not decision:
-      _bind_obo_for_handler(context)
+    # SEC-3: bind OBO ONCE here (after the identity decision), unconditionally.
+    # When RBAC is disabled or no agent_match, context["obo_token"] is absent
+    # and _bind_obo_for_handler is a no-op; when RBAC enabled the SA token (if
+    # any) was just written into context["obo_token"] above.
+    _bind_obo_for_handler(context)
 
     try:
       conv_result = sse_client.create_conversation(
-        title="Change review" if decision else (message_text[:50].strip() or "Slack Thread"),
+        title=message_text[:50].strip() or "Slack Thread",
         agent_id=agent_id,
         owner_id=user_email or user_id,
         idempotency_key=thread_ts,
         verify_slack_thread_agent=verify_slack_thread_agent,
-        **({"existing_only": True, "bearer_token": review_bearer} if decision else {}),
         metadata={
           "thread_ts": thread_ts,
           "channel_id": channel_id,
@@ -418,19 +410,6 @@ def handle_mention(
     conversation_id = conv_result["conversation_id"]
     conv_created = conv_result["created"]
     conv_metadata = conv_result.get("metadata", {})
-    if decision:
-      if (not review_bearer or not conversation_id or conv_created or conv_metadata.get("channel_id") != channel_id or
-          conv_metadata.get("thread_ts") != thread_ts):
-        _post_ephemeral_for_event(client, event, channel_id, user_id, "Use the confirmation in the original review thread.")
-        return
-      outcome = submit_prompt_decision(base_url=sse_client.base_url, surface="slack",
-          conversation_id=conversation_id, bearer=review_bearer, command=decision,
-          **({"agent_id": conv_result.get("agent_id")} if decision[0] == "continue" else {}))
-      if decision[0] != "continue" or outcome.resume is None:
-        _post_ephemeral_for_event(client, event, channel_id, user_id, outcome.message)
-      resume_platform_review(client=client, outcome=outcome, bearer=review_bearer, conversation_id=conversation_id,
-          channel_id=channel_id, thread_ts=thread_ts, user_id=user_id, team_id=event.get("team") or "")
-      return
 
     # RBAC-enabled threads already selected their agent and execution identity.
     if is_thread_reply and not RBAC_ENABLED:
@@ -465,7 +444,6 @@ def handle_mention(
     client_context = {
       "source": "slack",
       "channel_type": "channel",
-      "interaction_type": "mention",
       "channel_name": channel_config.name,
       "channel_topic": channel_info.get("topic", ""),
       "channel_purpose": channel_info.get("purpose", ""),

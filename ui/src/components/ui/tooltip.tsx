@@ -4,8 +4,6 @@ import { cn } from "@/lib/utils";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-export const TooltipPortalContainerContext = React.createContext<HTMLElement | null>(null);
-
 interface TooltipProviderProps {
   children: React.ReactNode;
   delayDuration?: number;
@@ -246,7 +244,6 @@ export function TooltipContent({
 }: TooltipContentProps) {
   const { open, triggerRef, hoverHoldRef, cancelPendingClose, scheduleClose } =
     React.useContext(TooltipStateContext);
-  const portalContainer = React.useContext(TooltipPortalContainerContext);
   const [position, setPosition] = React.useState({ top: 0, left: 0 });
   const contentRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -406,7 +403,7 @@ export function TooltipContent({
 
   // Use portal to render outside overflow containers
   if (typeof window !== 'undefined') {
-    return createPortal(content, portalContainer ?? document.body);
+    return createPortal(content, document.body);
   }
 
   return null;

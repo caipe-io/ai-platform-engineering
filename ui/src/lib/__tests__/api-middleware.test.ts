@@ -17,7 +17,6 @@ jest.mock('next/server', () => ({
 }));
 
 import { NextRequest } from 'next/server';
-import { hasRequiredBearerGroup } from '@/lib/auth-config';
 import { createCredentialError } from '@/lib/credentials/errors';
 
 jest.mock('next-auth', () => ({
@@ -26,11 +25,6 @@ jest.mock('next-auth', () => ({
 
 jest.mock('@/lib/mongodb', () => ({
   getCollection: jest.fn(),
-}));
-
-jest.mock('@/lib/auth-config', () => ({
-  ...jest.requireActual('@/lib/auth-config'),
-  hasRequiredBearerGroup: jest.fn(),
 }));
 
 jest.mock('@/lib/jwt-validation', () => ({
@@ -242,46 +236,6 @@ import {
 beforeEach(() => {
   clearSessionAuthCacheForTests();
   _resetKeycloakSubMappingCacheForTests();
-});
-
-describe('getAuthFromBearerOrSession production identity mapping', () => {
-  it.each([
-    { caller: 'denied strict caller', strict: true, admitted: false, writes: 0 },
-    { caller: 'admitted strict caller', strict: true, admitted: true, writes: 1 },
-    { caller: 'non-strict caller', strict: false, admitted: undefined, writes: 1 },
-  ])('performs $writes identity mapping writes per collection for a $caller', async ({
-    strict, admitted, writes,
-  }) => {
-    const production = jest.replaceProperty(process.env, 'NODE_ENV', 'production');
-    const updateOne = jest.fn().mockResolvedValue({ matchedCount: 1 });
-    const updateMany = jest.fn().mockResolvedValue({ modifiedCount: 1 });
-    const request = new Request('https://example.test/api/mcp', {
-      headers: { Authorization: 'Bearer example-token' },
-    }) as unknown as NextRequest;
-    mockValidateBearerJWT.mockResolvedValueOnce({
-      sub: 'example-subject',
-      email: 'test-user@example.test',
-      name: 'Test User',
-    });
-    const mockGroupAdmission = jest.mocked(hasRequiredBearerGroup);
-    mockGroupAdmission.mockReset().mockResolvedValue(admitted ?? false);
-
-    try {
-      await mockGetCollection.withImplementation(
-        async (name: string) => (name === 'users' ? { updateOne } : { updateMany }),
-        async () => {
-          const { session } = await getAuthFromBearerOrSession(request, { strictOidcBearer: strict });
-          expect(session.isAuthorized).toBe(admitted);
-          expect(updateOne).toHaveBeenCalledTimes(writes);
-          expect(updateMany).toHaveBeenCalledTimes(writes);
-        },
-      );
-      expect(mockGroupAdmission).toHaveBeenCalledTimes(strict ? 1 : 0);
-    } finally {
-      production.restore();
-      mockGroupAdmission.mockReset();
-    }
-  });
 });
 
 describe('ApiError', () => {

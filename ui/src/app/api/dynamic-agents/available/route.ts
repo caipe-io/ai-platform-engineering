@@ -16,9 +16,11 @@ successResponse,
 withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
-import { filterVisibleCatalogAgents } from "@/lib/agent-catalog-visibility";
+import { projectAgentAppIdentity } from "@/lib/agentic-apps/agent-catalog";
+import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
 import { baselineMemberTuples,getBaselineFgaProfile } from "@/lib/rbac/baseline-access";
 import { writeOpenFgaTuples } from "@/lib/rbac/openfga";
+import { filterResourcesByPermission } from "@/lib/rbac/resource-authz";
 import {
 createJsonResponseCacheStore,
 envTtlMs,
@@ -159,10 +161,20 @@ async function getAvailableAgents(request: NextRequest) {
     .toArray();
   await ensureAllUsersAgentGrants(agents, defaultAgentId);
 
-  const visibleAgents = await filterVisibleCatalogAgents(session, agents, { availableOnly: true, defaultAgentId });
+  const scopedAgents = await filterAgentsByOwnershipScopeForSession(
+    session,
+    agents,
+    defaultAgentId,
+  );
+
+  const visibleAgents = await filterResourcesByPermission(session, scopedAgents, {
+    type: "agent",
+    action: "use",
+    id: (agent) => String(agent._id),
+  });
 
   // Normalize legacy model_id/model_provider → model
-  const normalizedAgents = visibleAgents.map((agent) => {
+  const normalizedAgents = projectAgentAppIdentity(visibleAgents, session, { availableOnly: true }).map((agent) => {
     const doc = agent as unknown as Record<string, unknown>;
     if (doc.model_id && !doc.model) {
       doc.model = { id: doc.model_id, provider: doc.model_provider || "unknown" };

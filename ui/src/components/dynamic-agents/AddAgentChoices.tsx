@@ -1,4 +1,3 @@
-import { getConfig } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Sparkles, Unplug } from "lucide-react";
 
@@ -21,7 +20,7 @@ export function AddAgentChoices({
       >
         <Sparkles aria-hidden="true" className="text-primary" />
         <span>
-          <span className="block font-semibold">Create {getConfig("appName")} agent</span>
+          <span className="block font-semibold">Create CAIPE agent</span>
           <span className="mt-2 block font-normal text-muted-foreground">
             Define instructions, choose a model, and add tools.
           </span>

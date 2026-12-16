@@ -36,33 +36,40 @@ export function useRAGHealth(): UseRAGHealthResult {
   const [graphRagEnabled, setGraphRagEnabled] = useState<boolean>(true);
   const [cleanupConfig, setCleanupConfig] = useState<CleanupConfig | null>(null);
   const nextCheckTimeRef = useRef<number>(0);
+  const hasInitialCheckCompleted = useRef<boolean>(false);
   const url = config.ragUrl;
   const ragEnabled = config.ragEnabled;
 
-  const checkHealth = useCallback(() => {
-    if (!ragEnabled) return;
+  const checkHealth = useCallback(async () => {
+    // Only show "checking" state on initial load, not on subsequent polls
+    if (!hasInitialCheckCompleted.current) {
+      setStatus("checking");
+    }
 
-    void getHealthStatus()
-      .then((data) => {
-        if (data.status === "healthy") {
-          setStatus("connected");
-          setGraphRagEnabled(data.config?.graph_rag_enabled ?? true);
-          if (data.config?.cleanup) {
-            setCleanupConfig(data.config.cleanup);
-          }
-        } else {
-          setStatus("disconnected");
+    try {
+      const data = await getHealthStatus();
+      
+      if (data.status === "healthy") {
+        setStatus("connected");
+        setGraphRagEnabled(data.config?.graph_rag_enabled ?? true);
+        if (data.config?.cleanup) {
+          setCleanupConfig(data.config.cleanup);
         }
-      })
-      .catch((error) => {
-        console.error("[RAG] Error checking health:", error);
+      } else {
         setStatus("disconnected");
-      })
-      .finally(() => {
-        setLastChecked(new Date());
-        nextCheckTimeRef.current = Date.now() + POLL_INTERVAL_MS;
-      });
-  }, [ragEnabled]);
+      }
+      
+      setLastChecked(new Date());
+      nextCheckTimeRef.current = Date.now() + POLL_INTERVAL_MS;
+      hasInitialCheckCompleted.current = true;
+    } catch (error) {
+      console.error("[RAG] Error checking health:", error);
+      setStatus("disconnected");
+      setLastChecked(new Date());
+      nextCheckTimeRef.current = Date.now() + POLL_INTERVAL_MS;
+      hasInitialCheckCompleted.current = true;
+    }
+  }, []);
 
   // Update countdown timer every second
   useEffect(() => {
@@ -75,7 +82,13 @@ export function useRAGHealth(): UseRAGHealthResult {
   }, []);
 
   useEffect(() => {
-    if (!ragEnabled) return;
+    // If RAG is disabled, don't check health at all
+    if (!ragEnabled) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: set disconnected status immediately when RAG is disabled
+      setStatus("disconnected");
+      hasInitialCheckCompleted.current = true;
+      return;
+    }
 
     // Check immediately on mount
     void checkHealth();
@@ -87,7 +100,7 @@ export function useRAGHealth(): UseRAGHealthResult {
   }, [checkHealth, ragEnabled]);
 
   return {
-    status: ragEnabled ? status : "disconnected",
+    status,
     url,
     lastChecked,
     secondsUntilNextCheck,

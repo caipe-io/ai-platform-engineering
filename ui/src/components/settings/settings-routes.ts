@@ -2,7 +2,6 @@ import {
   Bell,
   Bot,
   KeyRound,
-  Link2,
   Palette,
   type LucideIcon,
 } from "lucide-react";
@@ -11,10 +10,7 @@ export type SettingsRouteId =
   | "appearance"
   | "chat"
   | "notifications"
-  | "connect"
   | "access";
-
-export const CONNECT_SETTINGS_PATH = "/settings/connect";
 
 export interface SettingsRouteDefinition {
   description: string;
@@ -49,14 +45,6 @@ export const PERSONAL_SETTINGS_ROUTES: SettingsRouteDefinition[] = [
     label: "Notifications",
     description: "Choose the updates you want to see.",
     icon: Bell,
-  },
-  {
-    id: "connect",
-    href: CONNECT_SETTINGS_PATH,
-    segment: "connect",
-    label: "Connect",
-    description: "Connect Codex or Claude Code.",
-    icon: Link2,
   },
   {
     id: "access",

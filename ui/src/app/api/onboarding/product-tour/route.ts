@@ -6,7 +6,6 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getServerConfig } from "@/lib/config";
-import { platformMcpOrigin } from "@/lib/platform-mcp/config";
 import { getCollection } from "@/lib/mongodb";
 import { PRODUCT_TOURS, isProductTourId, type ProductTourId } from "@/lib/product-tour-catalog";
 import {
@@ -87,8 +86,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     const eligible = id !== "workspace" || normalizeSetupWizardState(platform?.setup_wizard).status === "completed";
     const state = savedState(settings, id);
     const platformEnabled = isCaipeTourEnabled(platform?.caipe_tour?.enabled);
-    const enabledTours = normalizeEnabledTours(platform?.caipe_tour?.enabled_tours)
-      .filter((tour) => tour !== "platform-mcp" || platformMcpOrigin());
+    const enabledTours = normalizeEnabledTours(platform?.caipe_tour?.enabled_tours);
     const toursEnabled = settings.preferences?.caipe_tour_enabled !== false;
     const enabled = platformEnabled && toursEnabled && enabledTours.includes(id);
     return successResponse({
@@ -121,15 +119,14 @@ export const PATCH = withErrorHandler(async (request: NextRequest) => {
       getOrCreateUserSettings(user.email),
     ]);
     const platformEnabled = isCaipeTourEnabled(platform?.caipe_tour?.enabled);
-    const enabledTours = normalizeEnabledTours(platform?.caipe_tour?.enabled_tours)
-      .filter((tour) => tour !== "platform-mcp" || platformMcpOrigin());
+    const enabledTours = normalizeEnabledTours(platform?.caipe_tour?.enabled_tours);
     const settings = await getCollection<UserSettings>("user_settings");
     if (action === "set_enabled") {
       await settings.updateOne({ user_id: user.email }, { $set: { "preferences.caipe_tour_enabled": body.enabled, updated_at: new Date() } });
       return successResponse({ tour_id: id, enabled: platformEnabled && body.enabled && enabledTours.includes(id), platform_enabled: platformEnabled, tours_enabled: body.enabled, enabled_tours: enabledTours, auto_start: false, eligible: true, state: savedState(existing, id) });
     }
     if (!platformEnabled || existing.preferences?.caipe_tour_enabled === false || !enabledTours.includes(id)) {
-      throw new ApiError("This tour is disabled", 403, "TOUR_DISABLED");
+      throw new ApiError("This CAIPE Tour is disabled", 403, "TOUR_DISABLED");
     }
     const previous = savedState(existing, id);
     const now = new Date().toISOString();

@@ -17,7 +17,6 @@ import { getConfig } from "@/lib/config";
 import { GuardedNavigationLink } from "@/components/layout/GuardedNavigationLink";
 import { cn } from "@/lib/utils";
 import { pushWithNavigationProgress } from "@/lib/navigation-progress";
-import { spotlightBounds, type SpotlightBounds } from "@/lib/spotlight-geometry";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
 import {
   Check,
@@ -89,7 +88,7 @@ export function ProductTourDialog({
   const [completed, setCompleted] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
   const [minimized, setMinimized] = useState(false);
-  const [spotlight, setSpotlight] = useState<SpotlightBounds | null>(null);
+  const [spotlight, setSpotlight] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [step, setStep] = useState(initialPayload?.state.current_step ?? 1);
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState(open && initialPayload?.state.status === "not_started");
@@ -231,8 +230,8 @@ export function ProductTourDialog({
     const update = () => {
       const element = document.querySelector(active.target);
       const rect = element?.getBoundingClientRect();
-      setSpotlight(rect && rect.top >= 0 && rect.bottom <= window.innerHeight
-        ? spotlightBounds(rect)
+      setSpotlight(rect && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+        ? { left: Math.max(4, rect.left - 5), top: Math.max(4, rect.top - 5), width: Math.min(rect.width + 10, window.innerWidth - 8), height: rect.height + 10 }
         : null);
     };
     update();
@@ -393,7 +392,6 @@ export function ProductTourGate(): React.ReactElement | null {
 }
 
 export function ProductTourSettings(): React.ReactElement {
-  const appName = getConfig("appName");
   const policy = useCaipeTourStore();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -405,18 +403,18 @@ export function ProductTourSettings(): React.ReactElement {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "set_enabled", enabled }),
       });
       useCaipeTourStore.getState().receive(response.data);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : `Could not save ${appName} Tour preference`); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save CAIPE Tour preference"); }
     finally { setSaving(false); }
   };
-  return <SettingsCard title={<span className="flex items-center gap-2"><GraduationCap className="h-5 w-5 text-primary" />{appName} Tour</span>} description="Choose whether to show guided tours for your account. Your progress is saved across browsers.">
+  return <SettingsCard title={<span className="flex items-center gap-2"><GraduationCap className="h-5 w-5 text-primary" />CAIPE Tour</span>} description="Choose whether to show guided tours for your account. Your progress is saved across browsers.">
     <div className="flex items-center justify-between gap-4">
-      <div><p className="text-sm font-medium">Enable {appName} Tour</p><p className="mt-1 text-xs text-muted-foreground">Turn off the tour menu and guided tours. Turn it back on here whenever you like.</p></div>
-      <SettingsSwitch label={`Enable ${appName} Tour`} checked={policy.enabled} disabled={!policy.loaded || saving} onCheckedChange={(enabled) => void toggle(enabled)} />
+      <div><p className="text-sm font-medium">Enable CAIPE Tour</p><p className="mt-1 text-xs text-muted-foreground">Turn off the tour menu and guided tours. Turn it back on here whenever you like.</p></div>
+      <SettingsSwitch label="Enable CAIPE Tour" checked={policy.enabled} disabled={!policy.loaded || saving} onCheckedChange={(enabled) => void toggle(enabled)} />
     </div>
     {(error || policy.error) && <p role="alert" className="mt-3 text-sm text-destructive">{error || policy.error}</p>}
     {!policy.loaded && policy.error && <Button className="mt-3" variant="outline" onClick={() => void policy.refresh()}>Retry tour settings</Button>}
-    {policy.loaded && !policy.platformEnabled && <p className="mt-3 text-xs text-muted-foreground">Your operator has turned off {appName} Tour for this platform. Your preference and progress are kept.</p>}
-    {policy.loaded && policy.platformEnabled && !policy.enabledTours.includes("workspace") && <p className="mt-3 text-xs text-muted-foreground">{policy.enabledTours.length === 0 ? `Your operator has not enabled any ${appName} Tours.` : "Your operator has not enabled the workspace tour."}</p>}
-    <Button className="mt-4" type="button" variant="outline" disabled={!policy.loaded || !policy.platformEnabled || !policy.enabled || !policy.enabledTours.includes("workspace") || saving} onClick={() => requestProductTour(true)}><GraduationCap className="mr-2 h-4 w-4" />Replay {appName} Tour</Button>
+    {policy.loaded && !policy.platformEnabled && <p className="mt-3 text-xs text-muted-foreground">Your operator has turned off CAIPE Tour for this platform. Your preference and progress are kept.</p>}
+    {policy.loaded && policy.platformEnabled && !policy.enabledTours.includes("workspace") && <p className="mt-3 text-xs text-muted-foreground">{policy.enabledTours.length === 0 ? "Your operator has not enabled any CAIPE Tours." : "Your operator has not enabled the workspace tour."}</p>}
+    <Button className="mt-4" type="button" variant="outline" disabled={!policy.loaded || !policy.platformEnabled || !policy.enabled || !policy.enabledTours.includes("workspace") || saving} onClick={() => requestProductTour(true)}><GraduationCap className="mr-2 h-4 w-4" />Replay CAIPE Tour</Button>
   </SettingsCard>;
 }

@@ -1,11 +1,3 @@
-import {
-  CONVERSATION_TITLE_PROMPT,
-  CONVERSATION_TITLE_TIMEOUT_MS,
-  conversationTitleInput,
-  normalizeConversationTitle,
-} from "@/lib/server/conversation-title.server";
-import { GLOBAL_DEFAULT_MODEL } from "@/lib/server/platform-llm.server";
-
 /**
  * ai-assist-tasks — registry of supported AI Assist tasks.
  *
@@ -33,7 +25,6 @@ export type AiAssistTaskId =
   | "enhance-skill-md"
   | "agent-system-prompt"
   | "agent-description"
-  | "conversation-title"
   | "code-snippet"
   | "shell-script";
 
@@ -74,15 +65,14 @@ export interface AiAssistTaskDef {
    */
   reviewTarget?: string;
   /** Build the user message sent to the model. */
-  buildUserMessage: (ctx: AiAssistContext, accessToken?: string) => string;
+  buildUserMessage: (ctx: AiAssistContext) => string;
   /**
    * Resolve the model id+provider for this task. Falls back to the global
    * default when no per-task override is set.
    */
   defaultModel: (env: NodeJS.ProcessEnv) => { id: string; provider: string };
   /** Optional cleanup before streaming back (strip fences etc.). */
-  postProcess?: (raw: string, accessToken?: string) => string;
-  timeoutMs?: number;
+  postProcess?: (raw: string) => string;
 }
 
 // ---------------------------------------------------------------------------
@@ -383,15 +373,6 @@ const REGISTRY: Record<AiAssistTaskId, AiAssistTaskDef> = {
   "enhance-skill-md": ENHANCE_SKILL_MD,
   "agent-system-prompt": AGENT_SYSTEM_PROMPT,
   "agent-description": AGENT_DESCRIPTION,
-  "conversation-title": {
-    id: "conversation-title",
-    label: "Conversation title",
-    systemPrompt: CONVERSATION_TITLE_PROMPT,
-    buildUserMessage: (ctx, accessToken) => conversationTitleInput(ctx.current_value, accessToken),
-    defaultModel: () => GLOBAL_DEFAULT_MODEL,
-    postProcess: normalizeConversationTitle,
-    timeoutMs: CONVERSATION_TITLE_TIMEOUT_MS,
-  },
   "code-snippet": CODE_SNIPPET,
   "shell-script": SHELL_SCRIPT,
 };

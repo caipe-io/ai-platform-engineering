@@ -93,7 +93,6 @@ class SSEEventType(str):
   TOOL_CALL_START = "TOOL_CALL_START"
   TOOL_CALL_ARGS = "TOOL_CALL_ARGS"
   TOOL_CALL_END = "TOOL_CALL_END"
-  TOOL_CALL_RESULT = "TOOL_CALL_RESULT"
   STATE_SNAPSHOT = "STATE_SNAPSHOT"
   STATE_DELTA = "STATE_DELTA"
   CUSTOM = "CUSTOM"
@@ -112,7 +111,6 @@ class SSEEventType(str):
     "TOOL_CALL_START",
     "TOOL_CALL_ARGS",
     "TOOL_CALL_END",
-    "TOOL_CALL_RESULT",
     "STATE_SNAPSHOT",
     "STATE_DELTA",
     "CUSTOM",
@@ -143,9 +141,6 @@ class SSEEvent:
     "message",
     "outcome",
     "interrupt",
-    "tool_result",
-    "native_transport",
-    "code",
   )
 
   def __init__(
@@ -164,9 +159,6 @@ class SSEEvent:
     message: Optional[str] = None,
     outcome: Optional[str] = None,
     interrupt: Optional[dict] = None,
-    tool_result: Optional[str] = None,
-    native_transport: bool = True,
-    code: str | None = None,
   ):
     self.type = type
     self.delta = delta
@@ -182,9 +174,6 @@ class SSEEvent:
     self.message = message
     self.outcome = outcome
     self.interrupt = interrupt
-    self.tool_result = tool_result
-    self.native_transport = native_transport
-    self.code = code
 
 
 class AgentAccessDeniedError(Exception):
@@ -270,7 +259,6 @@ class SSEClient:
     metadata: Optional[Dict[str, Any]] = None,
     bearer_token: Optional[str] = None,
     verify_slack_thread_agent: bool = False,
-    existing_only: bool = False,
   ) -> Dict[str, Any]:
     """Create or retrieve an existing conversation via the shared API.
 
@@ -311,8 +299,6 @@ class SSEClient:
       payload["owner_id"] = owner_id
     if idempotency_key:
       payload["idempotency_key"] = idempotency_key
-    if existing_only:
-      payload["existing_only"] = True
     if metadata:
       payload["metadata"] = metadata
 
@@ -326,8 +312,6 @@ class SSEClient:
     with httpx.Client(timeout=30) as client:
       response = client.post(url, json=payload, headers=headers)
 
-    if existing_only and response.status_code == 404:
-      return {"conversation_id": "", "created": False, "metadata": {}}
     if response.status_code not in (200, 201):
       logger.error(
         "Failed to create conversation: status={} body={}",
@@ -363,8 +347,6 @@ class SSEClient:
       "conversation_id": conversation_id,
       "created": created,
       "metadata": conversation.get("metadata", {}),
-      **({"agent_id": next((entry["id"] for entry in conversation.get("participants", [])
-                           if entry.get("type") == "agent" and "id" in entry), None)} if existing_only else {}),
     }
 
   def update_conversation_metadata(
@@ -502,7 +484,7 @@ class SSEClient:
       try:
         with httpx.Client(timeout=self.timeout) as client:
           for data in stream_gateway(client, self.base_url, payload, lambda: self._get_headers(bearer_token)):
-            event = self._parse_event(data, native_transport=False)
+            event = self._parse_event(data)
             if event is not None:
               yield event
         return
@@ -597,7 +579,7 @@ class SSEClient:
         content: list[str] = []
         with httpx.Client(timeout=self.timeout) as client:
           for data in stream_gateway(client, self.base_url, payload, lambda: self._get_headers(bearer_token)):
-            event = self._parse_event(data, native_transport=False)
+            event = self._parse_event(data)
             if event is not None and event.type == SSEEventType.TEXT_MESSAGE_CONTENT and event.delta:
               content.append(event.delta)
             elif event is not None and event.type == SSEEventType.RUN_ERROR:
@@ -670,7 +652,7 @@ class SSEClient:
     except httpx.HTTPError as e:
       raise Exception(f"Failed to connect to SSE endpoint at {url}: {e}")
 
-  def _parse_event(self, json_str: str, *, native_transport: bool = True) -> Optional[SSEEvent]:
+  def _parse_event(self, json_str: str) -> Optional[SSEEvent]:
     """Parse a single SSE data line into an SSEEvent.
 
     Args:
@@ -707,10 +689,8 @@ class SSEClient:
       type=raw_type,
       delta=data.get("delta") if raw_type in (SSEEventType.TEXT_MESSAGE_CONTENT, SSEEventType.TOOL_CALL_ARGS) else None,
       message_id=data.get("messageId"),
-      tool_call_id=data.get("toolCallId") or data.get("tool_call_id"),
+      tool_call_id=data.get("toolCallId"),
       tool_call_name=data.get("toolCallName"),
-      native_transport=native_transport,
-      tool_result=data.get("content") if raw_type == SSEEventType.TOOL_CALL_RESULT else None,
       steps=steps,
       snapshot=snapshot,
       name=data.get("name"),
@@ -718,7 +698,6 @@ class SSEClient:
       run_id=data.get("runId"),
       thread_id=data.get("threadId"),
       message=data.get("message"),
-      code=data.get("code"),
       outcome=data.get("outcome"),
       interrupt=data.get("interrupt"),
     )

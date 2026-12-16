@@ -212,7 +212,6 @@ class ModelConfig(BaseModel):
 BACKEND_STATE = "state"
 BACKEND_STORE = "store"
 BACKEND_SANDBOX = "sandbox"
-PLATFORM_HELPER_CHECKPOINTS = "platform_helper_checkpoints"
 
 
 class AgentBackendConfig(BaseModel):
@@ -251,13 +250,6 @@ class AgentBackendConfig(BaseModel):
             "None = no TTL (checkpoints persist indefinitely)."
         ),
     )
-
-    @field_validator("checkpoint_collection")
-    @classmethod
-    def reserve_platform_checkpoints(cls, value: str | None) -> str | None:
-        if value in {PLATFORM_HELPER_CHECKPOINTS, f"{PLATFORM_HELPER_CHECKPOINTS}_writes"}:
-            raise ValueError("This checkpoint collection is reserved for the platform helper")
-        return value
 
 
 class AgentBackend(BaseModel):
@@ -396,12 +388,6 @@ class SelfIdentityToolConfig(BaseModel):
     enabled: bool = Field(True, description="Whether the tool is enabled")
 
 
-class PlatformManagementToolConfig(BaseModel):
-    """Opt-in management tools for authorized interactive chat turns."""
-
-    enabled: bool = False
-
-
 class BuiltinToolsConfig(BaseModel):
     """Configuration for built-in tools available to dynamic agents."""
 
@@ -436,7 +422,6 @@ class BuiltinToolsConfig(BaseModel):
         alias="agent_info",
         description="Configuration for the self_identity tool (returns this agent's identity)",
     )
-    platform_management: PlatformManagementToolConfig | None = None
     workflows: list[str] | None = Field(
         None,
         description="List of workflow config IDs this agent can interact with. "

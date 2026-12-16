@@ -47,7 +47,6 @@ export interface StreamAdapter {
 export interface StreamAdapterConfig {
   /** Wire protocol: "custom" for legacy SSE, "agui" for AG-UI */
   protocol: "custom" | "agui";
-  destination?: "platform-helper";
 }
 
 /**
@@ -65,7 +64,7 @@ export interface StreamAdapterConfig {
 export function createStreamAdapter(config: StreamAdapterConfig): StreamAdapter {
   switch (config.protocol) {
     case "agui":
-      return new AGUIStreamAdapter(config.destination);
+      return new AGUIStreamAdapter();
     case "custom":
     default:
       return new CustomStreamAdapter();

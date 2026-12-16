@@ -143,12 +143,7 @@ export interface RagHealthStatus {
 }
 
 export const getHealthStatus = async (): Promise<RagHealthStatus> => {
-  const response = await fetch(`${API_BASE}/healthz`);
-  if (response.ok) return response.json();
-
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 503 && data?.status === "unhealthy") return data;
-  throw new Error(data?.error || data?.detail || `HTTP ${response.status}`);
+  return apiGet("/healthz");
 };
 
 // ============================================================================

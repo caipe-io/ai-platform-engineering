@@ -7,22 +7,17 @@ import {
   withErrorHandler,
 } from "@/lib/api-middleware";
 import { getCollection } from "@/lib/mongodb";
-import { recordAutoApprovedPublication } from "@/lib/publication-approval.server";
-import {
-  prepareRagCollectionPublication,
-  ragCollectionPublicationState,
-} from "@/lib/rag-collection-publication-approval.server";
 import {
   RAG_COLLECTION_ID_PATTERN,
   RAG_COLLECTIONS_COLLECTION,
-  normalizeRagCollectionSourceIds,
-  ragCollectionSlug,
-  requireRagCollectionCreateAccess,
-  requireSearchableRagCollectionSources,
   removeRagCollectionFromAgentPins,
   reconcileCollectionRelationships,
 } from "@/lib/rag-collections.server";
-import { filterResourcesByPermission } from "@/lib/rbac/resource-authz";
+import {
+  filterResourcesByPermission,
+  requireResourcePermission,
+} from "@/lib/rbac/resource-authz";
+import { caipeOrgKey } from "@/lib/rbac/organization";
 import { hasOrganizationAdmin } from "@/lib/rbac/platform-admin";
 import type {
   RagCollection,
@@ -33,6 +28,22 @@ const MAX_COLLECTIONS_PER_USER = 50;
 
 function normalizeString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function collectionSlug(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 128);
+}
+
+function requireSubject(session: { sub?: unknown }): string {
+  const subject = normalizeString(session.sub);
+  if (!subject)
+    throw new ApiError("A stable user subject is required", 401, "NO_SUBJECT");
+  return subject;
 }
 
 export const GET = withErrorHandler(async (request: NextRequest) => {
@@ -90,7 +101,19 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
 
 export const POST = withErrorHandler(async (request: NextRequest) => {
   const { session } = await getAuthFromBearerOrSession(request);
-  const ownerSubject = await requireRagCollectionCreateAccess(session);
+  if (session.isServiceAccount === true) {
+    throw new ApiError(
+      "Service accounts cannot create knowledge-base collections",
+      403,
+      "SERVICE_ACCOUNT_COLLECTION_MUTATION_FORBIDDEN",
+    );
+  }
+  await requireResourcePermission(session, {
+    type: "organization",
+    id: caipeOrgKey(),
+    action: "use",
+  });
+  const ownerSubject = requireSubject(session);
   const canDelegate = await hasOrganizationAdmin(session);
   const raw = await request.json().catch(() => null);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -106,7 +129,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     );
   }
   const requestedId = normalizeString(body.id);
-  const id = requestedId ?? ragCollectionSlug(name);
+  const id = requestedId ?? collectionSlug(name);
   if (!id || !RAG_COLLECTION_ID_PATTERN.test(id)) {
     throw new ApiError("id is invalid", 400, "INVALID_COLLECTION_ID");
   }
@@ -118,11 +141,6 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       "INVALID_DESCRIPTION",
     );
   }
-
-  const sourceIds = Object.hasOwn(body, "source_ids")
-    ? normalizeRagCollectionSourceIds(body.source_ids)
-    : [];
-  await requireSearchableRagCollectionSources(session, sourceIds);
 
   const collection = await getCollection<RagCollection>(
     RAG_COLLECTIONS_COLLECTION,
@@ -156,7 +174,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     _id: id,
     name,
     description,
-    source_ids: sourceIds,
+    source_ids: [],
     owner_subject: ownerSubject,
     maintainer_team_slugs: [],
     reader_team_slugs: [],
@@ -165,13 +183,6 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     created_at: now,
     updated_at: now,
   };
-  const publication = sourceIds.length
-    ? await prepareRagCollectionPublication({
-      session,
-      collection: doc,
-      currentState: ragCollectionPublicationState({ ...doc, source_ids: [] }),
-      requestedState: ragCollectionPublicationState(doc),
-    }) : undefined;
   try {
     await collection.insertOne(doc);
   } catch (error) {
@@ -204,20 +215,6 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
         );
       });
     throw error;
-  }
-  if (publication) {
-    await recordAutoApprovedPublication({
-      resource: publication.resource,
-      resourceRevision: publication.resourceRevision,
-      revisionBasis: publication.resourceRevisionBasis,
-      requestedState: { ...publication.requestedState },
-      effectiveState: { ...publication.requestedState },
-      riskFacts: publication.plan.risk_facts,
-      requester: publication.actor,
-      requesterTeamSlugs: publication.requesterTeamSlugs,
-      approverTeamSlugs: publication.plan.approver_team_slugs,
-      approverUserSubjects: publication.plan.approver_user_subjects,
-    });
   }
   return successResponse<RagCollectionWithPermissions>(
     {

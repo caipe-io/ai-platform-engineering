@@ -15,7 +15,6 @@ construction and are handled with explicit builder functions.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import logging
 from collections import OrderedDict
@@ -47,7 +46,6 @@ if TYPE_CHECKING:
 
 from dynamic_agents.metrics import MetricsAgentMiddleware
 from dynamic_agents.models import FeaturesConfig, MiddlewareEntry
-from dynamic_agents.services.attachment_store import ExpiringAttachmentStore
 from dynamic_agents.services.context_usage import ContextUsageMiddleware
 from dynamic_agents.services.tool_call_recovery import ToolCallRecoveryError, ToolCallRecoveryMiddleware
 
@@ -237,7 +235,7 @@ class AttachmentRehydrationMiddleware(AgentMiddleware):
     ) -> None:
         super().__init__()
         self._store = store
-        self._cache_max_entries = 0 if isinstance(store, ExpiringAttachmentStore) else cache_max_entries
+        self._cache_max_entries = cache_max_entries
         self._lru: "OrderedDict[str, bytes]" = OrderedDict()
         # Text-family documents must be shaped as text sources (not base64) on
         # the Anthropic Messages API client. Resolve once — the client doesn't
@@ -274,8 +272,6 @@ class AttachmentRehydrationMiddleware(AgentMiddleware):
             logger.warning(
                 "[attachment] Rehydration failed for store_key=%s: %s", key, exc
             )
-            if isinstance(self._store, ExpiringAttachmentStore):
-                return {"type": "text", "text": "[An earlier image attachment is unavailable.]"}
             return dict(block)
         # Text-family documents on the Anthropic client must ride as a text
         # source; base64 document sources there are PDF-only. Everything else
@@ -321,7 +317,7 @@ class AttachmentRehydrationMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        messages, changed = await asyncio.to_thread(self._rehydrate_messages, list(request.messages))
+        messages, changed = self._rehydrate_messages(list(request.messages))
         if not changed:
             return await handler(request)
         return await handler(request.override(messages=messages))

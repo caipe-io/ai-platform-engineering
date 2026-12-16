@@ -9,8 +9,7 @@ sidebar_position: 7
 </div>
 
 The scheduler runs Dynamic Agent chats on recurring cron schedules or as delayed
-one-off jobs. When enabled and available to you, open **Schedules** in the
-application sidebar at `/schedules`. It is disabled by default. Enabling it installs:
+one-off jobs. It is disabled by default. Enabling it installs:
 
 - `caipe-scheduler`, which stores schedules in MongoDB and manages Kubernetes
   CronJobs and Jobs.
@@ -334,9 +333,9 @@ openfga-authz-bridge:
     - scheduler # <- This enables the admin-only check for /mcp/scheduler requests.
 ```
 
-The Schedules navigation link visibility depends on
+The Schedules tab visibility is directly controlled by
 `SCHEDULER_ADMIN_ONLY`. The UI loads it as `config.schedulerAdminOnly` and
-checks this condition:
+renders the tab with this condition:
 
 ```text
 !config.schedulerAdminOnly || isAdmin
@@ -344,9 +343,9 @@ checks this condition:
 
 Therefore:
 
-- `SCHEDULER_ADMIN_ONLY: "true"` hides the link from organization members and
+- `SCHEDULER_ADMIN_ONLY: "true"` hides the tab from organization members and
   shows it to organization admins.
-- `SCHEDULER_ADMIN_ONLY: "false"` shows the link to both members and admins.
+- `SCHEDULER_ADMIN_ONLY: "false"` shows the tab to both members and admins.
 
 The umbrella chart keeps this UI flag aligned with the AgentGateway policy. Its
 `caipe-ui-integration-flags` ConfigMap renders:
@@ -357,8 +356,8 @@ SCHEDULER_ADMIN_ONLY: "true"
 
 when `scheduler` is present in
 `openfga-authz-bridge.restrictedMcpServers`; otherwise it renders the flag as
-`"false"`. The CAIPE UI reads the flag at process startup. The Schedules link
-also requires MongoDB storage and both Dynamic Agents and the scheduler to be enabled.
+`"false"`. The CAIPE UI reads the flag at process startup. The Schedules tab
+also requires both Dynamic Agents and the scheduler to be enabled.
 
 When the flag is `"true"`, the UI determines organization-admin access from
 OpenFGA `can_manage organization:<org>`, not from a legacy MongoDB role or the

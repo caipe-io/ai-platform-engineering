@@ -59,10 +59,6 @@ export function ChatContainer() {
     }
   );
 
-  const conversationTitle = useChatStore((state) =>
-    uuid ? state.conversations.find((item) => item.id === uuid)?.title : undefined,
-  );
-
   const storageMode = getStorageMode();
 
   // Reactive selector: true when the store has messages for this UUID.
@@ -97,14 +93,13 @@ export function ChatContainer() {
   const fetchedAgentRef = useRef<{ uuid: string; agentId: string } | null>(null);
 
   useEffect(() => {
-    if (!uuid || (!agentInfo?.name && !conversationTitle)) return;
-    const appName = getConfig("appName");
-    const defaultTitle = `${appName} UI`;
-    document.title = buildAgentChatTitle(agentInfo?.name, appName, conversationTitle);
+    if (!agentInfo?.name) return;
+    const defaultTitle = `${getConfig("appName")} UI`;
+    document.title = buildAgentChatTitle(agentInfo.name, getConfig("appName"));
     return () => {
       document.title = defaultTitle;
     };
-  }, [agentInfo?.name, conversationTitle, uuid]);
+  }, [agentInfo?.name, uuid]);
 
   // Reset state when uuid changes (conversation switch)
   useEffect(() => {
@@ -197,7 +192,6 @@ export function ChatContainer() {
             const localConv: LocalConversation = {
               id: conv._id,
               title: conv.title,
-              titleManuallySet: conv.title_manually_set,
               createdAt: new Date(conv.created_at),
               updatedAt: new Date(conv.updated_at),
               messages: [],

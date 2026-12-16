@@ -470,20 +470,20 @@ describe('AppHeader — application chrome', () => {
     mockReleasePrompt.releaseMarkdown = null
   })
 
-  it('hides Test App Tour for a personal opt-out or empty operator selection', () => {
+  it('hides CAIPE Tour for a personal opt-out or empty operator selection', () => {
     useCaipeTourStore.setState({ enabled: false });
     const view = render(<AppHeader />);
-    expect(screen.queryByRole('button', { name: 'Test App Tour', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'CAIPE Tour', exact: true })).not.toBeInTheDocument();
     view.unmount();
     useCaipeTourStore.setState({ enabled: true, enabledTours: [] });
     render(<AppHeader />);
-    expect(screen.queryByRole('button', { name: 'Test App Tour', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'CAIPE Tour', exact: true })).not.toBeInTheDocument();
   });
 
-  it('hides Test App Tour when the runtime switch is off despite saved selections', () => {
+  it('hides CAIPE Tour when the runtime switch is off despite saved selections', () => {
     useCaipeTourStore.setState({ platformEnabled: false });
     render(<AppHeader />);
-    expect(screen.queryByRole('button', { name: 'Test App Tour' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'CAIPE Tour' })).not.toBeInTheDocument();
   });
 
   it('shows only operator-selected tours within the user permissions', () => {
@@ -506,7 +506,7 @@ describe('AppHeader — application chrome', () => {
   it('offers guided setup to admins from Tour', () => {
     mockIsAdmin = true;
     render(<AppHeader />);
-    expect(screen.getByRole('button', { name: 'Test App Tour', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'CAIPE Tour', exact: true })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Setup experience/ })).toHaveAttribute('href', '/admin/configuration/setup-wizard');
   });
 

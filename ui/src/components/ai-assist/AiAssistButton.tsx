@@ -42,8 +42,7 @@ Wand2,
 X,
 } from "lucide-react";
 import { useCallback,useMemo,useState } from "react";
-import { diffLines } from "./diff-lines";
-import { LineDiff } from "./LineDiff";
+import { diffLines,type DiffLine } from "./diff-lines";
 import { useAiAssist,type AiAssistContext } from "./use-ai-assist";
 
 export interface AiAssistButtonProps {
@@ -324,7 +323,7 @@ export function AiAssistButton({
                 )}
               </div>
               {showDiff ? (
-                <LineDiff lines={diff} data-testid="ai-assist-diff" />
+                <DiffPane diff={diff} />
               ) : (
                 <pre
                   data-testid="ai-assist-proposal"
@@ -367,5 +366,31 @@ export function AiAssistButton({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function DiffPane({ diff }: { diff: DiffLine[] }) {
+  return (
+    <div
+      className="px-3 pb-2 text-xs font-mono max-h-64 overflow-y-auto"
+      data-testid="ai-assist-diff"
+    >
+      {diff.map((line, idx) => (
+        <div
+          key={idx}
+          className={cn(
+            "whitespace-pre-wrap break-words",
+            line.op === "add" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+            line.op === "remove" &&
+              "bg-rose-500/10 text-rose-700 dark:text-rose-300 line-through",
+          )}
+        >
+          <span className="select-none mr-1 text-muted-foreground">
+            {line.op === "add" ? "+" : line.op === "remove" ? "−" : " "}
+          </span>
+          {line.text || " "}
+        </div>
+      ))}
+    </div>
   );
 }

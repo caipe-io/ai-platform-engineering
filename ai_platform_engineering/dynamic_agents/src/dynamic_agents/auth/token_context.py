@@ -28,9 +28,6 @@ current_user_token: ContextVar[Optional[str]] = ContextVar(
     "current_user_token", default=None
 )
 
-platform_chat_token: ContextVar[str | None] = ContextVar("platform_chat_token", default=None)
-platform_bot_chat_ticket: ContextVar[str | None] = ContextVar("platform_bot_chat_ticket", default=None)
-
 current_traceparent: ContextVar[Optional[str]] = ContextVar(
     "current_traceparent", default=None
 )

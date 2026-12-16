@@ -83,7 +83,8 @@ class TestTeamAgnosticSignature:
 
 
 class TestRequestBodyHasNoTeamScope:
-    def test_requests_userinfo_scope_only(self) -> None:
+    def test_no_team_scope_in_request(self) -> None:
+        """The OBO request body must not request any ``team-*`` Keycloak scope."""
         captured: dict[str, Any] = {}
         minted = _make_jwt({"sub": "u1"})
         fake_resp = FakeResponse(
@@ -107,7 +108,10 @@ class TestRequestBodyHasNoTeamScope:
             asyncio.run(impersonate_user("u1", _config()))
 
         data = captured["data"]
-        assert data["scope"] == "openid"
+        scope_tokens = data.get("scope", "").split() if data.get("scope") else []
+        assert all(not t.startswith("team-") for t in scope_tokens), (
+            f"Webex OBO must not request team-* scope; got scope={data.get('scope')!r}"
+        )
         assert data.get("audience") == "caipe-platform"
 
 

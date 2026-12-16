@@ -1,6 +1,5 @@
 "use client";
 
-import { getConfig } from "@/lib/config";
 import { NotificationDeliverySettings } from "./NotificationDeliverySettings";
 import { ReleaseNotesPreview } from "@/components/settings/ReleaseNotesPreview";
 import { AutoSaveStatus } from "@/components/settings/shared/AutoSaveStatus";
@@ -60,7 +59,7 @@ async function persistNotificationPreference(key: NotificationKey,value: boolean
 function permissionDescription(capability: BrowserNotificationCapability): string {
   switch (capability) {
     case "granted":
-      return `Allowed by this browser. Alerts appear only when ${getConfig("appName")} is hidden or unfocused.`;
+      return "Allowed by this browser. Alerts appear only when CAIPE is hidden or unfocused.";
     case "denied":
       return "Blocked by this browser. Allow notifications for this site in browser settings to enable alerts.";
     case "unsupported":
@@ -371,14 +370,14 @@ export function NotificationsSettings(): React.ReactElement {
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Alerts work while a {getConfig("appName")} tab remains open. They are independent of the selected agent harness.
+            Alerts work while a CAIPE tab remains open. They are independent of the selected agent harness.
           </p>
         </div>
       </SettingsCard>
 
       <SettingsCard
         collapsibleLabel="Release notes"
-        description={`Choose whether ${getConfig("appName")} announces a new release after you sign in.`}
+        description="Choose whether CAIPE announces a new release after you sign in."
         expanded={expandedSections.has("release-notes")}
         onExpandedChange={(expanded) => setSectionExpanded("release-notes",expanded)}
         title={<span className="flex items-center gap-2"><Bell className="h-5 w-5 text-primary" />Release notes</span>}

@@ -71,7 +71,6 @@ interface WorkspaceNavigationListProps {
 }
 
 interface CollapsedNavigationFlyoutProps {
-  "data-tour"?: string;
   active: boolean;
   children: (close: () => void) => React.ReactNode;
   icon: LucideIcon;
@@ -87,7 +86,6 @@ interface CollapsedNavigationFlyoutProps {
 export function CollapsedNavigationFlyout({
   active,
   children,
-  "data-tour": tourTarget,
   icon: Icon,
   label,
 }: CollapsedNavigationFlyoutProps): React.ReactElement {
@@ -126,7 +124,6 @@ export function CollapsedNavigationFlyout({
         <button
           aria-expanded={open}
           aria-label={label}
-          data-tour={tourTarget}
           className={cn(
             "group flex min-h-11 w-full items-center justify-center rounded-xl px-2 py-2 text-muted-foreground outline-none transition-colors",
             "hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",

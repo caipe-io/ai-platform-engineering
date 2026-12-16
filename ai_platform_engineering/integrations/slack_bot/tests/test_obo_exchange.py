@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for ``impersonate_service_account`` in obo_exchange.py.
 
-Verifies that service-account and user token requests share the same
-endpoint, client, grant, and audience. Only user requests enable UserInfo.
+Verifies the SA token-minting path (C3, anonymous-and-obo-routing) mirrors
+``impersonate_user`` exactly: same endpoint, same grant_type, same
+client_id/secret/audience — only ``requested_subject`` differs.
 """
 
 from __future__ import annotations
@@ -167,9 +168,12 @@ class TestImpersonateServiceAccountReturn:
 
 
 class TestImpersonateServiceAccountParity:
-    """Both flows use the same platform audience and client identity."""
+    """``impersonate_service_account`` must be structurally identical to
+    ``impersonate_user`` — same endpoint, grant_type, client_id, audience."""
 
-    def test_only_user_impersonation_requests_userinfo_scope(self) -> None:
+    def test_body_matches_impersonate_user_structure(self) -> None:
+        """All keys present in impersonate_user body are present here too
+        (minus subject_token which is the key structural difference)."""
         from ai_platform_engineering.integrations.slack_bot.utils.obo_exchange import (
             impersonate_user,
         )
@@ -220,7 +224,6 @@ class TestImpersonateServiceAccountParity:
                 f"Key '{key}' differs between impersonate_user and impersonate_service_account"
             )
 
-        assert captured_user["data"]["scope"] == "openid"
-        assert "scope" not in captured_sa["data"]
+        # The only body-level difference: SA uses requested_subject (no subject_token).
         assert "requested_subject" in captured_sa["data"]
         assert "subject_token" not in captured_sa["data"]

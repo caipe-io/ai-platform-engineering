@@ -8,7 +8,6 @@ import { reorderChatHistoryGroups } from "@/lib/chat-history-organization";
 import { useChatHistoryOrganization } from "@/hooks/use-chat-history-organization";
 import { NewChatButton } from "@/components/chat/NewChatButton";
 import { AgentHarnessBadge } from "@/components/chat/AgentHarnessBadge";
-import { ArchiveConversationButton } from "@/components/chat/ArchiveConversationButton";
 import { ConversationListSkeleton } from "@/components/chat/ConversationListSkeleton";
 import { RecycleBinDialog } from "@/components/chat/RecycleBinDialog";
 import { ShareButton } from "@/components/chat/ShareButton";
@@ -33,6 +32,7 @@ import { getAgentId } from "@/types/a2a";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { motion } from "framer-motion";
 import {
+Archive,
 ArchiveRestore,
 CalendarClock,
 Check,
@@ -619,7 +619,7 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
     const nextTitle = editingTitle.trim();
     if (!nextTitle) return;
 
-    if (nextTitle === conversation.title && conversation.titleManuallySet) {
+    if (nextTitle === conversation.title) {
       cancelTitleEdit();
       return;
     }
@@ -1074,16 +1074,11 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
                                 aria-label="Conversation title"
                               />
                             ) : (
-                              <p
-                                key={conv.title}
-                                className={cn(
-                                  "text-sm leading-5 font-medium truncate flex-1",
-                                  !conv.titleManuallySet && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200",
-                                )}
-                                title={conv.title}
-                              >
-                                {conv.title}
-                              </p>
+                              <>
+                                <p className="text-sm leading-5 font-medium truncate flex-1" title={conv.title}>
+                                  {conv.title}
+                                </p>
+                              </>
                             )}
                           </div>
                         </div>
@@ -1216,8 +1211,14 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
                             </>
                           )}
                           {!isEditingTitle && (
-                          <ArchiveConversationButton
+                          <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                          <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             className={CHAT_HISTORY_ACTION_CLASS_NAME}
+                            aria-label="Archive conversation"
                             onClick={async (e) => {
                               console.log('[Sidebar] Archive clicked for:', conv.id);
                               e.stopPropagation();
@@ -1280,7 +1281,15 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
                                 }
                               }
                             }}
-                          />
+                          >
+                            <Archive className="h-3 w-3" />
+                          </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top" sideOffset={4}>
+                            <p className="text-xs">Archive conversation</p>
+                          </TooltipContent>
+                          </Tooltip>
+                          </TooltipProvider>
                           )}
                           </div>
                         </div>

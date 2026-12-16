@@ -14,8 +14,6 @@ import os
 from typing import List, Dict, Any, Optional
 from loguru import logger
 
-from .prompt_proposal import parse_slack_prompt_decision
-
 APP_NAME = os.environ.get("SLACK_INTEGRATION_APP_NAME", os.environ.get("APP_NAME", "CAIPE"))
 
 THREAD_HISTORY_LIMIT = int(os.environ.get("SLACK_INTEGRATION_THREAD_HISTORY_LIMIT", "50"))
@@ -108,8 +106,6 @@ def build_thread_context(app, channel_id: str, thread_ts: str, current_message: 
   conversation_lines.append("---")
 
   for msg in messages:
-    if parse_slack_prompt_decision(msg.get("text"), bot_user_id):
-      continue
     full_text = extract_message_text(msg)
 
     if not full_text.strip():
@@ -176,8 +172,6 @@ def build_delta_context(
   ]
 
   for msg in new_messages:
-    if parse_slack_prompt_decision(msg.get("text"), bot_user_id):
-      continue
     full_text = extract_message_text(msg)
     if not full_text.strip():
       continue

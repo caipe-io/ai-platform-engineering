@@ -1,6 +1,5 @@
 "use client";
 
-import { getConfig } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -89,9 +88,9 @@ export function ConnectAgentCoreDialog({ open, onOpenChange, onConnected }: {
             </div>
           </div>
           <div className="space-y-2 text-xs text-muted-foreground">
-            <p>This profile becomes available to {getConfig("appName")} agent builders. Each agent’s ownership and sharing control who can chat.</p>
-            <p>Harness Engine uses its existing AWS credentials. AWS access is checked when invoking; registration checks the ARN and Region. Deployment tools retain their AWS permissions and do not inherit {getConfig("appName")} tool grants.</p>
-            <p>Managed Harness calls use the {getConfig("appName")} agent’s instructions. Custom Runtimes must support the adapter’s message format. Configuration, permissions and chat history are not imported.</p>
+            <p>This profile becomes available to CAIPE agent builders. Each agent’s ownership and sharing control who can chat.</p>
+            <p>Harness Engine uses its existing AWS credentials. AWS access is checked when invoking; registration checks the ARN and Region. Deployment tools retain their AWS permissions and do not inherit CAIPE tool grants.</p>
+            <p>Managed Harness calls use the CAIPE agent’s instructions. Custom Runtimes must support the adapter’s message format. Configuration, permissions and chat history are not imported.</p>
           </div>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>

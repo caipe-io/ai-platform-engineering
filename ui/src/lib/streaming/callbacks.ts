@@ -69,9 +69,6 @@ export interface StreamParams {
 // ═══════════════════════════════════════════════════════════════
 
 export interface StreamCallbacks {
-  /** The server accepted the stream request. */
-  onAdmitted?(): void;
-
   /** Server-confirmed runtime for an admitted, pinned Engine conversation. */
   onRuntime?(harnessId: string): void;
 

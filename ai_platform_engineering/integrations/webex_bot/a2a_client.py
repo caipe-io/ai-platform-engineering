@@ -65,7 +65,6 @@ class SSEEventType(str):
     TOOL_CALL_START = "TOOL_CALL_START"
     TOOL_CALL_ARGS = "TOOL_CALL_ARGS"
     TOOL_CALL_END = "TOOL_CALL_END"
-    TOOL_CALL_RESULT = "TOOL_CALL_RESULT"
     STATE_DELTA = "STATE_DELTA"
     STATE_SNAPSHOT = "STATE_SNAPSHOT"
     CUSTOM = "CUSTOM"
@@ -80,7 +79,6 @@ class SSEEventType(str):
         "TOOL_CALL_START",
         "TOOL_CALL_ARGS",
         "TOOL_CALL_END",
-        "TOOL_CALL_RESULT",
         "STATE_DELTA",
         "STATE_SNAPSHOT",
         "CUSTOM",
@@ -109,9 +107,6 @@ class SSEEvent:
         "outcome",
         "interrupt",
         "metadata",
-        "tool_result",
-        "native_transport",
-        "code",
     )
 
     def __init__(
@@ -131,9 +126,6 @@ class SSEEvent:
         outcome: Optional[str] = None,
         interrupt: Optional[dict] = None,
         metadata: Optional[Dict[str, Any]] = None,
-        tool_result: Optional[str] = None,
-        native_transport: bool = True,
-        code: str | None = None,
     ) -> None:
         self.type = type
         self.delta = delta
@@ -150,9 +142,6 @@ class SSEEvent:
         self.outcome = outcome
         self.interrupt = interrupt
         self.metadata = metadata
-        self.tool_result = tool_result
-        self.native_transport = native_transport
-        self.code = code
 
 
 def redact_sse_error_body(error_text: str, *, max_len: int = _SSE_ERROR_BODY_MAX_LEN) -> str:
@@ -239,7 +228,7 @@ class WebexSSEClient:
             client = self._http_client or httpx.Client(timeout=self.timeout)
             try:
                 for data in stream_gateway(client, self.base_url, payload, lambda: self._get_headers(bearer_token)):
-                    event = self._parse_event(data, native_transport=False)
+                    event = self._parse_event(data)
                     if event is not None:
                         yield event
                 return
@@ -253,16 +242,6 @@ class WebexSSEClient:
 
         url = f"{self.base_url}/api/v1/chat/stream/start"
         yield from self._stream_sse(url, payload, bearer_token=bearer_token)
-
-    def resume_stream(
-        self, agent_id: str, conversation_id: str, form_data: str,
-        client_context: dict[str, Any], bearer_token: str,
-    ) -> Iterator[SSEEvent]:
-        payload = {
-            "conversation_id": conversation_id, "agent_id": agent_id,
-            "resume_data": form_data, "protocol": "agui", "client_context": client_context,
-        }
-        yield from self._stream_sse(f"{self.base_url}/api/v1/chat/stream/resume", payload, bearer_token=bearer_token)
 
     def get_agent_name(
         self,
@@ -309,7 +288,6 @@ class WebexSSEClient:
         idempotency_key: str,
         metadata: Optional[Dict[str, Any]] = None,
         bearer_token: Optional[str] = None,
-        existing_only: bool = False,
     ) -> Dict[str, Any]:
         """Create or retrieve the CAIPE conversation backing a Webex thread."""
 
@@ -321,8 +299,6 @@ class WebexSSEClient:
         }
         if metadata:
             payload["metadata"] = metadata
-        if existing_only:
-            payload["existing_only"] = True
 
         client = self._http_client
         owns_client = client is None
@@ -347,8 +323,6 @@ class WebexSSEClient:
                 if code == "agent#use":
                     raise AgentAccessDeniedError(agent_id)
             if response.status_code not in (200, 201):
-                if existing_only and response.status_code == 404:
-                    return {}
                 safe_detail = redact_sse_error_body(response.text)
                 raise RuntimeError(
                     f"Conversation create failed: {response.status_code} {safe_detail}"
@@ -363,11 +337,6 @@ class WebexSSEClient:
                 "conversation_id": conversation_id,
                 "created": bool(result.get("created", True)),
                 "metadata": conversation.get("metadata", {}),
-                "agent_id": next(
-                    (participant.get("id") for participant in (conversation.get("participants") or [])
-                     if participant.get("type") == "agent"),
-                    None,
-                ),
             }
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Failed to create Webex conversation: {exc}") from exc
@@ -509,7 +478,7 @@ class WebexSSEClient:
             if owns_client:
                 client.close()
 
-    def _parse_event(self, json_str: str, *, native_transport: bool = True) -> Optional[SSEEvent]:
+    def _parse_event(self, json_str: str) -> Optional[SSEEvent]:
         try:
             data = json.loads(json_str)
         except json.JSONDecodeError:
@@ -540,10 +509,8 @@ class WebexSSEClient:
                 else None
             ),
             message_id=data.get("messageId"),
-            tool_call_id=data.get("toolCallId") or data.get("tool_call_id"),
+            tool_call_id=data.get("toolCallId"),
             tool_call_name=data.get("toolCallName"),
-            native_transport=native_transport,
-            tool_result=data.get("content") if raw_type == SSEEventType.TOOL_CALL_RESULT else None,
             steps=steps,
             snapshot=snapshot,
             name=data.get("name"),
@@ -551,7 +518,6 @@ class WebexSSEClient:
             run_id=data.get("runId"),
             thread_id=data.get("threadId"),
             message=data.get("message"),
-            code=data.get("code"),
             outcome=data.get("outcome"),
             interrupt=data.get("interrupt"),
             metadata=metadata,

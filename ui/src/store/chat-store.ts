@@ -5,15 +5,11 @@ import { Conversation, ChatMessage, MessageFeedback, TurnStatus, getAgentId, bui
 import { StreamEvent,type ContextUsageEventData } from "@/lib/streaming/types";
 import { generateId } from "@/lib/utils";
 import type { StreamAdapter } from "@/lib/streaming";
-import { parseSSEStream } from "@/lib/streaming/parse-sse";
 import { apiClient, type ConversationListFilter } from "@/lib/api-client";
 import { getStorageMode, shouldUseLocalStorage } from "@/lib/storage-config";
 import type { Artifact, Message as StoredMessage, StoredStreamEvent } from "@/types/mongodb";
 import { MAX_INLINE_PERSIST_BYTES } from "@/lib/file-attachments";
 import { debugLog, isDebugLoggingEnabled } from "@/lib/debug-log";
-
-const DEFAULT_CONVERSATION_TITLE = "New Conversation";
-const MAX_TITLE_INPUT = 2000;
 
 const LAST_ACTIVE_CONVERSATION_KEY = "caipe-chat-last-active-conversation";
 
@@ -362,32 +358,8 @@ function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMe
   });
 }
 
-async function requestConversationTitle(message: string, signal: AbortSignal): Promise<string | undefined> {
-  const response = await fetch("/api/ai/assist", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task: "conversation-title", context: { current_value: message.slice(0, MAX_TITLE_INPUT) } }),
-    signal,
-  });
-  if (!response.ok) return;
-
-  let content = "";
-  for await (const frame of parseSSEStream(response)) {
-    const event: { type?: string; text?: string } = JSON.parse(frame.data);
-    const type = event.type ?? frame.event;
-    if (type === "content" && typeof event.text === "string") content += event.text;
-    if (type === "error" || content.length > 120) return;
-    if (type === "done") return content.trim() || undefined;
-  }
-}
-
-function createChatState(ephemeral = false): StateCreator<ChatState> {
-  const pendingTitles = new Map<string, AbortController>();
-  const storageModeForStore = () => ephemeral ? "localStorage" : getStorageMode();
-  const rememberActiveConversation = (id: string | null) => {
-    if (!ephemeral) persistLastActiveConversationId(id);
-  };
-  return (set, get) => ({
+// Create store with conditional persistence
+const storeImplementation: StateCreator<ChatState> = (set, get) => ({
       conversations: [],
       activeConversationId: null,
       externalActivity: {},
@@ -413,9 +385,9 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
         agentId: string,
         options?: { title?: string; metadata?: Record<string, unknown>; activate?: boolean },
       ) => {
-        const storageMode = storageModeForStore();
+        const storageMode = getStorageMode();
         const normalizedAgentId = agentId.trim();
-        const title = options?.title?.trim() || DEFAULT_CONVERSATION_TITLE;
+        const title = options?.title?.trim() || "New Conversation";
         if (!normalizedAgentId) {
           throw new Error("agentId is required to create a chat conversation");
         }
@@ -439,7 +411,6 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
         const newConversation: Conversation = {
           id,
           title,
-          titleManuallySet: Boolean(options?.title?.trim()),
           createdAt: new Date(),
           updatedAt: new Date(),
           messages: [],
@@ -456,7 +427,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             : { conversationFilter: 'all' as const, conversationPage: 1 }),
           ...(options?.activate === false ? {} : { activeConversationId: id }),
         }));
-        if (options?.activate !== false) rememberActiveConversation(id);
+        if (options?.activate !== false) persistLastActiveConversationId(id);
 
         return id;
       },
@@ -472,7 +443,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           unviewedConversations: newUnviewed,
           inputRequiredConversations: newInputRequired,
         });
-        rememberActiveConversation(id);
+        persistLastActiveConversationId(id);
       },
 
       addMessage: (conversationId: string, message: Omit<ChatMessage, "id" | "timestamp">, turnId?: string, messageId?: string) => {
@@ -491,13 +462,12 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           turnId: messageTurnId,
         };
 
-        const conversation = get().conversations.find((c) => c.id === conversationId);
-        const firstMessage = message.content.trim();
-        const untitled = conversation?.title === DEFAULT_CONVERSATION_TITLE && !conversation.titleManuallySet;
-        const ownedWebChat = (!conversation?.accessLevel || conversation.accessLevel === "owner") &&
-          !conversation?.isSharedWithViewer && (!conversation?.source || conversation.source === "web");
-        const newTitle = untitled && ownedWebChat && conversation.messages.length === 0 && message.role === "user" && firstMessage
-          ? firstMessage.slice(0, 50).trim()
+        // Check if this is the first user message and we should auto-generate title
+        const state = get();
+        const conversation = state.conversations.find((c: Conversation) => c.id === conversationId);
+        const isFirstUserMessage = conversation && conversation.messages.length === 0 && message.role === "user";
+        const newTitle = isFirstUserMessage && conversation.title === "New Conversation"
+          ? message.content.substring(0, 50).trim() || "New Conversation"
           : undefined;
 
         set((state: ChatState) => {
@@ -515,50 +485,12 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           };
         });
 
-        if (newTitle && !ephemeral) {
-          const controller = new AbortController();
-          pendingTitles.get(conversationId)?.abort();
-          pendingTitles.set(conversationId, controller);
-          const mongo = storageModeForStore() === "mongodb";
-          const isProvisional = () => {
-            const current = get().conversations.find((c) => c.id === conversationId);
-            return !controller.signal.aborted && current?.title === newTitle && !current.titleManuallySet;
-          };
-          const replaceProvisional = (title: string, manuallySet?: boolean) => {
-            if (!isProvisional()) return;
-            set(state => ({
-              conversations: state.conversations.map(c => c.id === conversationId
-                ? { ...c, title, titleManuallySet: manuallySet }
-                : c),
-            }));
-          };
-
-          void (async () => {
-            try {
-              if (!isProvisional()) return;
-              if (mongo) {
-                await apiClient.updateConversation(conversationId, { title: newTitle, expected_title: DEFAULT_CONVERSATION_TITLE });
-              }
-              if (!isProvisional()) return;
-              const title = await requestConversationTitle(firstMessage, controller.signal);
-              if (!title || title === newTitle || !isProvisional()) return;
-              if (mongo) {
-                const saved = await apiClient.updateConversation(conversationId, { title, expected_title: newTitle });
-                replaceProvisional(saved.title, saved.title_manually_set);
-              } else {
-                replaceProvisional(title);
-              }
-            } catch (error) {
-              if (controller.signal.aborted) return;
-              debugLog("[ChatStore] Automatic title unavailable", error);
-              if (mongo && (error as { status?: number })?.status === 409 && isProvisional()) {
-                const saved = await apiClient.getConversation(conversationId).catch(() => undefined);
-                if (saved) replaceProvisional(saved.title, saved.title_manually_set);
-              }
-            } finally {
-              if (pendingTitles.get(conversationId) === controller) pendingTitles.delete(conversationId);
-            }
-          })();
+        // If title was auto-generated, save it to MongoDB
+        if (newTitle && newTitle !== "New Conversation") {
+          const { updateConversationTitle } = get();
+          updateConversationTitle(conversationId, newTitle).catch((error) => {
+            console.error('[ChatStore] Failed to save auto-generated title:', error);
+          });
         }
 
         return msgId;
@@ -646,7 +578,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
         });
 
         // When streaming completes, save messages to MongoDB and mark unviewed
-        if (!state && !ephemeral) {
+        if (!state) {
           // Mark as unviewed if the user is looking at a different conversation
           const current = get();
           if (current.activeConversationId !== conversationId) {
@@ -675,10 +607,9 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
               });
           };
           const lastResponse = get().conversations.find(conv => conv.id === conversationId)?.messages.findLast(msg => msg.role === "assistant");
-          const hasPlatformReview = lastResponse?.streamEvents?.some(event =>
-            event.metadata?.type === "platform_change_review" || event.metadata?.type === "platform_change_resumed");
-          // Save an admission denial or review state before a queued prompt can replace the active turn.
-          if (lastResponse?.error === "HARNESS_AGENT_NOT_READY" || hasPlatformReview) persistCompletedTurn();
+          // A rejected admission is already final. Start its save synchronously
+          // so it captures this turn before a queued prompt becomes current.
+          if (lastResponse?.error === "HARNESS_AGENT_NOT_READY") persistCompletedTurn();
           else setTimeout(persistCompletedTurn, 500);
         }
       },
@@ -758,8 +689,6 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             });
           }
 
-          if (ephemeral) return;
-
           // Reset periodic save counter and save to MongoDB after cancel —
           // previously skipped because cancel bypassed setConversationStreaming(null).
           eventCountSinceLastSave.delete(conversationId);
@@ -808,8 +737,6 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           debugLog(`[Store] Marked conversation as input-required: ${convId.substring(0, 8)}`);
         }
 
-        if (ephemeral) return;
-
         // Periodic save: trigger a background save every PERIODIC_SAVE_EVENT_THRESHOLD
         // events to avoid data loss during long streaming sessions.
         const count = (eventCountSinceLastSave.get(convId) || 0) + 1;
@@ -853,7 +780,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       },
 
       deleteConversation: async (id: string, options?: { selectNext?: boolean }) => {
-        const storageMode = await storageModeForStore();
+        const storageMode = await getStorageMode();
 
         // Snapshot for rollback. The removal below is optimistic, so a server
         // rejection (e.g. a conversation shared with — but not owned by — the
@@ -899,7 +826,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           };
         });
         const nextActiveId = get().activeConversationId;
-        rememberActiveConversation(nextActiveId);
+        persistLastActiveConversationId(nextActiveId);
 
         // In MongoDB mode, also delete from server
         if (storageMode === 'mongodb') {
@@ -931,7 +858,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
                       : state.activeConversationId,
                 };
               });
-              rememberActiveConversation(get().activeConversationId);
+              persistLastActiveConversationId(get().activeConversationId);
             }
             throw error;
           }
@@ -945,7 +872,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           contextUsageByConversation: {},
           externalActivity: {},
         });
-        rememberActiveConversation(null);
+        persistLastActiveConversationId(null);
       },
 
       getActiveConversation: () => {
@@ -994,8 +921,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       },
 
       updateConversationTitle: async (conversationId: string, title: string) => {
-        pendingTitles.get(conversationId)?.abort();
-        const storageMode = storageModeForStore();
+        const storageMode = await getStorageMode();
 
         // Update local state immediately (optimistic update)
         set((state: ChatState) => ({
@@ -1004,7 +930,6 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
               ? {
                   ...conv,
                   title,
-                  titleManuallySet: true,
                   updatedAt: new Date(),
                 }
               : conv
@@ -1047,7 +972,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       },
 
       loadConversationsFromServer: async (options) => {
-        const storageMode = storageModeForStore();
+        const storageMode = getStorageMode();
 
         // Only load from server in MongoDB mode
         if (storageMode !== 'mongodb') {
@@ -1150,7 +1075,6 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           // Ignore a response that arrived after the user selected another filter.
           if (get().conversationFilter !== filter) return;
           const latestState = get();
-          const conversationsAtRequest = new Map(currentState.conversations.map(conv => [conv.id, conv]));
 
           // Convert server items to local Conversation format
           const serverConversations: Conversation[] = serverItems.map((conv) => {
@@ -1165,20 +1089,13 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             const localConv = latestState.conversations.find(c => c.id === conv._id);
             const hasLoadedMessages = localConv && localConv.messages.length > 0;
 
-            const serverTitle = conv.title?.trim() ? conv.title : DEFAULT_CONVERSATION_TITLE;
-            const requestedConv = conversationsAtRequest.get(conv._id);
-            // A list read can finish after a rename or before the server sees the provisional title.
-            const preserveLocalTitle = localConv && (
-              (requestedConv && (localConv.title !== requestedConv.title ||
-                localConv.titleManuallySet !== requestedConv.titleManuallySet) &&
-                (!conv.title_manually_set || localConv.titleManuallySet)) ||
-              (pendingTitles.has(conv._id) && serverTitle === DEFAULT_CONVERSATION_TITLE && !conv.title_manually_set)
-            );
+            const title = (conv.title && conv.title.trim())
+              ? conv.title
+              : "New Conversation";
 
             return {
               id: conv._id,
-              title: preserveLocalTitle ? localConv.title : serverTitle,
-              titleManuallySet: preserveLocalTitle ? localConv.titleManuallySet : conv.title_manually_set,
+              title,
               createdAt: new Date(conv.created_at),
               updatedAt: new Date(conv.updated_at),
               // Preserve messages/events when streaming, already loaded, or actively
@@ -1229,7 +1146,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           });
 
           if (activeId && !activeStillExists) {
-            rememberActiveConversation(get().activeConversationId);
+            persistLastActiveConversationId(get().activeConversationId);
             debugLog(`[ChatStore] Active conversation ${activeId.substring(0, 8)} was deleted on another device, switching to first conversation`);
           }
 
@@ -1268,7 +1185,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       //     stale intermediate content to MongoDB. The final save (after streaming
       //     ends) omits this flag so the correct final content is written.
       saveMessagesToServer: async (conversationId: string, options?: { skipNonFinal?: boolean; requireSuccess?: boolean }) => {
-        const storageMode = storageModeForStore();
+        const storageMode = getStorageMode();
         if (storageMode !== 'mongodb') return;
 
         const state = get();
@@ -1405,7 +1322,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       // It merges server data (new messages, events) with local state, so it's safe
       // to call multiple times — it won't lose local-only state like feedback.
       loadMessagesFromServer: async (conversationId: string, options?: { force?: boolean }) => {
-        const storageMode = storageModeForStore();
+        const storageMode = getStorageMode();
         if (storageMode !== 'mongodb') return;
 
         const loadState = messageLoadState.get(conversationId);
@@ -1566,7 +1483,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       },
 
       loadOlderMessagesFromServer: async (conversationId: string) => {
-        if (storageModeForStore() !== 'mongodb') return;
+        if (getStorageMode() !== 'mongodb') return;
 
         const history = get().messageHistory[conversationId];
         if (!history) {
@@ -1691,48 +1608,7 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
       isConversationInputRequired: (conversationId: string) => {
         return get().inputRequiredConversations.has(conversationId);
       },
-  });
-}
-
-const storeImplementation = createChatState();
-
-/** Independent chat state for assistants with their own history lifecycle. */
-export function createEphemeralChatStore() {
-  return create<ChatState>()(createChatState(true));
-}
-
-export type ChatStore = ReturnType<typeof createEphemeralChatStore>;
-
-/** Restore authorized helper history without changing the main chat store. */
-export async function restorePlatformHelperConversation(store: ChatStore, id: string, signal?: AbortSignal) {
-  const before = store.getState().conversations.find((item) => item.id === id);
-  const response = await fetch(`/api/platform/helper/history/${encodeURIComponent(id)}`, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("Could not open this helper conversation.");
-  const saved: {
-    _id: string;
-    title: string;
-    created_at: string;
-    updated_at: string;
-    messages: StoredMessage[];
-  } = await response.json();
-  signal?.throwIfAborted();
-  store.setState((state) => {
-    const current = state.conversations.find((item) => item.id === id);
-    if (state.streamingConversations.has(id) || current !== before) return state;
-    const conversation: Conversation = {
-      id: saved._id,
-      title: saved.title,
-      createdAt: new Date(saved.created_at),
-      updatedAt: new Date(saved.updated_at),
-      messages: deserializeMessages(saved.messages),
-      participants: buildParticipants("platform-helper"),
-      streamEvents: [],
-    };
-    const others = state.conversations.filter((item) => item.id !== id);
-    return { conversations: [conversation, ...others] };
-  });
-  store.getState().setActiveConversation(id);
-}
+});
 
 // Export store with conditional persistence based on storage mode
 export const useChatStore = shouldUseLocalStorage()

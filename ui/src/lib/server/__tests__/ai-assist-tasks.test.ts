@@ -20,7 +20,6 @@ describe("ai-assist-tasks registry", () => {
         "enhance-skill-md",
         "agent-system-prompt",
         "agent-description",
-        "conversation-title",
         "code-snippet",
         "shell-script",
       ]),

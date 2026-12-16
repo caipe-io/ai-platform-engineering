@@ -99,9 +99,7 @@ class CronJobOps:
       body["spec"]["suspend"] = suspend
     if not body["spec"]:
       return
-    self._batch.patch_namespaced_cron_job(
-      name=cronjob_name, namespace=self._settings.namespace, body=body, _request_timeout=(10, 30),
-    )
+    self._batch.patch_namespaced_cron_job(name=cronjob_name, namespace=self._settings.namespace, body=body)
 
   def delete(self, cronjob_name: str) -> None:
     if self._local:
@@ -111,7 +109,6 @@ class CronJobOps:
         name=cronjob_name,
         namespace=self._settings.namespace,
         propagation_policy="Foreground",
-        _request_timeout=(10, 30),
       )
     except ApiException as e:
       if e.status == 404:

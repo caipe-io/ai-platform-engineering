@@ -1,13 +1,10 @@
-import { getConfig } from "@/lib/config";
-
 export type ProductTourId =
   | "workspace"
   | "add-model"
   | "add-mcp"
   | "add-agent"
   | "chat"
-  | "credentials"
-  | "platform-mcp";
+  | "credentials";
 export type TourIcon =
   | "compass"
   | "sparkles"
@@ -36,82 +33,6 @@ export interface ProductTourDefinition {
   icon: TourIcon;
   agentWorkspace?: boolean;
   steps: TourStep[];
-}
-
-export const MCP_SERVERS_TITLE_ID = "mcp-servers-title";
-export const RAG_COLLECTIONS_TITLE_ID = "rag-collections-title";
-const MCP_SERVERS_HREF = "/dynamic-agents?tab=mcp-servers";
-
-export const PLATFORM_HELPER_TARGETS = {
-  "chat-agent-picker": {
-    label: "Choose agent",
-    target: '[data-tour="chat-agent-picker"]',
-    href: "/chat",
-  },
-  "add-agent": {
-    label: "Add agent",
-    target: '[data-tour="add-agent"]',
-    href: "/dynamic-agents",
-  },
-  "platform-default-model": {
-    label: "Platform LLM",
-    target: "#platform-llm",
-    href: "/admin/configuration/defaults",
-  },
-  "platform-helper-toggle": {
-    label: "Show the Helper",
-    target: '[data-tour="platform-helper-toggle"]',
-    href: "/admin/configuration/defaults",
-  },
-  "platform-helper-retention": {
-    label: "Helper chat expiry",
-    target: "#platform-helper-retention-days",
-    href: "/admin/configuration/defaults",
-  },
-  "platform-mcp-client-config": {
-    label: "Client setup",
-    description: "Connect an external client such as Codex, Claude Code, or OpenCode",
-    target: '[data-tour="platform-mcp-client-config"]',
-    href: "/settings/connect",
-  },
-  "mcp-servers": {
-    label: "MCP Servers",
-    target: `#${MCP_SERVERS_TITLE_ID}`,
-    href: MCP_SERVERS_HREF,
-  },
-  "knowledge-bases": {
-    label: "Knowledge Bases",
-    link: "/knowledge-bases",
-    target: '[data-tour="knowledge-bases"]',
-    href: null,
-  },
-  "rag-collections": {
-    label: "Collections",
-    description: "Find, create, and manage RAG collections",
-    target: `#${RAG_COLLECTIONS_TITLE_ID}`,
-    href: "/knowledge-bases/collections",
-  },
-  schedules: {
-    label: "Schedules",
-    link: "/schedules",
-    target: '[data-tour="schedules"]',
-    href: null,
-  },
-} as const;
-
-export type PlatformHelperTargetId = keyof typeof PLATFORM_HELPER_TARGETS;
-
-export function isPlatformHelperTargetId(value: unknown): value is PlatformHelperTargetId {
-  return typeof value === "string" && Object.hasOwn(PLATFORM_HELPER_TARGETS, value);
-}
-
-export function helperNavigationTargets() {
-  return Object.entries(PLATFORM_HELPER_TARGETS).map(([id, target]) => ({
-    id,
-    label: target.label,
-    href: "link" in target ? target.link : target.href,
-    ...("description" in target && { description: target.description }),
-  }));
 }
 
 export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
@@ -250,7 +171,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         eyebrow: "Try it",
         icon: "chat",
         title: "Verify with a conversation",
-        target: PLATFORM_HELPER_TARGETS["chat-agent-picker"].target,
+        target: '[aria-label^="Choose agent"]',
         href: "/chat",
         action: "Open Chat",
         description:
@@ -274,7 +195,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         icon: "server",
         title: "Start a server connection",
         target: '[data-tour="add-mcp"]',
-        href: MCP_SERVERS_HREF,
+        href: "/dynamic-agents?tab=mcp-servers",
         action: "Open MCP Servers",
         description:
           "Choose Add Server, then select a catalog entry or Custom / Blank form.",
@@ -335,10 +256,10 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         eyebrow: "New agent",
         icon: "agent",
         title: "Create an agent for one purpose",
-        target: PLATFORM_HELPER_TARGETS["add-agent"].target,
+        target: '[data-tour="add-agent"]',
         href: "/dynamic-agents?tab=agents",
         action: "Open Agents",
-        get description() { return `Choose Add agent, then Create ${getConfig("appName")} agent to open Agent Builder.`; },
+        description: "Choose Add agent, then Create CAIPE agent to open Agent Builder.",
         points: [
           "Have a working model ready.",
           "Tools are optional for a basic conversation.",
@@ -388,7 +309,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         eyebrow: "First conversation",
         icon: "chat",
         title: "Test the agent you created",
-        target: PLATFORM_HELPER_TARGETS["chat-agent-picker"].target,
+        target: '[aria-label^="Choose agent"]',
         href: "/chat",
         action: "Open Chat",
         description:
@@ -411,7 +332,7 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
         eyebrow: "Pick an agent",
         icon: "agent",
         title: "Choose who you want to work with",
-        target: PLATFORM_HELPER_TARGETS["chat-agent-picker"].target,
+        target: '[aria-label^="Choose agent"]',
         href: "/chat",
         action: "Open Chat",
         description:
@@ -461,37 +382,6 @@ export const PRODUCT_TOURS: Record<ProductTourId, ProductTourDefinition> = {
           "Return to this conversation from your chat history.",
         ],
         expected: "The next response builds on your earlier question.",
-      },
-    ],
-  },
-  "platform-mcp": {
-    title: "Connect an AI client",
-    get description() { return `Use ${getConfig("appName")} from your coding agent.`; },
-    icon: "server",
-    steps: [
-      {
-        eyebrow: "Platform MCP",
-        icon: "server",
-        title: "Connect Codex, Claude Code, or OpenCode",
-        target: '[data-tour="platform-mcp-connect"]',
-        href: "/settings/connect",
-        action: "Open connection setup",
-        get description() { return `Add the ${getConfig("appName")} MCP configuration to your client and sign in through your browser.`; },
-        points: [
-          "Your client refreshes access while the connection is authorized.",
-        ],
-      },
-      {
-        eyebrow: "Check the connection",
-        icon: "chat",
-        get title() { return `Confirm your ${getConfig("appName")} account`; },
-        target: PLATFORM_HELPER_TARGETS["platform-mcp-client-config"].target,
-        href: PLATFORM_HELPER_TARGETS["platform-mcp-client-config"].href,
-        action: "Open client configuration",
-        get description() { return `Restart the client and ask which ${getConfig("appName")} account it is connected as.`; },
-        points: [
-          "Paste the review command into the platform helper to apply a proposed change.",
-        ],
       },
     ],
   },
