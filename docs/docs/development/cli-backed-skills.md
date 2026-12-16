@@ -115,8 +115,7 @@ Run it locally:
 
 ```bash
 cd docs/docs/development
-uv venv && uv pip install "fastmcp==3.4.10"
-python examples/cli-mcp-wrapper/test_server.py
+uv run --with "fastmcp==3.4.10" python examples/cli-mcp-wrapper/test_server.py
 ```
 
 `test_server.py` starts the server over HTTP, lists its tools, resolves a real name, and checks that `-h`, `example.com; id`, `a b.example.com` and `$(id).example.com` are rejected. Output from the run for this page:
@@ -165,7 +164,7 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
 
 Typed inputs come from the Python signature; the result is the returned dict.
 
-:::caution Access
+:::caution[Access]
 The Add Server form has no visibility or team field, so a server registered in the UI is owner-private. Where private resources are enforced, the platform's authorization layer can deny it, and the agent loads no tools from it (`MCP tool access denied`, or `loaded 0 tools from 0/1 MCP servers` in the dynamic-agents log). If that happens, check the server's access grants with your administrator before debugging the wrapper.
 :::
 
