@@ -36,10 +36,11 @@ it("offers no apply action while RAG writes are active", async () => {
   expect(screen.queryByRole("button", { name: "Start migration" })).not.toBeInTheDocument();
 });
 
-it("requires both confirmations, polls only while running, and shows verified cutover instructions", async () => {
+it("requires a successful drain and external backup confirmation, polls only while running, and shows verified cutover instructions", async () => {
   jest.useFakeTimers();
   mockFetch
-    .mockResolvedValueOnce(response({ state: "ready", writes_paused: true }))
+    .mockResolvedValueOnce(response({ state: "ready", writes_paused: true, drained: false }))
+    .mockResolvedValueOnce(response({ state: "ready", writes_paused: true, drained: true }, 202))
     .mockResolvedValueOnce(response({ state: "running", writes_paused: true, stage: "import" }, 202))
     .mockResolvedValueOnce(response({ state: "verified", writes_paused: true, verified_records: 5 }));
 
@@ -49,15 +50,18 @@ it("requires both confirmations, polls only while running, and shows verified cu
   await act(async () => { await jest.advanceTimersByTimeAsync(4_000); });
   expect(mockFetch).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(screen.getByRole("checkbox", { name: /stopped all legacy RAG writers/ }));
+  expect(screen.getByRole("checkbox", { name: /readable external backup/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Drain legacy RAG" }));
+  expect(await screen.findByText(/Drain check passed/)).toBeInTheDocument();
+  expect(mockFetch).toHaveBeenNthCalledWith(2, endpoint, expect.objectContaining({ body: JSON.stringify({ action: "drain" }) }));
   expect(start).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: /readable external backup/ }));
   expect(start).toBeEnabled();
   fireEvent.click(start);
   expect(await screen.findByText("Copying records into MongoDB.")).toBeInTheDocument();
-  expect(mockFetch).toHaveBeenNthCalledWith(2, endpoint, expect.objectContaining({
+  expect(mockFetch).toHaveBeenNthCalledWith(3, endpoint, expect.objectContaining({
     method: "POST",
-    body: JSON.stringify({ legacy_writers_stopped: true, backup_verified: true }),
+    body: JSON.stringify({ backup_verified: true }),
   }));
 
   await act(async () => { await jest.advanceTimersByTimeAsync(2_000); });
@@ -67,8 +71,27 @@ it("requires both confirmations, polls only while running, and shows verified cu
   expect(screen.getByText("rag-stack.rag-redis.enabled=false")).toBeInTheDocument();
   expect(screen.getByText("caipe-redis")).toBeInTheDocument();
   await act(async () => { await jest.advanceTimersByTimeAsync(4_000); });
-  expect(mockFetch).toHaveBeenCalledTimes(3);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
   unmount();
+});
+
+it("pauses live RAG and shows queued work separately while active work drains", async () => {
+  jest.useFakeTimers();
+  const live = { state: "not_needed", writes_paused: false, maintenance: { paused: false } } as const;
+  const paused = { paused: true, writers: 0, claims: 0, commands: 0, jobs: 1, queued: 2 } as const;
+  mockFetch
+    .mockResolvedValueOnce(response(live))
+    .mockResolvedValueOnce(response({ ...live, maintenance: paused }, 202))
+    .mockResolvedValueOnce(response({ ...live, maintenance: { ...paused, jobs: 0 } }))
+    .mockResolvedValueOnce(response(live, 202));
+  render(<RagStorageMigrationCard showMaintenance />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause and drain RAG" }));
+  expect(await screen.findByText(/Draining.*active jobs 1/)).toBeInTheDocument();
+  await act(async () => { await jest.advanceTimersByTimeAsync(2_000); });
+  expect(screen.getByText(/Drained.*queued commands 2/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resume RAG writes" }));
+  expect(await screen.findByRole("button", { name: "Pause and drain RAG" })).toBeEnabled();
+  expect(mockFetch).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ body: JSON.stringify({ action: "resume" }) }));
 });
 
 it("restores running progress from the server and keeps polling after a transient status error", async () => {
@@ -102,13 +125,12 @@ it("allows a status refresh after an unavailable RAG server recovers", async () 
 it("requires fresh confirmations when an accepted attempt loses its HTTP response and later fails", async () => {
   jest.useFakeTimers();
   mockFetch
-    .mockResolvedValueOnce(response({ state: "ready", writes_paused: true }))
+    .mockResolvedValueOnce(response({ state: "ready", writes_paused: true, drained: true }))
     .mockRejectedValueOnce(new Error("response unavailable"))
     .mockResolvedValueOnce(response({ state: "running", writes_paused: true }))
     .mockResolvedValueOnce(response({ state: "failed", writes_paused: true, failure_code: "interrupted" }));
   const { unmount } = render(<RagStorageMigrationCard />);
   const start = await screen.findByRole("button", { name: "Start migration" });
-  fireEvent.click(screen.getByRole("checkbox", { name: /stopped all legacy RAG writers/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /readable external backup/ }));
   fireEvent.click(start);
   expect(await screen.findByText("Migration is running.")).toBeInTheDocument();
@@ -116,4 +138,28 @@ it("requires fresh confirmations when an accepted attempt loses its HTTP respons
   await act(async () => { await jest.advanceTimersByTimeAsync(2_000); });
   expect(screen.getByRole("button", { name: "Retry migration" })).toBeDisabled();
   unmount();
+});
+
+it("shows record and list progress, stops the displayed run and requires backup confirmation to resume", async () => {
+  const run_id = "a".repeat(32);
+  mockFetch.mockResolvedValueOnce(response({
+    state: "running", writes_paused: true, stage: "import", run_id,
+    progress: { completed: 2, total: 8, entries: 50, size: 70 },
+    activity: [{ name: "snapshot", at: "2026-01-02T03:04:05Z" }],
+  })).mockResolvedValueOnce(response({ state: "stopped", writes_paused: true, drained: true }, 202))
+    .mockResolvedValueOnce(response({ state: "running", stage: "snapshot", writes_paused: true }, 202));
+  render(<RagStorageMigrationCard />);
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "2");
+  expect(screen.getByText("25%")).toBeInTheDocument();
+  expect(screen.getByText(/50 of 70 entries/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Migration activity"));
+  expect(screen.getByText("Opening source snapshot")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Stop migration" }));
+  const resume = await screen.findByRole("button", { name: "Resume migration" });
+  expect(mockFetch.mock.calls[1][1].body).toBe(JSON.stringify({ action: "stop", run_id }));
+  expect(resume).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(resume);
+  await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(3));
+  expect(mockFetch.mock.calls[2][1].body).toBe(JSON.stringify({ backup_verified: true }));
 });

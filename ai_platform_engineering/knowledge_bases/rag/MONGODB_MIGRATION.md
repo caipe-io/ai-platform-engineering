@@ -49,6 +49,29 @@ Expired claimed commands fail their jobs and require explicit retry. Unclaimed
 commands remain queued across restarts. Preview results expire after five
 minutes; reads enforce expiration before asynchronous TTL cleanup.
 
+## Pause a running MongoDB deployment
+
+Once **all** RAG replicas run a version with maintenance support, an organization
+admin can open **Admin → Platform → RAG** and choose **Pause and drain RAG**.
+The shared MongoDB gate stops new mutations, command claims, scheduled reloads,
+cleanup and ontology runs. Admitted work keeps its leases and can finish.
+Heartbeats remain available without changing ingestor metadata. New requests
+that would mutate state return HTTP 503.
+
+Watch the writer, claimed command, datasource lease and active job counts.
+They can overlap. **Drained** means all four counts are zero. Queued commands
+wait for **Resume RAG writes**. Expired leases are recovered as failed work.
+Investigate stuck jobs before intervening. If manual termination is necessary,
+isolate traffic, resume, terminate only confirmed abandoned jobs through the
+job API and drain again. The pause survives restarts and applies to all
+upgraded consumers sharing this database. It cannot stop external processes,
+older binaries or an already dispatched external database operation.
+
+A deployment pause (`RAG_WRITES_PAUSED=true`) takes precedence. Ingestors
+wait for a rollout with writes enabled before registering their first
+heartbeat. The admin control cannot override that pause or activate an
+unverified import.
+
 ## Prepare the CLI environment
 
 Use a virtual environment with `common[migration]` installed. The Redis client
@@ -78,19 +101,33 @@ protected database backups. Do not commit snapshots.
    (`rag-redis.enabled=true` for the standalone RAG chart),
    `global.rag.writesPaused=true`, and the target MongoDB configuration. Set
    `global.rag.redisMigration.enabled=true` for the UI workflow. Keep old
-   producers stopped and keep normal traffic paused. Restart ingestors
-   after verification if their paused startup blocked the first heartbeat.
+   producers stopped and keep normal traffic paused. Redis-backed releases
+   without the admin gate require stopping their processes externally.
 4. Verify `helm get manifest` for this retained release contains
    `helm.sh/resource-policy: keep` on the legacy Redis PVC. A live PVC patch
    alone is insufficient: Helm must record the retention annotation in an
    installed release **before** a later upgrade disables the dependency.
-5. In **Admin → Security → Access operations → Migrations**, open **RAG
-   storage migration**, confirm that the legacy writers are stopped and the
-   external backup is verified, then select **Migrate**. The RAG service saves
-   a private copy of the source snapshot in the target database, imports it,
-   and verifies the result while writes stay paused. The card shows progress
-   and keeps the result after a reload. For a
-   command-line cutover, use the procedure below.
+5. Under **Admin → Platform → RAG** or **Admin → Security → Access operations
+   → Migrations**, open **RAG storage migration**. Choose **Drain legacy RAG**.
+   The check briefly pauses writes on the dedicated legacy Redis service,
+   rejects other connected clients or active jobs and records a digest. It
+   requires Redis permission for `CLIENT LIST`, `CLIENT PAUSE WRITE` and
+   `CLIENT UNPAUSE`. Disconnect inspection tools too. Keep producers stopped
+   throughout cutover because a disconnected client can reconnect later.
+   If jobs remain active, finish them on the old service or explicitly
+   terminate abandoned jobs there and refresh the external backup.
+   Confirm the readable external backup and choose **Start migration**.
+   The server checks the source again and compares digests before saving a
+   private copy of the snapshot, importing and verifying it. If the source
+   changed, repeat the drain and verify a fresh backup.
+
+   Monitor progress and stage logs on the card. Stop requests are cooperative.
+   Wait for the current operation to stop before resuming. Keep writes paused
+   and retain the backup. Resume uses the sealed snapshot when available.
+   Stable snapshots resume at the last durable record checkpoint. If records
+   have expiration deadlines, the import replays from the start because the
+   set of live records can change. Stopping never deletes imported state.
+   The CLI alternative follows below.
 6. After verification, remove the maintenance gate and restart the server,
    ingestors, and ontology agent. Confirm datasource ownership, jobs, preview,
    periodic/manual reload, and ontology behavior. Retain the original Redis

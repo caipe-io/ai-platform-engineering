@@ -298,9 +298,11 @@ async def periodic_cleanup_task():
       await asyncio.sleep(clean_up_interval)
       if rag_writes_paused():
         continue
-      logger.info("Running periodic cleanup...")
-
-      await run_safe_bulk_cleanup()
+      async with redis_client.admit_writer() as allowed:
+        if not allowed:
+          continue
+        logger.info("Running periodic cleanup...")
+        await run_safe_bulk_cleanup()
 
       # Update last cleanup timestamp
       last_cleanup_timestamp = int(time.time())
@@ -484,8 +486,10 @@ async def combined_lifespan(app: FastAPI):
 
       # Seed default configs if not already present in MongoDB
       if not rag_writes_paused() and not await metadata_storage.get_mcp_builtin_config():
-        await metadata_storage.store_mcp_builtin_config(MCPBuiltinToolsConfig())
-        logger.info("Seeded default MCPBuiltinToolsConfig")
+        async with redis_client.admit_writer() as allowed:
+          if allowed:
+            await metadata_storage.store_mcp_builtin_config(MCPBuiltinToolsConfig())
+            logger.info("Seeded default MCPBuiltinToolsConfig")
 
       # Initialize MCP server tools
       agent_tools = AgentTools(
@@ -583,8 +587,17 @@ async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], 
     return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
   token = request.headers.get("X-RAG-Claim-Token")
   source_id = request.headers.get("X-RAG-Datasource-ID")
-  if not token:
-    return await call_next(request)
+  # Only an existing worker's callbacks can finish under its datasource lease.
+  callback = request.url.path in {"/v1/job", "/v1/ingest", "/v1/datasource"} or request.url.path.startswith("/v1/job/")
+  if not token or (request.method != "GET" and not callback):
+    if redis_client is None or request.method not in {"POST", "PUT", "PATCH", "DELETE"} or request.url.path in {
+      "/v1/ingestor/heartbeat", "/v1/query", "/v1/jobs/batch",
+    }:
+      return await call_next(request)
+    async with redis_client.admit_writer() as allowed:
+      if not allowed:
+        return JSONResponse(status_code=503, content={"detail": "RAG is draining for maintenance"})
+      return await call_next(request)
   if not source_id or redis_client is None:
     return JSONResponse(status_code=409, content={"detail": "Ingestion claim is unavailable"})
   try:
@@ -655,14 +668,24 @@ async def start_redis_migration(
     confirmation = await request.json()
   except ValueError:
     confirmation = None
-  if not (
-    isinstance(confirmation, dict)
-    and confirmation.keys() == {"legacy_writers_stopped", "backup_verified"}
-    and all(acknowledgment is True for acknowledgment in confirmation.values())
-  ):
-    raise HTTPException(status_code=422, detail="Confirm that legacy writers are stopped and the external backup is verified")
   try:
-    result = await migration.start(user.subject)
+    if confirmation == {"action": "pause"} or confirmation == {"action": "resume"}:
+      result = await migration.maintenance(user.subject, confirmation["action"] == "pause")
+      if "maintenance" not in result:
+        raise HTTPException(status_code=409, detail="Deployment maintenance takes precedence")
+      return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
+    if isinstance(confirmation, dict) and confirmation.keys() == {"action", "run_id"} and confirmation["action"] == "stop":
+      run_id = confirmation["run_id"]
+      if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+        raise HTTPException(status_code=422, detail="Invalid migration run")
+      result = await migration.stop(run_id, user.subject)
+      return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
+    if confirmation == {"action": "drain"}:
+      result = await migration.start(user.subject, drain=True)
+    elif isinstance(confirmation, dict) and confirmation.keys() == {"backup_verified"} and confirmation["backup_verified"] is True:
+      result = await migration.start(user.subject)
+    else:
+      raise HTTPException(status_code=422, detail="Choose a maintenance action or confirm the external backup")
   except PyMongoError:
     raise HTTPException(status_code=503, detail="Migration service is unavailable") from None
   if result["state"] not in {"running", "verified", "live"}:
@@ -1152,8 +1175,11 @@ async def ping_ingestor(ingestor_ping: IngestorPingRequest, user: UserContext = 
   logger.info(f"Received heartbeat from ingestor: name={ingestor_ping.ingestor_name} type={ingestor_ping.ingestor_type} (by {user.email})")
   ingestor_id = generate_ingestor_id(ingestor_ping.ingestor_name, ingestor_ping.ingestor_type)
   ingestor_info = IngestorInfo(ingestor_id=ingestor_id, ingestor_type=ingestor_ping.ingestor_type, ingestor_name=ingestor_ping.ingestor_name, description=ingestor_ping.description, metadata=ingestor_ping.metadata, last_seen=int(time.time()))
-  await metadata_storage.store_ingestor_info(ingestor_info=ingestor_info)
-  return IngestorPingResponse(ingestor_id=ingestor_id, message="Ingestor heartbeat registered", max_documents_per_ingest=max_documents_per_ingest)
+  async with redis_client.admit_writer() as allowed:
+    if allowed:
+      await metadata_storage.store_ingestor_info(ingestor_info=ingestor_info)
+  message = "Ingestor heartbeat registered" if allowed else "RAG maintenance is enabled"
+  return IngestorPingResponse(ingestor_id=ingestor_id, message=message, max_documents_per_ingest=max_documents_per_ingest)
 
 
 @app.delete("/v1/ingestor/delete")

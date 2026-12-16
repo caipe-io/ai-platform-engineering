@@ -14,7 +14,7 @@ jest.mock("@/lib/rag-source-ingestion.server", () => ({ getRagServerUrl: () => "
 
 const session = { authMethod: "session", principalType: "oidc_user", sub: "example-admin", accessToken: "example-access-token" } as const;
 const user = { email: "admin@example.test", name: "Example Admin", role: "admin" };
-const validConfirmation = { legacy_writers_stopped: true, backup_verified: true };
+const validConfirmation = { backup_verified: true };
 const upstreamUrl = "https://rag.example.test/v1/admin/migrations/redis-to-mongo";
 const mockRequireMigrationAdmin = jest.mocked(requireMigrationAdmin);
 const mockFetch = jest.fn();
@@ -90,7 +90,7 @@ it("treats older RAG images as unconfigured and skips RAG when disabled", async 
   expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
-it("requires both literal confirmations and a JSON request", async () => {
+it("requires a literal backup confirmation and a JSON request", async () => {
   expect((await POST(request({ legacy_writers_stopped: true, backup_verified: "true" }))).status).toBe(400);
   expect((await POST(request(validConfirmation, "text/plain"))).status).toBe(415);
   expect(mockFetch).not.toHaveBeenCalled();
@@ -101,7 +101,8 @@ it("forwards only approved confirmation fields and returns an accepted migration
     state: "running", writes_paused: true, stage: "snapshot", snapshot_path: "example-secret",
   }, { status: 202 }));
 
-  const result = await POST(request({ ...validConfirmation, redis_url: "example-untrusted" }));
+  expect((await POST(request({ ...validConfirmation, redis_url: "example-untrusted" }))).status).toBe(400);
+  const result = await POST(request(validConfirmation));
   expect(result.status).toBe(202);
   expect(await result.json()).toEqual({
     success: true,
@@ -111,6 +112,17 @@ it("forwards only approved confirmation fields and returns an accepted migration
     method: "POST",
     body: JSON.stringify(validConfirmation),
   }));
+});
+
+it.each(["pause", "resume", "drain"])("passes only a single approved %s action", async (action) => {
+  mockFetch.mockResolvedValue(Response.json({
+    state: "live", writes_paused: false, maintenance: { paused: false, actor: "private" },
+  }, { status: 202 }));
+  expect((await POST(request({ action, backup_verified: true }))).status).toBe(400);
+  const result = await POST(request({ action }));
+  expect(result.status).toBe(202);
+  expect((await result.json()).data.maintenance).toEqual({ paused: false });
+  expect(mockFetch).toHaveBeenCalledWith(upstreamUrl, expect.objectContaining({ body: JSON.stringify({ action }) }));
 });
 
 it("redacts upstream rejections and connection errors", async () => {
@@ -125,4 +137,22 @@ it("redacts upstream rejections and connection errors", async () => {
   expect(unavailable.status).toBe(503);
   expect(unavailable.headers.get("Cache-Control")).toBe("private, no-store");
   expect(await unavailable.text()).not.toContain("example-secret");
+});
+
+it("only forwards a scoped stop and returns safe activity and counts", async () => {
+  const run_id = "a".repeat(32);
+  expect((await POST(request({ action: "stop" }))).status).toBe(400);
+  expect((await POST(request({ action: "stop", run_id: { $ne: null } }))).status).toBe(400);
+  expect(mockFetch).not.toHaveBeenCalled();
+  const progress = { completed: 10, total: 50, entries: 0, size: 0 };
+  mockFetch.mockResolvedValue(Response.json({
+    state: "running", writes_paused: true, stopping: true, run_id, progress: { ...progress, raw: "private" },
+    activity: [{ name: "stopping", at: "2026-01-01T00:00:00Z", details: "private" }, { name: "private", at: "2026-01-01T00:00:00Z" }],
+  }, { status: 202 }));
+  const result = await POST(request({ action: "stop", run_id }));
+  expect(mockFetch.mock.calls[0][1].body).toBe(JSON.stringify({ action: "stop", run_id }));
+  expect((await result.json()).data).toEqual({
+    state: "running", writes_paused: true, stopping: true, run_id, progress,
+    activity: [{ name: "stopping", at: "2026-01-01T00:00:00.000Z" }],
+  });
 });

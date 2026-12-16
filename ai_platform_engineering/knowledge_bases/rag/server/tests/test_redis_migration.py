@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -19,7 +21,7 @@ from server import rbac, redis_migration, restapi
 
 PATH = redis_migration.REDIS_MIGRATION_PATH
 HEADERS = {"Authorization": "Bearer example"}
-CONFIRMATION = {"legacy_writers_stopped": True, "backup_verified": True}
+CONFIRMATION = {"backup_verified": True}
 
 
 @pytest.fixture
@@ -56,6 +58,46 @@ def test_status_and_start_only_allow_authenticated_org_admin_during_maintenance(
   assert client.put(PATH, headers=HEADERS, json=CONFIRMATION).status_code == 503
 
 
+def test_drain_and_resume_require_human_admin_and_respect_deployment_gate(api) -> None:
+  client, _, authorize, runner = api
+  for action in ["drain", "pause", "resume"]:
+    assert client.post(PATH, json={"action": action}).status_code == 401
+  authorize.assert_not_awaited()
+  assert client.post(PATH, headers=HEADERS, json={"action": "drain"}).status_code == 202
+  runner.start.assert_awaited_once_with("primary", drain=True)
+  runner.maintenance.return_value = {"state": "blocked", "writes_paused": True}
+  assert client.post(PATH, headers=HEADERS, json={"action": "resume"}).status_code == 409
+  runner.maintenance.assert_awaited_once_with("primary", False)
+  runner.maintenance.return_value = {"state": "live", "writes_paused": False, "maintenance": {"paused": True}}
+  assert client.post(PATH, headers=HEADERS, json={"action": "pause"}).status_code == 202
+  runner.maintenance.assert_awaited_with("primary", True)
+
+
+def test_legacy_drain_rejects_other_clients_and_changed_data(monkeypatch: pytest.MonkeyPatch) -> None:
+  async def scenario() -> None:
+    runner = redis_migration.RedisMigration(AsyncMock())
+    runner._update = AsyncMock()
+    legacy = AsyncMock()
+    legacy.client_list.return_value = [{}, {}]
+    monkeypatch.setenv("RAG_LEGACY_REDIS_URL", "redis://example.test")
+    monkeypatch.setattr(redis_migration.Redis, "from_url", lambda *_args, **_kwargs: legacy)
+    with pytest.raises(redis_migration.MigrationFailure, match="legacy_clients_connected"):
+      await runner._read_legacy("test")
+    legacy.execute_command.assert_not_awaited()
+    legacy.aclose.assert_awaited_once()
+    legacy.client_list.side_effect = [[{}], [{}, {}]]
+    with pytest.raises(redis_migration.MigrationFailure, match="legacy_clients_connected"):
+      await runner._read_legacy("test")
+    legacy.execute_command.assert_awaited_with("CLIENT", "UNPAUSE")
+    runner._read_legacy = AsyncMock(return_value=[])
+    monkeypatch.setattr(redis_migration, "AsyncGridFSBucket", lambda *_args, **_kwargs: AsyncMock())
+    with pytest.raises(redis_migration.MigrationFailure, match="source_changed"):
+      await runner._snapshot({"owner": "test", "drain_digest": "changed"}, False)
+    runner._update.assert_awaited_with("test", drain_digest=None, snapshot_id=None)
+
+  asyncio.run(scenario())
+
+
 def test_migration_rejects_missing_token_service_accounts_and_unsafe_bypass(api, monkeypatch: pytest.MonkeyPatch) -> None:
   client, user, authorize, runner = api
   monkeypatch.setenv("CAIPE_UNSAFE_RBAC_BYPASS", "true")
@@ -84,7 +126,7 @@ def test_unpaused_unverified_server_blocks_ordinary_writes_and_reports_pause_req
 
 
 @pytest.mark.parametrize("body", [{}, {"legacy_writers_stopped": 1, "backup_verified": True}, {**CONFIRMATION, "redis_url": "private-input"}])
-def test_migration_confirmation_requires_two_explicit_booleans_without_echoing_input(api, body: dict) -> None:
+def test_migration_rejects_extra_fields_without_echoing_input(api, body: dict) -> None:
   client, _, _, runner = api
   response = client.post(PATH, headers=HEADERS, json=body)
   assert response.status_code == 422
@@ -105,37 +147,108 @@ def test_migration_reports_not_needed_only_for_live_destination_without_digest(m
   assert "digest" not in result
 
 
-@pytest.mark.skipif(
+requires_databases = pytest.mark.skipif(
   not os.getenv("RAG_TEST_MONGODB_URI") or not os.getenv("RAG_TEST_REDIS_URL"),
   reason="Set isolated RAG_TEST_MONGODB_URI and RAG_TEST_REDIS_URL to test Redis cutover",
 )
-def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+
+
+@asynccontextmanager
+async def isolated_cutover(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[MongoStorage, Redis]]:
+  client = AsyncMongoClient(os.environ["RAG_TEST_MONGODB_URI"], tz_aware=True, retryWrites=False)
+  database = f"rag_migration_test_{uuid4().hex}"
+  storage = MongoStorage(client[database], client=client)
+  legacy = Redis.from_url(os.environ["RAG_TEST_REDIS_URL"])
+  monkeypatch.setenv("RAG_LEGACY_REDIS_URL", os.environ["RAG_TEST_REDIS_URL"])
+  monkeypatch.setenv("RAG_REDIS_MIGRATION_ENABLED", "true")
+  monkeypatch.setenv("RAG_WRITES_PAUSED", "true")
+  try:
+    await storage.setup(runtime=False)
+    yield storage, legacy
+  finally:
+    await legacy.aclose()
+    await client.drop_database(database)
+    await storage.aclose()
+
+
+@requires_databases
+def test_cooperative_stop_and_resume_from_sealed_checkpoint(monkeypatch: pytest.MonkeyPatch) -> None:
   async def scenario() -> None:
-    client = AsyncMongoClient(os.environ["RAG_TEST_MONGODB_URI"], tz_aware=True, retryWrites=False)
-    database = f"rag_migration_test_{uuid4().hex}"
-    storage = MongoStorage(client[database], client=client)
-    legacy = Redis.from_url(os.environ["RAG_TEST_REDIS_URL"])
-    monkeypatch.setenv("RAG_LEGACY_REDIS_URL", os.environ["RAG_TEST_REDIS_URL"])
-    monkeypatch.setenv("RAG_REDIS_MIGRATION_ENABLED", "true")
-    monkeypatch.setenv("RAG_WRITES_PAUSED", "true")
+    async with isolated_cutover(monkeypatch) as (storage, legacy):
+      first, second = redis_migration.RedisMigration(storage), redis_migration.RedisMigration(storage)
+      keys = ["rag/datasource:primary", "rag/datasource:secondary"]
+      original = redis_migration.import_snapshot
+      checkpoint, proceed = asyncio.Event(), asyncio.Event()
+
+      async def interrupt(*args, **kwargs) -> None:
+        report = kwargs["progress"]
+
+        async def report_first(done: int, total: int, entries: int, size: int) -> None:
+          # Make the first durable progress report land between the two writes.
+          if done == 1:
+            await report(done, total, entries, size)
+            checkpoint.set()
+            await proceed.wait()
+
+        await original(*args, **{**kwargs, "progress": report_first})
+
+      try:
+        await legacy.mset(dict.fromkeys(keys, "original"))
+        await legacy.aclose()
+        await first.start("primary", drain=True)
+        await asyncio.gather(*first.tasks)
+        monkeypatch.setattr(redis_migration, "import_snapshot", interrupt)
+        run = await first.start("primary")
+        await asyncio.wait_for(checkpoint.wait(), 10)
+        assert not (await second.stop(uuid4().hex, "admin"))["stopping"]
+        assert (await second.stop(run["run_id"], "admin"))["stopping"]
+        proceed.set()
+        await asyncio.gather(*first.tasks)
+        state = await second.status()
+        assert state["state"] == "stopped" and state["writes_paused"] and state["progress"]["completed"] == 1
+        assert await storage.db.rag_datasources.count_documents({}) == 1
+        await legacy.set(keys[1], "changed")
+        monkeypatch.setattr(redis_migration, "import_snapshot", original)
+        await second.start("secondary")
+        await asyncio.gather(*second.tasks)
+        verified = await second.status()
+        assert verified["state"] == "verified" and verified["verified_records"] == 2
+        assert await storage.get(keys[1]) == "original"
+      finally:
+        await first.close()
+        await second.close()
+        await legacy.delete(*keys)
+
+  asyncio.run(scenario())
+
+
+@requires_databases
+def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+  async def run(storage: MongoStorage, legacy: Redis) -> None:
     key = "rag/datasource:primary"
     active_job = "job:active"
     initial = json.dumps({"datasource_id": "primary", "name": "Original"})
     original_verify = redis_migration.verify_snapshot
     first, second = redis_migration.RedisMigration(storage), redis_migration.RedisMigration(storage)
     try:
-      await storage.setup(runtime=False)
       await legacy.set(key, initial)
       await legacy.hset(active_job, mapping={"status": "in_progress"})
-      assert (await first.start("primary"))["state"] == "running"
+      await legacy.aclose()
+      assert (await first.start("primary"))["drained"] is False
+      assert (await first.start("primary", drain=True))["state"] == "running"
       await asyncio.gather(*first.tasks)
       assert (await first.status())["failure_code"] == "active_legacy_jobs"
       # Once the snapshot attempt finishes, an operator can drain the legacy
       # job without needing to wait for the bounded write pause to expire.
       await asyncio.wait_for(legacy.delete(active_job), timeout=2)
+      await legacy.aclose()
+      assert (await first.status())["active_jobs"] == 1
+      assert (await first.start("primary", drain=True))["state"] == "running"
+      await asyncio.gather(*first.tasks)
+      assert (await first.status())["drained"] is True
       first_verification = AsyncMock(side_effect=ValueError("internal-data"))
       monkeypatch.setattr(redis_migration, "verify_snapshot", first_verification)
-      assert (await first.status())["state"] == "failed"
+      assert (await first.status())["state"] == "ready"
       responses = await asyncio.gather(first.start("primary"), second.start("secondary"))
       assert all(response["state"] == "running" for response in responses)
       assert len(first.tasks | second.tasks) == 1
@@ -162,8 +275,55 @@ def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypat
       await second.close()
       await legacy.execute_command("CLIENT", "UNPAUSE")
       await legacy.delete(key, active_job)
-      await legacy.aclose()
-      await client.drop_database(database)
-      await storage.aclose()
+
+  async def scenario() -> None:
+    async with isolated_cutover(monkeypatch) as (storage, legacy):
+      await run(storage, legacy)
+
+  asyncio.run(scenario())
+
+
+def test_stop_is_admin_only_and_targets_a_specific_run(api) -> None:
+  client, _, authorize, runner = api
+  run_id = uuid4().hex
+  runner.stop.return_value = {"state": "running", "stopping": True, "writes_paused": True}
+  body = {"action": "stop", "run_id": run_id}
+  assert client.post(PATH, json=body).status_code == 401
+  assert client.post(PATH, headers=HEADERS, json={**body, "run_id": {"$ne": None}}).status_code == 422
+  authorize.return_value = False
+  assert client.post(PATH, headers=HEADERS, json=body).status_code == 403
+  runner.stop.assert_not_awaited()
+  authorize.return_value = True
+  assert client.post(PATH, headers=HEADERS, json=body).status_code == 202
+  runner.stop.assert_awaited_once_with(run_id, "primary")
+
+
+def test_stop_at_list_checkpoint_and_resume_without_skipping_incomplete_record() -> None:
+  async def scenario() -> None:
+    storage = AsyncMock()
+    records = [
+      {"key": "job:a", "type": "hash", "value": {"status": "completed"}},
+      {"key": "job:a:errors", "type": "list", "value": ["error"] * 101},
+    ]
+    state = storage.db.rag_migration_state
+    state.find_one.return_value = {
+      "digest": redis_migration.snapshot_digest(records), "phase": "importing", "import_source": "admin_ui",
+    }
+    progress = []
+
+    async def stop_after_batch(done: int, total: int, entries: int, size: int) -> None:
+      progress.append((done, total, entries, size))
+      if entries == 50:
+        raise redis_migration.StopRequested()
+
+    with pytest.raises(redis_migration.StopRequested):
+      await redis_migration.import_snapshot(storage, records, import_source="admin_ui", progress=stop_after_batch)
+    assert progress[-1] == (1, 2, 50, 101)
+    state.update_one.assert_not_awaited()
+    assert storage.db.rag_job_errors.replace_one.await_count == 50
+    await redis_migration.import_snapshot(storage, records, import_source="admin_ui", resume_after=progress[-1][0])
+    storage.db.rag_jobs.replace_one.assert_awaited_once()
+    assert storage.db.rag_job_errors.replace_one.await_count == 151
+    state.update_one.assert_awaited_once()
 
   asyncio.run(scenario())

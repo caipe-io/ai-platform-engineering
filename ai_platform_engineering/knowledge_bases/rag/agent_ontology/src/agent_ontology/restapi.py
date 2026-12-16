@@ -48,6 +48,12 @@ agent: OntologyAgent = OntologyAgent(
 )
 
 
+async def run_ontology() -> None:
+  async with redis_client.admit_writer() as allowed:
+    if allowed:
+      await agent.process_and_evaluate_all()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
   await redis_client.setup()
@@ -56,7 +62,7 @@ async def lifespan(_: FastAPI):
     logger.warning("Automatic heuristics processing and evaluation is disabled, heuristics will be updated only on demand (via REST endpoints)")
   else:
     logger.info("Running the ontology agent periodically every %s seconds ...", SYNC_INTERVAL)
-    scheduler.add_job(agent.process_and_evaluate_all, trigger=IntervalTrigger(seconds=SYNC_INTERVAL))
+    scheduler.add_job(run_ontology, trigger=IntervalTrigger(seconds=SYNC_INTERVAL))
     scheduler.start()
 
   try:
@@ -81,9 +87,12 @@ app = FastAPI(title="Ontology Agent Admin Server", lifespan=lifespan)
 
 @app.middleware("http")
 async def maintenance_gate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-  if os.getenv("RAG_WRITES_PAUSED", "false").lower() == "true" and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-    return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
-  return await call_next(request)
+  if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+    return await call_next(request)
+  async with redis_client.admit_writer() as allowed:
+    if not allowed:
+      return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
+    return await call_next(request)
 
 
 async def get_rc_manager_with_latest_ontology() -> RelationCandidateManager | None:
@@ -314,7 +323,7 @@ async def regenerate_ontology(background_tasks: BackgroundTasks):
   logger.warning("Regenerating ontology graph")
   if agent.is_busy:
     return JSONResponse(status_code=400, content={"message": "Heuristics processing is in progress"})
-  background_tasks.add_task(agent.process_and_evaluate_all)
+  background_tasks.add_task(run_ontology)
   return JSONResponse(status_code=200, content={"message": "Submitted"})
 
 

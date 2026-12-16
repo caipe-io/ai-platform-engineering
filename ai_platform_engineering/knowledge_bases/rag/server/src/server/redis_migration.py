@@ -16,7 +16,7 @@ from gridfs.errors import GridFSError, NoFile
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from common.migrations.redis_to_mongo import Redis, import_snapshot, require_drained_jobs, snapshot_redis, verify_snapshot
+from common.migrations.redis_to_mongo import Redis, import_snapshot, snapshot_digest, snapshot_redis, verify_snapshot
 from common.mongo_storage import MongoStorage, utcnow
 
 REDIS_MIGRATION_PATH = "/v1/admin/migrations/redis-to-mongo"
@@ -29,6 +29,14 @@ logger = logging.getLogger(__name__)
 
 class MigrationFailure(RuntimeError):
   """Report an allowlisted failure without returning backend details."""
+
+
+class StopRequested(Exception):
+  """Stop at a safe checkpoint while keeping the snapshot and write gate."""
+
+
+def event(name: str) -> dict:
+  return {"$push": {"activity": {"$each": [{"name": name, "at": utcnow().isoformat()}], "$slice": -16}}}
 
 
 class RedisMigration:
@@ -46,9 +54,14 @@ class RedisMigration:
     migration = await self.states.find_one({"_id": MIGRATION_ID}) or {}
     phase = migration.get("phase")
     if phase in {"verified", "live"}:
+      if phase == "live" and not writes_paused:
+        result["maintenance"] = await self.storage.maintenance_status()
       if not migration.get("digest"):
         return {**result, "state": "not_needed"}
       result["state"] = phase
+      if migration.get("import_source") == IMPORT_SOURCE:
+        history = await self.runs.find_one({"_id": MIGRATION_ID}, {"activity": 1})
+        result["activity"] = (history or {}).get("activity", [])
       if "verified_records" in migration:
         result["verified_records"] = migration["verified_records"]
       if "verified_at" in migration:
@@ -67,28 +80,58 @@ class RedisMigration:
         return {**result, "state": "blocked", "reason": "external_snapshot_required"}
       if run.get("failure_code") == "snapshot_unavailable":
         return {**result, "state": "blocked", "reason": "snapshot_unavailable"}
+    for key in ("progress", "activity", "scanned"):
+      if key in run:
+        result[key] = run[key]
+    result["drained"] = bool(run.get("drain_digest") or run.get("snapshot_id"))
     if "stage" in run:
       result["stage"] = run["stage"]
     deadline = run.get("lease_until")
     if deadline:
       if deadline > utcnow():
-        return {**result, "state": "running"}
+        return {**result, "state": "running", "run_id": run.get("run_id"), "stopping": bool(run.get("stop_requested"))}
       return {**result, "state": "failed", "failure_code": "interrupted"}
+    if run.get("stopped"):
+      return {**result, "state": "stopped"}
+    if "active_jobs" in run:
+      result["active_jobs"] = run["active_jobs"]
     if "failure_code" in run:
       return {**result, "state": "failed", "failure_code": run["failure_code"]}
     return {**result, "state": "ready"}
 
-  async def start(self, actor: str) -> dict[str, Any]:
+  async def maintenance(self, actor: str, paused: bool) -> dict[str, Any]:
+    status = await self.status()
+    if "maintenance" not in status:
+      return {"state": "blocked", "writes_paused": status["writes_paused"]}
+    await self.storage.set_paused(paused, actor)
+    return await self.status()
+
+  async def stop(self, run_id: str, actor: str) -> dict[str, Any]:
+    # A stale browser must never stop a newer run after a lease takeover.
+    await self.runs.update_one(
+      {"_id": MIGRATION_ID, "run_id": run_id, "lease_until": {"$gt": utcnow()}, "stop_requested": {"$ne": True}},
+      {"$set": {"stop_requested": True, "stop_actor": actor}, **event("stopping")},
+    )
+    return await self.status()
+
+  async def start(self, actor: str, *, drain: bool = False) -> dict[str, Any]:
     result = await self.status()
-    if result["state"] not in {"ready", "failed"}:
+    if result["state"] not in {"ready", "failed", "stopped"}:
+      return result
+    if not drain and not result["drained"]:
       return result
     now = utcnow()
     token = uuid4().hex
+    run_id = uuid4().hex
+    unset = {key: "" for key in ("failure_code", "active_jobs", "stopped", "stop_requested", "stop_actor", "scanned", "finished_at")}
+    if drain:
+      unset["drain_digest"] = ""
+    stage = "drain" if drain else "snapshot"
     try:
       run = await self.runs.find_one_and_update(
         {"_id": MIGRATION_ID, "$or": [{"lease_until": {"$exists": False}}, {"lease_until": {"$lte": now}}]},
-        {"$set": {"owner": token, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "actor_subject": actor, "started_at": now},
-         "$setOnInsert": {"created_at": now}, "$unset": {"failure_code": ""}},
+        {"$set": {"run_id": run_id, "owner": token, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "actor_subject": actor, "started_at": now, "stage": stage},
+         "$setOnInsert": {"created_at": now}, "$unset": unset, **event(stage)},
         upsert=True, return_document=ReturnDocument.AFTER,
       )
     except DuplicateKeyError:
@@ -96,7 +139,7 @@ class RedisMigration:
     task = asyncio.create_task(self._run(run), name="rag-redis-migration")
     self.tasks.add(task)
     task.add_done_callback(self.tasks.discard)
-    return {"state": "running", "writes_paused": True, "stage": run.get("stage", "snapshot")}
+    return {"state": "running", "writes_paused": True, "stage": stage, "run_id": run_id}
 
   async def close(self) -> None:
     for task in self.tasks:
@@ -107,26 +150,44 @@ class RedisMigration:
     now = utcnow()
     query = {"_id": MIGRATION_ID, "owner": token, "lease_until": {"$gt": now}}
     if fields:
-      current = (await self.runs.update_one(query, {"$set": fields})).matched_count == 1
+      update = {"$set": fields}
+      if "stage" in fields:
+        update.update(event(fields["stage"]))
+      current = (await self.runs.update_one(query, update)).matched_count == 1
     else:
-      current = bool(await self.runs.find_one(query, {"_id": 1}))
+      current = await self.runs.find_one(query, {"stop_requested": 1})
+      if current and current.get("stop_requested"):
+        raise StopRequested()
     if not current:
       raise MigrationFailure("interrupted")
 
-  async def _read_legacy(self) -> list[dict[str, Any]]:
+  async def _read_legacy(self, token: str) -> list[dict[str, Any]]:
     legacy = None
     pause_requested = False
     try:
       legacy = Redis.from_url(os.environ["RAG_LEGACY_REDIS_URL"], decode_responses=True, socket_connect_timeout=5, socket_timeout=15)
+      # A pause affects the entire Redis instance. Reject connected producers first.
+      if len(await legacy.client_list(_type="normal")) != 1:
+        raise MigrationFailure("legacy_clients_connected")
       start = asyncio.get_running_loop().time()
-      pause_requested = True
       await legacy.execute_command("CLIENT", "PAUSE", FREEZE_SECONDS * 1000, "WRITE")
-      records = await snapshot_redis(legacy)
+      pause_requested = True
+      if len(await legacy.client_list(_type="normal")) != 1:
+        raise MigrationFailure("legacy_clients_connected")
+
+      async def on_scan(scanned: int) -> None:
+        await self._update(token)
+        await self._update(token, scanned=scanned)
+
+      records = await snapshot_redis(legacy, on_scan=on_scan)
+      await on_scan(len(records))
+      if len(await legacy.client_list(_type="normal")) != 1:
+        raise MigrationFailure("legacy_clients_connected")
       if asyncio.get_running_loop().time() - start >= FREEZE_SECONDS:
         raise MigrationFailure("legacy_source_unavailable")
     except ValueError as error:
       raise MigrationFailure("snapshot_invalid") from error
-    except MigrationFailure:
+    except (MigrationFailure, StopRequested):
       raise
     except Exception as error:
       raise MigrationFailure("legacy_source_unavailable") from error
@@ -140,10 +201,10 @@ class RedisMigration:
         await legacy.aclose()
     if not records:
       raise MigrationFailure("legacy_source_empty")
-    try:
-      require_drained_jobs(records)
-    except ValueError as error:
-      raise MigrationFailure("active_legacy_jobs") from error
+    active = sum(1 for item in records if item["key"].startswith("job:") and item["type"] == "hash" and item["value"].get("status") == "in_progress")
+    if active:
+      await self._update(token, active_jobs=active)
+      raise MigrationFailure("active_legacy_jobs")
     return records
 
   async def _snapshot(self, run: dict[str, Any], staged: bool) -> list[dict[str, Any]]:
@@ -172,8 +233,14 @@ class RedisMigration:
     if staged:
       raise MigrationFailure("snapshot_unavailable")
 
-    await self._update(token, stage="snapshot")
-    records = await self._read_legacy()
+    await self._update(token)
+    try:
+      records = await self._read_legacy(token)
+      if snapshot_digest(records) != run.get("drain_digest"):
+        raise MigrationFailure("source_changed")
+    except MigrationFailure:
+      await self._update(token, drain_digest=None, snapshot_id=None)
+      raise
     payload = await asyncio.to_thread(lambda: json.dumps(records, sort_keys=True, separators=(",", ":")).encode())
     snapshot_id = ObjectId()
     await self._update(token, snapshot_id=snapshot_id)
@@ -184,8 +251,19 @@ class RedisMigration:
 
   async def _run(self, run: dict[str, Any]) -> None:
     token = run["owner"]
-    stage = "snapshot"
+    stage = run["stage"]
     failure = None
+    stopped = False
+    last_report = 0.0
+
+    async def report(done: int, total: int, entries: int, size: int) -> None:
+      nonlocal last_report
+      now = asyncio.get_running_loop().time()
+      if size:
+        await check_owner()
+      if done == total or now - last_report >= 0.5:
+        await self._update(token, progress={"completed": done, "total": total, "entries": entries, "size": size})
+        last_report = now
     owner = asyncio.current_task()
     assert owner is not None
 
@@ -208,12 +286,21 @@ class RedisMigration:
         return
       if migration and migration.get("import_source") != IMPORT_SOURCE:
         raise MigrationFailure("destination_unavailable")
+      if stage == "drain":
+        if run.get("snapshot_id") or migration:
+          raise MigrationFailure("destination_unavailable")
+        records = await self._read_legacy(token)
+        await check_owner()
+        await self._update(token, drain_digest=snapshot_digest(records))
+        return
       records = await self._snapshot(run, bool(migration))
+      await check_owner()
       if phase != "imported":
         stage = "import"
         await self._update(token, stage=stage)
         try:
-          await import_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner)
+          checkpoint = run.get("progress", {}).get("completed", 0) if phase == "importing" else 0
+          await import_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner, progress=report, resume_after=checkpoint)
         except ValueError as error:
           raise MigrationFailure("destination_unavailable") from error
       stage = "verify"
@@ -222,6 +309,8 @@ class RedisMigration:
         await verify_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner)
       except ValueError as error:
         raise MigrationFailure("verification_failed") from error
+    except StopRequested:
+      stopped = True
     except asyncio.CancelledError:
       failure = "interrupted"
       raise
@@ -233,10 +322,11 @@ class RedisMigration:
     finally:
       heartbeat.cancel()
       await asyncio.gather(heartbeat, return_exceptions=True)
-      fields = {"finished_at": utcnow()}
+      fields = {"finished_at": utcnow(), "stopped": stopped}
+      outcome = "stopped" if stopped else "failed" if failure else "drained" if stage == "drain" else "verified"
       if failure:
         fields["failure_code"] = failure
       try:
-        await self.runs.update_one({"_id": MIGRATION_ID, "owner": token}, {"$set": fields, "$unset": {"owner": "", "lease_until": ""}})
+        await self.runs.update_one({"_id": MIGRATION_ID, "owner": token}, {"$set": fields, "$unset": {"owner": "", "lease_until": ""}, **event(outcome)})
       except PyMongoError:
         logger.warning("RAG Redis migration lease release unavailable")

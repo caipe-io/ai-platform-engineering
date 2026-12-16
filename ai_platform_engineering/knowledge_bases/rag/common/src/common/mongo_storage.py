@@ -11,13 +11,15 @@ import fnmatch
 import json
 import os
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 from pymongo import AsyncMongoClient, ReturnDocument, UpdateOne
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from pymongo.read_preferences import ReadPreference
 
 CURRENT_CLAIM: ContextVar[dict[str, Any] | None] = ContextVar("rag_claim", default=None)
@@ -157,6 +159,68 @@ class MongoStorage:
         raise RuntimeError("RAG migration is unverified; start with writes paused and verify the imported snapshot")
 
     self._setup_complete = True
+
+  async def set_paused(self, paused: bool, actor: str) -> None:
+    await self.db.rag_maintenance.update_one(
+      {"_id": "admission"}, {"$set": {"paused": paused, "actor": actor, "changed_at": utcnow()}}, upsert=True,
+    )
+
+  async def maintenance_status(self) -> dict[str, Any]:
+    gate = await self.db.rag_maintenance.find_one({"_id": "admission"}) or {}
+    if not gate.get("paused"):
+      return {"paused": False}
+    now = utcnow()
+    writers = sum(deadline > now for deadline in gate.get("writers", {}).values())
+    # Count parent commands before the datasource leases they can hand off to.
+    commands = await self.db.rag_commands.count_documents({"state": "claimed"})
+    claims = await self.db.rag_datasource_claims.count_documents({"lease_until": {"$gt": now}})
+    jobs = await self.db.rag_jobs.count_documents({"status": "in_progress", **live_filter()})
+    queued = await self.db.rag_commands.count_documents({"state": "queued", **live_filter()})
+    return {"paused": True, "writers": writers, "commands": commands, "claims": claims, "jobs": jobs, "queued": queued}
+
+  @asynccontextmanager
+  async def admit_writer(self) -> AsyncIterator[bool]:
+    """Serialize admission with pause across replicas. Leases cover crashes during long operations."""
+    if self.migration_writes_blocked or os.getenv("RAG_WRITES_PAUSED", "").lower() == "true":
+      yield False
+      return
+    gate = self.db.rag_maintenance
+    field = f"writers.{uuid4().hex}"
+    key = {"_id": "admission"}
+    try:
+      await gate.update_one(
+        {**key, "paused": {"$ne": True}},
+        {"$set": {field: utcnow() + timedelta(seconds=LEASE_SECONDS)}}, upsert=True,
+      )
+    except DuplicateKeyError:
+      yield False
+      return
+
+    owner = asyncio.current_task()
+    assert owner is not None
+
+    async def renew() -> None:
+      try:
+        while True:
+          await asyncio.sleep(LEASE_SECONDS / 3)
+          now = utcnow()
+          result = await gate.update_one(
+            {**key, field: {"$gt": now}}, {"$set": {field: now + timedelta(seconds=LEASE_SECONDS)}},
+          )
+          if not result.matched_count:
+            owner.cancel()
+            return
+      except PyMongoError:
+        owner.cancel()
+        raise
+
+    renewal = asyncio.create_task(renew())
+    try:
+      yield True
+    finally:
+      renewal.cancel()
+      await asyncio.gather(renewal, return_exceptions=True)
+      await gate.update_one(key, {"$unset": {field: ""}})
 
   async def ensure_setup(self) -> None:
     """Initialize this client once before independent startup or reload paths."""
@@ -323,11 +387,17 @@ class MongoStorage:
     return command_id
 
   async def claim_command(self, queue: str) -> dict | None:
-    return await self.db.rag_commands.find_one_and_update(
-      {"queue": queue, "state": "queued", **live_filter()},
-      {"$set": {"state": "claimed", "token": str(uuid4()), "lease_until": utcnow() + timedelta(seconds=LEASE_SECONDS)}},
-      sort=[("created_at", 1)], return_document=ReturnDocument.AFTER,
-    )
+    query = {"queue": queue, "state": "queued", **live_filter()}
+    if not await self.db.rag_commands.find_one(query, {"_id": 1}):
+      return None
+    async with self.admit_writer() as allowed:
+      if not allowed:
+        return None
+      return await self.db.rag_commands.find_one_and_update(
+        {**query, **live_filter()},
+        {"$set": {"state": "claimed", "token": str(uuid4()), "lease_until": utcnow() + timedelta(seconds=LEASE_SECONDS)}},
+        sort=[("created_at", 1)], return_document=ReturnDocument.AFTER,
+      )
 
   async def finish_command(self, command: dict, *, failed: bool = False) -> None:
     await self.db.rag_commands.update_one({"_id": command["_id"], "token": command["token"], "state": "claimed", "lease_until": {"$gt": utcnow()}}, {"$set": {"state": "failed" if failed else "completed", "expires_at": utcnow() + timedelta(days=7)}})
@@ -344,7 +414,20 @@ class MongoStorage:
       await asyncio.sleep(0.25)
     return None
 
-  async def acquire_datasource(self, datasource_id: str, job_id: str | None = None) -> dict | None:
+  async def acquire_datasource(self, datasource_id: str, job_id: str | None = None, *, command: dict | None = None) -> dict | None:
+    # A command admitted before the pause may still be handing off to its worker.
+    if command is not None:
+      if await self.db.rag_commands.find_one({
+        "_id": command["_id"], "job_id": job_id, "state": "claimed", "token": command["token"], "lease_until": {"$gt": utcnow()},
+      }):
+        return await self._acquire_datasource(datasource_id, job_id)
+      return None
+    async with self.admit_writer() as allowed:
+      if allowed:
+        return await self._acquire_datasource(datasource_id, job_id)
+      return None
+
+  async def _acquire_datasource(self, datasource_id: str, job_id: str | None) -> dict | None:
     token = str(uuid4())
     try:
       record = await self.db.rag_datasource_claims.find_one_and_update(
@@ -389,12 +472,14 @@ class MongoStorage:
     return True
 
   async def release_datasource(self, claim: dict) -> None:
+    await self.db.rag_datasources.update_one({"_id": f"rag/datasource:{claim['_id']}", "claim_token": claim["token"]}, {"$set": {"claim_until": utcnow()}})
+    await self.db.rag_jobs.update_many({"claim_token": claim["token"], "status": {"$in": ["pending", "in_progress"]}}, {"$set": {"status": "failed", "message": "Ingestion stopped before completion; retry explicitly", "completed_at": int(utcnow().timestamp())}})
+
+    # Keep the lease visible to drain checks through the final metadata updates.
     await self.db.rag_datasource_claims.update_one(
       {"_id": claim["_id"], "token": claim["token"]},
       {"$set": {"lease_until": utcnow(), "released": True}},
     )
-    await self.db.rag_datasources.update_one({"_id": f"rag/datasource:{claim['_id']}", "claim_token": claim["token"]}, {"$set": {"claim_until": utcnow()}})
-    await self.db.rag_jobs.update_many({"claim_token": claim["token"], "status": {"$in": ["pending", "in_progress"]}}, {"$set": {"status": "failed", "message": "Ingestion stopped before completion; retry explicitly", "completed_at": int(utcnow().timestamp())}})
 
   async def assert_claim(self, datasource_id: str, token: str) -> None:
     if not await self.db.rag_datasource_claims.find_one({"_id": datasource_id, "token": token, "lease_until": {"$gt": utcnow()}}):

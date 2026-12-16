@@ -282,3 +282,30 @@ def test_ensure_setup_initializes_indexes_once() -> None:
     indexes = await fresh.db.rag_ontology_examples.index_information()
     assert "expires_at_1" in indexes
   asyncio.run(isolated(scenario))
+
+
+def test_pause_preserves_existing_leases_and_queues_across_replicas() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    replica = MongoStorage(storage.db)
+    await storage.enqueue("primary", "{}")
+    await storage.db.rag_jobs.insert_one({"_id": "stale", "status": "pending", "created_at": 0})
+    jobs = JobManager(storage=storage)
+    claim = await storage.acquire_datasource("existing")
+    async with storage.admit_writer() as admitted:
+      assert admitted and claim
+      await replica.set_paused(True, "admin")
+      assert await storage.maintenance_status() == {
+        "paused": True, "claims": 1, "writers": 1, "commands": 0, "jobs": 0, "queued": 1,
+      }
+      assert not await jobs.fail_stale_pending_job("stale")
+      assert await storage.acquire_datasource("new") is None
+      assert await storage.claim_command("primary") is None
+      assert await storage.renew(claim)
+      await storage.release_datasource(claim)
+    assert (await replica.maintenance_status())["writers"] == 0
+    assert (await replica.maintenance_status())["claims"] == 0
+    await replica.set_paused(False, "admin")
+    assert await jobs.fail_stale_pending_job("stale")
+    assert await storage.claim_command("primary")
+
+  asyncio.run(isolated(scenario))
