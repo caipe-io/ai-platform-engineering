@@ -147,7 +147,7 @@ describe('getServerConfig', () => {
         'ragUrl', 'isDev', 'isProd', 'ssoEnabled',
         'ragEnabled', 'mongodbEnabled', 'credentialsEnabled', 'userConnectionsEnabled',
         'tagline', 'description', 'appName', 'logoUrl', 'envBadge',
-        'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'spinnerColor',
+        'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'seasonalThemePath', 'spinnerColor',
         'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
         'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
         'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',
@@ -173,6 +173,21 @@ describe('getServerConfig', () => {
         'uiDebugLogging',
       ];
       expect(Object.keys(cfg).sort()).toEqual(expectedKeys.sort());
+    });
+  });
+
+  describe('seasonalThemePath', () => {
+    beforeEach(() => clearEnv('SEASONAL_THEME_PATH'));
+
+    it.each([
+      [undefined, undefined, '/'],
+      [undefined, '/workspace', '/workspace'],
+      ['/projects', '/workspace', '/projects'],
+      ['', '/workspace', ''],
+    ])('resolves the deployment path from %s and %s', (primary, legacy, expected) => {
+      if (primary !== undefined) process.env.SEASONAL_THEME_PATH = primary;
+      if (legacy !== undefined) process.env.NEXT_PUBLIC_SEASONAL_THEME_PATH = legacy;
+      expect(getServerConfig().seasonalThemePath).toBe(expected);
     });
   });
 
@@ -977,7 +992,7 @@ describe('getClientConfigScript (XSS safety)', () => {
       'ragUrl', 'isDev', 'isProd', 'ssoEnabled',
       'ragEnabled', 'mongodbEnabled', 'credentialsEnabled', 'userConnectionsEnabled',
       'tagline', 'description', 'appName', 'logoUrl', 'envBadge',
-      'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'spinnerColor',
+      'gradientFrom', 'gradientTo', 'logoStyle', 'logoThemed', 'seasonalThemePath', 'spinnerColor',
       'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
       'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
       'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',

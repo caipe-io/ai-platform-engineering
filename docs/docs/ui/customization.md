@@ -45,6 +45,7 @@ Control the application name, logo, tagline, and other branding elements.
 | `DESCRIPTION` | `Where Humans and AI agents collaborate...` | Description text used in metadata and UI |
 | `LOGO_URL` | `/logo.svg` | Logo image path (relative to `public/` or absolute URL) |
 | `LOGO_STYLE` | `default` | Logo rendering: `default` (original colors) or `white` (inverted for dark backgrounds) |
+| `SEASONAL_THEME_PATH` | `/` | Route where seasonal decorations appear, including its descendants. Set an empty value to disable the feature throughout the deployment. |
 | `LOGO_THEMED` | unset | The grid logo (`LOGO_URL=/grid-neon-logo.svg`) is drawn as inline SVG that follows the accent gradient and light/dark theme. Set `false` to show it as the plain `LOGO_URL` image. The default CAIPE logo and custom logos are never redrawn |
 | `FAVICON_URL` | `/favicon.ico` | Browser tab favicon (relative or absolute URL) |
 | `SUPPORT_EMAIL` | `support@example.com` | Contact email shown in support/help links |
@@ -63,6 +64,10 @@ FAVICON_URL=/grid-favicon.png
 SUPPORT_EMAIL=support@grid.cisco.com
 SHOW_POWERED_BY=false
 ```
+
+### Seasonal themes
+
+In **Admin → Configuration → Defaults → Seasonal themes**, choose **Winter Holidays** or **Off**, then select **Save theme**. The platform starts with **Off**. Saving an event makes a switch available under **Settings → Appearance → Color theme**. Turn on **Turn on by default for users** to show decorations automatically for the selected event. Each user can override that default in Appearance. Decorations appear on the configured routes. Their browser remembers the choice for that event. Choosing **Off** hides the switch and decorations. Open sessions refresh the policy on focus or within a minute. Winter Holidays adds string lights, Santa hats on the logo and avatar, and snowfall over the app content. Under **Snow effect**, choose **Light snow** for small, softly drifting dots. Existing settings use **Snowflakes** by default. The snow overlay lets clicks through. Reduced motion keeps the snow still.
 
 ## Gradient Colors
 
