@@ -10,6 +10,16 @@
     ]
   },
   {
+    "id": "platform-mcp",
+    "title": "CAIPE Helper and Platform MCP",
+    "since": "1.6.0",
+    "to": "/docs/features/platform-mcp",
+    "paragraphs": [
+      "Ask the Helper to show you a setting or propose a change to an agent you manage. Compare the current and proposed values before you apply or discard the change.",
+      "With Platform MCP enabled for external clients, you can start a proposal in Codex, Claude Code, or OpenCode and follow a link back to CAIPE to review it."
+    ]
+  },
+  {
     "id": "knowledge-bases",
     "title": "Knowledge bases",
     "since": "0.4.x",
@@ -84,6 +94,7 @@
     "since": "1.3.5",
     "to": "/docs/features/report-feedback",
     "paragraphs": [
+      "When an answer needs a correction, give it a thumbs down and explain what should change. In eligible chats, the agent owner can review a suggested instruction privately. This feedback does not open a ticket.",
       "Report a bug or request an improvement from CAIPE or an installed app using one feedback form. Before you send, check which GitHub repository or Jira project will receive the report and choose what context to share, including an optional chat excerpt."
     ]
   },
