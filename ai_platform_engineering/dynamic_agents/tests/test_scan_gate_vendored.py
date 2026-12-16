@@ -66,6 +66,26 @@ class TestIsAdminOverrideEnabled:
         assert scan_gate.is_admin_override_enabled() is False
 
 
+@pytest.mark.parametrize("gate", ["strict", "warn", "off"])
+@pytest.mark.parametrize("override_enabled", [True, False])
+@pytest.mark.parametrize("has_override", [True, False])
+def test_scan_verdicts(
+    monkeypatch: pytest.MonkeyPatch, gate: str, override_enabled: bool, has_override: bool
+) -> None:
+    monkeypatch.setenv("SKILL_SCANNER_GATE", gate)
+    monkeypatch.setenv("ADMIN_SCAN_OVERRIDE_ENABLED", str(override_enabled).lower())
+    for status in ("passed", "flagged", "unscanned", None, "", "admin_overridden", "unknown"):
+        if gate == "strict":
+            blocked = status != "passed"
+        else:
+            blocked = status == "flagged" and not (has_override and override_enabled)
+        assert scan_gate.is_status_blocked(status, has_override=has_override) is blocked, status
+        skill: dict[str, object] = {"scan_status": status} if status is not None else {}
+        if has_override:
+            skill["scan_override"] = {"set_by": "test-user"}
+        assert scan_gate.is_skill_blocked(skill) is blocked, status
+
+
 class TestIsStatusBlocked:
     def test_flagged_blocked_without_override(self, monkeypatch):
         for gate in ("strict", "warn", "off"):

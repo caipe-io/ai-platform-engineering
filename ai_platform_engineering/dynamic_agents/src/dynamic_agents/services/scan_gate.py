@@ -45,19 +45,11 @@ single-sided change will fail CI.
 
 POLICY (matches the source-of-truth file)
 =========================================
-* ``scan_status == "flagged"`` is blocked **unless** the doc carries
-  an ``scan_override`` sub-doc (set by an admin via the per-skill
-  override route, with set_by/set_at/reason for audit). The override
-  is the admin's "I trust this skill even though the scanner doesn't"
-  assertion; both this policy and the Node-side ``applyRunnableGate``
-  honour it iff ``ADMIN_SCAN_OVERRIDE_ENABLED`` is on (default). Set
-  the env to ``false`` to remove the escape hatch entirely.
-* ``scan_status == "unscanned"`` (and missing-status legacy rows)
-  are blocked only under ``SKILL_SCANNER_GATE=strict``. The default
-  is ``"warn"`` so deployments without the optional skill-scanner
-  service still load skills; operators who run the scanner can flip
-  to strict to refuse anything the scanner hasn't explicitly cleared.
-* Anything else (``"passed"`` etc.) is allowed.
+* ``SKILL_SCANNER_GATE=strict`` requires exactly ``scan_status="passed"``.
+  Missing and unrecognized verdicts are blocked. Overrides have no effect.
+* In ``warn`` (default) and ``off``, only flagged skills are blocked.
+  An admin override permits a flagged skill when
+  ``ADMIN_SCAN_OVERRIDE_ENABLED`` is enabled (default).
 * The override is a separate sub-doc, NOT a magic
   ``scan_status="admin_overridden"`` value. That earlier design
   collided with every scanner write path: any rescan would blindly
@@ -120,33 +112,11 @@ def is_status_blocked(
     *,
     has_override: bool = False,
 ) -> bool:
-    """Decide whether a skill with the given status/override is blocked.
-
-    Args:
-        scan_status: The latest scanner verdict on the doc.
-        has_override: Whether the doc carries an ``scan_override``
-            sub-doc set by an admin. When True and the override
-            feature is enabled, ``flagged`` rows are allowed.
-
-    ``flagged`` is allowed iff (a) the doc has an admin override
-    AND (b) the override feature is on AND (c) we're not in strict
-    mode (strict means "scanner-clean only" and ignores overrides).
-    ``unscanned`` (or missing status) is blocked only under strict.
-    Everything else is allowed.
-
-    The ``has_override`` keyword is positional-keyword on purpose so
-    callers can't accidentally pass it as a positional arg and shift
-    the meaning of an existing call site silently.
-    """
+    """Apply the same strict allowlist as mongo_scan_filter before considering overrides."""
+    if get_scan_gate() == "strict":
+        return scan_status != "passed"
     if scan_status == "flagged":
-        if get_scan_gate() == "strict":
-            # Strict trusts only the scanner verdict — overrides ignored.
-            return True
-        if has_override and is_admin_override_enabled():
-            return False
-        return True
-    if scan_status in (None, "", "unscanned"):
-        return get_scan_gate() == "strict"
+        return not (has_override and is_admin_override_enabled())
     return False
 
 
