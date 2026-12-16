@@ -242,8 +242,6 @@ def matrix_param_set() -> Iterable[pytest.param]:
     """
     for row in expand_matrix():
         marks: list[pytest.MarkDecorator] = [pytest.mark.rbac_online]
-        if row.surface == "webex_bot" and row.path == "webex.message.dispatch":
-            marks.append(pytest.mark.skip(reason="Webex message dispatch requires a bot event fixture"))
         if row.migration_status == "pending":
             marks.append(
                 pytest.mark.skip(

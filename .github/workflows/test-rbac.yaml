@@ -260,6 +260,10 @@ jobs:
             pull --ignore-pull-failures || true
 
       - name: ▶ make test-rbac (full pipeline, RBAC_E2E=1)
+        env:
+          # Exercise a public issuer with internal discovery and a custom Slack alias.
+          OIDC_ISSUER: http://localhost:7080/realms/caipe
+          SLACK_WORKSPACE_ALIAS: RBACE2E
         run: |
           RBAC_LINT_STRICT=1 RBAC_E2E=1 \
             make test-rbac

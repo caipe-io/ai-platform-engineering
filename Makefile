@@ -533,6 +533,9 @@ E2E_COMPOSE_ENV := \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
   RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
 
+# Keep `down -v` scoped to test data even if .env sets a dev project name.
+E2E_DOCKER_COMPOSE = $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' docker compose --project-name caipe-rbac-e2e $(E2E_COMPOSE)
+
 .PHONY: test-rbac test-rbac-lint test-rbac-up test-rbac-logs test-rbac-down test-rbac-jest test-rbac-pytest test-rbac-e2e
 
 test-rbac-lint: ## Lint the RBAC matrix + realm-config-extras (T009/T011/T012). No services required.
@@ -563,12 +566,10 @@ test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + mongo) and
 	@# Personas must exist before caipe-ui starts: the UI creates a Keycloak user
 	@# for each BOOTSTRAP_ADMIN_EMAILS entry that has none, which would take the
 	@# admin persona's email.
-	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS) keycloak
+	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_DOCKER_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS) keycloak
 	@echo "[test-rbac-up] seeding persona users in $(E2E_KC_URL) realm $(E2E_KC_REALM)…"
 	@KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) node tests/rbac/fixtures/seed-personas.mts
-	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS)
+	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_DOCKER_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS)
 	@echo "[test-rbac-up] waiting for Keycloak readiness on $(E2E_KC_URL)…"
 	@for i in $$(seq 1 60); do \
 	   if curl -fsS $(E2E_KC_URL)/realms/master/.well-known/openid-configuration >/dev/null 2>&1; then \
@@ -583,16 +584,13 @@ test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + mongo) and
 
 test-rbac-logs: ## Save e2e stack container status and logs to $(E2E_LOG_DIR). Run before test-rbac-down.
 	@mkdir -p $(E2E_LOG_DIR)
-	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose $(E2E_COMPOSE) ps -a > $(E2E_LOG_DIR)/ps.txt 2>&1 || true
-	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose $(E2E_COMPOSE) logs --no-color --timestamps > $(E2E_LOG_DIR)/all.log 2>&1 || true
+	@$(E2E_DOCKER_COMPOSE) ps -a > $(E2E_LOG_DIR)/ps.txt 2>&1 || true
+	@$(E2E_DOCKER_COMPOSE) logs --no-color --timestamps > $(E2E_LOG_DIR)/all.log 2>&1 || true
 	@echo "[test-rbac-logs] wrote $(E2E_LOG_DIR)/ps.txt and $(E2E_LOG_DIR)/all.log"
 
-test-rbac-down: ## Tear down the e2e stack (volumes removed).
+test-rbac-down: ## Tear down the isolated e2e stack and remove its test volumes.
 	@echo "[test-rbac-down] tearing down e2e stack…"
-	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
-	   docker compose $(E2E_COMPOSE) down -v --remove-orphans
+	@$(E2E_DOCKER_COMPOSE) down -v --remove-orphans
 
 .PHONY: rbac-reinit
 rbac-reinit: ## Force-rerun keycloak-init + keycloak-init-token-exchange against a running stack.
@@ -682,7 +680,9 @@ test-rbac-e2e: ## Run RBAC Playwright e2e suite (tests/rbac/e2e/). Requires `mak
 	     echo "[test-rbac-e2e] installing tests/rbac/e2e/node_modules (one-time)…"; \
 	     cd tests/rbac/e2e && npm install --no-audit --no-fund; cd $(CURDIR); \
 	   fi; \
-	   cd tests/rbac/e2e && KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) \
+	   slack_workspace_alias=$$($(E2E_DOCKER_COMPOSE) exec -T caipe-ui printenv SLACK_WORKSPACE_ALIAS) && \
+	   cd tests/rbac/e2e && SLACK_WORKSPACE_ALIAS="$$slack_workspace_alias" \
+	     KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) \
 	     npx playwright test --grep @rbac; \
 	 else \
 	   echo "[test-rbac-e2e] tests/rbac/e2e/ not found; skipping"; \

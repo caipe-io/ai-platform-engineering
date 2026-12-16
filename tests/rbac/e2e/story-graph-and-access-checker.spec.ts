@@ -1,8 +1,8 @@
 import { test, expect } from "./persona-fixture";
 
-// The e2e UI keeps the default SLACK_WORKSPACE_ALIAS, which names the Slack
-// channel subject in OpenFGA regardless of the workspace in the route.
-const SLACK_WORKSPACE_ALIAS = process.env.E2E_SLACK_WORKSPACE_ALIAS ?? "CAIPE";
+// test-rbac-e2e reads this from the UI container. The alias names the OpenFGA
+// subject regardless of the workspace in the route.
+const SLACK_WORKSPACE_ALIAS = process.env.SLACK_WORKSPACE_ALIAS || "CAIPE";
 
 test.describe("@rbac ReBAC graph and access checker", () => {
   test("admins can query graph scopes and explain access decisions", async ({ persona, apiContext }) => {

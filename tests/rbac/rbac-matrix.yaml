@@ -3191,8 +3191,8 @@ routes:
     scope: use
     relation: can_use
     object_type: agent
-    migration_status: migrated
-    notes: Webex bot dispatch requires linked webex_user_id, active space-team mapping, webex_space route tuple, and user/team can_use on the selected agent.
+    migration_status: pending
+    notes: Webex bot dispatch requires linked webex_user_id, active space-team mapping, webex_space route tuple, and user/team can_use on the selected agent. Coverage is pending a bot event fixture.
     expectations:
       alice_admin:
         status: 200
