@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from common.models.rbac import Role, UserContext
-from common.mongo_storage import MongoStorage
+from common.mongo_storage import MaintenancePauseChangedError, MongoStorage
 from server import rbac, restapi
 
 PATH = restapi.MAINTENANCE_PATH
@@ -68,6 +68,15 @@ def test_rejects_deployment_pause_and_unverified_import(api, monkeypatch: pytest
   response = client.post(PATH, headers=HEADERS, json=PAUSE)
   assert response.status_code == 409
   storage.set_paused.assert_not_awaited()
+
+
+def test_status_invalidated_by_a_concurrent_resume_can_be_retried(api: tuple) -> None:
+  client, _, _, _, storage = api
+  storage.maintenance_status.side_effect = [MaintenancePauseChangedError("private"), {"paused": False}]
+  response = client.get(PATH, headers=HEADERS)
+  assert response.status_code == 503
+  assert "private" not in response.text
+  assert client.get(PATH, headers=HEADERS).json() == {"paused": False}
 
 
 def test_super_admin_can_pause_and_resume_only_matching_pause(api) -> None:

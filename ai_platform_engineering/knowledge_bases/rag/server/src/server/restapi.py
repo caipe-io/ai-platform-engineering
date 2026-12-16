@@ -110,7 +110,7 @@ from common.constants import (
   DEFAULT_SCHEMA_LABEL,
 )
 from common.embeddings_factory import EmbeddingsFactory
-from common.mongo_storage import IngestionLeaseLostError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
+from common.mongo_storage import IngestionLeaseLostError, MaintenancePauseChangedError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
 from server.redis_migration import REDIS_MIGRATION_PATH, RedisMigration
 from server.storage_fencing import ClaimCheckedMilvus, assert_current_claim
 from langchain_milvus import BM25BuiltInFunction, Milvus
@@ -675,7 +675,7 @@ async def rag_maintenance(request: Request, user: UserContext = Depends(require_
       if not await redis_client.set_paused(pause, user.subject, confirmation.get("pause_id")):
         raise HTTPException(status_code=409, detail="Maintenance state changed")
     return JSONResponse(await redis_client.maintenance_status(), headers={"Cache-Control": "no-store"})
-  except PyMongoError:
+  except (MaintenancePauseChangedError, PyMongoError):
     raise HTTPException(status_code=503, detail="Maintenance status is unavailable") from None
 
 

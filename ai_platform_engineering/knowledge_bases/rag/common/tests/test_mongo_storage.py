@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from datetime import timedelta
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -17,7 +18,7 @@ from common.job_manager import JobManager, JobStatus
 from common.metadata_storage import MetadataStorage
 from common.migrations.redis_to_mongo import import_snapshot, snapshot_digest, snapshot_mongo, normalize_snapshot, verify_snapshot
 from common.models.rag import DataSourceInfo
-from common.mongo_storage import MongoStorage, CURRENT_CLAIM, utcnow
+from common.mongo_storage import MaintenancePauseChangedError, MongoStorage, CURRENT_CLAIM, utcnow
 
 pytestmark = pytest.mark.skipif(not os.getenv("RAG_TEST_MONGODB_URI"), reason="Set RAG_TEST_MONGODB_URI to an isolated MongoDB for persistence tests")
 
@@ -296,6 +297,37 @@ def test_ensure_setup_initializes_indexes_once() -> None:
     await fresh.ensure_setup()
     indexes = await fresh.db.rag_ontology_examples.index_information()
     assert "expires_at_1" in indexes
+  asyncio.run(isolated(scenario))
+
+
+@pytest.mark.parametrize("pause_again", [False, True])
+def test_drain_rejects_status_spanning_a_resume(monkeypatch: pytest.MonkeyPatch, pause_again: bool) -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    replica = MongoStorage(storage.db)
+    await storage.set_paused(True, "primary")
+    original_pause = (await storage.maintenance_status())["pause_id"]
+    count = AsyncCollection.count_documents
+
+    async def resume_before_last_count(collection: AsyncCollection, query: dict[str, Any], **kwargs: Any) -> int:
+      if collection.name == "rag_commands" and query.get("state") == "queued":
+        resumed = await replica.set_paused(False, "secondary", original_pause)
+        assert resumed
+        # A new writer arrives after the status reader counted active leases.
+        claim = await replica.acquire_datasource("example")
+        assert claim
+        if pause_again:
+          await replica.set_paused(True, "secondary")
+      return await count(collection, query, **kwargs)
+
+    with monkeypatch.context() as patch:
+      patch.setattr(AsyncCollection, "count_documents", resume_before_last_count)
+      with pytest.raises(MaintenancePauseChangedError):
+        await storage.maintenance_status()
+    current = await storage.maintenance_status()
+    assert current["paused"] is pause_again
+    if pause_again:
+      assert current["pause_id"] != original_pause
+      assert current["claims"] == 1
   asyncio.run(isolated(scenario))
 
 

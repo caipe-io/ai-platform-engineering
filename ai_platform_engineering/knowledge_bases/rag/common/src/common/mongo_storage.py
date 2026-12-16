@@ -30,6 +30,10 @@ class IngestionLeaseLostError(RuntimeError):
   """The current operation cannot continue after losing its datasource lease."""
 
 
+class MaintenancePauseChangedError(RuntimeError):
+  """A concurrent resume invalidated the counts for a maintenance pause."""
+
+
 def utcnow() -> datetime:
   return datetime.now(timezone.utc)
 
@@ -195,6 +199,13 @@ class MongoStorage:
       live_filter(), {"$or": [{"status": "in_progress"}, {"status": "pending", "claim_until": {"$exists": True}}]},
     ]})
     queued = await self.db.rag_commands.count_documents({"state": "queued", **live_filter()})
+    # Counts span collections. A resume can admit new writers after we counted
+    # their leases, even if a second administrator has already paused again.
+    same_pause = await self.db.rag_maintenance.find_one(
+      {"_id": "admission", "paused": True, "pause_id": gate["pause_id"]}, {"_id": 1},
+    )
+    if not same_pause:
+      raise MaintenancePauseChangedError("Maintenance pause changed during status collection")
     return {"paused": True, "pause_id": gate["pause_id"], "writers": writers, "commands": commands, "claims": claims, "jobs": jobs, "queued": queued}
 
   @asynccontextmanager
