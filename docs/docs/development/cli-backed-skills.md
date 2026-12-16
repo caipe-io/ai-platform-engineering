@@ -222,8 +222,8 @@ Notes:
 
 ## Current limitations
 
-- No sandboxed shell for dynamic agents. Sandbox CLI teammates are tracked in [#3614](https://github.com/caipe-io/ai-platform-engineering/issues/3614).
+- No sandboxed shell for dynamic agents: [#3642](https://github.com/caipe-io/ai-platform-engineering/issues/3642). Sandbox CLI teammates for Agent Teams are tracked separately in [#3614](https://github.com/caipe-io/ai-platform-engineering/issues/3614).
 - Skills cannot bundle an executable that the platform runs.
-- No per-invocation audit record for CLI commands.
+- No per-invocation audit record for CLI commands: [#3643](https://github.com/caipe-io/ai-platform-engineering/issues/3643).
 - Claude ACP agents run CLI tools under an operator tool list and are not sandboxed yet.
-- The binary must be in your MCP server image; there is no packaging or distribution format for CLI-backed skills.
+- The binary must be in your MCP server image; there is no packaging or distribution format for CLI-backed skills: [#3644](https://github.com/caipe-io/ai-platform-engineering/issues/3644).
