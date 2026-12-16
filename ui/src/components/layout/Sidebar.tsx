@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { ChatHistoryOrganizationControls, type OrganizationDialog } from "@/components/chat/ChatHistoryOrganizationControls";
 import { ChatHistoryGroupReorder, type GroupDrop } from "@/components/chat/ChatHistoryGroupReorder";
 import { reorderChatHistoryGroups } from "@/lib/chat-history-organization";
@@ -865,7 +863,6 @@ export function Sidebar({ activeTab, collapsed, onCollapse, onUseCaseSaved }: Si
                     ownerEmail !== currentUserEmail &&
                     hasSharingConfig
                   );
-                  // assisted-by Codex Codex-sonnet-4-6
                   // The badge is viewer-facing, so prefer the server's per-viewer sharing signal.
                   const isSharedWithViewer = !viewerIsKnownOwner && (
                     conv.isSharedWithViewer === true ||

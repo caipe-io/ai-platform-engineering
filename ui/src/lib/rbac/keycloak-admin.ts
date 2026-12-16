@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { randomBytes } from "crypto";
 
 export interface KeycloakRole {
@@ -717,7 +716,7 @@ export async function deleteIdpMapper(alias: string, mapperId: string): Promise<
 export { getAdminToken as getKeycloakAdminToken };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Spec 104 helpers — Keycloak admin conveniences used during ReBAC sync.
+// Keycloak admin conveniences used during ReBAC sync.
 //
 // `ensureRealmRole` is retained for coarse/bootstrap role administration only.
 // Per-resource grants such as `agent_user:<id>` and `tool_user:<id>` belong in
@@ -1874,12 +1873,6 @@ export async function getKeycloakRbacDiagnosticValues(): Promise<KeycloakRbacDia
   };
 }
 
-// Phase 3 (spec 2026-05-24-derive-team-from-channel) deleted
-// `deleteTeamClientScope(slug)`. Team deletion is now a pure Mongo
-// + OpenFGA operation. The team-* Keycloak client scope mechanism
-// was never released to any user-facing realm so no operator-side
-// cleanup is required.
-
 function readAttributeValue(attrs: unknown, attributeName: string): string | undefined {
   if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return undefined;
   const values = (attrs as Record<string, unknown>)[attributeName];
@@ -1918,13 +1911,8 @@ export async function findRealmUserIdByAttribute(
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Service-account clients (spec 2026-06-05-service-accounts, WS-B / T008).
-//
-// Each service account is a dynamically-created Keycloak confidential client
-// with serviceAccountsEnabled — one client = one credential. The client's
-// service-account-user `sub` (UUID) becomes the OpenFGA subject id
-// (`service_account:<sub>`). These mirror the existing adminFetch/assertOk
-// helpers above; they add no new abstraction. assisted-by Claude claude-opus-4-8
+// Each service account has one confidential Keycloak client. Its service-account
+// user’s `sub` becomes the OpenFGA subject `service_account:<sub>`.
 // ───────────────────────────────────────────────────────────────────────────
 
 /** The credential + identity read back after creating a service-account client. */
@@ -1975,7 +1963,7 @@ function clientUuidFromLocation(location: string | null): string | null {
  * serviceAccountsEnabled:true, standardFlowEnabled:false,
  * directAccessGrantsEnabled:false). clientId = `caipe-sa-<slug>-<short-rand>`,
  * where the random suffix guarantees uniqueness even when two teams reuse a
- * display name (FR-002a allows that).
+ * display name.
  */
 export async function createServiceAccountClient(name: string): Promise<ServiceAccountClient> {
   const slug = slugifyServiceAccountName(name);
@@ -2056,7 +2044,7 @@ export async function createServiceAccountClient(name: string): Promise<ServiceA
 /**
  * Rotate a service account's credential by regenerating its client secret.
  * Returns the new secret (shown once). The old secret stops working
- * immediately (FR-017).
+ * immediately.
  */
 export async function regenerateClientSecret(clientUuid: string): Promise<string> {
   const encUuid = encodeURIComponent(clientUuid);
@@ -2073,7 +2061,7 @@ export async function regenerateClientSecret(clientUuid: string): Promise<string
 
 /**
  * Delete a service-account client (revoke). After deletion the credential no
- * longer authenticates (FR-018). A 404 is treated as already-gone (idempotent).
+ * longer authenticates. A 404 is treated as already-gone (idempotent).
  */
 export async function deleteServiceAccountClient(clientUuid: string): Promise<void> {
   const encUuid = encodeURIComponent(clientUuid);
@@ -2087,7 +2075,7 @@ export async function deleteServiceAccountClient(clientUuid: string): Promise<vo
 /**
  * The realm's client-credentials token endpoint — the URL an external service
  * account POSTs to (with its client_id + client_secret) to obtain a JWT. Shown
- * once alongside the credential on create/rotate (FR-005).
+ * once alongside the credential on create/rotate.
  *
  * MUST be HOST/EXTERNALLY reachable (#55). `KEYCLOAK_URL` is the Docker-INTERNAL
  * hostname (e.g. `http://keycloak:7080`) used for server-side admin calls — it

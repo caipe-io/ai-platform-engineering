@@ -94,7 +94,7 @@ interface ResourcesPayload {
   available: { agents: ResourceOption[]; tools: ResourceOption[] };
 }
 
-// Spec 098 US9 — Slack channels tab.
+// Slack channels tab.
 interface TeamSlackChannel {
   slack_channel_id: string;
   channel_name: string;
@@ -258,7 +258,7 @@ export function TeamDetailsDialog({
   const [newMemberRole, setNewMemberRole] = useState<"member" | "admin">("member");
   const [addingMember, setAddingMember] = useState(false);
 
-  // Spec 098 — Keycloak user typeahead for Add Member. We hit
+  // Keycloak user typeahead for Add Member. We hit
   // /api/admin/users?search=<q> (server-side Keycloak search) once the
   // admin has typed at least 2 characters, debounced to 200ms so we
   // don't spam the realm. The dropdown is opt-in — pressing Enter or
@@ -294,7 +294,7 @@ export function TeamDetailsDialog({
   const [memberSearch, setMemberSearch] = useState("");
   const [membersLoading, setMembersLoading] = useState(false);
 
-  // Spec 104 — Resources tab state
+  // Resources tab state
   const [resourcesData, setResourcesData] = useState<ResourcesPayload | null>(null);
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set());
   const [selectedAgentAdmins, setSelectedAgentAdmins] = useState<Set<string>>(new Set());
@@ -305,7 +305,7 @@ export function TeamDetailsDialog({
   const [resourcesNotice, setResourcesNotice] = useState<string | null>(null);
   const resourcesLoadedTeamIdRef = useRef<string | null>(null);
 
-  // Spec 098 US9 — Slack channels tab state
+  // Slack channels tab state
   const [channelsData, setChannelsData] = useState<SlackChannelsPayload | null>(null);
   const [editedChannels, setEditedChannels] = useState<TeamSlackChannel[]>([]);
   const [channelsLoading, setChannelsLoading] = useState(false);
@@ -410,10 +410,7 @@ export function TeamDetailsDialog({
   // Membership sources are loaded together with openfga_sync from the
   // canonical GET /api/admin/teams/[id] effect above — no separate fetch.
 
-  // Spec 104 — load the resources catalog the first time the user opens
-  // the tab for a given team. We refetch on every open of the tab so the
-  // picker reflects newly-created agents/MCP servers without requiring a
-  // dialog close.
+  // Reuse the team’s loaded resources across tabs to preserve unsaved selections.
   useEffect(() => {
     // The read-only Skills & Workflows tabs are served by the same resources
     // endpoint as the editable Agents and MCP tabs, so load for all of them.
@@ -457,10 +454,7 @@ export function TeamDetailsDialog({
     };
   }, [open, activeMode, currentTeam, resourcesData]);
 
-  // Spec 098 US9 — load this team's channel assignments + bindable agents
-  // when the Slack Channels tab opens. Mirrors the resources tab:
-  // refetch on every open so newly-added agents show up in the bind dropdown
-  // without a dialog close cycle.
+  // Refresh channel assignments and available agents when the tab opens.
   useEffect(() => {
     if (!open || activeMode !== "channels" || !currentTeam) return;
     let cancelled = false;
@@ -1440,7 +1434,7 @@ export function TeamDetailsDialog({
           </div>
         )}
 
-        {/* Agents access (Spec 104 — team-scoped RBAC). Agents and MCP are
+        {/* Agents access. Agents and MCP are
             separate tabs but share one resources payload + save handler, so
             switching tabs preserves unsaved edits on either side and a single
             Save persists both. */}
@@ -1491,7 +1485,7 @@ export function TeamDetailsDialog({
           </div>
         )}
 
-        {/* MCP servers access (Spec 104 — team-scoped RBAC). Shares the
+        {/* MCP servers access. Shares the
             resources payload + save handler with the Agents tab above. */}
         {activeMode === "mcp" && (
           <div className="space-y-4 py-2 flex-1 min-h-0 flex flex-col">
@@ -1562,7 +1556,7 @@ export function TeamDetailsDialog({
           />
         )}
 
-        {/* Slack Channels Mode (Spec 098 US9 — channel ↔ team binding) */}
+        {/* Slack Channels Mode */}
         {activeMode === "channels" && (
           <div className="space-y-4 py-2 flex-1 min-h-0 flex flex-col">
             <p className="text-xs text-muted-foreground">
@@ -1649,10 +1643,10 @@ export function TeamDetailsDialog({
           </div>
         )}
 
-        {/* Knowledge Bases Mode (Spec 102/103 — RAG team-scoped access) */}
+        {/* Knowledge Bases Mode */}
         {activeMode === "kbs" && (
           <div className="py-2 flex-1 min-h-0 overflow-y-auto space-y-4">
-            {/* Explicit "data source author" capability (spec 2026-06-03) —
+            {/* Explicit "data source author" capability —
                 gates whether members may create brand-new data sources, kept
                 separate from the per-KB assignment below. */}
             <IngestCapabilityToggle
@@ -1661,10 +1655,7 @@ export function TeamDetailsDialog({
               readOnly={!canManageOrganization}
             />
 
-            {/* Explicit "search" capability (spec
-                2026-06-03-explicit-search-capability) — gates whether members
-                may use Search (query + invoke search tools), separate from
-                per-tool sharing and per-KB read grants below. */}
+            {/* Search permission is independent of tool sharing and per-KB read grants. */}
             <SearchCapabilityToggle
               teamId={currentTeam._id}
               teamName={currentTeam.name}
@@ -1690,7 +1681,7 @@ export function TeamDetailsDialog({
 }
 
 /**
- * Spec 104 — Agents picker. Each row has two independent checkboxes:
+ * Agents picker. Each row has two independent checkboxes:
  * "Use" (base `user agent:<id>`) and "Manage" (base `manager agent:<id>`).
  * Manage implies Use in our authz model, so ticking Manage auto-ticks Use; the
  * UI mirrors this so admins don't end up with the visually-confusing
@@ -1845,7 +1836,7 @@ function AgentList({
 }
 
 /**
- * Spec 104 — Tools picker. A single column of MCP-server prefixes plus a
+ * Tools picker. A single column of MCP-server prefixes plus a
  * single "All tools" wildcard checkbox at the top. Wildcard does not visually
  * un-tick the per-server boxes — they stay as a record of intent — and the
  * backend expands wildcard intent into concrete per-server OpenFGA tuples.
@@ -1940,7 +1931,7 @@ function ToolList({
 }
 
 /**
- * Spec 098 US9 — Slack channels list (read + unassign).
+ * Slack channels list (read + unassign).
  *
  * Shows only the channels currently assigned to this team. Channel discovery
  * and assignment live under Integrations → Slack; here an admin can review

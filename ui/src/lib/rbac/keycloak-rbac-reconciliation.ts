@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { getCollection,isMongoDBConfigured } from "@/lib/mongodb";
 import {
 ensureBotServiceAccountImpersonationRoles,
@@ -251,10 +250,7 @@ export async function planKeycloakRbacReconciliationMigration(
   if (!isMongoDBConfigured) {
     warnings.push("MongoDB is not configured; Keycloak RBAC mapping reconciliation cannot inspect teams.");
   }
-  // Phase 3 (spec 2026-05-24-derive-team-from-channel) removed per-team Keycloak
-  // client scopes. We still surface the Mongo team count for diagnostics so the
-  // admin can verify the team data is healthy, but the migration only plans OBO
-  // permission reconciliation now.
+  // Team count is diagnostic. Keycloak reconciles bot permissions independently of team membership.
   const teamSlugs = isMongoDBConfigured ? await loadTeamSlugs(now, warnings) : [];
 
   return {
@@ -282,10 +278,6 @@ export async function runKeycloakRbacStartupMigration(input: {
   const actor = input.actor ?? "webui-startup";
   const now = input.now ?? nowIso();
   const warnings: string[] = [];
-  // Phase 3 (spec 2026-05-24-derive-team-from-channel) removed the per-team
-  // and personal client scopes, orphan-scope cleanup, and audience-default
-  // selection counters. The reconciler now only reports OBO permission /
-  // service-account / decision-strategy / bootstrap-admin counts.
   const counts: Record<string, number> = {
     mongo_teams_seen: 0,
     obo_permission_sets_reconciled: 0,
@@ -323,14 +315,6 @@ export async function runKeycloakRbacStartupMigration(input: {
     await seedManifest(now);
     const teamSlugs = await loadTeamSlugs(now, warnings);
     counts.mongo_teams_seen = teamSlugs.length;
-
-    // Phase 3 (spec 2026-05-24-derive-team-from-channel) removed per-team
-    // Keycloak client scopes, the `team-personal` marker scope, the orphan
-    // cleanup step, and audience-default scope selection. Team identity is
-    // now derived from the channel→team mapping at message time. The
-    // reconciler still keeps the OBO permission wiring, service-account
-    // impersonation roles, decision strategy, and bootstrap admin assignment
-    // — those are independent of the legacy `active_team` claim.
 
     await ensureSlackBotOboPermissions();
     await ensureWebexBotOboPermissions();

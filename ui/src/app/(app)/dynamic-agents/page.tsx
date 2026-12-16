@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { getConfig } from "@/lib/config";
 import { AuthGuard } from "@/components/auth-guard";
 import { ConversationsTab } from "@/components/dynamic-agents/ConversationsTab";

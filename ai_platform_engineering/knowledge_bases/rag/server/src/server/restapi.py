@@ -2296,7 +2296,7 @@ async def query_documents(
 ):
   """Query for relevant documents using semantic search in the unified collection."""
 
-  # Explicit org-level search capability (spec 2026-06-03-explicit-search-capability).
+  # Explicit org-level search capability.
   # Defense-in-depth alongside the BFF gate; the per-datasource ACL below
   # (inject_kb_filter) still narrows results to readable sources.
   await authorize_search(user)
@@ -2344,7 +2344,6 @@ LOCAL_FILE_PDF_MIME_TYPES = {"application/pdf"}
 LOCAL_FILE_MARKDOWN_EXTENSIONS = {".md", ".markdown"}
 LOCAL_FILE_TEXT_EXTENSIONS = {".txt", ".text"}
 LOCAL_FILE_PDF_EXTENSIONS = {".pdf"}
-# assisted-by Codex Codex-sonnet-4-6
 LOCAL_FILE_FORBIDDEN_TEXT_PREFIXES = (
   "<!doctype html",
   "<html",
@@ -2679,7 +2678,7 @@ async def ingest_local_file(
       default_chunk_size=bounded_chunk_size,
       default_chunk_overlap=bounded_chunk_overlap,
       # Config is the source of truth for ownership; OpenFGA is the derived
-      # projection (spec 2026-06-03). Persist the same owner/creator the
+      # projection. Persist the same owner/creator the
       # tuples below encode so the sharing panel reflects the owning team.
       owner_team_slug=(owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
@@ -3275,7 +3274,7 @@ async def ingest_confluence_page(
       default_chunk_overlap=confluence_request.default_chunk_overlap,
       reload_interval=confluence_request.reload_interval,
       # Config is the source of truth for ownership; OpenFGA is the derived
-      # projection (spec 2026-06-03). Persist the same owner/creator the
+      # projection. Persist the same owner/creator the
       # tuples below encode so the sharing panel reflects the owning team.
       owner_team_slug=(confluence_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
@@ -4510,7 +4509,7 @@ async def invoke_mcp_tool(request: MCPToolInvokeRequest, user: UserContext = Dep
   if not agent_tools:
     raise HTTPException(status_code=500, detail="MCP tools not initialized")
 
-  # Explicit org-level search capability (spec 2026-06-03-explicit-search-capability).
+  # Explicit org-level search capability.
   # Gates BOTH built-in (search/fetch_document) and custom search tools here, so
   # holding `mcp_tool#can_call` on a shared tool does not, by itself, permit
   # search. The per-tool `can_call` gate (BFF) and per-datasource ACL still apply.

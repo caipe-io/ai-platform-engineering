@@ -91,7 +91,6 @@ def remove_circular_refs(ob, _seen=None):
   return res
 
 
-# assisted-by claude code claude-sonnet-4-6
 def is_publicly_routable_ip(ip_address: str) -> bool:
   addr = ipaddress.ip_address(ip_address)
   return addr.is_global and not (

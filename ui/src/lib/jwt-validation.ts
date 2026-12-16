@@ -188,7 +188,7 @@ export async function validateBearerJWT(
   //      Okta-style deployments where the AS mints tokens with a fixed
   //      audience that differs from the client ID.
   //   2. OIDC_CLIENT_ID (the UI's own audience), de-duplicated.
-  //   3. OIDC_EXTRA_AUDIENCES (Spec 104, comma-separated): tokens minted
+  //   3. OIDC_EXTRA_AUDIENCES (comma-separated): tokens minted
   //      by the Slack bot's OBO exchange carry `aud=agentgateway` so
   //      they can hit AGW directly, but the same token also flows through
   //      the Web UI backend on the way there. Only injected when explicitly set —
@@ -197,7 +197,7 @@ export async function validateBearerJWT(
   //      Set OIDC_EXTRA_AUDIENCES=agentgateway in the dev compose stack.
   //
   // Both env-var names are supported to avoid silently breaking either
-  // the Okta deployment path or the Spec 104 OBO path.
+  // the Okta deployment path or the OBO path.
   const accepted: string[] = [];
   for (const a of (process.env.OIDC_ACCEPTED_AUDIENCES || '').split(',').map((s) => s.trim()).filter(Boolean)) {
     if (!accepted.includes(a)) accepted.push(a);

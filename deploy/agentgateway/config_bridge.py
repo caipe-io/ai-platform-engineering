@@ -1,5 +1,3 @@
-# assisted-by Codex Codex-sonnet-4-6
-
 """Reconcile BFF-published MCP server targets into standalone AgentGateway config.
 
 AgentGateway's Kubernetes mode should use native Gateway API resources
@@ -51,7 +49,7 @@ DEFAULT_MCP_ROUTE_POLICIES: dict[str, Any] = {
         "failureMode": {"denyWithStatus": 403},
         # Forward the HTTP request body to the bridge so it can parse the
         # JSON-RPC `tools/call` method+name and run the caller-keyed per-tool
-        # check (FR-012/SC-010). Without this only gRPC metadata reaches the
+        # check. Without this only gRPC metadata reaches the
         # bridge, `tool_call` is always None, and the caller-keyed block is
         # skipped — every MCP call would pass on the coarse `mcp_gateway:list`
         # check alone. Headers (x-caipe-agent-context*) are already delivered by

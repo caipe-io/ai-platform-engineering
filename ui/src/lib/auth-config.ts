@@ -54,7 +54,6 @@ export const ENABLE_REFRESH_TOKEN = process.env.OIDC_ENABLE_REFRESH_TOKEN !== "f
 // If not set, will auto-detect from common claim names
 export const GROUP_CLAIM = process.env.OIDC_GROUP_CLAIM || "";
 
-// assisted-by claude code claude-sonnet-4-6
 // OIDC_GROUP_INCLUDELIST: comma-separated regex patterns. When set, only groups
 // whose name matches at least one pattern are passed to the reconciler.
 // Unset means all groups are included (existing behaviour).
@@ -586,7 +585,7 @@ export const authOptions: NextAuthOptions = {
           console.log(`[Auth JWT] ✅ Admin group detected for ${email}; OpenFGA admin bootstrap will reconcile`);
         }
 
-        // Extract org claim for multi-tenant isolation (FR-020)
+        // Extract org claim for multi-tenant isolation
         if (typeof profileData.org === "string") {
           token.org = profileData.org;
         }
@@ -880,7 +879,7 @@ declare module "next-auth" {
     role?: 'admin' | 'user';
     canViewAdmin?: boolean; // Whether user can view admin dashboard (read-only)
     canAccessDynamicAgents?: boolean; // Legacy context flag; OpenFGA authorizes agents
-    org?: string;           // Tenant identifier from org claim (FR-020)
+    org?: string;           // Tenant identifier from org claim
   }
 }
 
@@ -900,6 +899,6 @@ declare module "next-auth/jwt" {
     sessionFormat?: number;
     sessionVersion?: number;
     sessionExpiresAt?: number;
-    org?: string;           // Tenant identifier from org claim (FR-020)
+    org?: string;           // Tenant identifier from org claim
   }
 }

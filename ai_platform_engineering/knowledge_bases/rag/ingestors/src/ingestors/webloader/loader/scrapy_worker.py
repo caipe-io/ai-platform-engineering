@@ -216,7 +216,6 @@ class WorkerSpider(Spider):
     self.result_queue = result_queue
 
     self.start_url = request.url
-    # assisted-by Codex Codex-sonnet-4-6
     self.start_urls = [request.url]
     self.max_pages = request.max_pages
     self.crawl_mode = request.crawl_mode
@@ -346,7 +345,6 @@ class WorkerSpider(Spider):
       return False
 
   def _is_safe_crawl_url(self, url: str, count_failure: bool = False, resolve_hostname: bool = True) -> bool:
-    # assisted-by claude code claude-sonnet-4-6
     if not resolve_hostname and not self._is_ip_literal_url(url):
       return True
 

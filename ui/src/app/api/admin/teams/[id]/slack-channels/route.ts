@@ -1,5 +1,5 @@
 /**
- * Spec 098 US9 — Team-scoped Slack channel assignment.
+ * Team-scoped Slack channel assignment.
  *
  * GET  /api/admin/teams/[id]/slack-channels
  *   Returns the Slack channels currently assigned to the team.

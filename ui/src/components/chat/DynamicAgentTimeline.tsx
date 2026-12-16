@@ -207,7 +207,6 @@ export function AgentTimeline({
   const turnEnded = !isStreaming && finalAnswer !== null;
   const hasWarningsOrErrors = segments.some(s => s.type === "warning" || s.type === "error");
 
-  // assisted-by Codex Codex-sonnet-4-6
   // Collapse completed machinery, but keep warning/error details visible until the user collapses them.
   const [machineryExpanded, setMachineryExpanded] = useState(!turnEnded || hasWarningsOrErrors);
   const prevStreamingRef = useRef(isStreaming);

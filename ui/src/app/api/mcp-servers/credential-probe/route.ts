@@ -2,7 +2,6 @@
  * Test MCP server credential_sources by making a live probe request with resolved headers.
  */
 
-// assisted-by claude code claude-sonnet-4-6
 
 import {
   ApiError,
