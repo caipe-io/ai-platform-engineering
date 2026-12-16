@@ -121,6 +121,32 @@ describe("Keycloak admin token fetch — fallback chain", () => {
       (global.fetch as jest.Mock).mockResolvedValueOnce(response({ access_token: "old", expires_in: 3600 }));
     });
 
+    it("rejects redirects for credential grants, read retries and mutations", async () => {
+      const { listRealmRoles, createRealmRole } = await import("../keycloak-admin");
+      const mock = global.fetch as jest.Mock;
+      mock.mockResolvedValueOnce(response("", { status: 401 }))
+        .mockResolvedValueOnce(response({ access_token: "fresh", expires_in: 3600 }))
+        .mockResolvedValueOnce(response([]))
+        .mockResolvedValueOnce(response("", { status: 201 }));
+      await listRealmRoles();
+      await createRealmRole("example");
+      expect(mock.mock.calls.map(([, init]) => init.method)).toEqual(["POST", "GET", "POST", "GET", "POST"]);
+      for (const [, init] of mock.mock.calls) expect(init.redirect).toBe("error");
+    });
+
+    it("omits upstream response bodies from failed refreshes and admin errors", async () => {
+      process.env.ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK = "false";
+      const { listRealmRoles } = await import("../keycloak-admin");
+      const mock = global.fetch as jest.Mock;
+      mock.mockResolvedValueOnce(response("example-private-marker", { status: 403 }))
+        .mockResolvedValueOnce(response("", { status: 401 }))
+        .mockResolvedValueOnce(response({
+          error: "invalid_client", error_description: "example-private-marker",
+        }, { status: 401 }));
+      await expect(listRealmRoles()).rejects.toThrow(/listRealmRoles failed: 403$/);
+      await expect(listRealmRoles()).rejects.toThrow(/401 invalid_client$/);
+    });
+
     it("shares the refresh for concurrent 401s and retains the replacement after a late 401", async () => {
       const { getAdminToken, listRealmRoles } = await import("../keycloak-admin");
       const mock = global.fetch as jest.Mock;
@@ -352,10 +378,10 @@ describe("Keycloak admin token fetch — production safety gate (R1)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("re-raises the client_credentials error verbatim in production (no master fallback)", async () => {
+  it("retains the recognized client_credentials diagnostic in production (no master fallback)", async () => {
     // When the admin client env IS set but Keycloak returns 401 (e.g.
     // stale `caipe-platform-dev-secret` after reconciliation), the
-    // operator sees the upstream Keycloak error directly. The
+    // operator sees the status and recognized OAuth error. The
     // /realms/master fallback is silently disabled.
     process.env.KEYCLOAK_ADMIN_CLIENT_ID = "caipe-platform";
     process.env.KEYCLOAK_ADMIN_CLIENT_SECRET = "caipe-platform-dev-secret";

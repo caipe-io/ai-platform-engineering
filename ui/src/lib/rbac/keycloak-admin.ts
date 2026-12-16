@@ -68,18 +68,25 @@ function getAdminBaseUrl(): string {
   return `${getKeycloakUrl()}/admin/realms/${encodeURIComponent(getRealm())}`;
 }
 
-async function readErrorBody(response: Response): Promise<string> {
+// These errors reach operator logs. Never include a proxy response or an
+// arbitrary error description that could echo the credential-bearing form.
+const OAUTH_ERROR_CODES = new Set([
+  "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+  "unsupported_grant_type", "invalid_scope", "server_error", "temporarily_unavailable",
+]);
+
+async function keycloakErrorSummary(response: Response): Promise<string> {
+  const status = String(response.status);
   const text = await response.text();
-  if (!text) {
-    return response.statusText || String(response.status);
-  }
+  let data: { error?: unknown; error_description?: unknown } | null;
   try {
-    const json = JSON.parse(text) as { error?: string; error_description?: string };
-    if (json.error || json.error_description) {
-      return [json.error, json.error_description].filter(Boolean).join(": ");
-    }
-  } catch {}
-  return text.slice(0, 500);
+    data = JSON.parse(text);
+  } catch {
+    return status;
+  }
+  if (typeof data?.error !== "string" || !OAUTH_ERROR_CODES.has(data.error)) return status;
+  const detail = data.error_description === "Invalid client credentials" ? ": Invalid client credentials" : "";
+  return `${status} ${data.error}${detail}`;
 }
 
 async function requestTokenFromKeycloak(
@@ -89,16 +96,17 @@ async function requestTokenFromKeycloak(
   signal?: AbortSignal,
 ): Promise<TokenCache> {
   signal?.throwIfAborted();
+  // A 307 or 308 would forward the credential-bearing form to the redirect target.
   const response = await fetch(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
     ...(signal ? { signal } : {}),
   });
 
   if (!response.ok) {
-    const detail = await readErrorBody(response);
-    throw new Error(`Keycloak token (${label}) failed: ${response.status} ${detail}`);
+    throw new Error(`Keycloak token (${label}) failed: ${await keycloakErrorSummary(response)}`);
   }
 
   const data = (await response.json()) as {
@@ -166,8 +174,7 @@ async function fetchFreshAdminToken(signal?: AbortSignal): Promise<TokenCache> {
     } catch (err) {
       signal?.throwIfAborted();
       if (!adminPasswordFallbackAllowed()) {
-        // Re-throw the underlying error verbatim so the operator sees
-        // exactly which Keycloak response broke us (status + body).
+        // Preserve the status and recognized OAuth error without trying the master realm.
         throw err;
       }
       console.warn(
@@ -247,7 +254,8 @@ async function adminFetch(path: string, init: RequestInit = {}): Promise<Respons
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(url, { ...init, headers });
+    // Keep writes and the single authorized read retry on the configured endpoint.
+    const response = await fetch(url, { ...init, headers, redirect: "error" });
     if (response.status !== 401) return response;
 
     // A token issued before kc-admin-api reconciliation lacks the new scope.
@@ -277,8 +285,7 @@ async function assertOk(response: Response, action: string): Promise<void> {
   if (response.ok || response.status === 204) {
     return;
   }
-  const detail = await readErrorBody(response);
-  throw new Error(`Keycloak Admin ${action} failed: ${response.status} ${detail}`);
+  throw new Error(`Keycloak Admin ${action} failed: ${await keycloakErrorSummary(response)}`);
 }
 
 export async function listRealmRoles(): Promise<KeycloakRole[]> {
