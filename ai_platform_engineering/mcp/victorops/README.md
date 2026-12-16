@@ -108,6 +108,28 @@ The following tools are exposed by this agent via the MCP protocol. These are de
 
 ---
 
+## Splunk On-Call REST alert action
+
+The `post_victorops_alert` tool sends an alert through Splunk On-Call's REST
+Endpoint integration. It accepts an `entity_id`, `routing_key`, `message_type`,
+and `state_message`, with optional `entity_display_name`, `monitoring_tool`, and
+`annotations` fields. `CRITICAL` triggers an incident; `ACKNOWLEDGEMENT` and
+`RECOVERY` update the same entity lifecycle.
+
+Configure the REST integration credential separately from the VictorOps data API
+credentials:
+
+- `VICTOROPS_REST_ENDPOINT_KEY`: REST Endpoint integration key.
+- `VICTOROPS_REST_ENDPOINT_URL`: optional HTTPS endpoint override; defaults to
+  `https://alert.victorops.com/integrations/generic/20131114/alert`.
+- `VICTOROPS_ALLOWED_ROUTING_KEYS`: required comma-separated allowlist. The tool
+  refuses to send when it is empty and rejects routing keys outside the list.
+
+The endpoint key is placed in the REST URL, so keep HTTP client and application
+logs from recording credential-bearing request URLs. Only use HTTPS endpoints.
+
+---
+
 ## 🧪 Testing
 
 To test locally:
