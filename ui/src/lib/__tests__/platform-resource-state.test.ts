@@ -53,6 +53,20 @@ it("screens nested log strings in prose while leaving safe JSON byte-for-byte in
   expect(() => assertPlatformSecretFree({ system_prompt: safe })).not.toThrow();
 });
 
+it("screens separate encoded records in prose and preserves the spelling of safe literals", () => {
+  const first = (token: string) => JSON.stringify(`{ "token": "${token}", "count": 1 }`);
+  const safe = String.raw`"{\"note\":\"say \\\"hello\\\" in folder\\\\sample\",\"count\":\u0031}"`;
+  const second = (password: string) => JSON.stringify({ password });
+
+  const text = `First ${first("example-token")}, then ${safe}, and finally ${second("example-password")}.`;
+  expect(redactPlatformText(text)).toBe(`First ${first("[redacted]")}, then ${safe}, and finally ${second("[redacted]")}.`);
+});
+
+it("masks a truncated encoded record ending in a dangling backslash", () => {
+  const truncated = String.raw`Prefix "{\"token\":\"example-token` + "\\";
+  expect(redactPlatformText(truncated)).toBe('Prefix "[redacted]"');
+});
+
 it("fails closed on excessive encoding depth and truncated encoded values", () => {
   let text = JSON.stringify({ token: "synthetic-marker" });
   for (let i = 0; i < 8; i++) text = JSON.stringify({ message: text });

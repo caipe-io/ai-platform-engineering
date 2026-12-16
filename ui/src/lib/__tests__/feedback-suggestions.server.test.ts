@@ -69,6 +69,20 @@ it("checks a shared reader's access and derives the agent from the conversation"
   await expect(resolveWebCorrection(web, browser)).rejects.toThrow("Access denied");
 });
 
+it("screens encoded credentials before storing a suggestion or sending it to the drafting model", async () => {
+  mockAccess.mockResolvedValue({ conversation, access_level: "owner" });
+  mockFind.mockResolvedValue({ _id: "reply" });
+  const correction = (token: string) => `Check the units. ${JSON.stringify({ log: JSON.stringify({ token, units: "cm" }) })}`;
+  const row = await resolveWebCorrection({ ...web, correctionText: correction("example-value") }, browser);
+  mockUpdate.mockResolvedValueOnce({ upsertedCount: 1 });
+  await queueFeedbackSuggestion(row!, auth);
+  await mockAfter.mock.calls[0][0]();
+
+  const expected = correction("[redacted]");
+  expect(mockUpdate.mock.calls[0][1].$setOnInsert.correction).toBe(expected);
+  expect(JSON.parse(mockSuggest.mock.calls[0][1].user_message)).toEqual({ correction: expected });
+});
+
 it("asks the browser to retry a correction until the final reply is saved", async () => {
   mockAccess.mockResolvedValue({ conversation, access_level: "owner" });
   mockFind.mockResolvedValue(null);
