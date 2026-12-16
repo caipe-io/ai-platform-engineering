@@ -139,11 +139,11 @@ class MongoStorage:
     if migration.get("digest"):
       ready = migration.get("phase") in {"verified", "live"}
     else:
-      # A 1.5 runtime can mark a fresh database live even after snapshot capture
+      # A pre-1.7 runtime can mark a fresh database live even after snapshot capture
       # fails. Only a database without a migration run can lack a snapshot digest.
       ready = (not migration or migration.get("phase") == "live") and not await self.db.rag_migration_runs.find_one(migration_filter, {"_id": 1})
     if not ready:
-      raise RuntimeError("Complete and verify the RAG Redis migration on 1.5.x before starting this release")
+      raise RuntimeError("Complete and verify the RAG Redis migration on 1.6.x before starting this release")
 
     for name in ("rag_datasources", "rag_ingestors", "rag_mcp_settings", "rag_ontology_state", "rag_ontology_statistics", "rag_ontology_examples", "rag_commands", "rag_previews", "rag_jobs", "rag_job_errors"):
       await self.db[name].create_index("expires_at", expireAfterSeconds=0)

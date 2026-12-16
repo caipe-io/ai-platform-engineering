@@ -1,7 +1,7 @@
 """
 Webloader Ingestor - Main entry point for web content ingestion.
 
-This ingestor listens for URL ingestion requests via Redis and uses a Scrapy
+This ingestor listens for URL ingestion requests via MongoDB and uses a Scrapy
 worker pool to crawl and extract content from websites.
 
 NOTE: Scrapy runs in separate subprocess workers to avoid Twisted/asyncio
@@ -32,7 +32,6 @@ from loader.worker_types import CrawlDocuments, CrawlRequest, CrawlStatus
 
 logger = get_logger(__name__)
 
-# Redis configuration
 
 # Webloader configuration
 MAX_INGESTION_TASKS = int(

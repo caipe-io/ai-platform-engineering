@@ -14,11 +14,11 @@ components. MongoDB is the default; DocumentDB is opt-in.
 - Git
 - An LLM provider key
 
-## Upgrading RAG to 1.6
+## Upgrading RAG to 1.7
 
 If your deployment stored RAG state in Redis, complete the
-[1.5.x Redis-to-MongoDB cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md)
-and verify ingestion before switching to the 1.6 Compose file.
+[1.5.x or 1.6.x Redis-to-MongoDB cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md)
+and verify ingestion before switching to the 1.7 Compose file.
 
 1. Keep the same Compose project name, MongoDB URI, database, and volume.
 2. Update `IMAGE_TAG` in your existing `.env` to a published Mongo-backed

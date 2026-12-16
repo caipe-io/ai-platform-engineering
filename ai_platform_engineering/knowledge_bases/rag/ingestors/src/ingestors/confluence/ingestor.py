@@ -25,7 +25,6 @@ from loader import ConfluenceLoader, generate_datasource_id
 
 logger = get_logger(__name__)
 
-# Redis configuration
 redis_client = MongoStorage()
 
 # Confluence configuration
@@ -97,7 +96,7 @@ async def process_page_ingestion(
   ingest_request: ConfluenceIngestRequest,
   job_id: str,
 ) -> None:
-  """Process on-demand page ingestion from Redis (server already created datasource)."""
+  """Process on-demand page ingestion from the command queue (server already created datasource)."""
   try:
     # Parse URL to extract space_key and the page/folder/space locator
     locator = parse_confluence_locator(ingest_request.url)
@@ -340,7 +339,7 @@ async def reload_datasource(
         pages, failed_pages = await loader.load_pages(space_key, page_configs)
 
         # Periodic reloads create their own job. On-demand reloads update the
-        # exact server-created job carried on the Redis command.
+        # exact server-created job carried on the ingestion command.
         total_count = len(pages) + len(failed_pages)
         if job_id is None:
           job_response = await client.create_job(

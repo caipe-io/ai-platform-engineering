@@ -210,7 +210,7 @@ class IngestorRequest(BaseModel):
   job_id: Optional[str] = Field(None, description="Exact server-created job associated with this command")
   response_key: Optional[str] = Field(
     None,
-    description="Redis list key used for a bounded request/response command such as preview",
+    description="Response key used for a bounded request/response command such as preview",
   )
 
 

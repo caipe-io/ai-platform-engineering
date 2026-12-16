@@ -15,13 +15,11 @@ import {
   successResponse,
   withErrorHandler,
 } from "@/lib/api-middleware";
-import { projectAgentAppIdentity } from "@/lib/agentic-apps/agent-catalog";
+import { filterVisibleCatalogAgents } from "@/lib/agent-catalog-visibility";
 import { getCollection } from "@/lib/mongodb";
-import { filterAgentsByOwnershipScopeForSession } from "@/lib/rbac/agent-ownership-scope";
 import { getBaselineFgaProfile } from "@/lib/rbac/baseline-access";
 import { isUnsafeRbacBypassEnabled } from "@/lib/rbac/bypass";
 import { repairMemberBaseline, repairReadGrants } from "@/lib/rbac/grant-repair";
-import { filterResourcesByPermission } from "@/lib/rbac/resource-authz";
 import type { CacheState } from "@/lib/server-cache";
 import { envTtlMs } from "@/lib/server-response-cache";
 import type { DynamicAgentConfig } from "@/types/dynamic-agent";
@@ -104,20 +102,8 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     console.warn("[DynamicAgentsAvailable] Failed to reconcile public agent grants:", error);
   }
 
-  const scopedAgents = await filterAgentsByOwnershipScopeForSession(
-    session,
-    agents,
-    defaultAgentId,
-  );
-
-  const visibleAgents = await filterResourcesByPermission(session, scopedAgents, {
-    type: "agent",
-    action: "use",
-    id: (agent) => String(agent._id),
-  });
-
-  // Normalize legacy model_id/model_provider → model
-  const normalizedAgents = projectAgentAppIdentity(visibleAgents, session, { availableOnly: true }).map((agent) => {
+  const visibleAgents = await filterVisibleCatalogAgents(session, agents, { availableOnly: true, defaultAgentId });
+  const normalizedAgents = visibleAgents.map((agent) => {
     const doc = agent as unknown as Record<string, unknown>;
     if (doc.model_id && !doc.model) {
       doc.model = { id: doc.model_id, provider: doc.model_provider || "unknown" };

@@ -206,7 +206,7 @@ def test_setup_requires_verified_migration_when_prior_import_is_unfinished(phase
     record = {"_id": "rag/datasource:primary", "value": "partial-import-data"}
     await storage.db.rag_datasources.insert_one(record)
 
-    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.5\.x"):
+    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.6\.x"):
       await storage.setup()
     assert await storage.db.rag_migration_state.find_one({"_id": marker["_id"]}) == marker
     assert await storage.db.rag_datasources.find_one({"_id": record["_id"]}) == record
@@ -226,7 +226,7 @@ def test_setup_requires_completed_migration_when_prior_run_interrupted_during_sn
     snapshot = {"_id": "retained-snapshot", "filename": "legacy-rag-state.json"}
     await storage.db["rag_migration_snapshots.files"].insert_one(snapshot)
 
-    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.5\.x"):
+    with pytest.raises(RuntimeError, match=r"verify the RAG Redis migration on 1\.6\.x"):
       await storage.setup()
     assert await storage.db.rag_migration_state.find_one({}) == marker
     assert await storage.db.rag_migration_runs.find_one({"_id": run["_id"]}) == run

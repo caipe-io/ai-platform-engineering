@@ -312,7 +312,7 @@ async def process_channel_ingestion(
   ingest_request: SlackIngestRequest,
   job_id: str,
 ) -> None:
-  """Process on-demand channel ingestion from Redis (server already created datasource+job)."""
+  """Process on-demand channel ingestion from the command queue (server already created datasource+job)."""
   try:
     datasource_id = f"slack-channel-{ingest_request.channel_id}"
 

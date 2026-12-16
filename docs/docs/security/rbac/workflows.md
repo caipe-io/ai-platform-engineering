@@ -1226,13 +1226,13 @@ no `_id` / no endpoint), and the customisable AgentGateway base URL.
 
 ## RAG storage cutover
 
-On 1.5.x, a human organization admin can migrate a legacy Redis store from
+On 1.5.x and 1.6.x, a human organization admin can migrate a legacy Redis store from
 **Admin → Security → Access operations → Migrations**. Pause RAG writes first.
 The BFF checks migration permissions and RAG verifies the caller's organization
 admin grant. Schema bulk actions leave this operation alone.
 
-Complete the [1.5.x cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md),
-resume writes and verify ingestion before upgrading. Version 1.6 removes this
+Complete the [1.5.x or 1.6.x cutover](https://github.com/caipe-io/ai-platform-engineering/blob/main/ai_platform_engineering/knowledge_bases/rag/MONGODB_MIGRATION.md),
+resume writes and verify ingestion before upgrading. Version 1.7 removes this
 action and its API. An incomplete import blocks RAG startup even for an admin.
 The optional platform cache has no role in migration or recovery.
 

@@ -88,7 +88,7 @@ describe("admin platform-config route", () => {
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" });
     const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays", seasonal_theme_default_on: true }) }));
     expect((await response.json()).data).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
-    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date), bff_cache_revision: expect.any(String) });
   });
 
   it("saves a supported snow style without modifying the event or user default", async () => {
@@ -104,7 +104,7 @@ describe("admin platform-config route", () => {
     }));
     expect((await response.json()).data).toEqual({ seasonal_snow_style: "light" });
     expect(col.updateOne.mock.calls[0][1].$set).toEqual({
-      seasonal_snow_style: "light", updated_by: "admin@example.com", updated_at: expect.any(Date),
+      seasonal_snow_style: "light", updated_by: "admin@example.com", updated_at: expect.any(Date), bff_cache_revision: expect.any(String),
     });
     expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_snow_style).toBe("light");
   });
@@ -183,7 +183,7 @@ describe("admin platform-config route", () => {
       });
       expect((await (await PATCH(patch(false))).json()).data).toEqual({ platform_helper_enabled: false });
       expect(col.updateOne.mock.calls[0][1].$set).toEqual({
-        platform_helper_enabled: false, updated_at: expect.any(Date), updated_by: "admin@example.com",
+        platform_helper_enabled: false, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String),
       });
       expect(await read()).toMatchObject({ platform_helper_enabled: false, platform_mcp_external_available: true });
       expect((await (await PATCH(patch(true))).json()).data).toEqual({ platform_helper_enabled: true });
@@ -227,7 +227,7 @@ describe("admin platform-config route", () => {
       }));
       expect((await response.json()).data).toEqual({ platform_helper_retention_days: 120 });
       expect(updateOne.mock.calls[0][1].$set).toEqual({
-        platform_helper_retention_days: 120, updated_at: expect.any(Date), updated_by: "admin@example.com",
+        platform_helper_retention_days: 120, updated_at: expect.any(Date), updated_by: "admin@example.com", bff_cache_revision: expect.any(String),
       });
       expect(doc.platform_helper_knowledge).toEqual(legacy);
       expect((await read()).platform_helper_retention_days).toBe(120);
@@ -320,6 +320,7 @@ describe("admin platform-config route", () => {
     const { GET } = await import("../route");
     const read = () => GET(request("/api/admin/platform-config"));
 
+    process.env.CAIPE_PLATFORM_MCP_ENABLED = "false";
     process.env.DEFAULT_AGENT_ID = "primary";
     expect((await (await read()).json()).data.default_agent_id).toBe("primary");
 
@@ -327,6 +328,12 @@ describe("admin platform-config route", () => {
     const second = await read();
     expect(second.headers.get("x-caipe-cache")).toBe("miss");
     expect((await second.json()).data.default_agent_id).toBe("secondary");
+
+    process.env.CAIPE_PLATFORM_MCP_ENABLED = "true";
+    process.env.NEXTAUTH_URL = "https://platform.example.test";
+    const helper = await read();
+    expect(helper.headers.get("x-caipe-cache")).toBe("miss");
+    expect((await helper.json()).data.platform_helper_available).toBe(true);
   });
 
   it("returns the env fallback when no DB default agent is configured", async () => {

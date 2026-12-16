@@ -90,13 +90,18 @@ def test_platform_cache_is_independent_of_rag_storage(filename: str, compose_pro
       "--profile", "*", "config", "--format", "json",
     ],
     cwd=ROOT,
-    env={**os.environ, "COMPOSE_PROFILES": "", "CAIPE_CACHE_REDIS_URL": cache_url},
+    env={**os.environ, "COMPOSE_PROFILES": "", "CAIPE_CACHE_REDIS_URL": cache_url, "CAIPE_CACHE_REDIS_PORT": "6380"},
     text=True, capture_output=True, check=True,
   )
   config = json.loads(result.stdout)
   services = config["services"]
   assert "rag-redis" not in services
   assert "rag_redis_data" not in config["volumes"]
+  cache_port = services["caipe-redis"]["ports"][0]
+  assert cache_port["host_ip"] == "127.0.0.1"
+  assert cache_port["target"] == 6379
+  assert cache_port["published"] == "6380"
+  assert services["langfuse-redis"]["ports"][0]["published"] == "6379"
   assert any(mount.get("source") == "caipe_cache_data" for mount in services["caipe-redis"]["volumes"])
   consumers = ["slack-bot", "webex-bot", "caipe-ui"]
   if filename == "docker-compose.dev.yaml":

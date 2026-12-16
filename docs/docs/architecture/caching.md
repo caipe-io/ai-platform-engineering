@@ -94,8 +94,10 @@ shared loads, failures, Redis errors and accumulated snapshot age.
   are both enabled. Apply workload mTLS to Redis and its clients when using
   a service mesh.
 - Use a new cache PVC. Retain the legacy RAG Redis volume through the documented
-  1.5.x migration and rollback window. RAG uses MongoDB in 1.6.
+  migration and rollback window. CAIPE 1.7 removes the bundled RAG Redis service.
 
 For Compose, add the `caipe-cache` profile and set
 `CAIPE_CACHE_REDIS_URL=redis://caipe-redis:6379/0`. Its host port is bound to
-loopback. The first-install profile set works with caching disabled.
+loopback. When running the tracing profile too, set `CAIPE_CACHE_REDIS_PORT=6380`
+to leave host port 6379 available for Langfuse Redis. Containers continue to
+use port 6379. The first-install profile set works with caching disabled.

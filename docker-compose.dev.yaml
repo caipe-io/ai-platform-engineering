@@ -1994,7 +1994,7 @@ services:
     volumes:
       - caipe_cache_data:/data
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${CAIPE_CACHE_REDIS_PORT:-6379}:6379"
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 5s
