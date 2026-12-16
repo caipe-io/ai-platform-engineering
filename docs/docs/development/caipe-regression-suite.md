@@ -100,8 +100,8 @@ enough to determine which kind of evidence they provide.
 | CRED-02 | core | Team sharing and revoke enforce metadata/use/manage independently and remove stale grants |
 | CRED-03 | core | Organization sharing permits only intended actions; rotation/revocation invalidates cached use without exposing values |
 | AGT-01 | core | Private agent creation/edit/version/delete persist; owner executes; another user cannot discover/read/run/manage it |
-| AGT-02 | core | Team agent member can discover/run but cannot manage; outsider is denied; owner/team-admin policy holds |
-| AGT-03 | core | Global agent execution and management follow declared policy; exact global grants are present and revocable |
+| AGT-02 | core | The editor explains that owner-team members can use and manage the agent. Sharing gives other teams use access only, including their admins. Unrelated users without grants are denied. |
+| AGT-03 | core | Platform admins can create global agents without an owner team. The editor explains that global visibility grants use only. Verify the global grants and their revocation. |
 | AGT-04 | core | Selected MCP tools and credential bindings persist; an actual allowed tool executes with caller/agent identity after caller-token refresh, including existing chats; unavailable or unauthorized tools fail closed |
 | MODEL-01 | core | Existing environment models still run; saved provider/model create/test/edit/reload works; credential revisions and revoked access invalidate cached clients |
 | LEGACY-01 | deepagents | Capture a baseline-created SRE/Deep Agents chat; candidate resumes it with original runtime, context, tools and history; changing defaults does not silently migrate it |

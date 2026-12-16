@@ -150,14 +150,13 @@ const VISIBILITY_OPTIONS: {
     value: "team",
     label: "Team",
     icon: <Users className="h-4 w-4" />,
-    description:
-      "Team members can use; you manage as creator; team admins can manage. Optionally share with other teams.",
+    description: "Choose an owner team and optionally share this agent with other teams.",
   },
   {
     value: "global",
     label: "Global",
     icon: <Globe className="h-4 w-4" />,
-    description: "Available to all users; owner-team admins manage it.",
+    description: "All signed-in users can use this agent. An owner team is optional.",
   },
 ];
 
@@ -445,14 +444,7 @@ export function DynamicAgentEditor({
   const [systemPrompt, setSystemPrompt] = React.useState(
     source?.system_prompt || "",
   );
-  // Default to `team` for new agents — every agent must have an owner
-  // team, and team-scoped sharing is the safest default. `private` is
-  // retired (see `VisibilityType` in `@/types/dynamic-agent`); legacy
-  // docs that still carry `visibility: 'private'` on the wire are coerced
-  // to `team` here so the picker has a matching tile to highlight. The
-  // BFF-side `coerceAgentVisibilityOnRead` helper does the same on read,
-  // but we coerce defensively in the UI in case a stale GET response
-  // slips through before that helper is wired into every route.
+  // Default new agents and legacy `private` records to team visibility.
   const [visibility, setVisibility] = React.useState<VisibilityType>(() => {
     const raw = source?.visibility as VisibilityType | "private" | undefined;
     if (raw === "team" || raw === "global") return raw;
@@ -2471,9 +2463,8 @@ export function DynamicAgentEditor({
                     }))}
                   ownerHelpText={
                     <>
-                      Select a team you belong to as the owner. You manage this
-                      agent as its creator; team members can use it; team admins
-                      can manage it.
+                      The creator and all members of the owner team can use and
+                      manage this agent.
                       {!isEditing && visibility === "team" && (
                         <span className="block font-medium text-foreground">
                           Choose an owner team before continuing.
@@ -2483,10 +2474,9 @@ export function DynamicAgentEditor({
                   }
                   shareHelpText={
                     <>
-                      Select which additional teams can access this agent.
-                      Members of a shared team can DM it and use it in any Slack
-                      channel or Webex space mapped to that team. Team admins
-                      can manage shared agents.
+                      Sharing lets members of other teams use this agent in direct
+                      messages and mapped channels or spaces. Sharing grants no
+                      management rights, even to those teams’ admins.
                     </>
                   }
                   ownerExtra={
@@ -2562,8 +2552,8 @@ export function DynamicAgentEditor({
                           </div>
                           <p className="text-muted-foreground">
                             When you save, every signed-in user will be able to
-                            chat with this agent. Owner-team admins still manage
-                            it.
+                            chat with this agent. Global visibility does not
+                            grant management rights.
                           </p>
                         </div>
                       )}
