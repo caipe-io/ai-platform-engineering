@@ -293,10 +293,16 @@ def test_pause_preserves_existing_leases_and_queues_across_replicas() -> None:
     claim = await storage.acquire_datasource("existing")
     async with storage.admit_writer() as admitted:
       assert admitted and claim
-      await replica.set_paused(True, "admin")
+      assert await replica.set_paused(True, "admin")
+      pause_id = (await storage.maintenance_status())["pause_id"]
+      assert not await replica.set_paused(True, "secondary")
       assert await storage.maintenance_status() == {
-        "paused": True, "claims": 1, "writers": 1, "commands": 0, "jobs": 0, "queued": 1,
+        "paused": True, "pause_id": pause_id, "claims": 1, "writers": 1, "commands": 0, "jobs": 0, "queued": 1,
       }
+      await storage.db.rag_jobs.insert_one({"_id": "abandoned", "status": "pending", "claim_until": utcnow() - timedelta(seconds=1)})
+      assert (await storage.maintenance_status())["jobs"] == 1
+      await replica.recover_interrupted()
+      assert (await storage.maintenance_status())["jobs"] == 0
       assert not await jobs.fail_stale_pending_job("stale")
       assert await storage.acquire_datasource("new") is None
       assert await storage.claim_command("primary") is None
@@ -304,8 +310,32 @@ def test_pause_preserves_existing_leases_and_queues_across_replicas() -> None:
       await storage.release_datasource(claim)
     assert (await replica.maintenance_status())["writers"] == 0
     assert (await replica.maintenance_status())["claims"] == 0
-    await replica.set_paused(False, "admin")
+    assert not await replica.set_paused(False, "admin")
+    assert await replica.set_paused(False, "admin", pause_id)
+    assert await storage.set_paused(True, "secondary")
+    assert not await replica.set_paused(False, "admin", pause_id)
+    newer = await storage.maintenance_status()
+    assert newer["paused"] and newer["pause_id"] != pause_id
+    assert await replica.set_paused(False, "admin", newer["pause_id"])
     assert await jobs.fail_stale_pending_job("stale")
     assert await storage.claim_command("primary")
+
+  asyncio.run(isolated(scenario))
+
+
+def test_mongo_scan_can_stop_inside_large_error_list() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    await storage.db.rag_job_errors.insert_many([
+      {"job_id": "primary", "sequence": index, "message": "example"} for index in range(205)
+    ])
+    counts = []
+
+    async def stop(scanned: int) -> None:
+      counts.append(scanned)
+      raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+      await snapshot_mongo(storage, on_scan=stop)
+    assert counts == [100]
 
   asyncio.run(isolated(scenario))

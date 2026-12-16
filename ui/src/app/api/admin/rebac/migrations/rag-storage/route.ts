@@ -48,13 +48,6 @@ function readMigrationStatus(payload: unknown): RagStorageMigrationStatus {
   }
   if ("drained" in payload && typeof payload.drained === "boolean") status.drained = payload.drained;
   if ("active_jobs" in payload && isCount(payload.active_jobs)) status.active_jobs = payload.active_jobs;
-  if ("maintenance" in payload && payload.maintenance && typeof payload.maintenance === "object") {
-    const { paused, writers, commands, claims, jobs, queued } = payload.maintenance as Record<string, unknown>;
-    if (paused === false) status.maintenance = { paused };
-    if (paused === true && isCount(writers) && isCount(commands) && isCount(claims) && isCount(jobs) && isCount(queued)) {
-      status.maintenance = { paused, writers, commands, claims, jobs, queued };
-    }
-  }
   if ("stage" in payload && isOneOf(RAG_MIGRATION_STAGES, payload.stage)) status.stage = payload.stage;
   if ("reason" in payload && isOneOf(RAG_MIGRATION_REASONS, payload.reason)) status.reason = payload.reason;
   if ("failure_code" in payload && isOneOf(RAG_MIGRATION_FAILURES, payload.failure_code)) {
@@ -93,8 +86,8 @@ function migrationHandler(method: "GET" | "POST") {
       if (confirmation?.action === "stop" && Object.keys(confirmation).length === 2 &&
           typeof confirmation.run_id === "string" && /^[0-9a-f]{32}$/.test(confirmation.run_id)) {
         body = JSON.stringify({ action: "stop", run_id: confirmation.run_id });
-      } else if (confirmation && Object.keys(confirmation).length === 1 && ["pause", "resume", "drain"].includes(confirmation.action)) {
-        body = JSON.stringify({ action: confirmation.action });
+      } else if (confirmation?.action === "drain" && Object.keys(confirmation).length === 1) {
+        body = JSON.stringify({ action: "drain" });
       } else if (confirmation?.backup_verified === true && Object.keys(confirmation).length === 1) {
         body = JSON.stringify({ backup_verified: true });
       } else {
@@ -128,8 +121,7 @@ function migrationHandler(method: "GET" | "POST") {
     if (response.status !== (method === "POST" ? 202 : 200)) {
       throw new ApiError("The RAG migration service is temporarily unavailable.", 503, "RAG_MIGRATION_UNAVAILABLE");
     }
-    const snapshot = readMigrationStatus(await response.json().catch(() => null));
-    return successResponse(snapshot, response.status);
+    return successResponse(readMigrationStatus(await response.json().catch(() => null)), response.status);
   });
 
   return async (request: NextRequest) => {

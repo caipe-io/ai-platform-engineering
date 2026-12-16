@@ -160,10 +160,26 @@ class MongoStorage:
 
     self._setup_complete = True
 
-  async def set_paused(self, paused: bool, actor: str) -> None:
-    await self.db.rag_maintenance.update_one(
-      {"_id": "admission"}, {"$set": {"paused": paused, "actor": actor, "changed_at": utcnow()}}, upsert=True,
+  async def set_paused(self, paused: bool, actor: str, pause_id: str | None = None) -> bool:
+    gate = self.db.rag_maintenance
+    fields = {"paused": paused, "actor": actor, "changed_at": utcnow()}
+    if paused:
+      # A second administrator cannot replace an existing pause.
+      try:
+        await gate.update_one(
+          {"_id": "admission", "paused": {"$ne": True}},
+          {"$set": {**fields, "pause_id": uuid4().hex}}, upsert=True,
+        )
+      except DuplicateKeyError:
+        return False
+      return True
+    if not pause_id:
+      return False
+    resumed = await gate.update_one(
+      {"_id": "admission", "paused": True, "pause_id": pause_id},
+      {"$set": fields, "$unset": {"pause_id": ""}},
     )
+    return resumed.matched_count == 1
 
   async def maintenance_status(self) -> dict[str, Any]:
     gate = await self.db.rag_maintenance.find_one({"_id": "admission"}) or {}
@@ -174,9 +190,12 @@ class MongoStorage:
     # Count parent commands before the datasource leases they can hand off to.
     commands = await self.db.rag_commands.count_documents({"state": "claimed"})
     claims = await self.db.rag_datasource_claims.count_documents({"lease_until": {"$gt": now}})
-    jobs = await self.db.rag_jobs.count_documents({"status": "in_progress", **live_filter()})
+    # Expired claims can still have an outstanding recovery write.
+    jobs = await self.db.rag_jobs.count_documents({"$and": [
+      live_filter(), {"$or": [{"status": "in_progress"}, {"status": "pending", "claim_until": {"$exists": True}}]},
+    ]})
     queued = await self.db.rag_commands.count_documents({"state": "queued", **live_filter()})
-    return {"paused": True, "writers": writers, "commands": commands, "claims": claims, "jobs": jobs, "queued": queued}
+    return {"paused": True, "pause_id": gate["pause_id"], "writers": writers, "commands": commands, "claims": claims, "jobs": jobs, "queued": queued}
 
   @asynccontextmanager
   async def admit_writer(self) -> AsyncIterator[bool]:

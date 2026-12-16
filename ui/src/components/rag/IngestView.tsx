@@ -107,6 +107,7 @@ import {
 import { FileUploadDropzone } from "./FileUploadDropzone";
 import { IngestionSourceCard } from "./IngestionSourceCard";
 import { IngestionSourceForm } from "./IngestionSourceForm";
+import { RagMaintenanceCard } from "./RagMaintenanceCard";
 import { KbSharingPanel } from "./KbSharingPanel";
 import { ReuploadFileModal } from "./ReuploadFileModal";
 import { useFileUploadSelection } from "./useFileUploadSelection";
@@ -290,7 +291,7 @@ const ProgressBar = ({
 };
 
 export default function IngestView() {
-  const { hasPermission } = useRagPermissions();
+  const { hasPermission, userInfo } = useRagPermissions();
   const canIngest = hasPermission(Permission.INGEST);
   const canDelete = hasPermission(Permission.DELETE);
   const { toast } = useToast();
@@ -4449,6 +4450,7 @@ export default function IngestView() {
                   className="overflow-hidden"
                 >
                   <div className="px-5 pb-5 border-t border-border pt-4">
+                    {userInfo?.role === "ADMIN" && <RagMaintenanceCard />}
                     {loadingIngestors && ingestors.length === 0 ? (
                       <div className="flex items-center justify-center py-8 text-muted-foreground">
                         <Loader2 className="h-5 w-5 animate-spin mr-2" />

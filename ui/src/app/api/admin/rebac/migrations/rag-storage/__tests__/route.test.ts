@@ -114,15 +114,14 @@ it("forwards only approved confirmation fields and returns an accepted migration
   }));
 });
 
-it.each(["pause", "resume", "drain"])("passes only a single approved %s action", async (action) => {
-  mockFetch.mockResolvedValue(Response.json({
-    state: "live", writes_paused: false, maintenance: { paused: false, actor: "private" },
-  }, { status: 202 }));
-  expect((await POST(request({ action, backup_verified: true }))).status).toBe(400);
-  const result = await POST(request({ action }));
-  expect(result.status).toBe(202);
-  expect((await result.json()).data.maintenance).toEqual({ paused: false });
-  expect(mockFetch).toHaveBeenCalledWith(upstreamUrl, expect.objectContaining({ body: JSON.stringify({ action }) }));
+it("accepts the legacy drain only and rejects runtime maintenance", async () => {
+  for (const action of ["pause", "resume"]) {
+    expect((await POST(request({ action }))).status).toBe(400);
+  }
+  expect(mockFetch).not.toHaveBeenCalled();
+  mockFetch.mockResolvedValue(Response.json({ state: "running", writes_paused: true }, { status: 202 }));
+  expect((await POST(request({ action: "drain" }))).status).toBe(202);
+  expect(mockFetch).toHaveBeenCalledWith(upstreamUrl, expect.objectContaining({ body: JSON.stringify({ action: "drain" }) }));
 });
 
 it("redacts upstream rejections and connection errors", async () => {

@@ -54,8 +54,6 @@ class RedisMigration:
     migration = await self.states.find_one({"_id": MIGRATION_ID}) or {}
     phase = migration.get("phase")
     if phase in {"verified", "live"}:
-      if phase == "live" and not writes_paused:
-        result["maintenance"] = await self.storage.maintenance_status()
       if not migration.get("digest"):
         return {**result, "state": "not_needed"}
       result["state"] = phase
@@ -92,19 +90,12 @@ class RedisMigration:
         return {**result, "state": "running", "run_id": run.get("run_id"), "stopping": bool(run.get("stop_requested"))}
       return {**result, "state": "failed", "failure_code": "interrupted"}
     if run.get("stopped"):
-      return {**result, "state": "stopped"}
+      return {**result, "state": "stopped", "run_id": run.get("run_id")}
     if "active_jobs" in run:
       result["active_jobs"] = run["active_jobs"]
     if "failure_code" in run:
       return {**result, "state": "failed", "failure_code": run["failure_code"]}
     return {**result, "state": "ready"}
-
-  async def maintenance(self, actor: str, paused: bool) -> dict[str, Any]:
-    status = await self.status()
-    if "maintenance" not in status:
-      return {"state": "blocked", "writes_paused": status["writes_paused"]}
-    await self.storage.set_paused(paused, actor)
-    return await self.status()
 
   async def stop(self, run_id: str, actor: str) -> dict[str, Any]:
     # A stale browser must never stop a newer run after a lease takeover.
@@ -170,8 +161,8 @@ class RedisMigration:
       if len(await legacy.client_list(_type="normal")) != 1:
         raise MigrationFailure("legacy_clients_connected")
       start = asyncio.get_running_loop().time()
-      await legacy.execute_command("CLIENT", "PAUSE", FREEZE_SECONDS * 1000, "WRITE")
       pause_requested = True
+      await legacy.execute_command("CLIENT", "PAUSE", FREEZE_SECONDS * 1000, "WRITE")
       if len(await legacy.client_list(_type="normal")) != 1:
         raise MigrationFailure("legacy_clients_connected")
 
@@ -193,12 +184,19 @@ class RedisMigration:
       raise MigrationFailure("legacy_source_unavailable") from error
     finally:
       if legacy is not None:
-        if pause_requested:
-          try:
-            await legacy.execute_command("CLIENT", "UNPAUSE")
-          except Exception as error:
-            logger.warning("Could not release legacy RAG Redis write pause (%s)", type(error).__name__)
-        await legacy.aclose()
+        try:
+          if pause_requested:
+            release = asyncio.create_task(legacy.execute_command("CLIENT", "UNPAUSE"))
+            try:
+              await asyncio.shield(release)
+            except asyncio.CancelledError:
+              await release
+              raise
+        except Exception as error:
+          logger.warning("Could not release legacy RAG Redis write pause (%s)", type(error).__name__)
+          raise MigrationFailure("legacy_unpause_failed") from error
+        finally:
+          await legacy.aclose()
     if not records:
       raise MigrationFailure("legacy_source_empty")
     active = sum(1 for item in records if item["key"].startswith("job:") and item["type"] == "hash" and item["value"].get("status") == "in_progress")
@@ -303,10 +301,15 @@ class RedisMigration:
           await import_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner, progress=report, resume_after=checkpoint)
         except ValueError as error:
           raise MigrationFailure("destination_unavailable") from error
+      async def report_verification(scanned: int) -> None:
+        await check_owner()
+        await self._update(token, scanned=scanned)
+
       stage = "verify"
-      await self._update(token, stage=stage)
+      await check_owner()
+      await self._update(token, stage=stage, scanned=0)
       try:
-        await verify_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner)
+        await verify_snapshot(self.storage, records, import_source=IMPORT_SOURCE, check_owner=check_owner, on_scan=report_verification)
       except ValueError as error:
         raise MigrationFailure("verification_failed") from error
     except StopRequested:

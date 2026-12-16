@@ -34,6 +34,7 @@ def api(monkeypatch: pytest.MonkeyPatch):
   runner.start.return_value = {"state": "running", "writes_paused": True, "stage": "snapshot"}
   monkeypatch.setattr(rbac, "_openfga_http_url", lambda: "http://openfga.example.test")
   monkeypatch.setattr(rbac, "_openfga_check_org_admin", authorize)
+  monkeypatch.setattr(rbac, "_openfga_check_object", AsyncMock(return_value=True))
   monkeypatch.setitem(restapi.app.dependency_overrides, rbac.require_authenticated_user, lambda: user)
   monkeypatch.setitem(restapi.app.dependency_overrides, restapi.get_redis_migration, lambda: runner)
   client = TestClient(restapi.app)
@@ -58,19 +59,15 @@ def test_status_and_start_only_allow_authenticated_org_admin_during_maintenance(
   assert client.put(PATH, headers=HEADERS, json=CONFIRMATION).status_code == 503
 
 
-def test_drain_and_resume_require_human_admin_and_respect_deployment_gate(api) -> None:
+def test_migration_only_allows_legacy_drain(api) -> None:
   client, _, authorize, runner = api
   for action in ["drain", "pause", "resume"]:
     assert client.post(PATH, json={"action": action}).status_code == 401
   authorize.assert_not_awaited()
   assert client.post(PATH, headers=HEADERS, json={"action": "drain"}).status_code == 202
   runner.start.assert_awaited_once_with("primary", drain=True)
-  runner.maintenance.return_value = {"state": "blocked", "writes_paused": True}
-  assert client.post(PATH, headers=HEADERS, json={"action": "resume"}).status_code == 409
-  runner.maintenance.assert_awaited_once_with("primary", False)
-  runner.maintenance.return_value = {"state": "live", "writes_paused": False, "maintenance": {"paused": True}}
-  assert client.post(PATH, headers=HEADERS, json={"action": "pause"}).status_code == 202
-  runner.maintenance.assert_awaited_with("primary", True)
+  for action in ["pause", "resume"]:
+    assert client.post(PATH, headers=HEADERS, json={"action": action}).status_code == 422
 
 
 def test_legacy_drain_rejects_other_clients_and_changed_data(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,6 +91,41 @@ def test_legacy_drain_rejects_other_clients_and_changed_data(monkeypatch: pytest
     with pytest.raises(redis_migration.MigrationFailure, match="source_changed"):
       await runner._snapshot({"owner": "test", "drain_digest": "changed"}, False)
     runner._update.assert_awaited_with("test", drain_digest=None, snapshot_id=None)
+
+  asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("lost_reply", [TimeoutError, asyncio.CancelledError])
+def test_attempted_pause_always_unpauses_on_lost_reply(monkeypatch: pytest.MonkeyPatch, lost_reply: type[BaseException]) -> None:
+  async def scenario() -> None:
+    legacy = AsyncMock()
+    legacy.client_list.return_value = [{}]
+    legacy.execute_command.side_effect = [lost_reply(), "OK"]
+    monkeypatch.setenv("RAG_LEGACY_REDIS_URL", "redis://example.test")
+    monkeypatch.setattr(redis_migration.Redis, "from_url", lambda *_args, **_kwargs: legacy)
+    runner = redis_migration.RedisMigration(AsyncMock())
+    expected = asyncio.CancelledError if lost_reply is asyncio.CancelledError else redis_migration.MigrationFailure
+    with pytest.raises(expected):
+      await runner._read_legacy("test")
+    legacy.execute_command.assert_awaited_with("CLIENT", "UNPAUSE")
+    legacy.aclose.assert_awaited_once()
+
+  asyncio.run(scenario())
+
+
+def test_unpause_error_rejects_successful_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+  async def scenario() -> None:
+    legacy = AsyncMock()
+    legacy.client_list.return_value = [{}]
+    legacy.execute_command.side_effect = ["OK", TimeoutError()]
+    monkeypatch.setenv("RAG_LEGACY_REDIS_URL", "redis://example.test")
+    monkeypatch.setattr(redis_migration.Redis, "from_url", lambda *_args, **_kwargs: legacy)
+    monkeypatch.setattr(redis_migration, "snapshot_redis", AsyncMock(return_value=[{"key": "example"}]))
+    runner = redis_migration.RedisMigration(AsyncMock())
+    runner._update = AsyncMock()
+    with pytest.raises(redis_migration.MigrationFailure, match="legacy_unpause_failed"):
+      await runner._read_legacy("test")
+    legacy.aclose.assert_awaited_once()
 
   asyncio.run(scenario())
 
@@ -286,7 +318,7 @@ def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypat
 def test_stop_is_admin_only_and_targets_a_specific_run(api) -> None:
   client, _, authorize, runner = api
   run_id = uuid4().hex
-  runner.stop.return_value = {"state": "running", "stopping": True, "writes_paused": True}
+  runner.stop.return_value = {"state": "running", "run_id": run_id, "stopping": True, "writes_paused": True}
   body = {"action": "stop", "run_id": run_id}
   assert client.post(PATH, json=body).status_code == 401
   assert client.post(PATH, headers=HEADERS, json={**body, "run_id": {"$ne": None}}).status_code == 422
@@ -296,6 +328,8 @@ def test_stop_is_admin_only_and_targets_a_specific_run(api) -> None:
   authorize.return_value = True
   assert client.post(PATH, headers=HEADERS, json=body).status_code == 202
   runner.stop.assert_awaited_once_with(run_id, "primary")
+  runner.stop.return_value["run_id"] = uuid4().hex
+  assert client.post(PATH, headers=HEADERS, json=body).status_code == 409
 
 
 def test_stop_at_list_checkpoint_and_resume_without_skipping_incomplete_record() -> None:

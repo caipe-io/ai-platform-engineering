@@ -49,28 +49,7 @@ Expired claimed commands fail their jobs and require explicit retry. Unclaimed
 commands remain queued across restarts. Preview results expire after five
 minutes; reads enforce expiration before asynchronous TTL cleanup.
 
-## Pause a running MongoDB deployment
-
-Once **all** RAG replicas run a version with maintenance support, an organization
-admin can open **Admin → Platform → RAG** and choose **Pause and drain RAG**.
-The shared MongoDB gate stops new mutations, command claims, scheduled reloads,
-cleanup and ontology runs. Admitted work keeps its leases and can finish.
-Heartbeats remain available without changing ingestor metadata. New requests
-that would mutate state return HTTP 503.
-
-Watch the writer, claimed command, datasource lease and active job counts.
-They can overlap. **Drained** means all four counts are zero. Queued commands
-wait for **Resume RAG writes**. Expired leases are recovered as failed work.
-Investigate stuck jobs before intervening. If manual termination is necessary,
-isolate traffic, resume, terminate only confirmed abandoned jobs through the
-job API and drain again. The pause survives restarts and applies to all
-upgraded consumers sharing this database. It cannot stop external processes,
-older binaries or an already dispatched external database operation.
-
-A deployment pause (`RAG_WRITES_PAUSED=true`) takes precedence. Ingestors
-wait for a rollout with writes enabled before registering their first
-heartbeat. The admin control cannot override that pause or activate an
-unverified import.
+For live ingestion controls after cutover, see [Pause a running MongoDB deployment](README.md#pause-a-running-mongodb-deployment).
 
 ## Prepare the CLI environment
 
@@ -107,7 +86,7 @@ protected database backups. Do not commit snapshots.
    `helm.sh/resource-policy: keep` on the legacy Redis PVC. A live PVC patch
    alone is insufficient: Helm must record the retention annotation in an
    installed release **before** a later upgrade disables the dependency.
-5. Under **Admin → Platform → RAG** or **Admin → Security → Access operations
+5. Under **Admin → Security → Access operations
    → Migrations**, open **RAG storage migration**. Choose **Drain legacy RAG**.
    The check briefly pauses writes on the dedicated legacy Redis service,
    rejects other connected clients or active jobs and records a digest. It
@@ -121,7 +100,8 @@ protected database backups. Do not commit snapshots.
    private copy of the snapshot, importing and verifying it. If the source
    changed, repeat the drain and verify a fresh backup.
 
-   Monitor progress and stage logs on the card. Stop requests are cooperative.
+   Monitor the import progress bar and stage logs. Verification reports
+   scanned records separately. Stop requests are cooperative.
    Wait for the current operation to stop before resuming. Keep writes paused
    and retain the backup. Resume uses the sealed snapshot when available.
    Stable snapshots resume at the last durable record checkpoint. If records

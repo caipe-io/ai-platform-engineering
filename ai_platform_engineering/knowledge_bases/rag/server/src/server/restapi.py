@@ -80,6 +80,7 @@ from server.rbac import (
   authorize_mcp_tool_manage,
   authorize_datasource_create,
   authorize_org_admin,
+  is_maintenance_super_admin,
   authorize_search,
   write_datasource_ownership,
   check_datasource_access,
@@ -128,6 +129,7 @@ from pydantic import BaseModel, Field
 
 mcp_user_context_var: ContextVar[Optional[UserContext]] = ContextVar("mcp_user_context", default=None)
 
+MAINTENANCE_PATH = "/v1/admin/maintenance"
 redis_client: Optional[MongoStorage] = None
 metadata_storage: Optional[MetadataStorage] = None
 vector_db: Optional[Milvus] = None
@@ -581,17 +583,25 @@ else:
 @app.middleware("http")
 async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
   """Carry the worker's fencing token through metadata and job writes."""
-  if request.method == "POST" and request.url.path == REDIS_MIGRATION_PATH:
+  if request.method == "POST" and request.url.path in {REDIS_MIGRATION_PATH, MAINTENANCE_PATH}:
     return await call_next(request)
   if rag_writes_paused() and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
     return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
   token = request.headers.get("X-RAG-Claim-Token")
   source_id = request.headers.get("X-RAG-Datasource-ID")
   # Only an existing worker's callbacks can finish under its datasource lease.
-  callback = request.url.path in {"/v1/job", "/v1/ingest", "/v1/datasource"} or request.url.path.startswith("/v1/job/")
+  path = request.url.path
+  callback = (
+    request.method == "PATCH" and re.fullmatch(r"/v1/job/[^/]+", path)
+    or request.method == "POST" and (
+      path in {"/v1/job", "/v1/ingest", "/v1/datasource"}
+      or re.fullmatch(r"/v1/job/[^/]+/(increment-progress|increment-failure|increment-document-count|add-errors)", path)
+    )
+  )
   if not token or (request.method != "GET" and not callback):
     if redis_client is None or request.method not in {"POST", "PUT", "PATCH", "DELETE"} or request.url.path in {
       "/v1/ingestor/heartbeat", "/v1/query", "/v1/jobs/batch",
+      "/v1/graph/explore/data/entity/neighborhood", "/v1/graph/explore/ontology/entity/neighborhood",
     }:
       return await call_next(request)
     async with redis_client.admit_writer() as allowed:
@@ -630,13 +640,43 @@ async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], 
     CURRENT_CLAIM.reset(marker)
 
 
-async def require_redis_migration_admin(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
+async def require_rag_admin_session(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
   if not request.headers.get("Authorization"):
     raise HTTPException(status_code=401, detail="An authenticated user token is required")
   if user.subject_type != "user" or not user.subject:
     raise HTTPException(status_code=403, detail="An organization administrator is required")
   await authorize_org_admin(user, allow_unsafe_bypass=False)
   return user
+
+
+async def require_maintenance_admin(user: UserContext = Depends(require_rag_admin_session)) -> UserContext:
+  if not await is_maintenance_super_admin(user):
+    raise HTTPException(status_code=403, detail="RAG maintenance requires a super administrator")
+  if redis_client is None or rag_writes_paused():
+    raise HTTPException(status_code=409, detail="Runtime maintenance requires an active deployment")
+  return user
+
+
+@app.get(MAINTENANCE_PATH)
+@app.post(MAINTENANCE_PATH)
+async def rag_maintenance(request: Request, user: UserContext = Depends(require_maintenance_admin)) -> JSONResponse:
+  try:
+    if request.method == "POST":
+      try:
+        confirmation = await request.json()
+      except ValueError:
+        confirmation = None
+      pause = confirmation == {"action": "pause"}
+      if not pause:
+        if not isinstance(confirmation, dict) or confirmation.keys() != {"action", "pause_id"} or confirmation["action"] != "resume":
+          raise HTTPException(status_code=422, detail="Choose pause or resume")
+        if not isinstance(confirmation["pause_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", confirmation["pause_id"]):
+          raise HTTPException(status_code=422, detail="Invalid maintenance pause")
+      if not await redis_client.set_paused(pause, user.subject, confirmation.get("pause_id")):
+        raise HTTPException(status_code=409, detail="Maintenance state changed")
+    return JSONResponse(await redis_client.maintenance_status(), headers={"Cache-Control": "no-store"})
+  except PyMongoError:
+    raise HTTPException(status_code=503, detail="Maintenance status is unavailable") from None
 
 
 def get_redis_migration(request: Request) -> RedisMigration:
@@ -649,7 +689,7 @@ def get_redis_migration(request: Request) -> RedisMigration:
 @app.get(REDIS_MIGRATION_PATH)
 async def get_redis_migration_status(
   migration: RedisMigration = Depends(get_redis_migration),
-  _user: UserContext = Depends(require_redis_migration_admin),
+  _user: UserContext = Depends(require_rag_admin_session),
 ) -> JSONResponse:
   try:
     result = await migration.status()
@@ -662,23 +702,20 @@ async def get_redis_migration_status(
 async def start_redis_migration(
   request: Request,
   migration: RedisMigration = Depends(get_redis_migration),
-  user: UserContext = Depends(require_redis_migration_admin),
+  user: UserContext = Depends(require_rag_admin_session),
 ) -> JSONResponse:
   try:
     confirmation = await request.json()
   except ValueError:
     confirmation = None
   try:
-    if confirmation == {"action": "pause"} or confirmation == {"action": "resume"}:
-      result = await migration.maintenance(user.subject, confirmation["action"] == "pause")
-      if "maintenance" not in result:
-        raise HTTPException(status_code=409, detail="Deployment maintenance takes precedence")
-      return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
     if isinstance(confirmation, dict) and confirmation.keys() == {"action", "run_id"} and confirmation["action"] == "stop":
       run_id = confirmation["run_id"]
       if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
         raise HTTPException(status_code=422, detail="Invalid migration run")
       result = await migration.stop(run_id, user.subject)
+      if result.get("run_id") != run_id or not (result.get("stopping") or result["state"] == "stopped"):
+        raise HTTPException(status_code=409, detail="Migration run changed before it could be stopped")
       return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
     if confirmation == {"action": "drain"}:
       result = await migration.start(user.subject, drain=True)

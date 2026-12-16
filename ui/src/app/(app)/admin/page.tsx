@@ -50,7 +50,6 @@ import { SecurityWorkspaceTabs } from "@/components/admin/security/SecurityWorks
 import { UnifiedAuditTab } from "@/components/admin/security/UnifiedAuditTab";
 import { ImportAgentsFromConfigCard } from "@/components/admin/settings/ImportAgentsFromConfigCard";
 import { MCPCatalogSettingsCard } from "@/components/admin/settings/MCPCatalogSettingsCard";
-import { RagStorageMigrationCard } from "@/components/admin/security/RagStorageMigrationCard";
 import { RagSettingsTab } from "@/components/admin/settings/RagSettingsTab";
 import { CardPagination } from "@/components/admin/shared/CardPagination";
 import { DateRangeFilter,presetToRange,type DateRange,type DateRangePreset } from "@/components/admin/shared/DateRangeFilter";
@@ -1707,7 +1706,6 @@ function AdminPage() {
 
               {tabGateValues.rag && (
                 <TabsContent value="rag" className="space-y-4">
-                  {effectiveOrganizationAdmin && !isSimulationActive && <RagStorageMigrationCard showMaintenance />}
                   <RagSettingsTab
                     isAdmin={effectiveOrganizationAdmin}
                     readOnly={isSimulationActive}
