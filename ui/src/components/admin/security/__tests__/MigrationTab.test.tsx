@@ -222,7 +222,7 @@ describe("MigrationTab", () => {
     expect(screen.getByText("MIGRATE conversations TO v2")).toBeInTheDocument();
   });
 
-  function ragEntry(state: "ready" | "live") {
+  function ragEntry(state: "ready" | "live", onlyRag = false) {
     const fetchMock = jest.mocked(global.fetch);
     const original = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (request, options) => {
@@ -232,6 +232,7 @@ describe("MigrationTab", () => {
       const result = await original(request, options);
       if (String(request) !== "/api/admin/rebac/migrations") return result;
       const payload = await result.json();
+      if (onlyRag) payload.data.migrations = [];
       const field = state === "ready" ? "migrations" : "completed_migrations";
       payload.data[field] = [
         { id: "redis-to-mongo", kind: "guided", rag_state: state, implemented: true },
@@ -261,9 +262,20 @@ describe("MigrationTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Review RAG migration" }));
     expect(await screen.findByText("RAG storage migration")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply all (6)" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "Select all pending updates (6)" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Select all automatic updates (6)" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Start migration" })).toBeDisabled();
-    expect(screen.getByText("guided")).toBeInTheDocument();
+    expect(screen.getByText("Manual")).toBeInTheDocument();
+  });
+
+  it("keeps the manual action visible when there are no automatic updates", async () => {
+    ragEntry("ready", true);
+    render(<MigrationTab isAdmin />);
+    expect(await screen.findByText(/Redis to MongoDB migration pending.*manually.*Apply all skips/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "No automatic updates" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Review RAG migration" }));
+    expect(await screen.findByRole("button", { name: "Drain legacy RAG" })).toBeEnabled();
+    expect(screen.queryByText("No pending updates.")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select all automatic updates (0)" })).toBeDisabled();
   });
 
   it("shows the verified record count in completed updates without offering another import", async () => {

@@ -136,7 +136,7 @@ export function RagStorageMigrationCard({ onStateChange }: {
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-base">RAG storage migration</CardTitle>
-            <Badge variant="outline">guided</Badge>
+            <Badge variant="outline">Manual</Badge>
             {state && <Badge variant="secondary">{completed ? "completed" : state}</Badge>}
           </div>
           <CardDescription>Copy and verify legacy RAG Redis data in MongoDB.</CardDescription>

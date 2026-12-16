@@ -604,7 +604,7 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
             </CardTitle>
             <CardDescription>
               {pendingImplementedCount > 0
-                ? `Apply all ${pendingImplementedCount} pending update${pendingImplementedCount === 1 ? "" : "s"} in the right order, in one step.`
+                ? `Apply all ${pendingImplementedCount} ${ragPending ? "automatic" : "pending"} update${pendingImplementedCount === 1 ? "" : "s"} in the right order, in one step.`
                 : ragPending || ragError ? "No automatic updates pending." : "Everything is up to date."}
             </CardDescription>
           </div>
@@ -629,7 +629,9 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
           <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <span>{ragState === "verified"
               ? "RAG data verified. Review the steps to resume writes."
-              : "RAG storage requires a guided update. Apply all skips this migration."}</span>
+              : ragState === "running"
+                ? "RAG migration in progress. Review progress or request a safe stop."
+                : "Redis to MongoDB migration pending. Start or resume it manually. Apply all skips this update."}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => {
               setShowAdvanced(true);
               if (ragCompleted) setShowCompleted(true);
@@ -883,7 +885,7 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
                       disabled={selectableBulkMigrations.length === 0}
                       onChange={(event) => toggleAllPendingMigrations(event.target.checked)}
                     />
-                    Select all pending updates ({selectableBulkMigrations.length})
+                    Select all {ragPending ? "automatic" : "pending"} updates ({selectableBulkMigrations.length})
                   </label>
                   <p className="text-xs text-muted-foreground">
                     {selectedBulkMigrations.length} update{selectedBulkMigrations.length === 1 ? "" : "s"} selected for
