@@ -67,6 +67,11 @@ class OboExchangeConfig:
             os.environ.get("CAIPE_PLATFORM_AUDIENCE", "caipe-platform"),
         )
     )
+    # Optional Keycloak client scope (e.g. "obo-groups") requested on user
+    # exchanges so the token carries the user's groups claim. Empty = off.
+    obo_groups_scope: Optional[str] = field(
+        default_factory=lambda: os.environ.get("KEYCLOAK_OBO_GROUPS_SCOPE", "").strip() or None
+    )
 
 
 _default_config = OboExchangeConfig()
@@ -93,6 +98,8 @@ async def impersonate_user(
     }
     if cfg.bot_client_secret:
         data["client_secret"] = cfg.bot_client_secret
+    if cfg.obo_groups_scope:
+        data["scope"] = cfg.obo_groups_scope
     return await _do_exchange(endpoint, data)
 
 

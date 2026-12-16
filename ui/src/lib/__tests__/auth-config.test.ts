@@ -209,6 +209,16 @@ describe('auth-config', () => {
       expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(groups))).toBe(false)
     })
 
+    it('should not match a DN whose CN only starts with the required group', () => {
+      const groups = ['CN=caipe-users-admins,OU=Groups,DC=example,DC=com', 'cn=caipe-users2']
+      expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(groups))).toBe(false)
+    })
+
+    it('should match the CN component anywhere in the DN, but not other attributes', () => {
+      expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(['OU=Groups, CN=caipe-users ,DC=example']))).toBe(true)
+      expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(['OU=caipe-users,DC=example']))).toBe(false)
+    })
+
     it('should handle empty groups array', () => {
       const groups: string[] = []
       expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(groups))).toBe(false)

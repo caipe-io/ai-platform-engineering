@@ -278,26 +278,30 @@ async function reconcileLoginAdminAccess(input: {
   }
 }
 
+/**
+ * Case-insensitive exact match on a simple group name, or on a CN component of
+ * an LDAP DN ("CN=caipe-users,OU=Groups,DC=example,DC=com"). Never a substring.
+ */
+export function groupMatches(group: string, wanted: string): boolean {
+  const wantedLower = wanted.trim().toLowerCase();
+  if (!wantedLower) return false;
+  const groupLower = group.trim().toLowerCase();
+  if (groupLower === wantedLower) return true;
+  return groupLower.split(/(?<!\\),/).some((rdn) => {
+    const [attr, ...value] = rdn.split("=");
+    return value.length > 0 && attr.trim() === "cn" && value.join("=").trim() === wantedLower;
+  });
+}
+
 function hasConfiguredGroup(groups: string[], requiredGroup: string): boolean {
   if (!requiredGroup) return false;
-  const requiredLower = requiredGroup.toLowerCase();
-  return groups.some((group) => {
-    const groupLower = group.toLowerCase();
-    return groupLower === requiredLower || groupLower.includes(`cn=${requiredLower}`);
-  });
+  return groups.some((group) => groupMatches(group, requiredGroup));
 }
 
 // Helper to check if user has required group
 export function hasRequiredGroup(groups: string[]): boolean {
   if (!REQUIRED_GROUP) return true; // No group required
-
-  return groups.some((group) => {
-    // Handle both simple group names and full DN paths
-    // e.g., "caipe-users" or "CN=caipe-users,OU=Groups,DC=example,DC=com"
-    const groupLower = group.toLowerCase();
-    const requiredLower = REQUIRED_GROUP.toLowerCase();
-    return groupLower === requiredLower || groupLower.includes(`cn=${requiredLower}`);
-  });
+  return hasConfiguredGroup(groups, REQUIRED_GROUP);
 }
 
 // OIDC admin groups bootstrap durable OpenFGA admin tuples; OpenFGA remains
@@ -320,11 +324,7 @@ export function canAccessDynamicAgents(groups: string[]): boolean {
 export function canViewAdminDashboard(groups: string[]): boolean {
   if (!REQUIRED_ADMIN_VIEW_GROUP) return true; // No view group configured = all authenticated users
 
-  return groups.some((group) => {
-    const groupLower = group.toLowerCase();
-    const viewGroupLower = REQUIRED_ADMIN_VIEW_GROUP.toLowerCase();
-    return groupLower === viewGroupLower || groupLower.includes(`cn=${viewGroupLower}`);
-  });
+  return hasConfiguredGroup(groups, REQUIRED_ADMIN_VIEW_GROUP);
 }
 
 // Claim-group bookkeeping is separate from credentials. Identity-mapping
