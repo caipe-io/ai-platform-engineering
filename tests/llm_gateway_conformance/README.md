@@ -28,7 +28,7 @@ All variables start with `LLM_GW_CONFORMANCE_`.
 
 | Variable | Meaning |
 |---|---|
-| `BASE_URL` | Gateway URL (required) |
+| `BASE_URL` | Gateway URL without embedded credentials, query or fragment (required) |
 | `AUTH` | `key` (default) or `jwt` |
 | `MODEL` | Model name that returns completions and tool calls |
 | `KEY` | Valid per-agent key |
@@ -47,7 +47,9 @@ All variables start with `LLM_GW_CONFORMANCE_`.
 ```bash
 docker compose -f tests/llm_gateway_conformance/harness/compose.yaml up -d --wait
 timeout 180 sh -c 'until curl -sf localhost:4000/health/readiness >/dev/null; do sleep 2; done'
-eval "$(uv run python tests/llm_gateway_conformance/harness/provision_litellm.py http://localhost:4000 sk-conformance-master)"
+keys=$(uv run python tests/llm_gateway_conformance/harness/provision_litellm.py http://localhost:4000 sk-conformance-master) || exit 1
+while IFS= read -r assignment; do export "$assignment"; done <<< "$keys"
+unset keys assignment
 export LLM_GW_CONFORMANCE_BASE_URL=http://localhost:4000 LLM_GW_CONFORMANCE_GATEWAY=litellm-oss \
   LLM_GW_CONFORMANCE_GATEWAY_VERSION=1.111.0 LLM_GW_CONFORMANCE_LIMIT_STORE_GRACE_SECONDS=15 \
   LLM_GW_CONFORMANCE_LIMIT_STATUSES=422 LLM_GW_CONFORMANCE_LIMIT_ERROR_TYPE=budget_exceeded \
@@ -59,7 +61,7 @@ export LLM_GW_CONFORMANCE_LIMIT_STORE_DOWN_AT=$(date +%s)
 LLM_GW_CONFORMANCE_LIMIT_STORE_DOWN=1 LLM_GW_CONFORMANCE_REPORT=report-down.json uv run pytest tests/llm_gateway_conformance
 ```
 
-- The harness is for testing only. CAIPE does not ship or operate a gateway.
+- Use disposable keys and an isolated gateway. Use HTTPS outside loopback. The harness is for testing only. CAIPE does not ship or operate a gateway.
 - The provision script plays the operator: it creates teams and per-agent keys through the LiteLLM admin API (adapter `none`).
 
 ## LiteLLM OSS notes (1.111.0; same results on LTS 1.108.17)

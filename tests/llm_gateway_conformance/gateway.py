@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -19,10 +20,10 @@ class GatewayProfile:
     base_url: str
     auth: str
     model: str
-    key: str
-    revoked_key: str
-    agent_limit_key: str
-    team_limit_key: str
+    key: str = field(repr=False)
+    revoked_key: str = field(repr=False)
+    agent_limit_key: str = field(repr=False)
+    team_limit_key: str = field(repr=False)
     error_models: dict[int, str] = field(default_factory=dict)
     limit_store_down: bool = False
     limit_store_grace_seconds: float = 0.0
@@ -36,8 +37,13 @@ class GatewayProfile:
         for item in filter(None, env("ERROR_MODELS").split(",")):
             status, _, model = item.partition("=")
             errors[int(status)] = model.strip()
+        base_url = env("BASE_URL").rstrip("/")
+        if base_url:
+            url = urlsplit(base_url)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
+                raise ValueError("Use a gateway URL without credentials, query or fragment")
         return cls(
-            base_url=env("BASE_URL").rstrip("/"),
+            base_url=base_url,
             auth=env("AUTH", "key"),
             model=env("MODEL", "mock-chat"),
             key=env("KEY"),

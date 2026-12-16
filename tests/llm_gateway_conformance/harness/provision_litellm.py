@@ -1,10 +1,11 @@
 """Create the test teams and per-agent keys in a local LiteLLM OSS proxy, acting as the operator.
 
-Prints ``export LLM_GW_CONFORMANCE_*=...`` lines for the conformance suite. Local use only.
+Prints ``LLM_GW_CONFORMANCE_*=...`` lines for the conformance suite. Local use only.
 
 Usage: python provision_litellm.py http://localhost:4000 "$LITELLM_MASTER_KEY"
 """
 
+import re
 import sys
 import uuid
 from typing import Any
@@ -12,6 +13,13 @@ from typing import Any
 import httpx
 
 TINY_BUDGET = 0.001  # One mock call costs more; LiteLLM ignores a team max_budget of 0.
+
+
+def assignment(name: str, value: str) -> str:
+    """Only emit a single literal token per line, even for an untrusted response."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value):
+        raise ValueError("Invalid gateway key format")
+    return f"LLM_GW_CONFORMANCE_{name}={value}"
 
 
 def main(base_url: str, master_key: str) -> None:
@@ -39,8 +47,7 @@ def main(base_url: str, master_key: str) -> None:
             "AGENT_LIMIT_KEY": agent_key("conformance-agent-limited", team_ok, max_budget=TINY_BUDGET),
             "TEAM_LIMIT_KEY": agent_key("conformance-agent-in-limited-team", team_spent),
         }
-    for name, value in values.items():
-        print(f"export LLM_GW_CONFORMANCE_{name}={value}")
+    print("\n".join(assignment(name, value) for name, value in values.items()))
 
 
 if __name__ == "__main__":
