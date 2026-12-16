@@ -32,6 +32,10 @@ interface ProbeResult {
   error?: string;
 }
 
+type AgentConfigLoad =
+  | { status: "loading" | "error" }
+  | { status: "ready"; config: DynamicAgentConfig };
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -114,18 +118,37 @@ function normalizeAllowedTools(
 // Component
 // ---------------------------------------------------------------------------
 
-export function StepToolOverridePicker({
+export function StepToolOverridePicker(props: StepToolOverridePickerProps) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  if (!props.agentId) return null;
+
+  return (
+    <SelectedAgentToolOverrides
+      key={props.agentId}
+      {...props}
+      agentId={props.agentId}
+      isExpanded={isExpanded}
+      onToggleExpanded={() => setIsExpanded((expanded) => !expanded)}
+    />
+  );
+}
+
+function SelectedAgentToolOverrides({
   agentId,
   configOverride,
   onConfigOverrideChange,
   readOnly,
-}: StepToolOverridePickerProps) {
-  // ── Section collapse state ──
-  const [isExpanded, setIsExpanded] = useState(false);
-
-  // ── Agent config (fetched when agentId changes) ──
-  const [agentConfig, setAgentConfig] = useState<DynamicAgentConfig | null>(null);
-  const [agentLoading, setAgentLoading] = useState(false);
+  isExpanded,
+  onToggleExpanded,
+}: StepToolOverridePickerProps & {
+  agentId: string;
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+}) {
+  const [agentConfigLoad, setAgentConfigLoad] = useState<AgentConfigLoad>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const agentConfig = agentConfigLoad.status === "ready" ? agentConfigLoad.config : null;
 
   // ── Builtin tool definitions from backend (source of truth) ──
   const [builtinDefs, setBuiltinDefs] = useState<BuiltinToolDefinition[]>([]);
@@ -190,25 +213,22 @@ export function StepToolOverridePicker({
 
   // ── Fetch agent config ──
   useEffect(() => {
-    if (!agentId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: reset agent config when agentId is cleared
-      setAgentConfig(null);
-      return;
-    }
-    let cancelled = false;
-
-    setAgentLoading(true);
-    fetch(`/api/dynamic-agents/agents/${encodeURIComponent(agentId)}`)
-      .then((r) => r.json())
+    const request = new AbortController();
+    fetch(`/api/dynamic-agents/agents/${encodeURIComponent(agentId)}`, { signal: request.signal })
+      .then((response) => response.ok ? response.json() : null)
       .then((json) => {
-        if (!cancelled && json.success) {
-          setAgentConfig(json.data);
-        }
+        if (request.signal.aborted) return;
+        setAgentConfigLoad(
+          json?.success && json.data
+            ? { status: "ready", config: json.data }
+            : { status: "error" },
+        );
       })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setAgentLoading(false); });
-    return () => { cancelled = true; };
-  }, [agentId]);
+      .catch(() => {
+        if (!request.signal.aborted) setAgentConfigLoad({ status: "error" });
+      });
+    return () => request.abort();
+  }, [agentId, attempt]);
 
   // ── Probe a server's tools (lazy, on expand) ──
   const probeServer = useCallback((serverId: string) => {
@@ -366,9 +386,6 @@ export function StepToolOverridePicker({
   // ── Summary for header ──
   const summary = buildSummary(overrideAllowedTools, overrideBuiltinDisabled.length);
 
-  // ── Don't render if no agent selected ──
-  if (!agentId) return null;
-
   // ── Active servers from base (exclude false) ──
   const activeBaseServers = Object.entries(baseAllowedTools).filter(([, v]) => v !== false);
 
@@ -376,7 +393,9 @@ export function StepToolOverridePicker({
     <div>
       {/* Collapsible header */}
       <button
-        onClick={() => setIsExpanded(!isExpanded)}
+        type="button"
+        aria-expanded={isExpanded}
+        onClick={onToggleExpanded}
         className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors group"
       >
         <Lock className="h-3 w-3" />
@@ -395,15 +414,25 @@ export function StepToolOverridePicker({
 
       {isExpanded && (
         <div className="mt-3 space-y-3">
-          {agentLoading ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground py-4 justify-center">
+          {agentConfigLoad.status === "loading" ? (
+            <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground py-4 justify-center">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Loading agent config...
             </div>
           ) : !agentConfig ? (
-            <p className="text-xs text-muted-foreground text-center py-4">
-              Select an agent to configure tool access.
-            </p>
+            <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 px-3 py-2 text-xs">
+              <p role="alert">Couldn’t load tool settings for the selected agent.</p>
+              <button
+                type="button"
+                className="rounded-md border px-2 py-1 font-medium hover:bg-muted"
+                onClick={() => {
+                  setAgentConfigLoad({ status: "loading" });
+                  setAttempt((current) => current + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <>
               {staleOverrideServers.length > 0 && (
