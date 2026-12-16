@@ -490,7 +490,6 @@ async function canUseTeamSlug(
     });
     return true;
   } catch {
-    // assisted-by Codex Codex-sonnet-4-6
     // Team admins/owners may be represented only by the manage relation in
     // older projections; they still count as members for owner-team selection.
     try {
@@ -1051,7 +1050,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
 
   updateData.updated_at = new Date().toISOString();
 
-  // Ownership transfer (spec 2026-06-03, US3): owner_team_slug is immutable
+  // Ownership transfer: owner_team_slug is immutable
   // on a normal edit, but the editor can transfer it to another team. The
   // transfer DECISION (guard: owner-team admin or org admin; not-a-member
   // confirmation; previous-owner revoke) is the single shared path used by

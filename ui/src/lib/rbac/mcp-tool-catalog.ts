@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { createHash } from "crypto";
 
 import { getCollection } from "@/lib/mongodb";

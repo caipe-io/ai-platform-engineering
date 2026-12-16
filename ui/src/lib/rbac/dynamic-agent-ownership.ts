@@ -1,22 +1,7 @@
 /**
- * Dynamic-agent ownership & visibility normalization.
- *
- * As of 2026-05-22 every dynamic agent is **team-owned**. The legacy
- * `visibility: 'private'` value was retired. This module is the single
- * source of truth for:
- *
- *   - Coercing inbound payloads (`'private' → 'team'`).
- *   - Validating that every agent has an `owner_team_slug` /
- *     `owner_team_id`.
- *   - Returning a structured warning the BFF can surface in response
- *     headers so old clients (and the editor UI) can spot the migration.
- *
- * History: see `docs/docs/changes/2026-05-22-remove-private-agents.md`.
- * The admin reconcile migration in
- * `ui/src/lib/rbac/migrations/dynamic-agents-private-removal.ts` walks
- * every Mongo doc and converts in place, so this coercion is only
- * exercised for the brief window where old docs/clients still flow
- * through the API.
+ * The create route resolves a team-visible agent's owner by slug or MongoDB
+ * ID. Platform admins can create global agents without an owner team.
+ * Legacy `private` visibility maps to `team`.
  */
 
 import type {
@@ -86,15 +71,8 @@ export interface AgentOwnershipValidationResult {
 }
 
 /**
- * Enforce the post-private-removal contract:
- *
- *   - Visibility must be `'team'` or `'global'`. (`'private'` is rejected
- *     before this point by `normalizeLegacyVisibility`, which coerces; if
- *     anything still slips through, we reject here.)
- *   - Every agent must have an `ownerTeamSlug`. `ownerTeamId` is a
- *     belt-and-suspenders pairing — required only when the slug is
- *     present (the slug is the source of truth for OpenFGA tuples; the
- *     id is for Mongo joins).
+ * This validator requires a resolved owner slug for either visibility.
+ * The create route handles ID lookup and ownerless global agents separately.
  */
 export function validateAgentOwnership(
   input: AgentOwnershipValidationInput,
@@ -121,11 +99,8 @@ export function validateAgentOwnership(
 }
 
 /**
- * Compute the `owner_team_slug` that should be persisted on the agent
- * doc, given the (already-normalized) request body and the existing doc
- * (for PUT). Returns `null` only for legacy migration paths — POST/PUT
- * routes should treat `null` as a hard error and reject via
- * `validateAgentOwnership`.
+ * Prefer the requested slug and fall back to the stored slug. A missing
+ * slug can be valid for a global agent.
  */
 export function resolveOwnerTeamSlug(
   body: Pick<Record<string, unknown>, "owner_team_slug">,
@@ -141,10 +116,7 @@ export function resolveOwnerTeamSlug(
 }
 
 /**
- * Detect whether a stored doc came from the pre-2026-05-22 era and still
- * carries a deprecated visibility value. The migration walks every doc
- * and flips this; this helper is used by the reconcile route and the
- * admin diagnostic UI.
+ * Identify records that need visibility normalization during reconciliation.
  */
 export function isLegacyPrivateDoc(
   doc: Pick<DynamicAgentConfig, "visibility" | "owner_team_slug"> & Record<string, unknown>,

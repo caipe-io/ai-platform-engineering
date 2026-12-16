@@ -1,7 +1,6 @@
 /**
  * Simple YAML serializer for agent config export.
  * Uses JSON.stringify for safe string escaping to prevent injection.
- * assisted-by claude code claude-sonnet-4-6
  */
 
 export function toYaml(obj: Record<string, unknown>, indent = 0): string {

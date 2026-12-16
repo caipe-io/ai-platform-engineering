@@ -3,7 +3,6 @@
 import { getConfig } from "@/lib/config";
 import { getErrorMessage } from "@/lib/error-utils";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import { LastReviewBadge } from "@/components/ai-review";
 import { Badge } from "@/components/ui/badge";

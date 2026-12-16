@@ -5,7 +5,6 @@ import { normalizeReleaseNotesOverride, validateReleaseNotesOverride, type Relea
 // GET /api/admin/platform-config — read platform-wide config (any authenticated user)
 // PATCH /api/admin/platform-config — update platform config (admin only)
 
-// assisted-by claude code claude-sonnet-4-6
 
 import { ApiError,requireRbacPermission,withAuth,withErrorHandler } from '@/lib/api-middleware';
 import { getCollection } from '@/lib/mongodb';

@@ -50,7 +50,7 @@ REASON_WORKSPACE_UNCONFIGURED = "WEBEX_WORKSPACE_UNCONFIGURED"
 REASON_SPACE_TEAM_NOT_FOUND = "WEBEX_SPACE_TEAM_NOT_FOUND"
 REASON_OBO_FAILED = "WEBEX_OBO_FAILED"
 REASON_DISPATCH_ALLOWED = "WEBEX_DISPATCH_ALLOWED"
-# Phase 2 (spec 2026-05-24): the text was a personal bot command
+# The text was a personal bot command
 # (``list`` / ``use`` / ``help`` / ``use default``). The command
 # handler has already replied; we short-circuit BEFORE route +
 # ReBAC so a non-mapped space still gets a useful response and
@@ -77,7 +77,7 @@ class ParsedWebexEvent:
     message_id: Optional[str] = None
     thread_parent_id: Optional[str] = None
     webex_room_id: Optional[str] = None
-    # Phase 2 (spec 2026-05-24): True when the originating Webex room is
+    # True when the originating Webex room is
     # a 1:1 direct conversation (``roomType == "direct"``). The DM
     # dispatch resolver and the ``use <agent>`` command require this
     # signal because they're personal surfaces — they MUST refuse to
@@ -790,7 +790,7 @@ async def handle_webex_message(
             explicit_invocation=explicit_invocation,
         )
 
-    # Phase 2 (spec 2026-05-24): personal-DM commands intercept BEFORE
+    # Personal-DM commands intercept BEFORE
     # route resolution so a user in an unmapped 1:1 space can still run
     # ``help`` / ``list`` / ``use``. The handler posts the ephemeral
     # reply itself (Webex has no native ephemeral, so it DMs the user

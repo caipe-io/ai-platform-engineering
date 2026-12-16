@@ -307,7 +307,6 @@ class WebexResponder:
         )
 
     async def _recent_linking_card_exists(self, *, room_id: str, app_name: str, now: float) -> bool:
-        # assisted-by Codex Codex-sonnet-4-6
         # Webex WDM can replay messages across reconnects or across duplicate
         # bot instances. The in-memory person cache is still fast, but checking
         # the 1:1 room history prevents another card after a local restart.
@@ -589,10 +588,10 @@ class WebexThreadedStreamDispatcher:
                 except Exception:  # noqa: BLE001 - metadata persistence is best-effort
                     logger.warning("Failed to persist Webex thread owner metadata")
 
-            # Phase 1: propagate originating space context so RAG/PDP can
-            # derive team_id from channel_id (spec FR-016/FR-017). 1:1
+            # Propagate originating space context so RAG/PDP can
+            # derive team_id from channel_id. 1:1
             # rooms are signalled by absence of a channel_team_mappings row
-            # downstream (FR-018), so we always emit surface_kind="channel"
+            # downstream, so we always emit surface_kind="channel"
             # here; the receiving server treats unmapped channel_ids as
             # DM-like for personal-team-union evaluation.
             client_context = augment_webex_client_context(

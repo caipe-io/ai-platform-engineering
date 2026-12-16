@@ -166,12 +166,7 @@ class JwtAuthMiddleware(BaseHTTPMiddleware):
                     )
                 token = raw
                 request.state.verified_bearer_claims = claims
-                # The legacy team-claim log field was removed by spec
-                # 2026-05-24-derive-team-from-channel Phase 2.8: team is
-                # not carried on the JWT. Triage of "wrong team" now
-                # uses the channel→team mapping audit on the BFF
-                # side. We keep `sub` + `aud` because both still
-                # answer real operator questions.
+                # The JWT identifies the caller. Use the channel mapping audit to trace team selection.
                 logger.info(
                     "Bearer token validated: sub=%s aud=%s",
                     claims.get("sub"),

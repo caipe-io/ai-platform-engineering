@@ -436,7 +436,6 @@ async def resolve_webex_agent_route(
     """Resolve the agent for a Webex message (agent_id, deny_message)."""
 
     mode = webex_agent_route_mode()
-    # assisted-by Codex Codex-sonnet-4-6
     # 1:1 Webex rooms have no mention gesture, so direct messages should
     # use any active user route for that room instead of requiring message mode.
     listen = (

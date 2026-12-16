@@ -347,7 +347,7 @@ class TaskDefinition(BaseModel):
         return self
 
     # ------------------------------------------------------------------
-    # Pre-flight acknowledgement (spec #099, FR-002)
+    # Pre-flight acknowledgement
     # ------------------------------------------------------------------
     # Server-managed: the create/update routes scrub any client-supplied
     # value and overwrite this field with the result of the actual

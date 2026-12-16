@@ -199,7 +199,6 @@ def _validate_allowed_tools_subset(
         # override is list, base is True — any subset is fine (all tools available)
 
 
-# assisted-by Codex Codex-sonnet-4-6
 router = APIRouter(prefix="/chat", tags=["chat"])
 GENERIC_AGENT_ERROR = "Agent execution failed. Check server logs for details."
 CONVERSATION_BUSY_ERROR = "This conversation is active or owned by another runtime. Wait for it to finish or reconcile its session."

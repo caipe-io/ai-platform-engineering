@@ -102,7 +102,6 @@ export interface ConnectorDiagnosticsAdapter {
   buildAmbiguousRouteWarnings?: (routes: ConnectorRuntimeRouteDiagnostic[]) => string[];
 }
 
-// assisted-by Codex Codex-sonnet-4-6
 const RUNTIME_ERROR_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const RUNTIME_ERROR_BATCH_LIMIT = 5_000;
 const RUNTIME_ERROR_QUERY_TIMEOUT_MS = 2_000;

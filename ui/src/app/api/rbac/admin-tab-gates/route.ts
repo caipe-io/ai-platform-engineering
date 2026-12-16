@@ -167,7 +167,6 @@ async function hasAdminSurfaceManage(openfgaUser: string, tab: AdminTabKey): Pro
 }
 
 async function hasDynamicAgentConversationsRead(openfgaUser: string): Promise<boolean> {
-  // assisted-by Codex Codex-sonnet-4-6
   // Mirrors /api/dynamic-agents/conversations, which gates this surface on
   // audit_log:dynamic_agent_conversations#can_read with org-admin bypass.
   return checkTupleAllowed({
@@ -275,10 +274,8 @@ async function hasAccessibleWebexSpace(openfgaUser: string): Promise<boolean> {
 }
 
 /**
- * The Service Accounts tab is self-service for ANY team member (not admin-only)
- * — see research.md R-7 (T001). Visibility keys on "belongs to ≥1 team", mirroring
- * the non-admin, resource-scoped Slack/Webex gates. The real control is per-action
- * owning-team authorization on every BFF route. Fail-closed on error.
+ * Any team member can see Service Accounts. Each action checks access
+ * to the owning team independently. Hide the tab if the lookup fails.
  */
 async function isMemberOfAnyTeam(openfgaUser: string): Promise<boolean> {
   try {

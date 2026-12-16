@@ -2,7 +2,6 @@
 
 import { getErrorMessage } from "@/lib/error-utils";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import {
 CategoryBreakdown,
@@ -166,13 +165,7 @@ interface Team {
   // are hidden by default and rendered with a dimmed card + ArchivedBadge; they
   // grant no access (their resource-grant tuples are stripped on archive).
   status?: string;
-  // Commit 5/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): `member_count` is now the
-  // authoritative source for the Members badge, aggregated server-side
-  // from `team_membership_sources`. `members[]` remains optional during
-  // the migration window (commit 6/8 stops the dual write entirely)
-  // and is no longer read by the page badge — only kept on the type
-  // so older fixtures and dialog state shapes continue to compile.
+  // The badge counts distinct active members across all membership sources.
   member_count?: number;
   // Server-decorated count of distinct KBs the team can access, sourced live
   // from OpenFGA `knowledge_base` grants (the single source of truth; see
@@ -202,7 +195,7 @@ interface Team {
     role: string;
     added_at: Date;
   }>;
-  // Spec 098 US9 — denormalised channel count for the team-card StatChip.
+  // Denormalised channel count for the team-card StatChip.
   // Source of truth is `channel_team_mappings`, but we mirror a thin array
   // onto the team document so the card doesn't need an extra round-trip.
   slack_channels?: Array<{ slack_channel_id: string }>;

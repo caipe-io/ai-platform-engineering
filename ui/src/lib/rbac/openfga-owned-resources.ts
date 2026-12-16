@@ -43,10 +43,8 @@ interface OwnedResourceInput {
   previousOwnerSubjectKind?: OwnerSubjectKind;
   ownerTeamSlug?: string | null;
   /**
-   * Keycloak `sub` of the creator. Written once as an audit-only
-   * `user:<sub> creator <type>:<id>` tuple and never deleted (spec
-   * 2026-06-03, US2). Optional so legacy callers and types that don't
-   * track provenance are unaffected.
+   * Write the creator’s Keycloak subject once for auditing and retain it
+   * across transfers. Optional for resources without creator tracking.
    */
   creatorSubject?: string | null;
 }
@@ -85,7 +83,7 @@ export interface DataSourceRelationshipInput extends OwnedResourceInput {
   previousOwnerTeamSlug?: string | null;
   /**
    * The knowledge_base id this data source inherits read/ingest/manage
-   * from (spec 2026-06-03, US4). A data_source is 1:1 with its KB, so this
+   * from. A data_source is 1:1 with its KB, so this
    * is normally the same value as `dataSourceId`. When set, the reconciler
    * writes the `data_source:<id> parent_kb knowledge_base:<id>` edge once.
    */
@@ -114,10 +112,8 @@ export interface McpToolRelationshipInput extends OwnedResourceInput {
 /**
  * Input for `buildIngestionSourceRelationshipTupleDiff`.
  *
- * `ingestion_source` is a standalone shareable resource (spec
- * 2026-07-21-rag-source-config-db) — it does not inherit from a
- * `knowledge_base`/`data_source`, since a source describes where content is
- * pulled *from*, not the resulting indexed data.
+ * Ingestion settings have their own grants. Access to the indexed data
+ * does not imply permission to change how it is collected.
  */
 export interface IngestionSourceRelationshipInput extends OwnedResourceInput {
   sourceId: string;
@@ -180,22 +176,15 @@ function normalizeTeamSlugs(raw: readonly string[] | null | undefined): string[]
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// Shared shareable-resource core (spec 2026-06-03-unified-shareable-resource-rbac)
-//
-// `buildTeamGrantTuples` is the single home for the owner-team + share-with-
-// teams effective-set diff that every shareable type used to re-implement:
-// write `team:<t>#member <r>` (for each member relation `r`) + `team:<t>#admin
-// manager` for each team in `{owner} ∪ shared`, and delete the matching tuples
-// for each team in `previousEffective \ nextEffective`. The owner team is
-// treated as "wanted" so duplicating it in the shared list is a no-op, and a
-// team promoted from shared → owner is never deleted.
+// Reconcile grants over the union of owner and shared teams. Promoting a
+// shared team to owner must preserve its existing grants.
 //
 // `buildShareableResourceTupleDiff` layers the audit-only `creator` tuple, the
 // optional personal `owner` subject, and (for data_source) the `parent_kb`
 // inheritance edge on top of the team-grant diff. The per-type builders
 // (`buildKnowledgeBaseRelationshipTupleDiff`, `buildDataSourceRelationshipTupleDiff`,
 // `buildMcpToolRelationshipTupleDiff`) and the agent reconciler are thin
-// adapters over these primitives (FR-003 / SC-006).
+// adapters over these primitives.
 // ════════════════════════════════════════════════════════════════════════
 
 export interface TeamGrantTuplesInput {
@@ -297,9 +286,7 @@ export function buildTeamGrantTuples(
 }
 
 /**
- * Canonical input for any person/team-owned, shareable resource. See
- * `docs/docs/specs/2026-06-03-unified-shareable-resource-rbac/contracts/reconciler-and-route.md`
- * (R1).
+ * Common input for person- and team-owned shareable resources.
  */
 export interface ShareableResourceInput {
   objectType: string;
@@ -368,7 +355,7 @@ export function buildShareableResourceTupleDiff(
   const object = `${input.objectType}:${input.objectId}`;
   const writes: OpenFgaTupleKey[] = [];
 
-  // 1. creator — provenance only, written once, never deleted (FR-011).
+  // 1. creator — provenance only, written once, never deleted.
   if (input.creatorSubject && isValidOpenFgaId(input.creatorSubject)) {
     writes.push({ user: `user:${input.creatorSubject}`, relation: "creator", object });
   }
@@ -518,7 +505,6 @@ export function buildMcpServerRelationshipTupleDiff(
       { user: `team:${input.ownerTeamSlug}#admin`, relation: "manager", object },
     );
   }
-  // assisted-by Codex Codex-sonnet-4-6
   // User-created servers should be visible/manageable to organization admins immediately.
   writes.push({ user: `${organizationObjectId()}#admin`, relation: "manager", object });
   return { writes: uniqueTuples(writes), deletes: [] };

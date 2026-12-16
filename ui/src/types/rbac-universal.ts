@@ -36,8 +36,6 @@ export type UniversalRebacResourceAction =
  * Subject-only model types (`service_account`, `anonymous`) are intentionally NOT in
  * this list — they are authorization subjects, not actionable resources. The parity
  * guard tracks them via an explicit allowlist.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 export const UNIVERSAL_REBAC_RESOURCE_TYPE_NAMES = [
   "organization",

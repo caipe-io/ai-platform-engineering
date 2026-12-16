@@ -548,22 +548,26 @@ The collection, env, and naming details are in the BFF library README at
 ### Server-Side Authorization (`api-middleware.ts`)
 
 ```typescript
-// Every protected API route:
+// Example route permission
 const { user, session } = await getAuthFromBearerOrSession(request);
 await requireRbacPermission(session, "rag", "kb.query");
 ```
 
-The middleware keeps the authenticated session, route-handler context, and
-conversation-access MongoDB result explicitly typed. Values that cross those
-boundaries use concrete interfaces or `unknown` plus runtime narrowing rather
-than an unchecked `any`; this is a compile-time safety constraint and does not
-change the authorization decisions described below.
+With RBAC enforcement enabled, `requireRbacPermission()` maps the caller and the
+requested resource and scope to an OpenFGA check. Most checks use an
+organization relation. Some target a specific object, such as the data
+sources admin surface.
 
-Two authorization paths:
-
-1. **Primary PDP:** `requireRbacPermission()` calls Keycloak Authorization Services with the caller's bearer/session access token and the requested `resource#scope`.
-2. **Role-based fallback:** `hasRoleFallback()` checks `realm_access.roles` from the session JWT when the PDP is unavailable or not configured.
-3. **Bootstrap admin path:** `isBootstrapAdmin(email)` still provides a temporary break-glass fallback from `BOOTSTRAP_ADMIN_EMAILS`, but the same email list is also reconciled by the BFF into durable OpenFGA tuples. Prefer the durable tuple state shown in Admin → Security & Policy → Keycloak, and remove the email fallback once group/team-admin relationships are configured. `requireMigrationSuperAdmin` (the guard on privileged ReBAC migration endpoints) gates on `user.role === 'admin'` rather than bootstrap email — AD group admins and super-admins team members both satisfy this check once their login bootstrap has run.
+- For new routes, request the permission that protects the operation.
+  For example, `admin_ui#manage` maps to `can_manage`, while `admin_ui#view`
+  and `admin_ui#audit.view` map to `can_audit`.
+- The deprecated `requireAdmin()` delegates to `admin_ui#manage` and preserves
+  the legacy API error format. `requireAdminView()` checks the session's admin
+  role or `canViewAdmin` flag. It cannot authorize a management action.
+- The middleware's legacy Keycloak and realm-role fallback checks are
+  test-only. An OpenFGA outage does not grant production access based on
+  realm roles. The explicit `BOOTSTRAP_ADMIN_EMAILS` exception is separate.
+  Prefer durable grants and remove bootstrap entries once admins have access.
 
 **`authMethod` distinguishes the literal auth path taken, since `principalType` cannot (2026-09-01 fix).** `getAuthFromBearerOrSession()` now stamps `session.authMethod: 'bearer' | 'session'` at every return point. This exists because `principalType: 'oidc_user'` is set identically for a genuine browser session (NextAuth cookie) and for an OBO-exchanged Bearer token (Slack bot, Webex bot, or any external script relaying a human user) — it cannot be used to tell those apart. `authMethod` reflects which literal header/cookie the server actually saw and cannot be spoofed by the caller. `POST /api/chat/conversations` uses it to force `client_type: 'api'` (overriding a false `client_type: 'webui'` claim) on any Bearer-authenticated request that doesn't self-declare `'slack'`/`'webex'` — Slack/Webex bot's own Bearer calls are still trusted since we control that first-party code, but an arbitrary external caller can no longer successfully impersonate the browser UI.
 
