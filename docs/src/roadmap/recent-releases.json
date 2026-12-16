@@ -1,5 +1,13 @@
 [
   {
+    "date": "2026-12-16",
+    "title": "Review agent changes in chat",
+    "href": "/releases/release-1-6-0",
+    "summary": "Ask the Helper to propose a change, compare the old and new settings, then apply or discard it. Send a correction privately to the agent owner for review.",
+    "version": "1.6.0",
+    "features": ["platform-mcp", "agent-builder", "feedback", "knowledge-bases", "autonomous-runs"]
+  },
+  {
     "date": "2026-12-04",
     "title": "Use supported context references in workflow prompts",
     "href": "/releases/release-1-4-2",
