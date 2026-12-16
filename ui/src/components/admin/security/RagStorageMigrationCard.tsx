@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { CollapsibleSection } from "@/components/shared/timeline/CollapsibleSection";
 import { useRagAdminStatus } from "@/hooks/useRagAdminStatus";
@@ -93,16 +93,17 @@ function stopConfirmed(status?: RagStorageMigrationStatus, runId?: string) {
   return !!runId && status?.run_id === runId && (status.stopping || status.state === "stopped");
 }
 
-export function RagStorageMigrationCard({ onStateChange }: {
-  onStateChange?: (state: RagStorageMigrationStatus["state"]) => void;
-} = {}) {
-  const { status, error, setError, checking, starting, checkStatus, post } = useRagAdminStatus(
+export function useRagStorageMigration() {
+  return useRagAdminStatus(
     ENDPOINT, isRunning, "Could not check the RAG migration status.",
   );
+}
+
+export function RagStorageMigrationCard({ migration }: {
+  migration: ReturnType<typeof useRagStorageMigration>;
+}) {
+  const { status, error, setError, checking, starting, checkStatus, post } = migration;
   const state = status?.state;
-  useEffect(() => {
-    if (state) onStateChange?.(state);
-  }, [state, onStateChange]);
   const [stopError, setStopError] = useState<string | null>(null);
   const [confirmedDrain, setConfirmedDrain] = useState<string>();
   const backupVerified = !!confirmedDrain && confirmedDrain === status?.drain_id;

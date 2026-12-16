@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { MigrationTab } from "../MigrationTab";
 
@@ -247,13 +247,56 @@ describe("MigrationTab", () => {
     const original = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (request, options) => {
       const result = await original(request, options);
+      if (String(request).endsWith("/rag-storage")) return jsonResponse({}, false, 503);
       if (String(request) !== "/api/admin/rebac/migrations") return result;
-      return jsonResponse({ success: true, data: { ...(await result.json()).data, rag_check_failed: true, migrations: [] } });
+      return jsonResponse({ success: true, data: { ...(await result.json()).data, migrations: [] } });
     });
     render(<MigrationTab isAdmin />);
-    expect(await screen.findByText(/Could not verify RAG migration status/)).toBeInTheDocument();
+    expect(await screen.findByText(/Could not check the RAG migration status/)).toBeInTheDocument();
     expect(screen.queryByText("Everything is up to date.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "No automatic updates" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "No automatic updates" })).toBeDisabled();
+  });
+
+  it("keeps the active run and stop control available when the schema registry fails", async () => {
+    jest.mocked(global.fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith("/rag-storage")) {
+        return jsonResponse({ data: { state: "running", stage: "import", run_id: "a".repeat(32), writes_paused: true } });
+      }
+      return jsonResponse({ error: "Schema registry unavailable" }, false, 503);
+    });
+    render(<MigrationTab isAdmin />);
+    expect(await screen.findByText("Schema registry unavailable")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Review RAG migration" }));
+    expect(await screen.findByRole("button", { name: "Stop migration" })).toBeEnabled();
+    expect(screen.queryByText("Everything is up to date.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No pending updates.")).not.toBeInTheDocument();
+  });
+
+  it("polls a running import behind collapsed controls and distinguishes verified from live", async () => {
+    jest.useFakeTimers();
+    try {
+      let checks = 0;
+      jest.mocked(global.fetch).mockImplementation(async (url) => {
+        if (String(url).endsWith("/rag-storage")) {
+          checks++;
+          return jsonResponse({ data: { state: checks === 1 ? "running" : "verified", writes_paused: true } });
+        }
+        // A 1.5 list has no guided fields.
+        return jsonResponse({ data: { migrations: [], completed_migrations: [], schema_versions: [] } });
+      });
+      render(<MigrationTab isAdmin />);
+      expect(await screen.findByText(/RAG migration in progress/)).toBeInTheDocument();
+      await act(async () => { await jest.advanceTimersByTimeAsync(2100); });
+      expect(screen.getByText(/Review the steps to resume writes/)).toBeInTheDocument();
+      expect(screen.queryByText("Everything is up to date.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Up to date" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Review next steps" }));
+      expect(screen.getByText("global.rag.writesPaused=false")).toBeInTheDocument();
+      await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+      expect(checks).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("opens the guided RAG row without adding it to bulk execution", async () => {
@@ -271,7 +314,7 @@ describe("MigrationTab", () => {
     ragEntry("ready", true);
     render(<MigrationTab isAdmin />);
     expect(await screen.findByText(/Redis to MongoDB migration pending.*manually.*Apply all skips/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "No automatic updates" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "No automatic updates" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Review RAG migration" }));
     expect(await screen.findByRole("button", { name: "Drain legacy RAG" })).toBeEnabled();
     expect(screen.queryByText("No pending updates.")).not.toBeInTheDocument();
@@ -652,6 +695,9 @@ describe("MigrationTab", () => {
 
   it("hides completed migrations by default and reveals them on request", async () => {
     (global.fetch as jest.Mock).mockImplementation(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith("/rag-storage")) {
+        return jsonResponse({ success: true, data: { state: "not_needed", writes_paused: false } });
+      }
       if (String(url) === "/api/admin/rebac/migrations") {
         return jsonResponse({
           success: true,

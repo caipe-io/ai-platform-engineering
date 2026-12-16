@@ -100,7 +100,6 @@ export async function requestRagMigration(session: AdminSession, body?: string):
   } catch {
     throw new ApiError("The RAG migration service is temporarily unavailable.", 503, "RAG_MIGRATION_UNAVAILABLE");
   }
-  if (method === "GET" && response.status === 404) return UNCONFIGURED;
   if (response.status === 401 || response.status === 403) {
     throw new ApiError("RAG administrator access is required.", response.status, "RAG_MIGRATION_ADMIN_REQUIRED");
   }

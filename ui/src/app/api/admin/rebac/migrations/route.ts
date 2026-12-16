@@ -9,7 +9,13 @@ import { requestRagMigration } from "./rag-storage/_client";
 export const GET = withErrorHandler(async (request: NextRequest) => {
   const { session } = await requireMigrationAdmin(request);
   const includeCompleted = request.nextUrl.searchParams.get("include_completed") === "true";
-  // Guided work shares the list, but cannot enter schema bootstrap or the bulk executor.
+  // Older clients assume every implemented row is safe to plan and bulk apply.
+  if (request.nextUrl.searchParams.get("include_guided") !== "true") {
+    const response = successResponse(await listReleaseMigrations({ includeCompleted }));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+  // The guided row is a read-only projection outside the schema registry.
   let transportError = false;
   const [list, rag] = await Promise.all([
     listReleaseMigrations({ includeCompleted }),
