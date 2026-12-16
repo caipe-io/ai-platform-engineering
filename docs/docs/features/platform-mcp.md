@@ -39,12 +39,14 @@ the changed lines in the conversation. In web chat, select **Apply change** or
 command in the same thread.
 
 In a shared Slack channel or Webex space, the current agent owner can ask the
-bot to propose appending a prompt instruction, changing an ordinary agent
-setting, or adding a public web source. The shared prompt review shows only
-the appended instruction. Use a linked direct message or the Helper for
-prompt replacements and changes to source or collection selections. Private
-knowledge reviews show the selections and whether the change clears the
-agent's search restriction. Knowledge Base permissions still apply.
+bot to append a prompt instruction, change the model, enable or disable the
+agent or a built-in tool, add a public web source, or create an empty
+collection. Shared prompt reviews show only the appended instruction.
+Use a linked direct message or the Helper for other edits, including prompt
+replacements, subagent changes and collection membership. Private knowledge
+reviews identify the target collection or agent, show the selections and
+explain whether the change clears the agent's search restriction. Knowledge
+Base permissions still apply.
 Slack and Webex show reviewable changes inline in the original thread. In Slack,
 only the agent owner who requested the change sees **Approve** and **Reject**.
 After the decision, the same message shows the outcome below the diff. In Webex,
@@ -54,9 +56,10 @@ the change. In a shared thread, other participants can keep asking questions
 while the owner reviews the proposal. In direct messages, approval or rejection
 resumes the paused turn.
 
-Approved public crawls connect directly to validated public addresses and keep
-the original hostname for HTTP and TLS. Redirects and retries stay within the
-approved site and path. The worker checks each new connection's DNS answers.
+Approved public crawls connect directly to validated public addresses.
+HTTPS connections verify the server certificate against the original hostname.
+Redirects and retries stay within the approved site and path. The worker
+checks each new connection's DNS answers.
 
 For reviewed schedule updates, upgrade the Scheduler before the UI. The UI
 sends the schedule version from the reviewed diff so the Scheduler can reject

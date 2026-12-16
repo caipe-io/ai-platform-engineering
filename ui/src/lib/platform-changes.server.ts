@@ -22,7 +22,7 @@ import {
   requireRagWebSourceCreateAccess, safePlatformDatasourceIds, type RagWebSourceCreateResult,
 } from "@/lib/platform-mcp/rag-web-sources.server";
 import { bindPlatformMcpRequestIdentity, platformMcpRequestIdentity } from "@/lib/platform-mcp/request-identity.server";
-import { formatBotChangeDiff } from "@/lib/platform-mcp/review";
+import { formatBotChangeDiff, PRIVATE_REVIEW_MESSAGE } from "@/lib/platform-mcp/review";
 import { PLATFORM_RESOURCE_ID_PATTERN } from "@/lib/platform-resource-id";
 import {
   agentBuiltinToolEnabled,
@@ -494,13 +494,12 @@ export async function getWritablePlatformResource(
   if (kind === "agent") {
     await requireAgentPermission(session, resourceId, "manage");
     await requireAgentPermission(session, resourceId, "write");
-    const collection = await getCollection<StringIdResource>("dynamic_agents");
-    const resource = await collection.findOne({ _id: resourceId });
-    if (!resource) throw new ApiError("Agent not found", 404);
+    // Reviews expose previous values, so they require the editor's app visibility too.
+    const resource = await readDynamicAgentConfig(session, resourceId);
     if (resource.config_driven === true) {
       throw new ApiError("Config-driven agents must be edited in deployment configuration", 403);
     }
-    return resource;
+    return { ...resource };
   }
   if (kind === "skill") {
     await requireSkillPermission(session, resourceId, "manage");
@@ -785,12 +784,17 @@ export function platformProposalSummary(proposal: PlatformProposal, includeRevie
   };
 }
 
-function requireSharedBotReviewableChanges(changes: Record<string, unknown>, promptAppend = false) {
-  if ((Object.hasOwn(changes, "system_prompt") && !promptAppend) ||
-      ["datasource_ids", "rag_collection_ids", "source_ids"].some(field => Object.hasOwn(changes, field))) {
-    throw new ApiError("Use a direct message or the app's chat to review prompt replacements and knowledge selections.",
-      403, "PLATFORM_PRIVATE_REVIEW_REQUIRED");
-  }
+const SHARED_AGENT_FIELDS = new Set(["model", "enabled", "builtin_tools"]);
+
+function requireSharedBotReviewableChanges({ kind, operation, changes }: PlatformChangeInput, promptAppend = false) {
+  // Even a zero-context diff includes removed lines. Only show settings visible to shared inspection.
+  if (kind === "agent" && operation === "update" && Object.keys(changes).every(field =>
+    SHARED_AGENT_FIELDS.has(field) || (field === "system_prompt" && promptAppend)
+  )) return;
+  if (kind === "rag_web_source" && operation === "create") return;
+  if (kind === "rag_collection" && operation === "create" &&
+      Object.keys(changes).every(field => field === "name" || field === "description")) return;
+  throw new ApiError(PRIVATE_REVIEW_MESSAGE, 403, "PLATFORM_PRIVATE_REVIEW_REQUIRED");
 }
 
 function describeAgentKnowledgeScope(datasources: unknown, collections: unknown): string {
@@ -812,7 +816,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
   const chatIdentity = request && platformMcpRequestIdentity(request);
   const botReview = chatIdentity?.botReview;
   const sharedPromptAppend = botReview?.shared && chatIdentity?.sharedPromptAppend;
-  if (botReview?.shared) requireSharedBotReviewableChanges(changes, sharedPromptAppend);
+  if (botReview?.shared) requireSharedBotReviewableChanges(input, sharedPromptAppend);
   let cloneSourceRevision: string | undefined;
   if (cloneFromAgentId) {
     const source = await readDynamicAgentConfig(session, cloneFromAgentId);
@@ -908,7 +912,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
       }
       botDiff = { ...diff, system_prompt: { before: "", after: prompt.after.slice(prompt.before.length) } };
     }
-    const formatted = formatBotChangeDiff(botDiff, botReview.shared ? 0 : 1);
+    const formatted = formatBotChangeDiff(botDiff, input, botReview.shared ? 0 : 1);
     if (!formatted) {
       throw new ApiError("Provide a smaller change that can be reviewed in this chat.", 413, "PLATFORM_BOT_REVIEW_LIMIT");
     }
@@ -1142,7 +1146,7 @@ async function applyOwnedPlatformChange(
     throw new ApiError(`Platform change is ${change.status} and cannot be applied`, 409);
   }
 
-  if (botScope?.shared) requireSharedBotReviewableChanges(change.changes, change.bot_review?.prompt_append);
+  if (botScope?.shared) requireSharedBotReviewableChanges(change, change.bot_review?.prompt_append);
   const current = await requireProposalAccess(change, { user, session, request }, true);
   if (current && platformResourceRevision(change.kind, current) !== change.base_revision) {
     throw new ApiError("The resource changed after this proposal was created. Create a new proposal.", 409);

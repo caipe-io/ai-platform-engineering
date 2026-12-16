@@ -24,7 +24,7 @@
 
 import { authenticateRequest } from "@/lib/da-proxy";
 import { consume } from "@/lib/server/ai-assist-rate-limit";
-import { resolveLlmModel } from "@/lib/server/platform-llm.server";
+import { readPlatformLlm, resolveLlmModel } from "@/lib/server/platform-llm.server";
 import {
 getAiAssistTask,
 type AiAssistContext,
@@ -121,7 +121,9 @@ export async function POST(request: NextRequest) {
   // ---- Build prompt + call backend ---------------------------------------
   const userMessage = task.buildUserMessage(context, auth.bearerToken);
   if (!userMessage) return jsonError(400, "Enter text to generate a suggestion.");
-  const model = await resolveLlmModel(undefined, task.defaultModel(process.env));
+  const model = task.id === "conversation-title"
+    ? await readPlatformLlm()
+    : await resolveLlmModel(undefined, task.defaultModel(process.env));
 
   // When the task feeds a graded surface, append the live AI Review rubric to
   // the system prompt so generated content clears the grader on the first try.
@@ -158,6 +160,10 @@ export async function POST(request: NextRequest) {
         controller.enqueue(encoder.encode(sseEvent(type, payload)));
 
       try {
+        if (!model) {
+          send("done");
+          return;
+        }
         send("start", {
           task: task.id,
           model: model.id,

@@ -11,11 +11,13 @@ import { ApiError } from "@/lib/api-error";
 import { opaqueSecretDigest } from "@/lib/auth/opaque-secret";
 import { webUrlSourceId } from "@/lib/ingestion-source-id";
 import { requirePlatformCreateAccess, validatePlatformChangeInput } from "@/lib/platform-changes.server";
+import { BOT_DIFF_MAX_BYTES, formatBotChangeDiff } from "@/lib/platform-mcp/review";
 import { issuePlatformBotChatTicket } from "@/lib/platform-mcp/bot-chat.server";
 import { bindPlatformMcpRequestIdentity } from "@/lib/platform-mcp/request-identity.server";
 import { requireExpectedPlatformRevision, platformResourceRevision, platformResourceView } from "@/lib/platform-resource-state.server";
 import type { Conversation } from "@/types/mongodb";
 
+const mockConfiguredApps = jest.fn();
 const mockAgentAccess = jest.fn();
 const mockAuth = jest.fn();
 const mockMutation = jest.fn();
@@ -39,6 +41,10 @@ const mockCollectionAccess = jest.fn();
 const mockGetCollectionResource = jest.fn();
 const mockBuiltinTools = jest.fn();
 const mockScheduleFlags = { schedulerEnabled: true, schedulerAdminOnly: false };
+
+jest.mock("@/lib/agentic-apps/config", () => ({
+  loadConfiguredAgenticApps: () => mockConfiguredApps(),
+}));
 
 jest.mock("@/lib/config", () => ({
   getConfig: jest.fn(),
@@ -161,6 +167,7 @@ beforeEach(() => {
   previousEnv = process.env;
   process.env = { ...previousEnv, NEXTAUTH_URL: ORIGIN, CAIPE_PLATFORM_MCP_ENABLED: "true" };
   allowed = true;
+  mockConfiguredApps.mockReturnValue([]);
   Object.assign(mockScheduleFlags, { schedulerEnabled: true, schedulerAdminOnly: false });
   resource = { ...initialResource };
   stored = {};
@@ -234,6 +241,33 @@ it("previews a scoped KB crawl, then keeps the source and ingestion result after
   expect((await approved.json()).data).toMatchObject({
     status: "applied", result: { resource_id: "web-example", ingestion_status: "failed" },
   });
+});
+
+it.each(["slack", "webex"] as const)("identifies the collection in each private %s review", async (surface) => {
+  for (const id of ["primary", "secondary"]) {
+    const collection = { _id: id, name: id, source_ids: ["example-source"] };
+    mockGetCollectionResource.mockResolvedValue(collection);
+    const scoped = request(ROUTE, {
+      kind: "rag_collection", operation: "update", resource_id: id, reason: "Remove the source",
+      expected_revision: platformResourceRevision("rag_collection", collection), changes: { source_ids: [] },
+    });
+    bindPlatformMcpRequestIdentity(scoped, { ...botIdentity, botReview: { ...botScope, surface } });
+    const response = await propose(scoped);
+    expect(response.status).toBe(201);
+    const { data } = await response.json();
+    expect(data.diff.split("\n")[0]).toBe(`update rag_collection ${id}`);
+    expect(data.diff).toContain("example-source");
+  }
+});
+
+it("requires a changed field and counts the target against the bot review byte limit", () => {
+  const target = { operation: "update", kind: "agent", resourceId: AGENT } as const;
+  const diff = (after: string) => ({ system_prompt: { before: "", after } });
+  expect(formatBotChangeDiff(diff(""), target)).toBeNull();
+  const small = formatBotChangeDiff(diff("a"), target)!;
+  const fits = "a".repeat(BOT_DIFF_MAX_BYTES - Buffer.byteLength(small) + 1);
+  expect(Buffer.byteLength(formatBotChangeDiff(diff(fits), target)!)).toBe(BOT_DIFF_MAX_BYTES);
+  expect(formatBotChangeDiff(diff(fits + "é"), target)).toBeNull();
 });
 
 it("passes an approved collection update to the canonical PATCH with the inspected revision", async () => {
@@ -448,6 +482,12 @@ it("limits Slack buttons to the agent owner and binds decisions to the original 
   expect((await decide(request(BOT_DECISION, approval, bearer))).status).toBe(403);
   expect(mockMutation).not.toHaveBeenCalled();
   resource.owner_subject = SUBJECT;
+  // Pending proposals must satisfy the current shared-review policy at approval.
+  const originalChanges = stored.changes;
+  stored.changes = { enabled: false, subagents: [] };
+  expect((await decide(request(BOT_DECISION, approval, bearer))).status).toBe(403);
+  expect(mockClaim).not.toHaveBeenCalled();
+  stored.changes = originalChanges;
   const saved = await decide(request(BOT_DECISION, approval, bearer));
   expect(saved.status).toBe(200);
   expect((await saved.json()).data).not.toHaveProperty("resume");
@@ -472,7 +512,12 @@ it.each(["slack", "webex"] as const)("keeps saved prompts and knowledge selectio
     return scoped;
   };
 
-  for (const changes of [{ system_prompt: "Replacement" }, { datasource_ids: null }, { rag_collection_ids: ["example-docs"] }]) {
+  resource.enabled = true;
+  resource.subagents = [{ agent_id: "private-delegate", name: "Delegate", description: "Private instructions" }];
+  for (const changes of [
+    { system_prompt: "Replacement" }, { datasource_ids: null }, { rag_collection_ids: ["example-docs"] },
+    { subagents: [] }, { enabled: false, subagents: [] },
+  ]) {
     const declined = await propose(scopedRequest(changes));
     expect(declined.status).toBe(403);
     expect(await declined.text()).toContain("Use a direct message");
@@ -491,6 +536,26 @@ it.each(["slack", "webex"] as const)("keeps saved prompts and knowledge selectio
   const { data: saved } = await result.json();
   expect(saved).toMatchObject({ status: "pending", change_id: data.change_id });
   expect(JSON.stringify(saved)).not.toContain(resource.system_prompt);
+});
+
+it("permits empty collection creation in shared chat but keeps membership and existing details private", async () => {
+  resource.owner_subject = SUBJECT;
+  const collection = { _id: "primary", name: "Private name", source_ids: ["example-source"] };
+  mockGetCollectionResource.mockResolvedValue(collection);
+  const review = (input: Record<string, unknown>) => {
+    const scoped = request(ROUTE, { kind: "rag_collection", reason: "Prepare a collection", ...input });
+    bindPlatformMcpRequestIdentity(scoped, { ...botIdentity, botReview: sharedScope });
+    return propose(scoped);
+  };
+  expect((await review({ operation: "create", changes: { name: "Primary", source_ids: ["example-source"] } })).status).toBe(403);
+  expect((await review({
+    operation: "update", resource_id: collection._id, expected_revision: platformResourceRevision("rag_collection", collection),
+    changes: { name: "New name" },
+  })).status).toBe(403);
+  expect(mockInsert).not.toHaveBeenCalled();
+  const created = await review({ operation: "create", changes: { name: "Primary" } });
+  expect(created.status).toBe(201);
+  expect((await created.json()).data.diff).toContain("create rag_collection");
 });
 
 it.each(["browser", "direct bot"])("shows effective knowledge scope and exact collection selections in a %s review", async (surface) => {
@@ -540,6 +605,35 @@ it("only admits the agent owner on a linked shared-channel mention", async () =>
   expect(mockInsertBotTicket).toHaveBeenCalledWith(expect.objectContaining({ ...sharedScope, subject: SUBJECT }));
 });
 
+it("requires the app role to preview, retrieve and apply agent changes even with write and manage access", async () => {
+  mockConfiguredApps.mockReturnValue([{
+    installation: { appId: "example", installed: true, enabled: true },
+    manifest: {
+      id: "example", displayName: "Example", ui: { assistant: { agentId: AGENT } },
+      access: { requiredRoles: ["example-editor"] },
+    },
+  }]);
+  resource.system_prompt = "App-only instructions";
+  const denied = await propose(request(ROUTE, update));
+  expect(denied.status).toBe(404);
+  expect(await denied.text()).not.toContain(resource.system_prompt);
+  expect(mockInsert).not.toHaveBeenCalled();
+
+  mockAuth.mockResolvedValueOnce({
+    user: botIdentity.user, session: { sub: SUBJECT, authMethod: "session", roles: ["example-editor"] },
+  });
+  const { change_id: id } = await proposeUpdate();
+  const path = `${ROUTE}/${id}`;
+  const hidden = await read(request(path), context(id));
+  expect(hidden.status).toBe(404);
+  expect(await hidden.text()).not.toContain(resource.system_prompt);
+  const rejected = await apply(request(`${path}/apply`, { confirmed: true }), context(id));
+  expect(rejected.status).toBe(404);
+  expect(await rejected.text()).not.toContain(resource.system_prompt);
+  expect(mockClaim).not.toHaveBeenCalled();
+  expect(mockMutation).not.toHaveBeenCalled();
+});
+
 it("blocks proposal reads and approval after permissions or ownership change", async () => {
   const { change_id: changeId } = await proposeUpdate();
   const path = `${ROUTE}/${changeId}`;
@@ -581,6 +675,13 @@ it.each(["owner_id", "owner_team_slug", "visibility", "shared_with_teams", "cred
     expect(mockInsert).not.toHaveBeenCalled();
   },
 );
+
+it("rejects quoted credentials in prompt text before storing a proposal", async () => {
+  const payload = JSON.stringify({ password: 'example"value', "x-auth-token": "example-token" });
+  const response = await propose(request(ROUTE, { ...update, changes: { system_prompt: `Example: ${payload}` } }));
+  expect(response.status).toBe(400);
+  expect(mockInsert).not.toHaveBeenCalled();
+});
 
 it("redacts credential assignments and refuses incomplete diffs", async () => {
   const secret = "Use access_token=example-private-value";

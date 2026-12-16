@@ -5,9 +5,25 @@ These tests verify spider initialization, URL filtering logic,
 and basic request generation without running actual crawls.
 """
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from OpenSSL.SSL import Error as TLSError
+from scrapy.crawler import Crawler
+from scrapy.settings import Settings
+from scrapy.utils.misc import load_object
+from twisted.internet.protocol import Factory, Protocol
+from twisted.internet.ssl import CertificateOptions, VerificationError
+from twisted.internet.task import Clock
+from twisted.protocols.tls import TLSMemoryBIOFactory
+from twisted.test.iosim import connectedServerAndClient
+
+from ingestors.webloader.loader.scrapy_worker import WorkerSpider, build_spider_settings
+from ingestors.webloader.loader.worker_types import CrawlRequest
 
 
 # ============================================================================
@@ -619,11 +635,8 @@ class TestWorkerSpiderRedirectHandling:
     with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url", return_value=(True, "")):
       assert [request.url for request in spider.parse_page(response)] == ["https://docs.example.com/docs/first"]
 
-  def test_build_spider_settings_registers_ssrf_middleware(self):
+  def test_build_spider_settings_registers_ssrf_middleware(self) -> None:
     """Scrapy settings should install the SSRF middleware for all downloads."""
-    from ingestors.webloader.loader.scrapy_worker import build_spider_settings
-    from ingestors.webloader.loader.worker_types import CrawlRequest
-
     settings = build_spider_settings(
       CrawlRequest(
         job_id="test-job",
@@ -636,6 +649,57 @@ class TestWorkerSpiderRedirectHandling:
 
     assert settings["DOWNLOADER_MIDDLEWARES"]["ingestors.webloader.loader.scrapy_worker.SSRFProtectionMiddleware"] == 543
     assert settings["HTTPPROXY_ENABLED"] is False
+    assert settings["DOWNLOAD_VERIFY_CERTIFICATES"] is True
+
+  def test_scoped_https_handler_rejects_an_invalid_certificate(self) -> None:
+    request = CrawlRequest(
+      job_id="test-job",
+      url="https://docs.example.test",
+      datasource_id="test-ds",
+      crawl_mode="single",
+      restrict_to_url_scope=True,
+    )
+    settings = Settings(build_spider_settings(request))
+    handler_class = load_object(settings.getwithbase("DOWNLOAD_HANDLERS")["https"])
+    handler = handler_class(Crawler(WorkerSpider, settings))
+    client_options = handler._contextFactory.creatorForNetloc(b"docs.example.test", 443)
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "other.example.test")])
+    now = datetime.now(UTC)
+    certificate = (
+      x509.CertificateBuilder()
+      .subject_name(name)
+      .issuer_name(name)
+      .public_key(key.public_key())
+      .serial_number(x509.random_serial_number())
+      .not_valid_before(now - timedelta(minutes=1))
+      .not_valid_after(now + timedelta(minutes=1))
+      .add_extension(x509.SubjectAlternativeName([x509.DNSName("other.example.test")]), critical=False)
+      .sign(key, hashes.SHA256())
+    )
+    server_options = CertificateOptions(privateKey=key, certificate=certificate)
+    protocol_factory = Factory.forProtocol(Protocol)
+    clock = Clock()
+    client_factory = TLSMemoryBIOFactory(client_options, isClient=True, wrappedFactory=protocol_factory, clock=clock)
+    server_factory = TLSMemoryBIOFactory(server_options, isClient=False, wrappedFactory=protocol_factory, clock=clock)
+    client, server, pump = connectedServerAndClient(
+      lambda: server_factory.buildProtocol(None),
+      lambda: client_factory.buildProtocol(None),
+      greet=False,
+      clock=clock,
+    )
+    receiver = client.wrappedProtocol
+    receiver.dataReceived = Mock()
+    receiver.connectionLost = Mock()
+    pump.flush()
+    server.write(b"example response")
+    clock.advance(0)
+    pump.flush()
+
+    receiver.dataReceived.assert_not_called()
+    receiver.connectionLost.assert_called_once()
+    assert receiver.connectionLost.call_args.args[0].check(VerificationError, TLSError)
 
   def test_scoped_crawl_restores_the_resolver_after_crawler_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
     from twisted.internet.defer import Deferred

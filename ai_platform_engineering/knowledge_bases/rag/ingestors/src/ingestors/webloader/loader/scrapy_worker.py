@@ -1155,6 +1155,7 @@ def build_spider_settings(request: CrawlRequest) -> dict:
   scrapy_settings = build_scrapy_settings(settings)
   if request.restrict_to_url_scope and not request.allow_non_public_urls:
     scrapy_settings["HTTPPROXY_ENABLED"] = False
+    scrapy_settings["DOWNLOAD_VERIFY_CERTIFICATES"] = True
   downloader_middlewares = dict(scrapy_settings.get("DOWNLOADER_MIDDLEWARES", {}))
   downloader_middlewares["ingestors.webloader.loader.scrapy_worker.SSRFProtectionMiddleware"] = 543
   # Below RedirectMiddleware (600) so requests re-issued by a redirect are seen.

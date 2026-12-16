@@ -30,6 +30,18 @@ it("supplies only a bounded and redacted copy of the first message as data", () 
   expect(input.first_message).toHaveLength(2_000);
 });
 
+it("masks serialized credentials in the first message", () => {
+  const message = JSON.stringify({
+    password: 'example"password',
+    "client-secret": "example-client-secret",
+    note: "plan release checks",
+  });
+
+  expect(JSON.parse(conversationTitleInput(message))).toEqual({
+    first_message: '{"password":"[redacted]","client-secret":"[redacted]","note":"plan release checks"}',
+  });
+});
+
 it.each(["One", "Too many words for a title", "First line\nSecond line", "Use `script` here", "Show example-session-token"])(
   "keeps the first-message fallback when the model returns %s",
   (raw) => {

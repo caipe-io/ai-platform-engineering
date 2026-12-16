@@ -1,5 +1,6 @@
 import { diffLines } from "@/components/ai-assist/diff-lines";
 
+export const PRIVATE_REVIEW_MESSAGE = "Use a direct message or the app's chat to review changes to private settings.";
 export const BOT_CONFIRMATION_CODE = /^[a-f0-9]{12}$/;
 export const BOT_DIFF_MAX_BYTES = 2_500;
 
@@ -41,7 +42,11 @@ export function formatBotPromptDiff(before: string, after: string, contextLines 
   return formatted && Buffer.byteLength(formatted, "utf8") <= BOT_DIFF_MAX_BYTES ? formatted : null;
 }
 
-export function formatBotChangeDiff(diff: Record<string, { before: unknown; after: unknown }>, contextLines = 1): string | null {
+export function formatBotChangeDiff(
+  diff: Record<string, { before: unknown; after: unknown }>,
+  target: { kind: string; operation: string; resourceId: string | null },
+  contextLines = 1,
+): string | null {
   const entries = Object.entries(diff).filter(([, { before, after }]) => JSON.stringify(before) !== JSON.stringify(after));
   const sections: string[] = [];
   for (const [field, { before, after }] of entries) {
@@ -50,6 +55,8 @@ export function formatBotChangeDiff(diff: Record<string, { before: unknown; afte
     if (!section) return null;
     sections.push(entries.length === 1 && field === "system_prompt" ? section : `${field}\n${section}`);
   }
-  const combined = sections.join("\n\n");
-  return combined && Buffer.byteLength(combined, "utf8") <= BOT_DIFF_MAX_BYTES ? combined : null;
+  if (!sections.length) return null;
+  const header = [target.operation, target.kind, target.resourceId].filter(Boolean).join(" ");
+  const combined = [header, ...sections].join("\n\n");
+  return Buffer.byteLength(combined, "utf8") <= BOT_DIFF_MAX_BYTES ? combined : null;
 }

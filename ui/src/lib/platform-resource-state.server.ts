@@ -38,6 +38,10 @@ export function agentBuiltinToolEnabled(agent: Record<string, unknown> | null, t
 
 const SECRET_FIELD = /(?:^|_)(?:credentials?|secrets?|pass(?:word|phrase)|(?:api|access|private|client)_?key|(?:access|refresh|id|service|auth)_?token|authorization|cookie|headers?|webhook_?url)(?:_|$)/i;
 const CREDENTIAL_LABEL = String.raw`(?:api[_-]?key|(?:access|refresh|private|service)[_-]?token|client[_-]?secret|password|passphrase|secret|private[_-]?key)`;
+// Object-key filtering cannot inspect serialized credentials embedded in text.
+const QUOTED_SECRET = new RegExp(
+  String.raw`((["'])(?:${CREDENTIAL_LABEL}|authorization|cookie|x-auth-token)\2\s*:\s*)(?:"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'(?:[^'\\]|\\[\s\S])*(?:'|\\?$)|[^"'\s,;}]+)`, "gi",
+);
 const SECRET_ASSIGNMENT = new RegExp(
   String.raw`\b(${CREDENTIAL_LABEL}\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s,;]+)`, "gi",
 );
@@ -52,7 +56,7 @@ const MAX_VIEW_TEXT_LENGTH = 32_000;
 const MAX_VIEW_VALUES = 1_000;
 
 export function redactPlatformText(value: string): string {
-  return redactSecrets(value)
+  return redactSecrets(value.replace(QUOTED_SECRET, '$1"[redacted]"'))
     .replace(SECRET_ASSIGNMENT, "$1[redacted]")
     .replace(CREDENTIAL_HEADER, "$1[redacted]")
     .replace(AUTHORIZATION_VALUE, "$1[redacted]")

@@ -23,7 +23,6 @@ export { HELPER_CONVERSATION_ID } from "@/lib/platform-helper-lifecycle.server";
 const REVIEW_PATH = /^\/platform\/changes\/chg_[a-f0-9-]+$/;
 const PAGE_SIZE = 30;
 const TITLE_PENDING_MS = 30_000;
-const QUOTED_SECRET = /("(?:api[_-]?key|(?:access|refresh|private|service)[_-]?token|client[_-]?secret|password|private[_-]?key|authorization|cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
 
 export interface HelperReplyPhase {
   content: string;
@@ -91,8 +90,7 @@ export function helperReviewPath(value: unknown): value is string {
 }
 
 export function redactHelperText(text: string, accessToken: string): string {
-  return redactPlatformText(text.replaceAll(accessToken, "[redacted]")
-    .replace(QUOTED_SECRET, '$1"[redacted]"'));
+  return redactPlatformText(text.replaceAll(accessToken, "[redacted]"));
 }
 
 export async function beginHelperHistoryTurn(

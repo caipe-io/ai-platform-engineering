@@ -5,7 +5,7 @@ import { POST as createChange } from "@/app/api/platform/changes/route";
 import { POST as inspectResource } from "@/app/api/platform/resources/inspect/route";
 import { isPlatformChangeId, PLATFORM_CHANGE_ID_PATTERN } from "@/lib/platform-mcp/change-id";
 import { bindPlatformMcpRequestIdentity, type PlatformMcpRequestIdentity } from "@/lib/platform-mcp/request-identity.server";
-import { BOT_CONFIRMATION_CODE, BOT_DIFF_MAX_BYTES } from "@/lib/platform-mcp/review";
+import { BOT_CONFIRMATION_CODE, BOT_DIFF_MAX_BYTES, PRIVATE_REVIEW_MESSAGE } from "@/lib/platform-mcp/review";
 import { PLATFORM_RESOURCE_KINDS } from "@/lib/platform-resource-state.server";
 
 import { POST as listResources } from "@/app/api/platform/resources/list/route";
@@ -122,7 +122,7 @@ const knowledgeAccessErrors: Record<string, string> = {
   DATASOURCE_PUBLISH_FORBIDDEN: "You need Search access to the datasources you add to this knowledge base.",
   PLATFORM_DATASOURCE_SCOPE_NOT_REVIEWABLE: "Some datasource IDs cannot be shown in a proposal. Manage this knowledge scope in the app.",
   PLATFORM_BOT_REVIEW_LIMIT: "Provide a smaller change so the entire diff fits in this chat.",
-  PLATFORM_PRIVATE_REVIEW_REQUIRED: "Use a direct message or the app's chat to review prompt replacements and knowledge selections.",
+  PLATFORM_PRIVATE_REVIEW_REQUIRED: PRIVATE_REVIEW_MESSAGE,
 };
 
 function toolResult(data: unknown, isError = false) {

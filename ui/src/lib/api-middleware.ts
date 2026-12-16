@@ -690,7 +690,7 @@ export async function getAuthFromBearerOrSession(
       authMethod: 'bearer' as const,
       user: { email: identity.email, name: identity.name },
     };
-    if (process.env.NODE_ENV !== 'test') {
+    if (bearerSession.isAuthorized !== false && process.env.NODE_ENV !== 'test') {
       await persistKeycloakSubMapping(bearerSession, user);
     }
     return {

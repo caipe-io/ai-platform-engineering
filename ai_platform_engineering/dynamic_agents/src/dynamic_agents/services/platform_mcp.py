@@ -128,7 +128,7 @@ _PLATFORM_KNOWLEDGE_ACCESS_ERRORS = {
     "FORBIDDEN_INGEST_CAPABILITY": "Your account does not have permission to ingest Knowledge Base sources.",
     "RAG_COLLECTION_NOT_ACCESSIBLE": "Your account does not have permission to use this knowledge base.",
     "DATASOURCE_PUBLISH_FORBIDDEN": "You need Search access to the datasources you add to this knowledge base.",
-    "PLATFORM_PRIVATE_REVIEW_REQUIRED": "Use a direct message or the web app's chat to review prompt replacements and knowledge selections.",
+    "PLATFORM_PRIVATE_REVIEW_REQUIRED": "Use a direct message or the web app's chat to review changes to private settings.",
 }
 
 
@@ -206,9 +206,10 @@ When the user explicitly asks for a persistent change, prepare a proposal before
 replying. Preparing it changes nothing and is how the bot asks for confirmation.
 In a shared channel, call propose_bot_platform_change directly with
 append_prompt_instruction for a new standing instruction. The tool captures the
-current prompt revision. Inspect other updates first and preserve unrelated
-settings. Prepare prompt replacements, datasource and collection selections,
-and collection membership changes in direct chat. Knowledge changes can
+current prompt revision. Shared reviews also support the model, enabled state,
+built-in tool toggles, new public web sources, and new empty collections.
+Use direct chat for all other edits. Inspect updates first and preserve unrelated
+settings. Knowledge changes can
 create a public web source, create or update a private collection, and attach
 collections to this agent. List models or knowledge resources when
 an ID is needed. Prepare one change at a time. If a tool fails, use its error to
@@ -478,8 +479,9 @@ def build_bot_platform_tools(base_url: str, agent_id: str) -> list[BaseTool]:
         """Prepare a change to this agent or Knowledge Bases for the user's review.
 
         In a shared channel, append_prompt_instruction adds a standing instruction
-        to this agent without needing a prior inspection. Use direct chat for prompt
-        replacements and knowledge selections. Pass the inspected revision
+        to this agent without needing a prior inspection. Other shared agent edits
+        are limited to model, enabled, and builtin_tools. Use direct chat for private
+        settings and collection membership. Pass the inspected revision
         for other updates. Agent fields include system_prompt, model {id, provider}, enabled,
         rag_collection_ids and enable_knowledge_base_search. For built-in tool toggles, inspect
         with include_tool_settings and map tool IDs to {enabled: boolean} in builtin_tools.
