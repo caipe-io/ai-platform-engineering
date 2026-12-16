@@ -27,6 +27,7 @@ from ai_platform_engineering.skills_middleware.loaders.default import load_defau
 from ai_platform_engineering.skills_middleware.loaders.agent_skill import load_agent_skills
 from ai_platform_engineering.skills_middleware.precedence import merge_skills
 from ai_platform_engineering.skills_middleware.entitlement import normalize_merged_skills
+from ai_platform_engineering.skills_middleware.scan_gate import is_skill_blocked
 
 logger = logging.getLogger(__name__)
 
@@ -236,16 +237,6 @@ def _load_hub_skills(include_content: bool = True) -> list[dict[str, Any]]:
         logger.warning("Failed to read hub_skills from MongoDB: %s", e)
         return []
 
-    # Per-skill scan gating uses the same shared helper the UI uses, so
-    # the merged catalog and the UI listing can never disagree on what
-    # is "blocked vs visible".
-    try:
-        from ai_platform_engineering.skills_middleware.scan_gate import (
-            is_status_blocked,
-        )
-    except ImportError:  # pragma: no cover - defensive, scan_gate is in-tree
-        is_status_blocked = lambda _status: False  # noqa: E731
-
     all_hub_skills: list[dict[str, Any]] = []
     blocked_per_hub: dict[str, int] = {}
 
@@ -259,20 +250,7 @@ def _load_hub_skills(include_content: bool = True) -> list[dict[str, Any]]:
             # or deleted — drop it from the merged catalog.
             continue
 
-        # Hub-level scan-gate signals (``hub_scan_should_block_merge``)
-        # are no longer evaluated here because the UI scanner records
-        # per-skill ``scan_status`` directly on each ``hub_skills`` row.
-        # Hub-wide blocks would have to be reintroduced in the UI
-        # scanner if we ever want them again.
-        #
-        # Pass ``has_override`` so a flagged hub skill with an active
-        # admin override sub-doc is allowed through (under the warn
-        # gate). Without this the override would be invisible to the
-        # skill catalog and the merged listing would silently
-        # drop overridden hub skills.
-        scan_status = row.get("scan_status")
-        has_override = bool(row.get("scan_override"))
-        if is_status_blocked(scan_status, has_override=has_override):
+        if is_skill_blocked(row):
             blocked_per_hub[hub_id] = blocked_per_hub.get(hub_id, 0) + 1
             continue
 

@@ -27,9 +27,11 @@ two-field contract so the bug can't regress.
 
 from __future__ import annotations
 
+import mongomock
 import pytest
 
-from ai_platform_engineering.skills_middleware import scan_gate
+from ai_platform_engineering.skills_middleware import catalog, scan_gate
+from ai_platform_engineering.utils import mongodb_client
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +78,59 @@ class TestIsAdminOverrideEnabled:
         # the admin escape hatch.
         monkeypatch.setenv("ADMIN_SCAN_OVERRIDE_ENABLED", value)
         assert scan_gate.is_admin_override_enabled() is True
+
+
+@pytest.mark.parametrize("gate", ["strict", "warn", "off"])
+@pytest.mark.parametrize("override_enabled", [True, False])
+@pytest.mark.parametrize("has_override", [True, False])
+def test_scan_verdicts(
+    monkeypatch: pytest.MonkeyPatch, gate: str, override_enabled: bool, has_override: bool
+) -> None:
+    monkeypatch.setenv("SKILL_SCANNER_GATE", gate)
+    monkeypatch.setenv("ADMIN_SCAN_OVERRIDE_ENABLED", str(override_enabled).lower())
+    for status in ("passed", "flagged", "unscanned", None, "", "admin_overridden", "unknown"):
+        if gate == "strict":
+            blocked = status != "passed"
+        else:
+            blocked = status == "flagged" and not (has_override and override_enabled)
+        assert scan_gate.is_status_blocked(status, has_override=has_override) is blocked, status
+        skill: dict[str, object] = {"scan_status": status} if status is not None else {}
+        if has_override:
+            skill["scan_override"] = {"set_by": "test-user"}
+        assert scan_gate.is_skill_blocked(skill) is blocked, status
+
+
+@pytest.mark.parametrize("gate", ["strict", "warn", "off"])
+@pytest.mark.parametrize("override_enabled", ["true", "false"])
+def test_hub_catalog_matches_mongo_filter(
+    monkeypatch: pytest.MonkeyPatch, gate: str, override_enabled: str
+) -> None:
+    monkeypatch.setenv("SKILL_SCANNER_GATE", gate)
+    monkeypatch.setenv("ADMIN_SCAN_OVERRIDE_ENABLED", override_enabled)
+    monkeypatch.setenv("MONGODB_DATABASE", "test")
+    monkeypatch.setattr(catalog, "_hub_cache", None)
+    monkeypatch.setattr(catalog, "_hub_cache_time", 0.0)
+    client = mongomock.MongoClient()
+    monkeypatch.setattr(mongodb_client, "get_mongodb_client", lambda: client)
+    db = client["test"]
+    db.skill_hubs.insert_one({"id": "primary", "enabled": True})
+    for status in ("passed", "flagged", "unscanned", None, "", "admin_overridden", "unknown"):
+        for has_override in (True, False):
+            row: dict[str, object] = {
+                "hub_id": "primary",
+                "name": f"skill-{status}-{has_override}",
+                "description": "Example",
+            }
+            if status is not None:
+                row["scan_status"] = status
+            if has_override:
+                row["scan_override"] = {"set_by": "test-user"}
+            db.hub_skills.insert_one(row)
+
+    expected = {row["name"] for row in db.hub_skills.find(scan_gate.mongo_scan_filter())}
+    if gate == "strict":
+        assert expected == {"skill-passed-True", "skill-passed-False"}
+    assert {skill["name"] for skill in catalog._load_hub_skills()} == expected
 
 
 class TestIsStatusBlockedWithoutOverride:
