@@ -69,11 +69,12 @@ validated argument onto a fixed argv list and returns structured output.
 import asyncio
 import os
 import re
+from contextlib import suppress
 
 from fastmcp import FastMCP
 
 # Callers cannot choose the program or add flags.
-CLI = ["getent", "ahosts"]
+CLI = ["/usr/bin/getent", "ahosts"]
 HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 TIMEOUT_SECONDS = 10
 NOT_FOUND_EXIT_CODE = 2  # getent: key not found
@@ -91,16 +92,21 @@ async def resolve_host(hostname: str) -> dict:
     proc = await asyncio.create_subprocess_exec(
         *CLI, hostname,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        stderr=asyncio.subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin"},
     )
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise RuntimeError(f"lookup timed out after {TIMEOUT_SECONDS}s")
+        out, _ = await asyncio.wait_for(proc.communicate(), TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f"lookup timed out after {TIMEOUT_SECONDS}s") from exc
+    finally:
+        # A cancelled MCP call must also stop and reap its child.
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.communicate()
     if proc.returncode not in (0, NOT_FOUND_EXIT_CODE):
-        raise RuntimeError(f"lookup failed: {err.decode().strip()[:200]}")
+        raise RuntimeError(f"lookup failed with exit code {proc.returncode}")
     addresses = list(dict.fromkeys(line.split()[0] for line in out.decode().splitlines() if line))
     return {"hostname": hostname, "addresses": addresses}
 
@@ -113,14 +119,14 @@ if __name__ == "__main__":
     )
 ```
 
-Run it locally:
+Run it on Linux with glibc and `/usr/bin/getent` installed:
 
 ```bash
 cd docs/docs/development
 uv run --with "fastmcp==3.4.10" python examples/cli-mcp-wrapper/test_server.py
 ```
 
-`test_server.py` starts the server over HTTP, lists its tools, resolves a real name, and checks that `-h`, `example.com; id`, `a b.example.com` and `$(id).example.com` are rejected. Output from the run for this page:
+`test_server.py` starts the server over HTTP, lists its tools, resolves a real name, and checks that `-h`, `example.com; id`, `a b.example.com`, `$(id).example.com` and a trailing newline are rejected. Output from the run for this page:
 
 ```text
 valid name  -> {'hostname': 'example.com', 'addresses': ['104.20.23.154', '172.66.147.243', '2606:4700:10::6814:179a', '2606:4700:10::ac42:93f3']}
@@ -128,6 +134,7 @@ rejected '-h' -> Error calling tool 'resolve_host': hostname must be a fully qua
 rejected 'example.com; id' -> Error calling tool 'resolve_host': hostname must be a fully qualified DNS name
 rejected 'a b.example.com' -> Error calling tool 'resolve_host': hostname must be a fully qualified DNS name
 rejected '$(id).example.com' -> Error calling tool 'resolve_host': hostname must be a fully qualified DNS name
+rejected 'example.com\n' -> Error calling tool 'resolve_host': hostname must be a fully qualified DNS name
 ```
 
 ### Skill (`SKILL.md`)
@@ -148,11 +155,12 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
 ### Wire it up
 
 1. **Run the server** where the dynamic-agents service can reach it.
-   - Set `MCP_HOST=0.0.0.0`. The default `127.0.0.1` is not reachable from another container.
+   - The example has no authentication. Restrict access to the agent service and put it behind an authenticated gateway before sharing it. DNS queries can expose input to external resolvers. Restrict allowed domains and DNS egress for sensitive deployments.
+   - On an isolated network, set `MCP_HOST=0.0.0.0`. The default `127.0.0.1` is not reachable from another container.
    - Install `fastmcp==3.4.10` in the image.
    - Put it on the same network as dynamic-agents (compose network, or a Kubernetes service).
 2. **Register it**: Agents → MCP Servers → Add Server → Custom / Blank form.
-   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp`. Use plain `http://` only for local tests without a signed-in caller, because the runtime sends the caller's bearer to any HTTP endpoint.
+   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `https://mcp.example.test/mcp`. The runtime can forward caller or service credentials. Use plain HTTP only for isolated local tests without credentials.
    - The API names are `transport: http` and `endpoint`.
    - The id is generated as `mcp-<slug>` from the display name.
    - With AgentGateway configured, the stored endpoint becomes `<gateway>/mcp/<id>` and your URL is the gateway's target (`build_mcp_connections` in `services/mcp_client.py`).
@@ -212,7 +220,7 @@ Notes:
 - The platform audits authorization decisions, not CLI invocations. DA "writes no audit of its own"; decisions go to `audit-service`.
 - If `audit-service` is unavailable, "producers log a warning and drop the audit batch".
 - In a test deployment, the gateway logged each tool-call decision (`openfga_rebac`, `can_call`), and the Admin audit view showed no event for the chat or the tool call.
-- If you need a record of each command, log it in the MCP server: caller, tool, validated arguments, exit code.
+- If you need a record of each command, log it in the MCP server: caller, tool, redacted arguments and exit code. Never log credentials or raw tool output.
 
 ### Allowed commands
 

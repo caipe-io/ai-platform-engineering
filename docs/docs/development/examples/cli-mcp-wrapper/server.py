@@ -7,11 +7,12 @@ validated argument onto a fixed argv list and returns structured output.
 import asyncio
 import os
 import re
+from contextlib import suppress
 
 from fastmcp import FastMCP
 
 # Callers cannot choose the program or add flags.
-CLI = ["getent", "ahosts"]
+CLI = ["/usr/bin/getent", "ahosts"]
 HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 TIMEOUT_SECONDS = 10
 NOT_FOUND_EXIT_CODE = 2  # getent: key not found
@@ -29,16 +30,21 @@ async def resolve_host(hostname: str) -> dict:
     proc = await asyncio.create_subprocess_exec(
         *CLI, hostname,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        stderr=asyncio.subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin"},
     )
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise RuntimeError(f"lookup timed out after {TIMEOUT_SECONDS}s")
+        out, _ = await asyncio.wait_for(proc.communicate(), TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f"lookup timed out after {TIMEOUT_SECONDS}s") from exc
+    finally:
+        # A cancelled MCP call must also stop and reap its child.
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.communicate()
     if proc.returncode not in (0, NOT_FOUND_EXIT_CODE):
-        raise RuntimeError(f"lookup failed: {err.decode().strip()[:200]}")
+        raise RuntimeError(f"lookup failed with exit code {proc.returncode}")
     addresses = list(dict.fromkeys(line.split()[0] for line in out.decode().splitlines() if line))
     return {"hostname": hostname, "addresses": addresses}
 

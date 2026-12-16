@@ -4,31 +4,33 @@ import asyncio
 import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-with socket.socket() as _s:
-    _s.bind(("127.0.0.1", 0))
-    PORT = str(_s.getsockname()[1])
-URL = f"http://127.0.0.1:{PORT}/mcp"
-
 
 async def main() -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}/mcp"
     server = subprocess.Popen(
         [sys.executable, str(Path(__file__).with_name("server.py"))],
-        env={"MCP_PORT": PORT, "PATH": "/usr/bin:/bin"},
+        env={"MCP_PORT": str(port), "PATH": "/usr/bin:/bin"},
     )
     try:
         for _ in range(50):
+            if server.poll() is not None:
+                raise RuntimeError("MCP server exited during startup")
             try:
-                socket.create_connection(("127.0.0.1", int(PORT)), timeout=1).close()
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
                 break
             except OSError:
-                time.sleep(0.2)
-        async with Client(URL) as client:
+                await asyncio.sleep(0.2)
+        else:
+            raise TimeoutError("MCP server did not start")
+        async with Client(url) as client:
             tools = [t.name for t in await client.list_tools()]
             assert tools == ["resolve_host"], tools
 
@@ -48,4 +50,5 @@ async def main() -> None:
         server.wait(timeout=10)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
