@@ -1,6 +1,5 @@
 ---
 name: "[Maintenance] Stale"
-description: "Mark issues/PR as stale"
 
 on:
   schedule:
