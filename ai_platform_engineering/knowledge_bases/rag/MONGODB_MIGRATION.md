@@ -89,7 +89,11 @@ protected database backups. Do not commit snapshots.
    alone is insufficient: Helm must record the retention annotation in an
    installed release **before** a later upgrade disables the dependency.
 5. Under **Admin → Security → Access operations
-   → Migrations**, open **RAG storage migration**. Choose **Drain legacy RAG**.
+   → Migrations**, choose **Review RAG migration** to open the guided
+   **RAG storage migration** entry, then choose **Drain legacy RAG**.
+   **Apply all** and bulk previews exclude this entry. After verification,
+   **Advanced controls → Show completed updates** displays the saved
+   record count and verification time, including cutovers completed on 1.5.
    The check briefly pauses writes on the dedicated legacy Redis service,
    rejects other connected clients or active jobs and records a digest. It
    requires Redis permission for `CLIENT LIST`, `CLIENT PAUSE WRITE` and

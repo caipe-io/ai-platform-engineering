@@ -27,7 +27,7 @@ export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) =
           if (problem?.code === "RAG_ADMIN_TRANSPORT") {
             if (!signal?.aborted && requestId === latest.current) {
               setStatus(null);
-              setError("Configure HTTPS or a verified mTLS origin for UI access to RAG, then refresh status.");
+              setError("Check the configured RAG server URL, then refresh status.");
             }
             return;
           }

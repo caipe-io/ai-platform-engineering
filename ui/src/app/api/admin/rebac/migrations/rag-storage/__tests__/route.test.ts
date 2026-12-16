@@ -5,10 +5,14 @@ import { NextRequest } from "next/server";
 import { ApiError } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
 
+import { GET as listMigrations } from "../../route";
 import { requireMigrationAdmin } from "../../_lib";
 import { GET, POST } from "../route";
 
 jest.mock("../../_lib");
+jest.mock("@/lib/rbac/migrations/registry", () => ({
+  listReleaseMigrations: async () => ({ migrations: [{ id: "schema" }], completed_migrations: [] }),
+}));
 jest.mock("@/lib/config", () => ({ getConfig: jest.fn() }));
 
 const session = { authMethod: "session", principalType: "oidc_user", sub: "example-admin", accessToken: "example-access-token" } as const;
@@ -28,7 +32,6 @@ function request(body?: unknown, contentType = "application/json") {
 
 beforeEach(() => {
   jest.replaceProperty(process, "env", { ...process.env, RAG_SERVER_URL: "https://rag.example.test/" });
-  delete process.env.RAG_ADMIN_MTLS_ORIGIN;
   mockFetch.mockReset();
   jest.spyOn(global, "fetch").mockImplementation(mockFetch);
   mockRequireMigrationAdmin.mockReset().mockResolvedValue({ user, session });
@@ -81,10 +84,10 @@ it.each([
   expect(mockFetch).not.toHaveBeenCalled();
 });
 
-it("treats older RAG images as unconfigured and skips RAG when disabled", async () => {
+it("distinguishes a missing status endpoint from disabled RAG", async () => {
   mockFetch.mockResolvedValue(new Response(null, { status: 404 }));
   const older = await GET(request());
-  expect(await older.json()).toEqual({ success: true, data: { state: "unconfigured", writes_paused: false } });
+  expect(older.status).toBe(503);
   jest.mocked(getConfig).mockReturnValue(false);
   const disabled = await GET(request());
   expect(await disabled.json()).toEqual({ success: true, data: { state: "unconfigured", writes_paused: false } });
@@ -157,32 +160,34 @@ it("only forwards a scoped stop and returns safe activity and counts", async () 
   });
 });
 
-it.each(["http://localhost:9446", "http://rag-server:9446"])("blocks both admin methods on unprotected %s", async (server) => {
+it.each(["http://localhost:9446", "http://rag-server:9446", "https://rag.example.test/api"])(
+  "uses the configured endpoint %s for both admin methods without following redirects",
+  async (server) => {
+    process.env.RAG_SERVER_URL = server + "/";
+    mockFetch.mockResolvedValueOnce(Response.json({ state: "ready", writes_paused: true, drained: false }))
+      .mockResolvedValueOnce(Response.json({ state: "ready", writes_paused: true, drained: false }, { status: 202 }));
+    expect((await GET(request())).status).toBe(200);
+    expect((await POST(request(validConfirmation))).status).toBe(202);
+    for (const method of ["GET", "POST"]) {
+      expect(mockFetch).toHaveBeenCalledWith(`${server}/v1/admin/migrations/redis-to-mongo`, expect.objectContaining({
+        method,
+        redirect: "error",
+        headers: expect.objectContaining({ Authorization: "Bearer example-access-token" }),
+      }));
+    }
+  },
+);
+
+it.each([
+  "malformed", "ftp://rag.example.test", "https://user@rag.example.test",
+  "http://user:password@rag.example.test", "http://rag-server:9446?x=1", "https://rag.example.test/path#fragment",
+])("rejects unsafe admin URL %s before sending a token", async (server) => {
   process.env.RAG_SERVER_URL = server;
-  const read = await GET(request());
-  expect(read.status).toBe(503);
-  expect(await read.json()).toMatchObject({ code: "RAG_ADMIN_TRANSPORT" });
-  expect((await POST(request(validConfirmation))).status).toBe(503);
-  expect(mockFetch).not.toHaveBeenCalled();
-});
-
-it("forwards credentials only to the exact operator-verified mesh origin", async () => {
-  const server = "http://rag.example.test:9446";
-  process.env.RAG_ADMIN_MTLS_ORIGIN = server;
-  process.env.RAG_SERVER_URL = "http://rag.example.test:9447";
-  expect((await POST(request(validConfirmation))).status).toBe(503);
-  process.env.RAG_SERVER_URL = "http://other.example.test:9446";
-  expect((await GET(request())).status).toBe(503);
-  expect(mockFetch).not.toHaveBeenCalled();
-
-  process.env.RAG_SERVER_URL = server + "/";
-  mockFetch.mockResolvedValueOnce(Response.json({ state: "ready", writes_paused: true, drained: false }));
   const result = await GET(request());
-  expect(result.status).toBe(200);
-  expect(mockFetch).toHaveBeenCalledWith(`${server}/v1/admin/migrations/redis-to-mongo`, expect.objectContaining({
-    redirect: "error",
-    headers: expect.objectContaining({ Authorization: "Bearer example-access-token" }),
-  }));
+  expect(result.status).toBe(503);
+  expect(await result.json()).toMatchObject({ code: "RAG_ADMIN_TRANSPORT" });
+  expect((await POST(request(validConfirmation))).status).toBe(503);
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it("blocks an older server and requires a valid drain identity", async () => {
@@ -193,4 +198,60 @@ it("blocks an older server and requires a valid drain identity", async () => {
     expect((await POST(request(body))).status).toBe(400);
   }
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+function guidedList() {
+  return new NextRequest("https://ui.example.test/api/admin/rebac/migrations?include_guided=true");
+}
+
+it("keeps the legacy schema list safe for clients that plan every implemented entry", async () => {
+  for (const query of ["", "?include_completed=true"]) {
+    const request = new NextRequest("https://ui.example.test/api/admin/rebac/migrations" + query);
+    const { data } = await (await listMigrations(request)).json();
+    expect(data).toEqual({ migrations: [{ id: "schema" }], completed_migrations: [] });
+  }
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it("checks migration privileges and never forwards a bearer-only session from the list", async () => {
+  mockRequireMigrationAdmin.mockRejectedValueOnce(new ApiError("Denied", 403));
+  expect((await listMigrations(guidedList())).status).toBe(403);
+  mockRequireMigrationAdmin.mockResolvedValueOnce({ user, session: { ...session, authMethod: "bearer" } });
+  const { data } = await (await listMigrations(guidedList())).json();
+  expect(data).toMatchObject({ rag_check_failed: true, migrations: [{ id: "schema" }] });
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it("warns on a missing migration endpoint even with RAG enabled", async () => {
+  mockFetch.mockResolvedValue(new Response(null, { status: 404 }));
+  const { data } = await (await listMigrations(guidedList())).json();
+  expect(data).toMatchObject({ rag_check_failed: true, migrations: [{ id: "schema" }] });
+});
+
+it.each(["ready", "running", "stopped", "blocked", "failed"])("lists a %s cutover without exposing the drain credential", async (state) => {
+  mockFetch.mockResolvedValue(Response.json({ state, writes_paused: true, drained: true, drain_id: "d".repeat(32) }));
+  const response = await listMigrations(guidedList());
+  const { data } = await response.json();
+  expect(data.migrations[0]).toMatchObject({ id: "redis-to-mongo", kind: "guided", rag_state: state });
+  expect(data.migrations[0]).not.toHaveProperty("drain_id");
+  expect(data.completed_migrations).toEqual([]);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+});
+
+it.each(["verified", "live"])("projects the durable %s result into completed updates", async (state) => {
+  mockFetch.mockImplementation(async () => Response.json({ state, writes_paused: false, verified_records: 3768 }));
+  const { data } = await (await listMigrations(guidedList())).json();
+  expect(data.migrations).toEqual([{ id: "schema" }]);
+  expect(data.completed_migrations).toEqual([expect.objectContaining({ status: "completed", verified_records: 3768 })]);
+  const all = new NextRequest("https://ui.example.test/api/admin/rebac/migrations?include_guided=true&include_completed=true");
+  expect((await (await listMigrations(all)).json()).data.migrations[0].id).toBe("redis-to-mongo");
+});
+
+it("keeps schema updates available on a RAG error and omits fresh installs", async () => {
+  mockFetch.mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce(Response.json({ state: "not_needed", writes_paused: false }));
+  for (const failed of [true, false]) {
+    const { data } = await (await listMigrations(guidedList())).json();
+    expect(data).toMatchObject({ rag_check_failed: failed, migrations: [{ id: "schema" }], completed_migrations: [] });
+  }
 });
