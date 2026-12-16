@@ -688,11 +688,15 @@ def get_redis_migration(request: Request) -> RedisMigration:
 
 @app.get(REDIS_MIGRATION_PATH)
 async def get_redis_migration_status(
+  request: Request,
   migration: RedisMigration = Depends(get_redis_migration),
   _user: UserContext = Depends(require_rag_admin_session),
 ) -> JSONResponse:
   try:
     result = await migration.status()
+    # Older proxies reject unknown states and cannot bind a confirmation to a drain.
+    if request.headers.get("X-RAG-Migration-Version") != "2" and result["state"] in {"ready", "failed", "stopped"}:
+      result = {"state": "blocked", "reason": "upgrade_required", "writes_paused": result["writes_paused"]}
   except PyMongoError:
     raise HTTPException(status_code=503, detail="Migration status is unavailable") from None
   return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -719,8 +723,11 @@ async def start_redis_migration(
       return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
     if confirmation == {"action": "drain"}:
       result = await migration.start(user.subject, drain=True)
-    elif isinstance(confirmation, dict) and confirmation.keys() == {"backup_verified"} and confirmation["backup_verified"] is True:
-      result = await migration.start(user.subject)
+    elif isinstance(confirmation, dict) and confirmation.keys() == {"backup_verified", "drain_id"} and confirmation["backup_verified"] is True:
+      drain_id = confirmation["drain_id"]
+      if not isinstance(drain_id, str) or len(drain_id) != 32 or any(c not in "0123456789abcdef" for c in drain_id):
+        raise HTTPException(status_code=422, detail="Invalid drain confirmation")
+      result = await migration.start(user.subject, drain_id=drain_id)
     else:
       raise HTTPException(status_code=422, detail="Choose a maintenance action or confirm the external backup")
   except PyMongoError:

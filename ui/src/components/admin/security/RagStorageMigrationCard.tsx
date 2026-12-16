@@ -15,6 +15,7 @@ const ENDPOINT = "/api/admin/rebac/migrations/rag-storage";
 const isRunning = (status: RagStorageMigrationStatus) => status.state === "running";
 
 const BLOCKED_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["reason"]>, string> = {
+  upgrade_required: "Keep writes paused. Deploy matching RAG server and UI versions with drain and resume support, then refresh status.",
   migration_disabled: "Enable the RAG migration in the deployment.",
   source_unconfigured: "Configure the legacy RAG Redis connection for this deployment.",
   writes_not_paused: "Set global.rag.writesPaused=true and roll out the RAG services before starting.",
@@ -96,7 +97,8 @@ export function RagStorageMigrationCard() {
     ENDPOINT, isRunning, "Could not check the RAG migration status.",
   );
   const [stopError, setStopError] = useState<string | null>(null);
-  const [backupVerified, setBackupVerified] = useState(false);
+  const [confirmedDrain, setConfirmedDrain] = useState<string>();
+  const backupVerified = !!confirmedDrain && confirmedDrain === status?.drain_id;
   const running = status?.state === "running";
   if (status?.state === "unconfigured" || status?.state === "not_needed" || (!status && !error)) return null;
 
@@ -108,13 +110,16 @@ export function RagStorageMigrationCard() {
     if (starting || checking) return;
     if (action === "migrate" && (!canStart || !status?.drained || !backupVerified)) return;
     setStopError(null);
-    setBackupVerified(false);
-    const { accepted, data } = await post(action === "migrate" ? { backup_verified: true }
+    setConfirmedDrain(undefined);
+    const { accepted, data } = await post(action === "migrate" ? { backup_verified: true, drain_id: confirmedDrain }
       : action === "stop" ? { action, run_id: status?.run_id } : { action });
     if (action === "stop") {
       if (!stopConfirmed(data, status?.run_id)) setStopError(STOP_ERROR);
-    } else if (!accepted && data && !isRunning(data)) {
-      setError("Could not confirm the requested action. Refresh status before retrying.");
+    } else if (!accepted && data) {
+      const succeeded = action === "drain" ? data.state === "ready" && data.drained
+        : data.state === "verified" || data.state === "live";
+      const inFlight = isRunning(data) && (action === "drain" ? data.stage === "drain" : data.stage !== "drain");
+      if (!succeeded && !inFlight) setError("Could not confirm the requested action. Refresh status before retrying.");
     }
   }
 
@@ -163,7 +168,7 @@ export function RagStorageMigrationCard() {
               </>
             )}
             <Label className="flex items-start gap-2 leading-5">
-              <Input className="mt-0.5 size-4 shrink-0 p-0 accent-primary" type="checkbox" checked={backupVerified} onChange={(event) => setBackupVerified(event.target.checked)} disabled={!status.drained || starting} />
+              <Input className="mt-0.5 size-4 shrink-0 p-0 accent-primary" type="checkbox" checked={backupVerified} onChange={(event) => setConfirmedDrain(event.target.checked ? status.drain_id : undefined)} disabled={!status.drained || !status.drain_id || starting} />
               I saved a readable external backup of legacy Redis.
             </Label>
             <Button type="button" onClick={() => submit("migrate")} disabled={!status.drained || !backupVerified || starting || checking}>

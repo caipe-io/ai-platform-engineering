@@ -71,3 +71,28 @@ it("closes a stale confirmation when a newer pause appears", async () => {
   expect(screen.queryByRole("button", { name: "Confirm resume" })).not.toBeInTheDocument();
   expect(mockFetch.mock.calls.every(([, options]) => options.method !== "POST")).toBe(true);
 });
+
+it("offers a retry after an initial outage without offering a mutation", async () => {
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 503 })
+    .mockResolvedValueOnce(response({ paused: false }));
+  render(<RagMaintenanceCard />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not check");
+  expect(screen.queryByRole("button", { name: "Pause and drain RAG" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  expect(await screen.findByRole("button", { name: "Pause and drain RAG" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it.each([401, 403, 404, 409])("hides the card on status %i", async (status) => {
+  mockFetch.mockResolvedValueOnce({ ok: false, status });
+  await act(async () => { render(<RagMaintenanceCard />); });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("explains a missing protected transport without exposing server details", async () => {
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ code: "RAG_ADMIN_TRANSPORT", error: "secret" }) });
+  render(<RagMaintenanceCard />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Configure HTTPS");
+  expect(screen.queryByText(/secret/)).not.toBeInTheDocument();
+});

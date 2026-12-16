@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 
 import { ApiError, successResponse, withErrorHandler } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
-import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
+import { getRagAdminUrl } from "@/lib/rag-admin-transport.server";
 import {
   RAG_MIGRATION_EVENTS,
   RAG_MIGRATION_FAILURES,
@@ -47,6 +47,13 @@ function readMigrationStatus(payload: unknown): RagStorageMigrationStatus {
         ? [{ name: item.name, at: new Date(item.at).toISOString() }] : []);
   }
   if ("drained" in payload && typeof payload.drained === "boolean") status.drained = payload.drained;
+  if ("drain_id" in payload && typeof payload.drain_id === "string" && /^[0-9a-f]{32}$/.test(payload.drain_id)) {
+    status.drain_id = payload.drain_id;
+  }
+  if (["ready", "failed", "stopped"].includes(status.state) &&
+      (status.drained === undefined || (status.drained && !status.drain_id))) {
+    return { state: "blocked", reason: "upgrade_required", writes_paused: status.writes_paused };
+  }
   if ("active_jobs" in payload && isCount(payload.active_jobs)) status.active_jobs = payload.active_jobs;
   if ("stage" in payload && isOneOf(RAG_MIGRATION_STAGES, payload.stage)) status.stage = payload.stage;
   if ("reason" in payload && isOneOf(RAG_MIGRATION_REASONS, payload.reason)) status.reason = payload.reason;
@@ -88,19 +95,22 @@ function migrationHandler(method: "GET" | "POST") {
         body = JSON.stringify({ action: "stop", run_id: confirmation.run_id });
       } else if (confirmation?.action === "drain" && Object.keys(confirmation).length === 1) {
         body = JSON.stringify({ action: "drain" });
-      } else if (confirmation?.backup_verified === true && Object.keys(confirmation).length === 1) {
-        body = JSON.stringify({ backup_verified: true });
+      } else if (confirmation?.backup_verified === true && Object.keys(confirmation).length === 2 &&
+          typeof confirmation.drain_id === "string" && /^[0-9a-f]{32}$/.test(confirmation.drain_id)) {
+        body = JSON.stringify({ backup_verified: true, drain_id: confirmation.drain_id });
       } else {
         throw new ApiError("Choose a maintenance action or confirm the external backup.", 400, "RAG_MIGRATION_CONFIRMATION_REQUIRED");
       }
     }
 
+    const server = getRagAdminUrl();
     let response: Response;
     try {
-      response = await fetch(`${getRagServerUrl().replace(/\/+$/, "")}${MIGRATION_PATH}`, {
+      response = await fetch(`${server}${MIGRATION_PATH}`, {
         method,
         headers: {
           Authorization: `Bearer ${session.accessToken}`,
+          "X-RAG-Migration-Version": "2",
           ...(body ? { "Content-Type": "application/json" } : {}),
         },
         body,

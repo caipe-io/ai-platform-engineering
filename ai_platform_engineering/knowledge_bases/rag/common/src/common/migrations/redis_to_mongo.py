@@ -350,7 +350,7 @@ async def main(args: argparse.Namespace) -> None:
       migration = await storage.db.rag_migration_state.find_one({"_id": "redis-to-mongo"}, {"phase": 1})
       if migration and migration.get("phase") in {"importing", "imported"}:
         raise ValueError("Cannot reverse-export an unverified RAG migration; preserve the original Redis data and backup")
-      active = await storage.db.rag_commands.count_documents({"state": "claimed"})
+      active = await storage.db.rag_commands.count_documents({"state": {"$in": ["claimed", "recovering"]}})
       active += await storage.db.rag_jobs.count_documents({"status": "in_progress"})
       if active:
         raise ValueError("Stop workers and drain active commands before reverse export")

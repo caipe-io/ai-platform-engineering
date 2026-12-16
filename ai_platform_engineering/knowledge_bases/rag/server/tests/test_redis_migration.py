@@ -20,8 +20,8 @@ from common.mongo_storage import MongoStorage
 from server import rbac, redis_migration, restapi
 
 PATH = redis_migration.REDIS_MIGRATION_PATH
-HEADERS = {"Authorization": "Bearer example"}
-CONFIRMATION = {"backup_verified": True}
+HEADERS = {"Authorization": "Bearer example", "X-RAG-Migration-Version": "2"}
+CONFIRMATION = {"backup_verified": True, "drain_id": "a" * 32}
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def test_status_and_start_only_allow_authenticated_org_admin_during_maintenance(
   response = client.post(PATH, headers=HEADERS, json=CONFIRMATION)
   assert response.status_code == 202
   assert response.json() == {"state": "running", "writes_paused": True, "stage": "snapshot"}
-  runner.start.assert_awaited_once_with("primary")
+  runner.start.assert_awaited_once_with("primary", drain_id=CONFIRMATION["drain_id"])
   assert authorize.await_count == 2
   assert client.post("/v1/datasource", headers=HEADERS, json={}).status_code == 503
   assert client.put(PATH, headers=HEADERS, json=CONFIRMATION).status_code == 503
@@ -160,7 +160,7 @@ def test_unpaused_unverified_server_blocks_ordinary_writes_and_reports_pause_req
   assert client.post(PATH, headers=HEADERS, json=CONFIRMATION).status_code == 409
 
 
-@pytest.mark.parametrize("body", [{}, {"legacy_writers_stopped": 1, "backup_verified": True}, {**CONFIRMATION, "redis_url": "private-input"}])
+@pytest.mark.parametrize("body", [{}, {"backup_verified": True}, {**CONFIRMATION, "drain_id": {"$ne": None}}, {"legacy_writers_stopped": 1, "backup_verified": True}, {**CONFIRMATION, "redis_url": "private-input"}])
 def test_migration_rejects_extra_fields_without_echoing_input(api, body: dict) -> None:
   client, _, _, runner = api
   response = client.post(PATH, headers=HEADERS, json=body)
@@ -233,7 +233,7 @@ def test_cooperative_stop_and_resume_from_sealed_checkpoint(monkeypatch: pytest.
         await first.start("primary", drain=True)
         await asyncio.gather(*first.tasks)
         monkeypatch.setattr(redis_migration, "import_snapshot", interrupt)
-        run = await first.start("primary")
+        run = await first.start("primary", drain_id=(await first.status())["drain_id"])
         await asyncio.wait_for(checkpoint.wait(), 10)
         assert not (await second.stop(uuid4().hex, "admin"))["stopping"]
         assert (await second.stop(run["run_id"], "admin"))["stopping"]
@@ -244,7 +244,11 @@ def test_cooperative_stop_and_resume_from_sealed_checkpoint(monkeypatch: pytest.
         assert await storage.db.rag_datasources.count_documents({}) == 1
         await legacy.set(keys[1], "changed")
         monkeypatch.setattr(redis_migration, "import_snapshot", original)
-        await second.start("secondary")
+        legacy_query = {"_id": redis_migration.MIGRATION_ID, "$or": [
+          {"lease_until": {"$exists": False}}, {"lease_until": {"$lte": redis_migration.utcnow()}},
+        ]}
+        assert await first.runs.find_one(legacy_query) is None
+        await second.start("secondary", drain_id=state["drain_id"])
         await asyncio.gather(*second.tasks)
         verified = await second.status()
         assert verified["state"] == "verified" and verified["verified_records"] == 2
@@ -284,7 +288,23 @@ def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypat
       first_verification = AsyncMock(side_effect=ValueError("internal-data"))
       monkeypatch.setattr(redis_migration, "verify_snapshot", first_verification)
       assert (await first.status())["state"] == "ready"
-      responses = await asyncio.gather(first.start("primary"), second.start("secondary"))
+      stale_id = (await first.status())["drain_id"]
+      acquire = first.runs.find_one_and_update
+
+      async def replace_drain(*args, **kwargs):
+        # Simulate another admin draining between the status check and acquisition.
+        await second.start("secondary", drain=True)
+        await asyncio.gather(*second.tasks)
+        return await acquire(*args, **kwargs)
+
+      with monkeypatch.context() as patch:
+        patch.setattr(first.runs, "find_one_and_update", replace_drain)
+        stale = await first.start("primary", drain_id=stale_id)
+      assert stale["state"] == "ready" and stale["drain_id"] != stale_id and not first.tasks
+      rejected = await first.start("primary", drain_id=stale_id)
+      assert rejected == stale and not first.tasks
+      current = stale["drain_id"]
+      responses = await asyncio.gather(first.start("primary", drain_id=current), second.start("secondary", drain_id=current))
       assert all(response["state"] == "running" for response in responses)
       assert len(first.tasks | second.tasks) == 1
       await asyncio.gather(*(first.tasks | second.tasks))
@@ -295,7 +315,8 @@ def test_migration_admits_one_worker_and_reuses_exact_durable_snapshot(monkeypat
       await legacy.set(key, json.dumps({"datasource_id": "primary", "name": "Changed"}))
       monkeypatch.setattr(redis_migration, "verify_snapshot", original_verify)
       retry = redis_migration.RedisMigration(storage)
-      assert (await retry.start("primary"))["state"] == "running"
+      resumed = await retry.start("primary", drain_id=(await retry.status())["drain_id"])
+      assert resumed["state"] == "running"
       await asyncio.gather(*retry.tasks)
 
       status = await retry.status()
@@ -369,3 +390,15 @@ def test_stop_at_list_checkpoint_and_resume_without_skipping_incomplete_record()
     state.update_one.assert_awaited_once()
 
   asyncio.run(scenario())
+
+
+def test_mixed_version_ui_cannot_start_over_a_stopped_run(api) -> None:
+  client, _, _, runner = api
+  runner.status.return_value = {"state": "stopped", "writes_paused": True, "run_id": uuid4().hex}
+  old = client.get(PATH, headers={"Authorization": "Bearer example"})
+  assert old.json() == {"state": "blocked", "reason": "upgrade_required", "writes_paused": True}
+  current = client.get(PATH, headers=HEADERS)
+  assert current.json()["state"] == "stopped"
+  legacy = client.post(PATH, headers=HEADERS, json={"legacy_writers_stopped": True, "backup_verified": True})
+  assert legacy.status_code == 422
+  runner.start.assert_not_awaited()

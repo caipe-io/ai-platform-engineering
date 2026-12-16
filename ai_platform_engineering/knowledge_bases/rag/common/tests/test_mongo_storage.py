@@ -85,7 +85,7 @@ def test_concurrent_counters_errors_termination_and_history():
   asyncio.run(isolated(scenario))
 
 
-def test_commands_claim_once_and_recover_crash_before_datasource_claim():
+def test_commands_claim_once_and_recover_crash_before_datasource_claim(monkeypatch):
   async def scenario(storage):
     jobs = JobManager(storage=storage)
     await jobs.upsert_job("primary", datasource_id="source")
@@ -94,7 +94,22 @@ def test_commands_claim_once_and_recover_crash_before_datasource_claim():
     assert len([claim for claim in claims if claim]) == 1
     command = next(claim for claim in claims if claim)
     await storage.db.rag_commands.update_one({"_id": command["_id"]}, {"$set": {"lease_until": utcnow() - timedelta(seconds=1)}})
-    await storage.recover_interrupted()
+    await storage.set_paused(True, "admin")
+    original = AsyncCollection.update_one
+
+    async def interrupt(collection, *args, **kwargs):
+      if collection.name == "rag_jobs":
+        raise TimeoutError("recovery interrupted")
+      return await original(collection, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+      patch.setattr(AsyncCollection, "update_one", interrupt)
+      with pytest.raises(TimeoutError):
+        await storage.recover_interrupted()
+    status = await storage.maintenance_status()
+    assert status["commands"] == 1 and status["jobs"] == 0
+    await MongoStorage(storage.db).recover_interrupted()
+    assert (await storage.maintenance_status())["commands"] == 0
     assert (await jobs.get_job("primary")).status == JobStatus.FAILED
     assert await storage.claim_command("example") is None
     assert (await storage.db.rag_commands.find_one({"_id": command["_id"]}))["state"] == "failed"

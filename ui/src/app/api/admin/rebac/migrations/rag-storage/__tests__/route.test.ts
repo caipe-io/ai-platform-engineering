@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import { NextRequest } from "next/server";
+import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
 
 import { ApiError } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
@@ -10,11 +11,11 @@ import { GET, POST } from "../route";
 
 jest.mock("../../_lib");
 jest.mock("@/lib/config", () => ({ getConfig: jest.fn() }));
-jest.mock("@/lib/rag-source-ingestion.server", () => ({ getRagServerUrl: () => "https://rag.example.test/" }));
+jest.mock("@/lib/rag-source-ingestion.server", () => ({ getRagServerUrl: jest.fn(() => "https://rag.example.test/") }));
 
 const session = { authMethod: "session", principalType: "oidc_user", sub: "example-admin", accessToken: "example-access-token" } as const;
 const user = { email: "admin@example.test", name: "Example Admin", role: "admin" };
-const validConfirmation = { backup_verified: true };
+const validConfirmation = { backup_verified: true, drain_id: "d".repeat(32) };
 const upstreamUrl = "https://rag.example.test/v1/admin/migrations/redis-to-mongo";
 const mockRequireMigrationAdmin = jest.mocked(requireMigrationAdmin);
 const mockFetch = jest.fn();
@@ -55,7 +56,7 @@ it("returns a redacted, non-cacheable migration status using the authenticated a
   });
   expect(mockFetch).toHaveBeenCalledWith(upstreamUrl, expect.objectContaining({
     method: "GET",
-    headers: { Authorization: "Bearer example-access-token" },
+    headers: { Authorization: "Bearer example-access-token", "X-RAG-Migration-Version": "2" },
     cache: "no-store",
     redirect: "error",
   }));
@@ -154,4 +155,23 @@ it("only forwards a scoped stop and returns safe activity and counts", async () 
     state: "running", writes_paused: true, stopping: true, run_id, progress,
     activity: [{ name: "stopping", at: "2026-01-01T00:00:00.000Z" }],
   });
+});
+
+
+it("does not send an admin token to an unprotected HTTP service", async () => {
+  jest.mocked(getRagServerUrl).mockReturnValueOnce("http://unprotected.example.test:9446");
+  const response = await GET(request());
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("RAG_ADMIN_TRANSPORT");
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it("blocks an older server and requires a valid drain identity", async () => {
+  mockFetch.mockResolvedValue(Response.json({ state: "ready", writes_paused: true }));
+  const result = await GET(request());
+  expect((await result.json()).data).toMatchObject({ state: "blocked", reason: "upgrade_required" });
+  for (const body of [{ backup_verified: true }, { ...validConfirmation, drain_id: {} }]) {
+    expect((await POST(request(body))).status).toBe(400);
+  }
+  expect(mockFetch).toHaveBeenCalledTimes(1);
 });

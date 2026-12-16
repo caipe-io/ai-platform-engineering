@@ -69,7 +69,9 @@ protected database backups. Do not commit snapshots.
 
 ## Staged cutover
 
-1. Inventory **all** writers: RAG server, every structured and document
+1. Verify the [protected UI connection](README.md#configure-the-admin-connection)
+   and deploy matching UI and RAG server versions before starting a drain.
+   Inventory **all** writers: RAG server, every structured and document
    ingestor replica, ontology agent, scheduled ingestion, and cleanup jobs.
    Block new mutations; stop schedules and new command claims. Drain active
    work. Explicitly terminate abandoned legacy jobs through the existing API
@@ -95,7 +97,10 @@ protected database backups. Do not commit snapshots.
    throughout cutover because a disconnected client can reconnect later.
    If jobs remain active, finish them on the old service or explicitly
    terminate abandoned jobs there and refresh the external backup.
-   Confirm the readable external backup and choose **Start migration**.
+   Check that the external backup matches the drained source. Confirm it
+   and choose **Start migration**. Confirmation is bound to the displayed
+   drain ID. If another administrator replaces the drain, refresh, verify
+   the backup for that drain and confirm again.
    The server checks the source again and compares digests before saving a
    private copy of the snapshot, importing and verifying it. If the source
    changed, repeat the drain and verify a fresh backup.
@@ -107,6 +112,16 @@ protected database backups. Do not commit snapshots.
    Stable snapshots resume at the last durable record checkpoint. If records
    have expiration deadlines, the import replays from the start because the
    set of live records can change. Stopping never deletes imported state.
+   For a mixed rollout, keep writes paused. A legacy UI cannot start or
+   resume a stopped run on the new server. A new UI blocks migration actions
+   on a legacy server. Restore matching versions with drain support and
+   refresh the page. Never downgrade during a running migration. A completed
+   stop reserves the run against older workers. To recover after a downgrade,
+   roll the compatible server and UI forward, inspect the stopped run, confirm
+   the backup again and choose **Resume migration**. Do not clear the lease
+   or remove the snapshot. Direct API clients request status with
+   `X-RAG-Migration-Version: 2` and submit `backup_verified: true` together
+   with the returned `drain_id` for start or resume.
    The CLI alternative follows below.
 6. After verification, remove the maintenance gate and restart the server,
    ingestors, and ontology agent. Confirm datasource ownership, jobs, preview,

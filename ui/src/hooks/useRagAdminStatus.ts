@@ -8,6 +8,7 @@ const POLL_INTERVAL_MS = 2_000;
 export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) => boolean, failure: string) {
   const [status, setStatus] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [checking, setChecking] = useState(false);
   const [starting, setStarting] = useState(false);
   const latest = useRef(0);
@@ -19,11 +20,22 @@ export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) =
       if (!response.ok) {
         if (!signal?.aborted && requestId === latest.current && [401, 403, 404, 409].includes(response.status)) {
           setStatus(null);
+          setUnavailable(true);
+        }
+        if (response.status === 503) {
+          const problem = await response.json().catch(() => null);
+          if (problem?.code === "RAG_ADMIN_TRANSPORT") {
+            if (!signal?.aborted && requestId === latest.current) {
+              setError("Configure HTTPS or a verified mTLS origin for UI access to RAG, then refresh status.");
+            }
+            return;
+          }
         }
         throw new Error();
       }
       const { data } = await response.json() as { data: T };
       if (signal?.aborted || requestId !== latest.current) return;
+      setUnavailable(false);
       setStatus(data);
       setError(null);
       return data;
@@ -76,6 +88,7 @@ export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) =
       });
       if (!response.ok) throw new Error();
       const { data } = await response.json() as { data: T };
+      setUnavailable(false);
       setStatus(data);
       return { accepted: true, data };
     } catch {
@@ -85,5 +98,5 @@ export function useRagAdminStatus<T>(endpoint: string, shouldPoll: (status: T) =
     }
   }
 
-  return { status, error, setError, starting, checking, checkStatus, post };
+  return { status, unavailable, error, setError, starting, checking, checkStatus, post };
 }

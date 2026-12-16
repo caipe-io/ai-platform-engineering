@@ -188,7 +188,7 @@ class MongoStorage:
     now = utcnow()
     writers = sum(deadline > now for deadline in gate.get("writers", {}).values())
     # Count parent commands before the datasource leases they can hand off to.
-    commands = await self.db.rag_commands.count_documents({"state": "claimed"})
+    commands = await self.db.rag_commands.count_documents({"state": {"$in": ["claimed", "recovering"]}})
     claims = await self.db.rag_datasource_claims.count_documents({"lease_until": {"$gt": now}})
     # Expired claims can still have an outstanding recovery write.
     jobs = await self.db.rag_jobs.count_documents({"$and": [
@@ -505,13 +505,25 @@ class MongoStorage:
       raise RuntimeError("Ingestion claim expired; explicit retry is required")
 
   async def recover_interrupted(self) -> None:
-    async for command in self.db.rag_commands.find({"state": "claimed", "lease_until": {"$lte": utcnow()}}):
-      changed = await self.db.rag_commands.update_one({"_id": command["_id"], "token": command["token"], "state": "claimed", "lease_until": {"$lte": utcnow()}}, {"$set": {"state": "failed", "expires_at": utcnow() + timedelta(days=7)}})
-      if changed.modified_count and command.get("job_id"):
+    commands = self.db.rag_commands
+    expired = {"state": "claimed", "lease_until": {"$lte": utcnow()}}
+    async for command in commands.find({"$or": [expired, {"state": "recovering"}]}):
+      key = {"_id": command["_id"], "token": command["token"]}
+      if command["state"] == "claimed":
+        changed = await commands.update_one(
+          {**key, **expired}, {"$set": {"state": "recovering"}, "$unset": {"expires_at": ""}},
+        )
+        if not changed.modified_count:
+          continue
+      # A crash before the job update leaves a counted, retryable command.
+      if command.get("job_id"):
         await self.db.rag_jobs.update_one(
           {"_id": command["job_id"], "status": {"$in": ["pending", "in_progress"]}},
           {"$set": {"status": "failed", "message": "Command worker stopped; retry explicitly", "completed_at": int(utcnow().timestamp())}},
         )
+      await commands.update_one(
+        {**key, "state": "recovering"}, {"$set": {"state": "failed", "expires_at": utcnow() + timedelta(days=7)}},
+      )
     await self.db.rag_jobs.update_many(
       {"status": {"$in": ["pending", "in_progress"]}, "claim_until": {"$lte": utcnow()}},
       {"$set": {"status": "failed", "message": "Ingestor lease expired; retry explicitly", "completed_at": int(utcnow().timestamp())}},

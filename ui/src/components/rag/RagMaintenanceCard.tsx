@@ -11,11 +11,19 @@ import type { RagMaintenanceAction, RagMaintenanceStatus } from "@/types/rag-mai
 const isPaused = (status: RagMaintenanceStatus) => status.paused;
 
 export function RagMaintenanceCard() {
-  const { status: gate, error, setError, checking, starting, checkStatus, post } = useRagAdminStatus(
+  const { status: gate, unavailable, error, setError, checking, starting, checkStatus, post } = useRagAdminStatus(
     "/api/admin/rag/maintenance", isPaused, "Could not check the RAG maintenance status.",
   );
   const [confirm, setConfirm] = useState<RagMaintenanceAction | null>(null);
-  if (!gate) return null;
+  if (!gate) {
+    if (unavailable || !error) return null;
+    return (
+      <div className="mb-4 flex items-center gap-2">
+        <p role="alert">{error}</p>
+        <Button type="button" variant="outline" onClick={checkStatus} disabled={checking}>Refresh status</Button>
+      </div>
+    );
+  }
 
   async function submit() {
     if (!confirm || starting || checking) return;

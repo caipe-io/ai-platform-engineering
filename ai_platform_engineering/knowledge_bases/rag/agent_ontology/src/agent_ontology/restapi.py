@@ -1,11 +1,11 @@
 import os
 from contextlib import asynccontextmanager
-from collections.abc import Awaitable, Callable
 from typing import List
 
+from agent_ontology.maintenance import MaintenanceGate
 from agent_ontology.agent import OntologyAgent, RelationCandidateManager
 from common.graph_db.base import GraphDB
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
 from common import constants, utils
 from common.graph_db.neo4j.graph_db import Neo4jDB
@@ -85,14 +85,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Ontology Agent Admin Server", lifespan=lifespan)
 
 
-@app.middleware("http")
-async def maintenance_gate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-  if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
-    return await call_next(request)
-  async with redis_client.admit_writer() as allowed:
-    if not allowed:
-      return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
-    return await call_next(request)
+app.add_middleware(MaintenanceGate, storage=redis_client)
 
 
 async def get_rc_manager_with_latest_ontology() -> RelationCandidateManager | None:
@@ -323,7 +316,7 @@ async def regenerate_ontology(background_tasks: BackgroundTasks):
   logger.warning("Regenerating ontology graph")
   if agent.is_busy:
     return JSONResponse(status_code=400, content={"message": "Heuristics processing is in progress"})
-  background_tasks.add_task(run_ontology)
+  background_tasks.add_task(agent.process_and_evaluate_all)
   return JSONResponse(status_code=200, content={"message": "Submitted"})
 
 

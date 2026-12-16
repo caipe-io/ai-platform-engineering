@@ -138,7 +138,7 @@ class JobManager:
   async def fail_stale_pending_job(self, job_id: str) -> bool:
     # A durable command is still active while waiting for its worker to bind
     # the datasource lease. Recovery handles a command abandoned after claim.
-    command = await self.storage.db.rag_commands.find_one({"job_id": job_id, "state": {"$in": ["queued", "claimed"]}, **live_filter()})
+    command = await self.storage.db.rag_commands.find_one({"job_id": job_id, "state": {"$in": ["queued", "claimed", "recovering"]}, **live_filter()})
     if command:
       return False
     async with self.storage.admit_writer() as allowed:

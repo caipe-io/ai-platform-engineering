@@ -48,7 +48,7 @@ class RedisMigration:
     self.states = storage.db.rag_migration_state
     self.tasks: set[asyncio.Task[None]] = set()
 
-  async def status(self) -> dict[str, Any]:
+  async def status(self, *, run: dict[str, Any] | None = None) -> dict[str, Any]:
     writes_paused = os.getenv("RAG_WRITES_PAUSED", "").lower() == "true"
     result: dict[str, Any] = {"writes_paused": writes_paused}
     migration = await self.states.find_one({"_id": MIGRATION_ID}) or {}
@@ -72,7 +72,8 @@ class RedisMigration:
     if not writes_paused:
       return {**result, "state": "blocked", "reason": "writes_not_paused"}
 
-    run = await self.runs.find_one({"_id": MIGRATION_ID}) or {}
+    if run is None:
+      run = await self.runs.find_one({"_id": MIGRATION_ID}) or {}
     if phase in {"importing", "imported"}:
       if migration.get("import_source") != IMPORT_SOURCE or not run.get("snapshot_id"):
         return {**result, "state": "blocked", "reason": "external_snapshot_required"}
@@ -82,6 +83,9 @@ class RedisMigration:
       if key in run:
         result[key] = run[key]
     result["drained"] = bool(run.get("drain_digest") or run.get("snapshot_id"))
+    if result["drained"]:
+      # Older sealed snapshots predate run IDs. Never expose their GridFS IDs.
+      result["drain_id"] = run.get("run_id") or hashlib.sha256(str(run["snapshot_id"]).encode()).hexdigest()[:32]
     if "stage" in run:
       result["stage"] = run["stage"]
     deadline = run.get("lease_until")
@@ -105,13 +109,20 @@ class RedisMigration:
     )
     return await self.status()
 
-  async def start(self, actor: str, *, drain: bool = False) -> dict[str, Any]:
-    result = await self.status()
+  async def start(self, actor: str, *, drain: bool = False, drain_id: str | None = None) -> dict[str, Any]:
+    previous = await self.runs.find_one({"_id": MIGRATION_ID}) or {}
+    result = await self.status(run=previous)
     if result["state"] not in {"ready", "failed", "stopped"}:
       return result
-    if not drain and not result["drained"]:
+    if drain and previous.get("snapshot_id"):
+      return result
+    if not drain and (not result["drained"] or drain_id != result["drain_id"]):
       return result
     now = utcnow()
+    # Match the reviewed generation atomically with taking the lease. Two
+    # administrators may have completed distinct drains of the same source.
+    query = {"_id": MIGRATION_ID, "run_id": previous.get("run_id"), "snapshot_id": previous.get("snapshot_id"),
+             "$or": [{"lease_until": {"$exists": False}}, {"lease_until": {"$lte": now}}, {"stopped": True}]}
     token = uuid4().hex
     run_id = uuid4().hex
     unset = {key: "" for key in ("failure_code", "active_jobs", "stopped", "stop_requested", "stop_actor", "scanned", "finished_at")}
@@ -120,12 +131,14 @@ class RedisMigration:
     stage = "drain" if drain else "snapshot"
     try:
       run = await self.runs.find_one_and_update(
-        {"_id": MIGRATION_ID, "$or": [{"lease_until": {"$exists": False}}, {"lease_until": {"$lte": now}}]},
+        query,
         {"$set": {"run_id": run_id, "owner": token, "lease_until": now + timedelta(seconds=LEASE_SECONDS), "actor_subject": actor, "started_at": now, "stage": stage},
          "$setOnInsert": {"created_at": now}, "$unset": unset, **event(stage)},
-        upsert=True, return_document=ReturnDocument.AFTER,
+        upsert=not previous and drain, return_document=ReturnDocument.AFTER,
       )
     except DuplicateKeyError:
+      return await self.status()
+    if run is None:
       return await self.status()
     task = asyncio.create_task(self._run(run), name="rag-redis-migration")
     self.tasks.add(task)
@@ -329,7 +342,14 @@ class RedisMigration:
       outcome = "stopped" if stopped else "failed" if failure else "drained" if stage == "drain" else "verified"
       if failure:
         fields["failure_code"] = failure
+      unset = {"owner": ""}
+      if stopped:
+        # Older servers only acquire absent or expired date leases. A present
+        # null fences their start path until a stop-aware worker resumes.
+        fields["lease_until"] = None
+      else:
+        unset["lease_until"] = ""
       try:
-        await self.runs.update_one({"_id": MIGRATION_ID, "owner": token}, {"$set": fields, "$unset": {"owner": "", "lease_until": ""}, **event(outcome)})
+        await self.runs.update_one({"_id": MIGRATION_ID, "owner": token}, {"$set": fields, "$unset": unset, **event(outcome)})
       except PyMongoError:
         logger.warning("RAG Redis migration lease release unavailable")

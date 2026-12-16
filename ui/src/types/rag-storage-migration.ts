@@ -6,7 +6,7 @@ export const RAG_MIGRATION_STAGES = ["drain", "snapshot", "import", "verify"] as
 
 export const RAG_MIGRATION_REASONS = [
   "migration_disabled", "source_unconfigured", "writes_not_paused", "external_snapshot_required",
-  "snapshot_unavailable",
+  "snapshot_unavailable", "upgrade_required",
 ] as const;
 
 export const RAG_MIGRATION_FAILURES = [
@@ -26,6 +26,7 @@ export interface RagStorageMigrationStatus {
   progress?: { completed: number; total: number; entries: number; size: number };
   activity?: { name: (typeof RAG_MIGRATION_EVENTS)[number]; at: string }[];
   drained?: boolean;
+  drain_id?: string;
   active_jobs?: number;
   stage?: (typeof RAG_MIGRATION_STAGES)[number];
   reason?: (typeof RAG_MIGRATION_REASONS)[number];

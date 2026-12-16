@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import { NextRequest } from "next/server";
+import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
 
 import { ApiError, getAuthFromBearerOrSession, requireRbacPermission } from "@/lib/api-middleware";
 import { GET, POST } from "../route";
@@ -11,7 +12,7 @@ jest.mock("@/lib/api-middleware", () => ({
   requireRbacPermission: jest.fn(),
 }));
 jest.mock("@/lib/config", () => ({ getConfig: () => true }));
-jest.mock("@/lib/rag-source-ingestion.server", () => ({ getRagServerUrl: () => "https://rag.example.test/" }));
+jest.mock("@/lib/rag-source-ingestion.server", () => ({ getRagServerUrl: jest.fn(() => "https://rag.example.test/") }));
 
 const session = { authMethod: "session", principalType: "oidc_user", sub: "example-admin", accessToken: "example-access-token" } as const;
 const user = { email: "admin@example.test", name: "Example Admin", role: "admin" };
@@ -76,4 +77,25 @@ it("redacts backend denials and refuses incomplete drain counts", async () => {
   expect(denied.status).toBe(403);
   expect(await denied.text()).not.toContain("private");
   expect((await GET(request())).status).toBe(502);
+});
+
+
+it("does not send an admin token to an unprotected HTTP service", async () => {
+  jest.mocked(getRagServerUrl).mockReturnValueOnce("http://unprotected.example.test:9446");
+  const response = await GET(request());
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("RAG_ADMIN_TRANSPORT");
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it("limits transparent mTLS to the exact configured origin", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, RAG_ADMIN_MTLS_ORIGIN: "http://rag-server:9446" });
+  jest.mocked(getRagServerUrl).mockReturnValueOnce("http://rag-server:9447").mockReturnValueOnce("http://rag-server:9446/");
+  mockFetch.mockResolvedValue(Response.json({ paused: false }));
+  const denied = await POST(request(pause));
+  expect(denied.status).toBe(503);
+  expect(mockFetch).not.toHaveBeenCalled();
+  const allowed = await GET(request());
+  expect(allowed.status).toBe(200);
+  expect(mockFetch).toHaveBeenCalledWith("http://rag-server:9446/v1/admin/maintenance", expect.objectContaining({ redirect: "error" }));
 });
