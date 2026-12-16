@@ -63,6 +63,7 @@ import { UserDetailPanel } from "@/components/admin/teams/UserDetailPanel";
 import { UserManagementTab } from "@/components/admin/teams/UserManagementTab";
 import { AuthGuard } from "@/components/auth-guard";
 import { AdminCredentialManagementPanel } from "@/components/credentials/AdminCredentialManagementPanel";
+import { NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { PlatformAccessSettings } from "@/components/settings/sections/PlatformAccessSettings";
@@ -97,6 +98,7 @@ import { pushWithNavigationProgress } from "@/lib/navigation-progress";
 import { withAdminSimulationParams } from "@/lib/rbac/admin-simulation-query";
 import { cn } from "@/lib/utils";
 import type { SkillMetricsAdmin } from "@/types/agent-skill";
+import { AGENT_SUGGESTIONS_PATH } from "@/types/agent-suggestion";
 import { ADMIN_STATS_SECTIONS,type AdminStats,type AdminStatsOwnerType,type AdminStatsSection } from "@/types/admin-stats";
 import type { Team as TeamType } from "@/types/teams";
 import { Activity,Archive,Bot,CheckCircle2,ChevronLeft,ChevronRight,Clock,Database,ExternalLink,Eye,Filter,Globe,KeyRound,Layers,Link2,Loader2,MessageSquare,RefreshCw,Search,Settings,ThumbsDown,ThumbsUp,Trash2,Unlink,UserPlus,Users,UsersIcon,Wrench,X,Zap } from "lucide-react";
@@ -124,7 +126,7 @@ interface FeedbackEntry {
   message_id: string;
   conversation_id?: string;
   conversation_title?: string;
-  source?: 'web' | 'slack';
+  source?: 'web' | 'slack' | 'webex';
   channel_name?: string | null;
   content_snippet?: string;
   role?: string;
@@ -715,7 +717,7 @@ function AdminPage() {
     : presetToRange(datePresetFromUrl);
 
   const [sourceFilter, setSourceFilter] = useState(sourceFromUrl);
-  const feedbackSource = sourceFilter === 'web' || sourceFilter === 'slack' ? sourceFilter : 'all';
+  const feedbackSource = sourceFilter === 'api' ? 'all' : sourceFilter;
   const [userFilter, setUserFilter] = useState<string[]>(usersFromUrl);
   const [datePreset, setDatePreset] = useState<DateRangePreset>(datePresetFromUrl);
   const [dateRange, setDateRange] = useState<DateRange>(dateRangeFromUrl);
@@ -2032,7 +2034,7 @@ function AdminPage() {
                   <InsightsSourcePicker
                     value={feedbackSource}
                     onChange={handleFeedbackSourceChange}
-                    options={['all', 'web', 'slack']}
+                    options={webexEnabled ? ['all', 'web', 'slack', 'webex'] : ['all', 'web', 'slack']}
                   />
                   {feedbackSource === 'slack' && feedbackChannels.length > 0 && (
                     <MultiSelect
@@ -2058,6 +2060,9 @@ function AdminPage() {
                     badgeLabel="filters"
                   />
                   {insightsUserFilter}
+                  <Button asChild variant="outline" size="sm">
+                    <NavigationProgressLink href={AGENT_SUGGESTIONS_PATH}>My prompt suggestions</NavigationProgressLink>
+                  </Button>
                   <div className="ml-auto shrink-0">{insightsDateFilter}</div>
                 </div>
 
@@ -2123,7 +2128,7 @@ function AdminPage() {
                               ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
                               : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
                           }`}>
-                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : 'Web'}
+                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : entry.source === 'webex' ? 'Webex' : 'Web'}
                           </span>
                         </div>
                         <div>

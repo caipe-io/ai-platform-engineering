@@ -514,6 +514,17 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
         // Reject a stale route before using its execution identity to grant conversation access.
         return NextResponse.json({ success: false, error: 'Slack thread route changed' }, { status: 409 });
       }
+      // A competing Slack reply can establish a thread after the bot selects a route.
+      // Check the persisted scope before granting that route's service account access.
+      if (saSub && effectiveClientType === "slack" && body.metadata?.channel_type === "channel" && body.metadata.workspace_id) {
+        const participant = existing.participants?.find(entry => entry.type === "agent");
+        if (existing.client_type !== "slack" || existing.deleted_at || existing.metadata?.channel_type === "dm" ||
+            existing.metadata?.channel_id !== body.metadata.channel_id || existing.metadata?.thread_ts !== body.metadata.thread_ts ||
+            (existing.metadata?.workspace_id && existing.metadata.workspace_id !== body.metadata.workspace_id) ||
+            participant?.id !== body.agent_id) {
+          throw new ApiError("The Slack thread is bound to a different route.", 409);
+        }
+      }
       // If the returning caller is a service account, ensure the writer grant exists
       // (write-if-missing). This heals conversations created before this fix was deployed.
       if (saSub) {

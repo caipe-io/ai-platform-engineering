@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional, Protocol
 from urllib.parse import urlencode
 
+from .utils import webex_agent_routes
 from .utils.audit import log_webex_authz_decision
 from .utils.dm_authz_client import DmAgentAccessDecision, DmAuthzClient
 from .utils.dm_thread_overrides import OverrideKey, get_default_override_store
+from .utils.feedback import parse_thread_feedback
 from .utils.identity_linker import WebexIdentityLinker
 from .utils.obo_exchange import OboExchangeError, OboToken, impersonate_user
 from .utils.space_team_resolver import SpaceTeamResolution, WebexSpaceTeamResolver
@@ -84,6 +86,8 @@ class ParsedWebexEvent:
     # change behavior in a shared group space.
     is_direct: bool = False
     person_email: Optional[str] = None
+    bot_display_name: Optional[str] = None
+    was_bot_explicitly_mentioned: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,7 @@ class WebexRouteResolution:
     agent_id: Optional[str]
     deny_message: Optional[str] = None
     team_slug: Optional[str] = None
+    channel_instructions: str = ""
 
 
 @dataclass(frozen=True)
@@ -337,6 +342,7 @@ def parse_webex_event(event: dict[str, Any]) -> Optional[ParsedWebexEvent]:
         or event.get("person_email")
     )
     bot_id_value = data.get("botId") or event.get("botId")
+    bot_display_name = data.get("botName") or event.get("botName")
 
     if not isinstance(person_id, str) or not person_id.strip():
         return None
@@ -375,6 +381,8 @@ def parse_webex_event(event: dict[str, Any]) -> Optional[ParsedWebexEvent]:
         ),
         bot_id=bot_id_value.strip(),
         was_bot_mentioned=was_bot_mentioned,
+        bot_display_name=bot_display_name.strip() if isinstance(bot_display_name, str) else None,
+        was_bot_explicitly_mentioned=parse_event_flag(data.get("botExplicitlyMentioned", was_bot_mentioned)),
     )
 
 
@@ -477,9 +485,8 @@ class _WebexAgentRouteResolver:
         was_bot_mentioned: bool = False,
         thread_parent_id: Optional[str] = None,
     ) -> WebexRouteResolution:
-        from .utils.webex_agent_routes import resolve_webex_agent_route
-
-        agent_id, deny_message = await resolve_webex_agent_route(
+        resolver = webex_agent_routes.get_webex_agent_route_resolver()
+        agent_id, deny_message = await webex_agent_routes.resolve_webex_agent_route(
             bot_id=bot_id,
             workspace_id=workspace_id,
             space_id=space_id,
@@ -488,8 +495,12 @@ class _WebexAgentRouteResolver:
             is_direct=is_direct,
             was_bot_mentioned=was_bot_mentioned,
             thread_parent_id=thread_parent_id,
+            resolver=resolver,
         )
-        return WebexRouteResolution(agent_id=agent_id, deny_message=deny_message)
+        channel_instructions = ""
+        if agent_id and not is_direct:
+            channel_instructions = resolver.channel_instructions(bot_id, workspace_id, space_id, agent_id)
+        return WebexRouteResolution(agent_id=agent_id, deny_message=deny_message, channel_instructions=channel_instructions)
 
 
 async def handle_webex_message(
@@ -565,6 +576,10 @@ async def handle_webex_message(
     if not parsed.is_direct and bot_config.spaces_access_mode == "disabled":
         return _ignore(REASON_BOT_NOT_ASSIGNED)
 
+    feedback_reason = parse_thread_feedback(parsed.text, parsed.bot_display_name or bot_config.name)
+    if feedback_reason is not None and not (parsed.is_direct or parsed.was_bot_explicitly_mentioned):
+        return _ignore("WEBEX_FEEDBACK_REQUIRES_MENTION")
+
     if not parsed.workspace_id:
         log_webex_authz_decision(
             tenant_id=tenant_id,
@@ -608,8 +623,8 @@ async def handle_webex_message(
         if (
             not team_resolution.team_slug
             and bot_config.spaces_access_mode == "all_spaces"
+            and feedback_reason is None
         ):
-            from .utils.webex_agent_routes import get_webex_agent_route_resolver
             from .utils.webex_space_auto_assign import get_webex_space_auto_assigner
 
             auto_assign = await asyncio.to_thread(
@@ -619,7 +634,7 @@ async def handle_webex_message(
                 space_id=parsed.space_id,
             )
             if auto_assign.assigned:
-                get_webex_agent_route_resolver().invalidate(
+                webex_agent_routes.get_webex_agent_route_resolver().invalidate(
                     parsed.bot_id, parsed.workspace_id, parsed.space_id
                 )
                 invalidate = getattr(resolver, "invalidate", None)
@@ -795,7 +810,7 @@ async def handle_webex_message(
     # ``help`` / ``list`` / ``use``. The handler posts the ephemeral
     # reply itself (Webex has no native ephemeral, so it DMs the user
     # back); we just short-circuit dispatch on the truthy sentinel.
-    if command_handler is not None:
+    if command_handler is not None and feedback_reason is None:
         try:
             command_outcome = await command_handler.maybe_handle(
                 parsed=parsed,
@@ -915,6 +930,7 @@ async def handle_webex_message(
         if (
             rebac_decision.reason == "missing_space_grant"
             and bot_config.spaces_access_mode == "all_spaces"
+            and feedback_reason is None
         ):
             from .utils.webex_space_auto_assign import get_webex_space_auto_assigner
 
@@ -984,6 +1000,9 @@ async def handle_webex_message(
                 "person_email": parsed.person_email,
                 "is_direct": parsed.is_direct,
                 "explicit_invocation": explicit_invocation,
+                **({"feedback_reason": feedback_reason} if feedback_reason is not None else {}),
+                **({"bot_display_name": parsed.bot_display_name} if parsed.bot_display_name else {}),
+                **({"channel_instructions": route.channel_instructions} if route.channel_instructions and not parsed.is_direct else {}),
             }
         )
 

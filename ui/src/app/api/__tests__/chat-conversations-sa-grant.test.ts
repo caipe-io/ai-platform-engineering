@@ -378,6 +378,25 @@ describe("POST /api/chat/conversations — SA auto-grant", () => {
       });
     });
 
+    it.each(["different-agent", "different-channel", "different-workspace", "same"])(
+      "checks a scoped Slack thread before binding writer access (%s)", async scenario => {
+        const metadata = { workspace_id: "primary", channel_type: "channel", channel_id: "CEXAMPLE", thread_ts: "123.456" };
+        const col = makeCollection({
+          ...existingConv, participants: [{ type: "agent", id: scenario === "different-agent" ? "other" : AGENT_ID }],
+          metadata: {
+            ...metadata,
+            ...(scenario === "different-channel" && { channel_id: "COTHER" }),
+            ...(scenario === "different-workspace" && { workspace_id: "secondary" }),
+          },
+        });
+        mockGetCollection.mockResolvedValue(col);
+        const { POST } = await import("../chat/conversations/route");
+        const response = await POST(postRequest({ ...CONV_BODY, idempotency_key: metadata.thread_ts, metadata }));
+        expect(response.status).toBe(scenario === "same" ? 200 : 409);
+        expect(mockWriteOpenFgaTuples).toHaveBeenCalledTimes(scenario === "same" ? 1 : 0);
+      },
+    );
+
     it("ensures the writer tuple (write-if-missing) on idempotency hit", async () => {
       const col = makeCollection(existingConv);
       mockGetCollection.mockResolvedValue(col);

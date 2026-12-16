@@ -100,6 +100,7 @@ physical Webex space or for the same deployment user.
 - Thread-aware follow-ups with bounded Webex thread context
 - MongoDB-backed route, team, and link metadata
 - Adaptive Cards for structured responses, HITL forms, and feedback
+- Written thread corrections and private agent-owner review
 - Optional service-account authentication for BFF calls
 
 ## Configure Multiple Bots
@@ -283,6 +284,46 @@ The parent message and replies are fetched independently. If the parent is
 unavailable (for example, Webex returns 404), accessible replies still provide
 context. If the replies cannot be fetched, the parent is retained when available.
 If neither fetch succeeds, the bot sends only the current request.
+
+## Feedback on Replies
+
+Reply in the thread after the bot finishes answering. In a group space, mention
+the receiving bot and write a correction such as `correction: Verify the region
+before answering.` or `👎 Verify the region before answering.` In a direct
+message, reply with the same text. The bot acknowledges whether it recorded your
+feedback or queued a suggestion for the agent owner.
+
+The sender needs a linked Webex account. Configure the same
+`WEBEX_LINK_HMAC_SECRET` of at least 32 bytes on the Webex bot and CAIPE UI
+servers so they can authenticate feedback in the originating thread.
+
+### Enable Suggestions for a Space
+
+1. Open **Admin > Integrations > Webex > Configure spaces** and select the bot.
+2. Open the configured space and edit its agent route.
+3. Select **Draft suggestions from written Webex corrections** and save.
+
+Space suggestions are off by default and require an enabled route with an
+active grant for the selected bot installation and agent. With the setting off,
+the bot still records feedback in that space. Direct-message corrections can
+create owner suggestions for eligible agents.
+
+Corrections follow the agent that answered the thread. If the space switches
+agents, an old reply cannot create a suggestion for the new agent. A space
+read grant includes group feedback counts in Statistics. It does not grant
+access to direct messages, raw corrections, or the owner's suggestions.
+
+The agent owner can review and edit the private suggestion. **Apply to Webex
+space** appends approved guidance for the selected bot, space, and agent.
+Direct-message suggestions support a global proposal when enabled. Global
+proposals go through a separate approval.
+
+Space managers can view **Approved space instructions** in the route editor and
+select **Remove space instructions** to clear them. Turning off suggestions
+keeps approved instructions in use. Removing the route or changing its agent
+removes those instructions from the route.
+
+See [Report feedback](../features/report-feedback.md) for the owner review flow.
 
 ## Streamed Reply Limits
 

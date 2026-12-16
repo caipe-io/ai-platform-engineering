@@ -500,6 +500,7 @@ describe("durable turn admission", () => {
     expect(pending).toMatchObject({ isFinal: true, turnStatus: "cancelled" });
     expect(mockChatState.streamingConversations.get("chat-1")).toBe(newer);
     expect(mockChatState.setConversationStreaming).not.toHaveBeenCalledWith("chat-1", null);
+    expect(mockChatState.saveMessagesToServer).toHaveBeenLastCalledWith("chat-1", { assistantMessageId: pending.id });
   });
 
   it("does not dispatch while its registration is marked stopping", async () => {

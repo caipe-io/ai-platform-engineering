@@ -55,7 +55,7 @@ const MASKED_VALUE = '"[redacted]"';
 const MAX_ENCODING_DEPTH = 4;
 
 /** Find the end of one value without parsing or reformatting the surrounding prompt. */
-function credentialValueEnd(text: string, start: number): number | undefined {
+function serializedValueEnd(text: string, start: number): number | undefined {
   if (start === text.length) return;
   if (!/["'\[{]/.test(text[start])) {
     let end = start;
@@ -89,7 +89,7 @@ function* serializedCredentials(text: string) {
     const key = match[1].slice(1, -1).replace(/\\u([\da-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
     if (!isSecretField(key)) continue;
     const start = fields.lastIndex;
-    const end = credentialValueEnd(text, start);
+    const end = serializedValueEnd(text, start);
     yield { keyStart: match.index, start, end };
     if (end === undefined) return;
     fields.lastIndex = end;
@@ -107,21 +107,32 @@ function redactSerializedFields(text: string, depth = 0): string {
   result += text.slice(offset);
   if (!result.includes("\\")) return result;
 
-  // A log message can itself contain stringified JSON. Decode only string
-  // literals, and keep the original spelling of every unchanged value.
-  return result.replace(/"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g, literal => {
-    if (!/\\["\\u]/.test(literal)) return literal;
-    if (depth >= MAX_ENCODING_DEPTH) return MASKED_VALUE;
-    let decoded: string;
-    try {
-      decoded = JSON.parse(literal);
-    } catch (error) {
-      if (error instanceof SyntaxError) return MASKED_VALUE;
-      throw error;
-    }
-    const screened = redactSerializedFields(decoded, depth + 1);
-    return screened === decoded ? literal : JSON.stringify(screened);
-  });
+  // Consume each quoted literal once. An unfinished literal owns the remaining text.
+  let screened = "";
+  let cursor = 0;
+  while (cursor < result.length) {
+    const start = result.indexOf('"', cursor);
+    if (start === -1) break;
+    const end = serializedValueEnd(result, start) ?? result.length;
+    screened += result.slice(cursor, start) + redactEncodedLiteral(result.slice(start, end), depth);
+    cursor = end;
+  }
+  return screened + result.slice(cursor);
+}
+
+// A log message can contain stringified JSON. Preserve the original spelling of safe literals.
+function redactEncodedLiteral(literal: string, depth: number): string {
+  if (!/\\["\\u]/.test(literal)) return literal;
+  if (depth >= MAX_ENCODING_DEPTH) return MASKED_VALUE;
+  let decoded: string;
+  try {
+    decoded = JSON.parse(literal);
+  } catch (error) {
+    if (error instanceof SyntaxError) return MASKED_VALUE;
+    throw error;
+  }
+  const screened = redactSerializedFields(decoded, depth + 1);
+  return screened === decoded ? literal : JSON.stringify(screened);
 }
 
 export function redactPlatformText(value: string): string {

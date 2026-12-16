@@ -8,13 +8,52 @@ feedback API so that Slack and web feedback flow through a single code path.
 """
 
 import os
+from dataclasses import dataclass
 import requests
 from typing import Optional
 from loguru import logger
 
-from .bff_client import auth_enabled, bff_headers, resolve_bff_base_url, service_account_token
+from .bff_client import auth_enabled, bff_headers, keycloak_bot_token, resolve_bff_base_url, service_account_token
 from .session_manager import SessionManager
 from .config_models import Config
+from .slack_agent_routes import service_account_channel_route, slack_workspace_ref
+
+
+@dataclass(frozen=True)
+class FeedbackResult:
+  saved: bool = False
+  suggestion_queued: bool = False
+
+  @property
+  def acknowledgment(self) -> str:
+    if self.suggestion_queued:
+      return "Feedback sent. We'll draft a suggestion for the agent owner."
+    if self.saved:
+      return "Your feedback was recorded."
+    return "I couldn't save your feedback. Please try again."
+
+
+def feedback_suggestion_workspace(team_id: str | None, channel_id: str, agent_id: str) -> str | None:
+  """Return the route's canonical workspace when feedback suggestions are enabled."""
+  workspace_id = slack_workspace_ref(team_id)
+  route = service_account_channel_route(workspace_id, channel_id, agent_id)
+  return workspace_id if route and route.feedback_suggestions else None
+
+
+def parse_thread_correction(text: str | None, bot_user_id: str | None) -> str | None:
+  """Read the explicit correction command from a mention of this bot."""
+  if not text or not bot_user_id:
+    return None
+  mention = f"<@{bot_user_id}>"
+  if not text.lstrip().startswith(mention):
+    return None
+  command, separator, correction = text.lstrip()[len(mention):].partition(":")
+  return correction.strip() if separator and command.strip().casefold() == "correction" else None
+
+
+def is_slack_timestamp(value: str | None) -> bool:
+  seconds, separator, fraction = (value or "").partition(".")
+  return bool(separator and seconds.isdigit() and fraction.isdigit())
 
 
 def regenerate_requested(view_values: dict) -> bool:
@@ -49,10 +88,7 @@ def _build_slack_permalink(
   if not workspace_url:
     return None
 
-  # Validate message_ts looks like a Slack timestamp (digits with a dot)
-  valid_message_ts = message_ts and "." in message_ts and message_ts.replace(".", "").isdigit()
-
-  if valid_message_ts and message_ts != thread_ts:
+  if message_ts and is_slack_timestamp(message_ts) and message_ts != thread_ts:
     ts_clean = message_ts.replace(".", "")
     return f"{workspace_url}/archives/{channel_id}/p{ts_clean}?thread_ts={thread_ts}&cid={channel_id}"
 
@@ -67,10 +103,12 @@ def submit_feedback_score(
   slack_client,
   session_manager: SessionManager,
   config: Config,
-  conversation_id: str,
+  conversation_id: Optional[str] = None,
   comment: Optional[str] = None,
   message_ts: Optional[str] = None,
-) -> bool:
+  workspace_id: Optional[str] = None,
+  agent_id: Optional[str] = None,
+) -> FeedbackResult:
   """
   Submit feedback by calling POST /api/feedback on the CAIPE UI.
 
@@ -88,10 +126,12 @@ def submit_feedback_score(
       comment: Optional feedback comment text.
       message_ts: Optional specific message timestamp.
   """
-  token = service_account_token()
-  if auth_enabled() and not token:
+  token = keycloak_bot_token()
+  if not token and not workspace_id:
+    token = service_account_token()
+  if (auth_enabled() or workspace_id) and not token:
     logger.warning("Slack feedback could not obtain a service-account credential")
-    return False
+    return FeedbackResult()
   feedback_api_url = resolve_bff_base_url(os.environ.get("CAIPE_API_URL") or None) or "http://localhost:3000"
 
   trace_id = None  # Trace ID tracking removed in AG-UI migration
@@ -132,10 +172,9 @@ def submit_feedback_score(
 
   payload = {
     "traceId": trace_id,
-    "messageId": message_ts if message_ts and "." in message_ts and message_ts.replace(".", "").isdigit() else None,
+    "messageId": message_ts if is_slack_timestamp(message_ts) else None,
     "feedbackType": feedback_type,
     "value": feedback_value,
-    "conversationId": conversation_id,
     "source": "slack",
     "channelId": channel_id,
     "channelName": display_channel_name,
@@ -143,6 +182,10 @@ def submit_feedback_score(
     "slackPermalink": slack_permalink,
     "userId": user_id,
   }
+  if conversation_id:
+    payload["conversationId"] = conversation_id
+  if workspace_id and agent_id:
+    payload.update({"workspaceId": workspace_id, "agentId": agent_id})
   if comment:
     payload["reason"] = comment
   if user_email:
@@ -157,11 +200,12 @@ def submit_feedback_score(
     )
     if response.status_code == 200:
       data = response.json()
-      logger.info(f"Feedback API response: {data}")
-      return data.get("success", False)
+      saved = data.get("success") is True
+      suggestion_queued = saved and data.get("suggestionQueued") is True
+      return FeedbackResult(saved=saved, suggestion_queued=suggestion_queued)
     else:
-      logger.warning(f"Feedback API returned {response.status_code}: {response.text}")
-      return False
+      logger.warning("Feedback API returned HTTP {}", response.status_code)
+      return FeedbackResult()
   except Exception as e:
     logger.warning(f"Failed to call feedback API at {url}: {e}")
-    return False
+    return FeedbackResult()

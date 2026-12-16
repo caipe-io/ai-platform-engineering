@@ -810,7 +810,11 @@ export async function createPlatformChange(input: PlatformChangeInput & {
   user: PlatformUser;
   session: SessionLike;
   request?: NextRequest;
-}): Promise<PlatformProposal> {
+}, reservedChangeId?: string): Promise<PlatformProposal> {
+  // A server-side suggestion reserves its ID before insertion so a retry cannot duplicate the proposal.
+  if (reservedChangeId !== undefined && !isPlatformChangeId(reservedChangeId)) {
+    throw new ApiError("Invalid reserved proposal ID", 400);
+  }
   const { kind, operation, resourceId, reason, actor, user, session, request, cloneFromAgentId } = input;
   let changes = input.changes;
   const chatIdentity = request && platformMcpRequestIdentity(request);
@@ -920,7 +924,7 @@ export async function createPlatformChange(input: PlatformChangeInput & {
       ...(botReview.shared && { shared: true }), ...(slackButtons && { slack_buttons: true }) };
   }
   const document: PlatformChangeDocument = {
-    _id: `chg_${randomUUID()}`,
+    _id: reservedChangeId ?? `chg_${randomUUID()}`,
     kind, operation, resourceId, changes, reason, diff,
     ...(cloneFromAgentId && { cloneFromAgentId, clone_source_revision: cloneSourceRevision }),
     ...(botReview && botPreview && {

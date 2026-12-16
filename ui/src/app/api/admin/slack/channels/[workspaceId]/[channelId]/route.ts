@@ -9,6 +9,7 @@ slackChannelSubjectId,
 slackWorkspaceRef,
 } from "@/lib/rbac/slack-channel-grant-store";
 import { deleteSlackChannelAgentRoutes } from "@/lib/rbac/slack-channel-route-store";
+import { reloadSlackSuggestionRoute } from "@/lib/slack-suggestion-route.server";
 
 import { withSlackChannelRebacManageAuth } from "../../_lib";
 
@@ -95,8 +96,6 @@ interface ChannelTeamMappingDoc {
 // safely re-runnable. The reverse order could orphan access-granting tuples
 // with no UI row left to clean them up.
 //
-// Does not force a Slack bot cache reload (matching the per-route DELETE);
-// the cache expires on its TTL, or an admin can use "Reload Bot Cache".
 export const DELETE = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
   const { workspaceId, channelId } = await context.params;
   return withSlackChannelRebacManageAuth(request, async () => {
@@ -125,6 +124,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
       } as never),
     ]);
 
+    if (routesDeleted > 0) await reloadSlackSuggestionRoute(workspaceRef, channelId);
     return successResponse({
       deleted: {
         workspace_id: workspaceRef,

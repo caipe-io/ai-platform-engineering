@@ -663,6 +663,7 @@ services:
       - SCHEDULER_ADMIN_ONLY=${SCHEDULER_ADMIN_ONLY:-false}
       - SCHEDULER_URL=${SCHEDULER_URL:-http://caipe-scheduler:8080}
       - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - REPORT_PROBLEM_ENABLED=${REPORT_PROBLEM_ENABLED:-false}
       - PROVIDE_FEEDBACK_ENABLED=${PROVIDE_FEEDBACK_ENABLED:-false}
       # Dynamic Agents - set DYNAMIC_AGENTS_ENABLED=true and add dynamic-agents profile to enable Custom Agents tab
       - DYNAMIC_AGENTS_ENABLED=${DYNAMIC_AGENTS_ENABLED:-false}
@@ -955,6 +956,7 @@ services:
       - SCHEDULER_ADMIN_ONLY=${SCHEDULER_ADMIN_ONLY:-false}
       - SCHEDULER_URL=${SCHEDULER_URL:-http://caipe-scheduler:8080}
       - SCHEDULER_SERVICE_TOKEN=${SCHEDULER_SERVICE_TOKEN:-caipe-scheduler-local-token}
+      - REPORT_PROBLEM_ENABLED=${REPORT_PROBLEM_ENABLED:-false}
       - PROVIDE_FEEDBACK_ENABLED=${PROVIDE_FEEDBACK_ENABLED:-false}
       - DYNAMIC_AGENTS_ENABLED=${DYNAMIC_AGENTS_ENABLED:-false}
       - SETUP_WIZARD_ENABLED=${SETUP_WIZARD_ENABLED:-true}

@@ -7,6 +7,7 @@ import {
   WEBEX_SPACE_USABLE_OBJECT_TYPES,
 } from "@/lib/rbac/webex-space-delete";
 import { requireAvailableWebexBotPolicy } from "@/lib/webex-bot-policy";
+import { reloadWebexSuggestionRoute } from "@/lib/webex-suggestion-route.server";
 
 import { withWebexSpaceRebacManageAuth } from "../../_lib";
 
@@ -38,6 +39,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
         502,
       );
     }
+    if (deleted.routes > 0) await reloadWebexSuggestionRoute(workspaceId, spaceId, botId);
 
     return successResponse({
       deleted: {

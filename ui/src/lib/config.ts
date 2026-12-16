@@ -194,15 +194,13 @@ export interface Config {
    */
   agentProtocol: 'custom' | 'agui';
   /**
-   * Whether the "Report a Problem" button is shown in the header and feedback dialog.
-   * Enabled by default. Set REPORT_PROBLEM_ENABLED=false to disable.
-   * When ticketEnabled is also true, reports are routed to the configured ticket provider.
-   * When ticketEnabled is false, the dialog still opens but cannot create tickets.
+   * Enables standalone product reports for the platform and installed apps.
+   * Response ratings and agent corrections work independently.
    */
   reportProblemEnabled: boolean;
   /**
    * Whether the compact "Provide Feedback" shortcut is shown in the app header.
-   * Disabled by default. Set PROVIDE_FEEDBACK_ENABLED=true to enable it.
+   * Requires both REPORT_PROBLEM_ENABLED and PROVIDE_FEEDBACK_ENABLED.
    */
   provideFeedbackEnabled: boolean;
   /** Derived: true if either Jira or GitHub ticket creation is enabled */
@@ -295,7 +293,7 @@ const DEFAULT_CONFIG: Config = {
   schedulerAdminOnly: false,
   uiDebugLogging: false,
   agentProtocol: 'agui',
-  reportProblemEnabled: true,
+  reportProblemEnabled: false,
   provideFeedbackEnabled: false,
   jiraTicketEnabled: false,
   jiraTicketProject: null,
@@ -433,8 +431,8 @@ export function getServerConfig(): Config {
   const agentProtocolEnv = env('AGENT_PROTOCOL');
   const agentProtocol: 'custom' | 'agui' = agentProtocolEnv === 'custom' ? 'custom' : 'agui';
 
-  const reportProblemEnabled = env('REPORT_PROBLEM_ENABLED') !== 'false';
-  const provideFeedbackEnabled = env('PROVIDE_FEEDBACK_ENABLED') === 'true';
+  const reportProblemEnabled = env('REPORT_PROBLEM_ENABLED') === 'true';
+  const provideFeedbackEnabled = reportProblemEnabled && env('PROVIDE_FEEDBACK_ENABLED') === 'true';
   const jiraTicketEnabled = env('JIRA_TICKET_ENABLED') === 'true';
   const jiraTicketProject = env('JIRA_TICKET_PROJECT') || null;
   const jiraTicketLabel = env('JIRA_TICKET_LABEL') || 'caipe-reported';

@@ -1399,7 +1399,6 @@ export function ChatPanel({
       ...(latencyMs != null && { latencyMs }),
     });
     setConversationStreaming(conversationId, null);
-    // Store's setConversationStreaming(null) hook auto-saves after 500ms.
   }, [updateMessage, setConversationStreaming, agentName, usePanelStore]);
 
   const recoveredRuns = useRef(new Map<string, string>());
@@ -1597,23 +1596,29 @@ export function ChatPanel({
     };
     const toolCallIdToName = new Map<string, string>();
 
-    // Mark this conversation as streaming
-    setConversationStreaming(convId, {
+    const registration = {
       conversationId: convId,
       messageId: assistantMsgId,
       client: { abort: () => adapter.abort() },
       streamAdapter: adapter,
-    });
+    };
+    setConversationStreaming(convId, { ...registration, awaitingAdmission: true });
 
     const admissionIsCurrent = () => {
       const current = usePanelStore.getState().streamingConversations.get(convId);
       return current?.messageId === assistantMsgId && current.streamAdapter === adapter && !current.stopping;
     };
     const cancelPendingAdmission = () => {
+      const state = usePanelStore.getState();
+      const assistant = state.conversations.find(conversation => conversation.id === convId)
+        ?.messages.find(message => message.id === assistantMsgId);
+      if (!assistant || assistant.turnStatus === "cancelled") return;
       updateMessage(convId, assistantMsgId, { isFinal: true, turnStatus: "cancelled", isInterrupted: false });
-      const current = usePanelStore.getState().streamingConversations.get(convId);
+      const current = state.streamingConversations.get(convId);
       if (current?.messageId === assistantMsgId && current.streamAdapter === adapter) {
         setConversationStreaming(convId, null);
+      } else {
+        void state.saveMessagesToServer(convId, { assistantMessageId: assistantMsgId });
       }
     };
     let dispatched = false;
@@ -1639,6 +1644,7 @@ export function ChatPanel({
         cancelPendingAdmission();
         return;
       }
+      setConversationStreaming(convId, registration);
       dispatched = true;
       await adapter.streamMessage(
         {
@@ -2836,7 +2842,7 @@ export function ChatPanel({
                           feedback={msg.feedback}
                           onFeedbackChange={isPlatformHelper ? undefined : (feedback) => handleFeedbackChange(msg.id, feedback)}
                           isRecovering={recoveringMessageId === msg.id}
-                          conversationId={conversationId}
+                          conversationId={activeConversationId ?? undefined}
                           messageActions={messageActions}
                           userDisplayName={userDisplayName}
                           showTimestamp={showTimestamps}
@@ -3956,10 +3962,12 @@ const ChatMessage = React.memo(function ChatMessage({
                   <>
                     <div className="h-4 w-px bg-border/50" />
                     <FeedbackButton
+                      key={conversationId}
                       messageId={message.id}
                       conversationId={conversationId}
                       feedback={feedback}
                       onFeedbackChange={onFeedbackChange}
+                      disabled={isStreaming || isRecovering}
                     />
                   </>
                 )}
