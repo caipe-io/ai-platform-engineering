@@ -62,12 +62,15 @@ def test_status_and_start_only_allow_authenticated_org_admin_during_maintenance(
 def test_migration_only_allows_legacy_drain(api) -> None:
   client, _, authorize, runner = api
   for action in ["drain", "pause", "resume"]:
-    assert client.post(PATH, json={"action": action}).status_code == 401
+    response = client.post(PATH, json={"action": action})
+    assert response.status_code == 401
   authorize.assert_not_awaited()
-  assert client.post(PATH, headers=HEADERS, json={"action": "drain"}).status_code == 202
+  response = client.post(PATH, headers=HEADERS, json={"action": "drain"})
+  assert response.status_code == 202
   runner.start.assert_awaited_once_with("primary", drain=True)
   for action in ["pause", "resume"]:
-    assert client.post(PATH, headers=HEADERS, json={"action": action}).status_code == 422
+    response = client.post(PATH, headers=HEADERS, json={"action": action})
+    assert response.status_code == 422
 
 
 def test_legacy_drain_rejects_other_clients_and_changed_data(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -320,16 +323,21 @@ def test_stop_is_admin_only_and_targets_a_specific_run(api) -> None:
   run_id = uuid4().hex
   runner.stop.return_value = {"state": "running", "run_id": run_id, "stopping": True, "writes_paused": True}
   body = {"action": "stop", "run_id": run_id}
-  assert client.post(PATH, json=body).status_code == 401
-  assert client.post(PATH, headers=HEADERS, json={**body, "run_id": {"$ne": None}}).status_code == 422
+  response = client.post(PATH, json=body)
+  assert response.status_code == 401
+  response = client.post(PATH, headers=HEADERS, json={**body, "run_id": {"$ne": None}})
+  assert response.status_code == 422
   authorize.return_value = False
-  assert client.post(PATH, headers=HEADERS, json=body).status_code == 403
+  response = client.post(PATH, headers=HEADERS, json=body)
+  assert response.status_code == 403
   runner.stop.assert_not_awaited()
   authorize.return_value = True
-  assert client.post(PATH, headers=HEADERS, json=body).status_code == 202
+  response = client.post(PATH, headers=HEADERS, json=body)
+  assert response.status_code == 202
   runner.stop.assert_awaited_once_with(run_id, "primary")
   runner.stop.return_value["run_id"] = uuid4().hex
-  assert client.post(PATH, headers=HEADERS, json=body).status_code == 409
+  response = client.post(PATH, headers=HEADERS, json=body)
+  assert response.status_code == 409
 
 
 def test_stop_at_list_checkpoint_and_resume_without_skipping_incomplete_record() -> None:

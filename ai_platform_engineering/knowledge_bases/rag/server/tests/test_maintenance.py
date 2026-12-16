@@ -37,18 +37,22 @@ def api(monkeypatch: pytest.MonkeyPatch):
 def test_requires_human_org_and_reserved_team_admin(api) -> None:
   client, user, org, team, storage = api
   assert client.get(PATH).status_code == 401
-  assert client.post(PATH, json=PAUSE).status_code == 401
+  response = client.post(PATH, json=PAUSE)
+  assert response.status_code == 401
   org.return_value = False
-  assert client.post(PATH, headers=HEADERS, json=PAUSE).status_code == 403
+  response = client.post(PATH, headers=HEADERS, json=PAUSE)
+  assert response.status_code == 403
   team.assert_not_awaited()
   org.return_value = True
   team.return_value = False
   assert client.get(PATH, headers=HEADERS).status_code == 403
   team.assert_awaited_once_with(user, "admin", "team", "super-admins")
   for body in [PAUSE, {"action": "resume", "pause_id": uuid4().hex}]:
-    assert client.post(PATH, headers=HEADERS, json=body).status_code == 403
+    response = client.post(PATH, headers=HEADERS, json=body)
+    assert response.status_code == 403
   team.side_effect = RuntimeError("private")
-  assert client.post(PATH, headers=HEADERS, json=PAUSE).status_code == 503
+  response = client.post(PATH, headers=HEADERS, json=PAUSE)
+  assert response.status_code == 503
   storage.maintenance_status.assert_not_awaited()
   storage.set_paused.assert_not_awaited()
 
@@ -56,11 +60,13 @@ def test_requires_human_org_and_reserved_team_admin(api) -> None:
 def test_rejects_deployment_pause_and_unverified_import(api, monkeypatch: pytest.MonkeyPatch) -> None:
   client, _, _, _, storage = api
   monkeypatch.setenv("RAG_WRITES_PAUSED", "true")
-  assert client.post(PATH, headers=HEADERS, json=PAUSE).status_code == 409
+  response = client.post(PATH, headers=HEADERS, json=PAUSE)
+  assert response.status_code == 409
   monkeypatch.delenv("RAG_WRITES_PAUSED")
   storage.migration_writes_blocked = True
   assert client.get(PATH, headers=HEADERS).status_code == 409
-  assert client.post(PATH, headers=HEADERS, json=PAUSE).status_code == 409
+  response = client.post(PATH, headers=HEADERS, json=PAUSE)
+  assert response.status_code == 409
   storage.set_paused.assert_not_awaited()
 
 
@@ -71,15 +77,19 @@ def test_super_admin_can_pause_and_resume_only_matching_pause(api) -> None:
   assert response.json() == {"paused": False}
   assert response.headers["Cache-Control"] == "no-store"
   for body in [{"action": "resume"}, {"action": "resume", "pause_id": {"$ne": None}}, {"action": "drain"}]:
-    assert client.post(PATH, headers=HEADERS, json=body).status_code == 422
+    response = client.post(PATH, headers=HEADERS, json=body)
+    assert response.status_code == 422
   storage.set_paused.assert_not_awaited()
   storage.maintenance_status.return_value = {"paused": True, "pause_id": pause_id}
-  assert client.post(PATH, headers=HEADERS, json=PAUSE).json() == storage.maintenance_status.return_value
+  response = client.post(PATH, headers=HEADERS, json=PAUSE)
+  assert response.json() == storage.maintenance_status.return_value
   storage.set_paused.assert_awaited_once_with(True, "primary", None)
   resume = {"action": "resume", "pause_id": pause_id}
   storage.set_paused.return_value = False
-  assert client.post(PATH, headers=HEADERS, json=resume).status_code == 409
+  response = client.post(PATH, headers=HEADERS, json=resume)
+  assert response.status_code == 409
   storage.set_paused.return_value = True
   storage.maintenance_status.return_value = {"paused": False}
-  assert client.post(PATH, headers=HEADERS, json=resume).json() == {"paused": False}
+  response = client.post(PATH, headers=HEADERS, json=resume)
+  assert response.json() == {"paused": False}
   storage.set_paused.assert_awaited_with(False, "primary", pause_id)

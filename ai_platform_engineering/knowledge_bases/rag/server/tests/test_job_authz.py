@@ -395,11 +395,16 @@ def test_runtime_pause_blocks_new_mutations_but_allows_existing_worker_to_finish
     _wire.get_job.return_value = _job()
     _wire.upsert_job.return_value = True
     restapi.redis_client.admit_writer = lambda: nullcontext(False)
-    assert client.post("/v1/datasource").status_code == 503
-    assert client.post("/v1/datasources/cleanup", headers=INGESTOR_HEADERS).status_code == 503
-    assert client.delete("/v1/datasource", headers=INGESTOR_HEADERS).status_code == 503
-    assert client.post("/v1/job/job-1/terminate", headers=INGESTOR_HEADERS).status_code == 503
-    assert client.patch("/v1/job/job-1", headers=INGESTOR_HEADERS).status_code == 200
+    response = client.post("/v1/datasource")
+    assert response.status_code == 503
+    response = client.post("/v1/datasources/cleanup", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.delete("/v1/datasource", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.post("/v1/job/job-1/terminate", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.patch("/v1/job/job-1", headers=INGESTOR_HEADERS)
+    assert response.status_code == 200
     restapi.redis_client.assert_claim.assert_awaited_once_with("primary-ds", "example-token")
     ping = client.post("/v1/ingestor/heartbeat", json={"ingestor_name": "primary", "ingestor_type": "example"})
     assert ping.status_code == 200
@@ -409,6 +414,8 @@ def test_runtime_pause_blocks_new_mutations_but_allows_existing_worker_to_finish
 def test_runtime_pause_preserves_search_validation_and_blocks_mixed_tool_endpoints(client, _wire):
     restapi.redis_client.admit_writer = lambda: nullcontext(False)
     for path in ["/v1/query", "/v1/graph/explore/data/entity/neighborhood", "/v1/graph/explore/ontology/entity/neighborhood"]:
-        assert client.post(path, json={}).status_code == 422
+        response = client.post(path, json={})
+        assert response.status_code == 422
     for path in ["/mcp", "/v1/mcp/invoke"]:
-        assert client.post(path, json={}).status_code == 503
+        response = client.post(path, json={})
+        assert response.status_code == 503
