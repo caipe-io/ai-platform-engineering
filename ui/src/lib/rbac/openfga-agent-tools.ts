@@ -19,48 +19,22 @@ export interface AgentToolTupleDiffInput {
   ownerSubject?: string | null;
   organizationId?: string | null;
   /**
-   * Live routes must supply the owner team so members receive `can_use`
-   * and admins receive `can_manage`. The legacy migration may omit it
-   * to skip team grants.
+   * Members of the owner team can use and manage the agent.
+   * Global agents may omit the owner team.
    */
   ownerTeamSlug?: string | null;
   /**
-   * Optional: the previous owner-team slug recorded on the agent before
-   * this reconcile call. When provided and different from `ownerTeamSlug`,
-   * we emit deletes for the stale `team:<slug>#member → agent#user` and
-   * `team:<slug>#admin → agent#manager` tuples so owner-team transitions
-   * (or migrations from a legacy team-less agent to a real team) do not
-   * leave residue.
-   *
-   * Pass `undefined` for fresh creates (no previous state) and pass the
-   * old value on updates. Idempotent: passing the same slug as
-   * `ownerTeamSlug` is a no-op for the team tuples.
+   * Supply the previous owner on transfer to revoke management access
+   * even when the former owner remains a shared team.
    */
   previousOwnerTeamSlug?: string | null;
   /**
-   * Additional team slugs the agent is explicitly shared with (the
-   * "Share with Teams" multi-select on the Agent editor — distinct from
-   * the single owner team). Each entry produces the same two-tuple
-   * inheritance pair as the owner team:
-   *
-   *   team:<slug>#member user agent:<id>     (can_use → chat and discover in admin list)
-   *   team:<slug>#admin  manager agent:<id>  (can_manage → edit/disable/delete the agent)
-   *
-   * Empty array or `undefined` means "no additional shared teams"; the
-   * owner-team tuples are still written. Slugs that match the owner team
-   * are deduplicated. Invalid slugs are silently skipped.
+   * Sharing with another team grants use only, even to that team's admins.
+   * Listing the owner team here does not change its management rights.
    */
   nextSharedTeamSlugs?: readonly string[] | null;
   /**
-   * Optional: the previous shared-team slugs recorded on the agent before
-   * this reconcile call. Slugs that appear here but NOT in
-   * `nextSharedTeamSlugs` are emitted as deletes so removing a team from
-   * the multi-select genuinely revokes access (instead of the current
-   * silent Mongo-only behaviour where the team kept its grant forever).
-   *
-   * Pass `undefined` (or `[]`) for fresh creates. Pass the previously
-   * persisted set on updates so the diff is symmetric with
-   * `previousOwnerTeamSlug`.
+   * Supply the previous shared teams on update so removed teams lose access.
    */
   previousSharedTeamSlugs?: readonly string[] | null;
   /**
@@ -174,15 +148,8 @@ export function buildAgentRelationshipTupleDiff(input: AgentToolTupleDiffInput):
       object: `agent:${input.agentId}`,
     });
   }
-  // Owner-team + shared-team grants are delegated to the shared
-  // `buildTeamGrantTuples` primitive. All
-  // team members receive `user` (can_use / discover). Owner team members
-  // additionally receive `manager` (full can_manage access per CAIPE policy).
-  // Shared teams are use-only: `buildTeamGrantTuples` also writes an
-  // `#admin manager` grant for every effective team (owner + shared), so we
-  // drop that write for teams that are shared-only (not the owner) below —
-  // sharing an agent with a team must never grant manage rights, even to
-  // that team's admins.
+  // The shared helper grants management to every team's admins. Only the
+  // owner team gets management rights through an agent's team grants.
   const agentObject = `agent:${input.agentId}`;
   const teamGrants = buildTeamGrantTuples({
     object: agentObject,
@@ -199,11 +166,8 @@ export function buildAgentRelationshipTupleDiff(input: AgentToolTupleDiffInput):
   writes.push(...teamGrants.writes.filter((tuple) => !isSharedOnlyAdminManagerTuple(tuple)));
   deletes.push(...teamGrants.deletes);
 
-  // Explicitly revoke stale `#admin manager` grants for every currently (or
-  // previously) shared, non-owner team — covers teams shared before this
-  // fix shipped, and owner-team-demoted-to-shared transitions, neither of
-  // which `buildTeamGrantTuples` would otherwise clean up since the team
-  // stays in the effective set.
+  // A former owner can remain in the shared set, so the membership diff
+  // alone cannot revoke all stale admin grants.
   const sharedAdminManagerRevokeSlugs = new Set<string>();
   for (const slug of [...(input.nextSharedTeamSlugs ?? []), ...(input.previousSharedTeamSlugs ?? [])]) {
     if (isValidOpenFgaId(slug) && slug !== input.ownerTeamSlug) {

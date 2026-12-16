@@ -74,8 +74,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Allow unscanned skills when the optional scanner is absent. Flagged skills
-# still require an override. Use strict mode to require explicit clearance.
+# SKILL_SCANNER_GATE defaults to warn, which allows unscanned skills.
+# Flagged skills require an active admin override in warn mode.
+# Strict mode is intended to allow only passed skills.
 _DEFAULT_GATE = "warn"
 
 

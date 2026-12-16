@@ -1,6 +1,7 @@
 /**
- * Every agent needs an owner team. Normalize legacy `private` visibility to
- * `team` and return a structured warning for clients sending the old value.
+ * The create route resolves a team-visible agent's owner by slug or MongoDB
+ * ID. Platform admins can create global agents without an owner team.
+ * Legacy `private` visibility maps to `team`.
  */
 
 import type {
@@ -70,15 +71,8 @@ export interface AgentOwnershipValidationResult {
 }
 
 /**
- * Enforce the post-private-removal contract:
- *
- *   - Visibility must be `'team'` or `'global'`. (`'private'` is rejected
- *     before this point by `normalizeLegacyVisibility`, which coerces; if
- *     anything still slips through, we reject here.)
- *   - Every agent must have an `ownerTeamSlug`. `ownerTeamId` is a
- *     belt-and-suspenders pairing — required only when the slug is
- *     present (the slug is the source of truth for OpenFGA tuples; the
- *     id is for Mongo joins).
+ * This validator requires a resolved owner slug for either visibility.
+ * The create route handles ID lookup and ownerless global agents separately.
  */
 export function validateAgentOwnership(
   input: AgentOwnershipValidationInput,
@@ -105,11 +99,8 @@ export function validateAgentOwnership(
 }
 
 /**
- * Compute the `owner_team_slug` that should be persisted on the agent
- * doc, given the (already-normalized) request body and the existing doc
- * (for PUT). Returns `null` only for legacy migration paths — POST/PUT
- * routes should treat `null` as a hard error and reject via
- * `validateAgentOwnership`.
+ * Prefer the requested slug and fall back to the stored slug. A missing
+ * slug can be valid for a global agent.
  */
 export function resolveOwnerTeamSlug(
   body: Pick<Record<string, unknown>, "owner_team_slug">,

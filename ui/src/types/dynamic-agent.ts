@@ -11,11 +11,10 @@ export type TransportType = "stdio" | "sse" | "http";
 /**
  * Visibility of a dynamic agent.
  *
- *   - `team`:   the owner team's members get `can_use`; the owner team's
- *               admins get `can_manage`. Additional teams in
- *               `shared_with_teams` get `can_use`.
- *   - `global`: everyone gets `can_use` (via `user:* user agent:<id>`).
- *               The owner team's admins still manage the agent.
+ *   - `team`: members of the owner team can use and manage the agent.
+ *     Sharing with other teams grants use only, including for their admins.
+ *   - `global`: all authenticated users can use the agent. If it has an
+ *     owner team, that team's members can also manage it.
  *
  * Legacy `private` visibility maps to `team` on read. The admin reconciliation
  * migration persists that conversion.
@@ -487,8 +486,9 @@ export interface DynamicAgentConfig {
   owner_id: string;
   owner_subject?: string;
   /**
-   * The BFF requires an owner slug and its matching MongoDB ID on writes.
-   * Optional fields allow the reader to identify incomplete legacy records.
+   * Creating a team-visible agent requires an owner team by slug or MongoDB
+   * ID. The BFF stores both after resolving the team. Platform admins can
+   * create global agents without an owner team.
    */
   owner_team_slug?: string;
   owner_team_id?: string;
@@ -548,7 +548,7 @@ export interface DynamicAgentConfigCreate {
   /** Accepts legacy `'private'` for back-compat; the BFF coerces it to `'team'`. */
   visibility?: LegacyVisibilityType;
   shared_with_teams?: string[];
-  /** Required for the new contract. */
+  /** For team visibility, supply either the owner team's slug or its MongoDB ID. */
   owner_team_slug?: string;
   owner_team_id?: string;
   subagents?: SubAgentRef[];

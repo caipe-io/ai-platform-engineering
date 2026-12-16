@@ -136,7 +136,8 @@ function normalizeKnowledgeIds(value: unknown): string[] {
   );
 }
 
-// All agents need an owner team, including personal agents on single-member teams.
+// The editor sends the selected team's slug for team visibility. Platform
+// admins can create a global agent without selecting an owner team.
 const VISIBILITY_OPTIONS: {
   value: VisibilityType;
   label: string;
