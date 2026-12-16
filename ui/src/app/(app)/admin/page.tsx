@@ -15,6 +15,7 @@ import { ActiveTeamsCard } from "@/components/admin/insights/ActiveTeamsCard";
 import { InsightsSourcePicker, type InsightsSource } from "@/components/admin/insights/InsightsSourcePicker";
 import { AutonomousTeamAccessPanel } from "@/components/admin/autonomous/AutonomousTeamAccessPanel";
 import { ReviewConfigsTab } from "@/components/admin/settings/ReviewConfigsTab";
+import { SeasonalThemeSettings } from "@/components/admin/settings/SeasonalThemeSettings";
 import { CaipeTourSettings } from "@/components/admin/settings/CaipeTourSettings";
 import { SetupWizardSettings } from "@/components/admin/settings/SetupWizard";
 import {
@@ -1654,6 +1655,7 @@ function AdminPage() {
               {tabGateValues.platform_settings && (
                 <TabsContent value="defaults" className="space-y-4">
                   <PlatformDefaultsSettings readOnly={isSimulationActive} />
+                  <SeasonalThemeSettings readOnly={isSimulationActive} />
                   <ConnectionGuidanceSettings readOnly={isSimulationActive} />
                 </TabsContent>
               )}

@@ -22,6 +22,7 @@ jest.mock("@/lib/api-middleware", () => {
   }
   return {
     ApiError,
+    successResponse: (data: unknown) => Response.json({ success: true, data }),
     withAuth: (...args: unknown[]) => mockWithAuth(...args),
     // Plain passthrough — pre-existing tests assert via `.rejects.toThrow`,
     // and the new ack-rejection test catches the error explicitly below.
@@ -77,6 +78,61 @@ describe("admin platform-config route", () => {
     mockRequireAdmin.mockResolvedValue(undefined);
     mockRequireResourcePermission.mockResolvedValue(undefined);
     mockWriteOpenFgaTuples.mockResolvedValue({ enabled: true, writes: 1, deletes: 0 });
+  });
+
+  it("defaults to off and saves the selected event and display default", async () => {
+    const { GET, PATCH } = await import("../route");
+    const col = { findOne: jest.fn().mockResolvedValue({}), updateOne: jest.fn().mockResolvedValue({ acknowledged: true }) };
+    mockGetCollection.mockResolvedValue(col);
+    expect((await (await GET(request("/api/admin/platform-config"))).json()).data).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" });
+    const response = await PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme: "holidays", seasonal_theme_default_on: true }) }));
+    expect((await response.json()).data).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({ seasonal_theme: "holidays", seasonal_theme_default_on: true, updated_by: "admin@example.com", updated_at: expect.any(Date) });
+  });
+
+  it("saves a supported snow style without modifying the event or user default", async () => {
+    const { GET, PATCH } = await import("../route");
+    const col = {
+      findOne: jest.fn().mockResolvedValue({ seasonal_snow_style: "light" }),
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+    };
+    mockGetCollection.mockResolvedValue(col);
+    const response = await PATCH(request("/api/admin/platform-config", {
+      method: "PATCH",
+      body: JSON.stringify({ seasonal_snow_style: "light" }),
+    }));
+    expect((await response.json()).data).toEqual({ seasonal_snow_style: "light" });
+    expect(col.updateOne.mock.calls[0][1].$set).toEqual({
+      seasonal_snow_style: "light", updated_by: "admin@example.com", updated_at: expect.any(Date),
+    });
+    expect((await (await GET(request("/api/admin/platform-config"))).json()).data.seasonal_snow_style).toBe("light");
+  });
+
+  it("rejects an unsupported snow style before writing", async () => {
+    const { PATCH } = await import("../route");
+    await expect(PATCH(request("/api/admin/platform-config", {
+      method: "PATCH",
+      body: JSON.stringify({ seasonal_snow_style: { $ne: "light" } }),
+    }))).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockGetCollection).not.toHaveBeenCalled();
+  });
+
+  it("serves the configured snow style to the shell and hides a retired theme", async () => {
+    const { GET } = await import("@/app/api/platform/features/route");
+    const col = { findOne: jest.fn()
+      .mockResolvedValueOnce({ seasonal_theme: "holidays", seasonal_theme_default_on: true, seasonal_snow_style: "light" })
+      .mockResolvedValueOnce({ seasonal_theme: "halloween", seasonal_theme_default_on: true }) };
+    mockGetCollection.mockResolvedValue(col);
+    const read = async () => (await (await GET(request("/api/platform/features"))).json()).data;
+    expect(await read()).toMatchObject({ seasonal_theme: "holidays", seasonal_theme_default_on: true, seasonal_snow_style: "light" });
+    expect(await read()).toMatchObject({ seasonal_theme: "off", seasonal_theme_default_on: false, seasonal_snow_style: "snowflakes" });
+    expect(col.findOne).toHaveBeenCalledWith({ _id: "platform_settings" });
+  });
+
+  it.each(["automatic", "christmas", "celebration", "halloween", "tropical"])("rejects unsupported seasonal event %s", async (seasonal_theme) => {
+    const { PATCH } = await import("../route");
+    await expect(PATCH(request("/api/admin/platform-config", { method: "PATCH", body: JSON.stringify({ seasonal_theme }) }))).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockGetCollection).not.toHaveBeenCalled();
   });
 
   it("changes the runtime switch without overwriting selected tours", async () => {
