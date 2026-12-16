@@ -838,7 +838,7 @@ describe("Slack channel ReBAC APIs", () => {
     });
   });
 
-  it("reports Slack runtime diagnostics for tuple-backed routes and stale metadata", async () => {
+  it.each(["OPENFGA_READ_FAILED", "EXAMPLE_RUNTIME_ERROR"])("reports stale route metadata with a %s audit event", async (reasonCode) => {
     mockReadOpenFgaTuples.mockResolvedValue({
       tuples: [
         {
@@ -877,8 +877,8 @@ describe("Slack channel ReBAC APIs", () => {
         outcome: "error",
         action: "slack.route",
         resource_ref: `slack_channel:${workspaceAlias}--${channelId}`,
-        reason_code: "OPENFGA_READ_FAILED",
-        message: "OpenFGA tuple read failed",
+        reason_code: reasonCode,
+        message: "Example runtime error",
         ts: "2026-05-18T07:50:00.000Z",
       },
     ]);
@@ -907,9 +907,7 @@ describe("Slack channel ReBAC APIs", () => {
           route_metadata: true,
         }),
       ],
-      last_runtime_error: expect.objectContaining({
-        reason_code: "OPENFGA_READ_FAILED",
-      }),
+      last_runtime_error: expect.objectContaining({ reason_code: reasonCode }),
     });
     expect(body.data.warnings).toEqual(
       expect.arrayContaining([
@@ -921,8 +919,8 @@ describe("Slack channel ReBAC APIs", () => {
     );
   });
 
-  it("reports OpenFGA read failures in Slack runtime diagnostics", async () => {
-    mockReadOpenFgaTuples.mockRejectedValue(new Error("OpenFGA tuple read failed: 400"));
+  it.each(["OpenFGA tuple read failed: 400", ""])("keeps the Slack bot failure when only the admin read recovers (%j)", async (message) => {
+    mockReadOpenFgaTuples.mockRejectedValue(new Error(message));
     mockCollections.slack_channel_agent_routes = createMockCollection([
       {
         workspace_id: workspaceAlias,
@@ -934,22 +932,56 @@ describe("Slack channel ReBAC APIs", () => {
         users: { enabled: true, listen: "mention" },
       },
     ]);
+    const runtimeError = {
+      reason_code: "OPENFGA_READ_FAILED",
+      message: "OpenFGA tuple read failed",
+      ts: new Date().toISOString(),
+    };
+    const subject = `slack_channel:${workspaceAlias}--${channelId}`;
+    mockAuditQuery.mockResolvedValue([{ ...runtimeError, resource_ref: subject }]);
     const { GET } = await import("../[workspaceId]/[channelId]/diagnostics/route");
-
-    const response = await GET(
+    const { GET: listChannels } = await import("../route");
+    const checkDiagnostics = () => GET(
       request(`/api/admin/slack/channels/${workspaceId}/${channelId}/diagnostics`),
       { params: Promise.resolve({ workspaceId, channelId }) }
     );
+
+    const response = await checkDiagnostics();
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(body.data.openfga).toMatchObject({
       reachable: false,
-      error: "OpenFGA tuple read failed: 400",
+      error: message || "OpenFGA tuple read failed",
     });
     expect(body.data.warnings).toEqual(
-      expect.arrayContaining([expect.stringMatching(/Slack bot could not reach the authorization service/i)])
+      expect.arrayContaining([expect.stringMatching(/Admin service could not reach the authorization service/i)])
     );
+    expect(body.data.last_runtime_error).toMatchObject(runtimeError);
+
+    mockReadOpenFgaTuples.mockResolvedValue({
+      tuples: [{ key: { user: subject, relation: "user", object: "agent:incident-agent" } }],
+    });
+    const recovered = await checkDiagnostics();
+    expect(recovered.status).toBe(200);
+    const { data: diagnostics } = await recovered.json();
+    expect(diagnostics).toMatchObject({
+      openfga: { reachable: true, tuple_count: 1 },
+      warnings: [],
+      last_runtime_error: runtimeError,
+    });
+    expect(diagnostics.openfga).not.toHaveProperty("error");
+
+    const list = await listChannels(request("/api/admin/slack/channels?health=1"));
+    expect(list.status).toBe(200);
+    const { data: { channels } } = await list.json();
+    expect(channels).toEqual([expect.objectContaining({
+      channel_id: channelId,
+      health: expect.objectContaining({
+        openfga_reachable: diagnostics.openfga.reachable,
+        warnings_count: diagnostics.warnings.length,
+      }),
+    })]);
   });
 
   it("deletes Slack agent associations from OpenFGA and dependent Mongo route metadata", async () => {
