@@ -16,8 +16,6 @@ sidebar_position: 3
 | `SSO_ENABLED` | No | Enable SSO flow |
 | `SKIP_AUTH` | No | Local development auth bypass |
 | `RAG_SERVER_URL` | No | RAG backend URL |
-| `RAG_ADMIN_SERVER_URL` | No | HTTPS base URL for RAG migration and maintenance when ingestion uses a different endpoint |
-| `RAG_ADMIN_MTLS_ORIGIN` | No | Exact HTTP origin of the shared RAG endpoint after verifying strict mesh mTLS. Leave unset when using an HTTPS admin endpoint. |
 
 ## Local Development
 
