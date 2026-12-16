@@ -146,12 +146,28 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
 
 ### Wire it up
 
-1. Run the server where the dynamic-agents service can reach it (container, pod, or compose service).
-2. Register it as an MCP server with `transport: http` and its `endpoint`.
-3. Add it to the agent's `allowed_tools`, as `server_id -> [tool names]`.
-4. Add the skill to the agent's `skills`.
+1. **Run the server** where the dynamic-agents service can reach it.
+   - Set `MCP_HOST=0.0.0.0`. The default `127.0.0.1` is not reachable from another container.
+   - Install `fastmcp==3.4.10` in the image.
+   - Put it on the same network as dynamic-agents (compose network, or a Kubernetes service).
+2. **Register it**: Agents → MCP Servers → Add Server → Custom / Blank form.
+   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp`.
+   - The API names are `transport: http` and `endpoint`.
+   - The id is generated as `mcp-<slug>` from the display name.
+   - With AgentGateway configured, the stored endpoint becomes `<gateway>/mcp/<id>` and your URL is the gateway's target (`build_mcp_connections` in `services/mcp_client.py`).
+3. **Create the skill**: the skill editor is a three-step wizard (Overview, Skill content, Tools). Paste the `SKILL.md` above as the content.
+4. **Create the agent**: a six-step wizard (Basic Info, Instructions, Tools, Knowledge, Skills, Advanced).
+   - Tools → MCP Tool Access: tick the server. The UI probes it first.
+   - Skills: attach the skill.
+   - Stored as `allowed_tools: {"<server id>": ["resolve_host"]}` and `skills`.
+   - Basic Info → LLM Model: pick a model your deployment can reach. If the model call fails, the tool loads but the response is interrupted.
+5. **Chat** with the agent and ask it to resolve a hostname. Expect one tool call, then the addresses: `example.com resolves to: ...`. The dynamic-agents log shows the call as `Tool call: tool=<server id>_resolve_host ... status=success`.
 
 Typed inputs come from the Python signature; the result is the returned dict.
+
+:::caution Access
+The Add Server form has no visibility or team field, so a server registered in the UI is owner-private. Where private resources are enforced, the platform's authorization layer can deny it, and the agent loads no tools from it (`MCP tool access denied`, or `loaded 0 tools from 0/1 MCP servers` in the dynamic-agents log). If that happens, check the server's access grants with your administrator before debugging the wrapper.
+:::
 
 ## Runtime boundaries
 
