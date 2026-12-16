@@ -8,6 +8,7 @@ import { getConfig } from "@/lib/config";
 import { submitFeedback, type FeedbackRequest } from "@/lib/langfuse";
 import { getStorageMode } from "@/lib/storage-config";
 import { cn } from "@/lib/utils";
+import { DISLIKE_REASONS } from "@/types/agent-suggestion";
 import { Loader2, ThumbsDown, ThumbsUp } from "lucide-react";
 import { type MouseEvent, useId, useRef, useState } from "react";
 
@@ -34,7 +35,6 @@ interface FeedbackButtonProps {
 }
 
 const LIKE_REASONS = ["Very Helpful", "Accurate", "Simplified My Task", "Other"];
-const DISLIKE_REASONS = ["Inaccurate", "Poorly Formatted", "Incomplete", "Off-topic", "Other"];
 const MAX_CORRECTION_LENGTH = 3000;
 const SUBMIT_ERROR = "Could not submit feedback. Please try again.";
 
@@ -279,7 +279,7 @@ export function FeedbackButton({
                 void submitRating({
                   feedbackType: "dislike",
                   reason: negativeReason || "Other",
-                  additionalFeedback: correctionText || undefined,
+                  additionalFeedback: canRouteCorrection ? undefined : correctionText || undefined,
                   ...(canRouteCorrection && correctionText && { correctionText }),
                 });
               }}

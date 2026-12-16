@@ -149,7 +149,7 @@ it("queues a written correction without requiring a reason", async () => {
     feedbackType: "dislike",
     reason: "Other",
     conversationId: "conversation-1",
-    additionalFeedback: "Use the default region.",
+    additionalFeedback: undefined,
     correctionText: "Use the default region.",
   });
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -184,7 +184,7 @@ it("keeps the correction when changing categories and retries queueing without l
   expect(await screen.findByRole("status")).toHaveTextContent("Feedback saved. The correction couldn’t be queued for review.");
   expect(mockSubmitFeedback).toHaveBeenCalledWith(expect.objectContaining({
     reason: "Incomplete",
-    additionalFeedback: "Add the missing step.",
+    additionalFeedback: undefined,
     correctionText: "Add the missing step.",
   }));
   fireEvent.keyDown(correctionInput(), { key: "Escape" });

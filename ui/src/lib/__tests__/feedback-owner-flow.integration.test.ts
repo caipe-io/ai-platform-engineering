@@ -129,6 +129,8 @@ run("Chat suggestion lifecycle with MongoDB", () => {
     const correction = { correctionText: "Always include units.", additionalFeedback: "Always include units." };
     expect(await (await rate(correction)).json()).toMatchObject({ success: true, suggestionQueued: true });
     await rate(correction);
+    expect(await mockDb.collection("feedback").countDocuments({ comment: /Always include units/ })).toBe(0);
+    expect(await mockDb.collection("agent_suggestions").countDocuments({ correction: correction.correctionText })).toBe(1);
     const { item, endpoint } = await readNotification();
     expect(item.source).toBe("web");
     expect(item.channelId).toBeUndefined();

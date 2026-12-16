@@ -1,3 +1,4 @@
+export const DISLIKE_REASONS = ["Inaccurate", "Poorly Formatted", "Incomplete", "Off-topic", "Other"];
 export const AGENT_SUGGESTIONS_PATH = "/dynamic-agents/suggestions";
 export const AGENT_SUGGESTIONS_API = "/api/dynamic-agents/suggestions";
 export const AGENT_SUGGESTION_INSTRUCTION_MAX_LENGTH = 1_000;

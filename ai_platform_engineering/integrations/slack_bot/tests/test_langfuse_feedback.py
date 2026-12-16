@@ -7,7 +7,24 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ai_platform_engineering.integrations.slack_bot.utils.scoring import submit_feedback_score
+from ai_platform_engineering.integrations.slack_bot.utils.oauth2_client import OAuth2ClientCredentials
 from ai_platform_engineering.integrations.slack_bot.utils.session_manager import SessionManager
+
+
+@pytest.mark.parametrize("status", [307, 308, 401])
+@patch("ai_platform_engineering.integrations.slack_bot.utils.oauth2_client.requests.post")
+def test_token_grant_rejects_redirects_and_keeps_response_private(mock_post: MagicMock, status: int) -> None:
+  client = OAuth2ClientCredentials("https://identity.example.test/token", "example-bot", "example-secret")
+  response = mock_post.return_value
+  response.status_code = status
+  response.ok = status < 400
+  response.text = "example-private-marker"
+  response.json.return_value = {"access_token": "untrusted"}
+  with pytest.raises(RuntimeError, match=f"HTTP {status}$") as error:
+    client.get_access_token()
+  assert "example-private-marker" not in str(error.value)
+  assert mock_post.call_args.kwargs["allow_redirects"] is False
+  response.json.assert_not_called()
 
 
 class TestScoringUtility:
@@ -102,6 +119,7 @@ class TestScoringUtility:
     monkeypatch.setenv("KEYCLOAK_BOT_CLIENT_SECRET", "example-secret")
     monkeypatch.setenv("SLACK_INTEGRATION_ENABLE_AUTH", "false")
     token_response, feedback_response = MagicMock(), MagicMock()
+    token_response.status_code = 200
     token_response.json.return_value = {"access_token": "example-bot-token"}
     feedback_response.status_code = 200
     feedback_response.json.return_value = {"success": True, "suggestionQueued": True}
@@ -125,6 +143,7 @@ class TestScoringUtility:
     service_credential.assert_not_called()
     token_request, feedback_request = mock_post.call_args_list
     assert token_request.args == ("https://identity.example.com/realms/example/protocol/openid-connect/token",)
+    assert token_request.kwargs["allow_redirects"] is False
     assert token_request.kwargs["data"] == {
       "grant_type": "client_credentials",
       "client_id": "example-bot",

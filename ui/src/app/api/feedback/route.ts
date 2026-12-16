@@ -13,6 +13,8 @@ import { DEV_AUTH_SUBJECT } from "@/lib/auth/dev-auth-provider";
 import { opaqueSecretDigest } from "@/lib/auth/opaque-secret";
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { queueFeedbackSuggestion, resolveSlackFeedback, resolveWebCorrection, resolveWebexFeedback } from "@/lib/feedback-suggestions.server";
+import { redactPlatformText } from "@/lib/platform-resource-state.server";
+import { DISLIKE_REASONS } from "@/types/agent-suggestion";
 import { isSlackConnector } from "@/lib/slack-connector.server";
 import { Langfuse } from "langfuse";
 import { ObjectId } from "mongodb";
@@ -65,7 +67,7 @@ interface FeedbackRequest {
   reason?: string;
   additionalFeedback?: string;
   conversationId?: string;
-  /** Only the quick rating supplies correction text. Ticket descriptions remain separate. */
+  /** Private review text stays separate from general rating comments. */
   correctionText?: string;
   source?: "web" | "slack" | "webex";
   botId?: string;
@@ -117,6 +119,19 @@ function allowsLegacySlackRequest(request: NextRequest, rejection: NextResponse)
     && !request.headers.has("sec-fetch-site");
 }
 
+// Older browser clients also copy the correction into additionalFeedback.
+// Keep free text out of ratings even when no suggestion can be queued.
+function ratingComment(body: FeedbackRequest, source: FeedbackRequest["source"]): string | null {
+  if (source === "web" && body.correctionText) {
+    return body.reason && DISLIKE_REASONS.includes(body.reason) ? body.reason : null;
+  }
+  if (source === "webex" || (source === "slack" && (body.workspaceId || body.value === "thread_correction"))) {
+    return null;
+  }
+  const text = [body.reason, body.additionalFeedback].filter(Boolean).join(": ");
+  return text ? redactPlatformText(text) : null;
+}
+
 /**
  * POST /api/feedback
  * Submit user feedback for a message — writes to MongoDB + Langfuse
@@ -131,7 +146,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (caller && !caller.slack) await requireRbacPermission(caller.session, "feedback", "submit");
 
     // Keep the original byte stream for the signed Webex context verifier.
-    const body: FeedbackRequest = await (caller?.webex ? request.clone() : request).json();
+    const body: FeedbackRequest = await (caller?.webex ? request.clone() : request).json().catch(() => null);
+    // Clients send a flat record of strings and nullable optional fields.
+    // MongoDB selectors must never contain user-supplied objects or arrays.
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.values(body).some(value => value !== null && typeof value !== "string")) {
+      return NextResponse.json({ success: false, message: "Invalid feedback fields" }, { status: 400 });
+    }
     if (authentication instanceof NextResponse && body?.source !== "slack") return authentication;
     const slack = caller?.slack ?? true;
     const source = slack ? "slack" : caller?.webex ? "webex" : "web";
@@ -163,11 +184,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         ? body.value
         : body.feedbackType === "like" ? "thumbs_up" : "thumbs_down";
 
-    // Combine reason + additional feedback into a single comment
-    const commentParts: string[] = [];
-    if (body.reason) commentParts.push(body.reason);
-    if (body.additionalFeedback) commentParts.push(body.additionalFeedback);
-    const comment = commentParts.length > 0 ? commentParts.join(": ") : null;
+    const comment = ratingComment(body, source);
     const webCorrectionText = isMongoDBConfigured && source === "web" && body.feedbackType === "dislike" &&
       body.conversationId && body.messageId && typeof body.correctionText === "string"
       ? body.correctionText.trim()
@@ -236,6 +253,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               message_id: body.messageId || body.threadTs,
               user_id: body.userId,
               source,
+              // Legacy callers can choose both IDs. Keep their upserts separate
+              // from authenticated ratings and all unmarked historical rows.
+              ...(slack && { legacy_slack: caller ? { $ne: true } : true }),
               ...(source === "webex" && { conversation_id: body.conversationId }),
             },
             {
@@ -250,7 +270,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                 ...(source === "webex" && { webex_is_direct: webexDirect }),
                 channel_name: slack ? body.channelName || null : null,
                 thread_ts: body.threadTs,
-                slack_permalink: slack ? body.slackPermalink || null : null,
+                slack_permalink: caller?.slack ? body.slackPermalink || null : null,
                 updated_at: now,
               },
               $setOnInsert: {
@@ -264,6 +284,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           const feedback = {
             trace_id: body.traceId || null,
             source,
+            ...(slack && !caller && { legacy_slack: true }),
             rating,
             value: scoreValue,
             comment,
@@ -294,7 +315,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
         feedbackSaved = true;
       } catch (err) {
-        console.warn("[Feedback API] Failed to write to MongoDB feedback collection:", err);
+        console.warn("[Feedback API] Failed to write to MongoDB feedback collection", err instanceof Error ? err.name : "unknown");
       }
     }
 
@@ -308,10 +329,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ── 2. Send to Langfuse ─────────────────────────────────────────
+    // A scoped Slack thumb can be scored on its own. A written correction
+    // needs a durable feedback record before we acknowledge or score it.
+    const reviewContext = Boolean(caller && (caller.webex || (caller.slack ? body.workspaceId : body.correctionText)));
+    const needsStorage = reviewContext && (!caller?.slack || Boolean(body.reason?.trim()));
     const langfuse = getLangfuseClient();
     let langfuseEnabled = false;
 
-    if (langfuse && langfuseScoreTarget && !feedbackAlreadySaved && (!webCorrectionText || feedbackSaved)) {
+    if (langfuse && langfuseScoreTarget && !feedbackAlreadySaved && (!needsStorage || feedbackSaved)) {
       const metadata: Record<string, string> = {
         source,
       };
@@ -363,19 +388,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           hasComment: Boolean(comment),
         });
       } catch (flushErr) {
-        console.error("[Feedback API] Langfuse flush failed:", flushErr);
+        console.error("[Feedback API] Langfuse flush failed", flushErr instanceof Error ? flushErr.name : "unknown");
         // langfuseEnabled stays false — caller sees the failure
       }
     }
 
-    const correctionRequested = Boolean(caller && (caller.webex || (caller.slack ? body.workspaceId : body.correctionText)));
-    if (correctionRequested && !feedbackSaved && !langfuseEnabled) {
+    if (reviewContext && !feedbackSaved && !langfuseEnabled) {
       return NextResponse.json({ success: false, message: "Could not save feedback" }, { status: 503 });
     }
     return NextResponse.json<FeedbackResponse>({
       success: true,
-      ...(correctionRequested && { suggestionQueued }),
-      ...(source === "web" && correctionRequested && !suggestionQueued && { suggestionRetryable }),
+      ...(reviewContext && { suggestionQueued }),
+      ...(source === "web" && reviewContext && !suggestionQueued && { suggestionRetryable }),
       message: "Feedback submitted successfully",
       langfuseEnabled,
     });
@@ -383,12 +407,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (error instanceof ApiError) {
       return NextResponse.json({ success: false, message: error.message }, { status: error.statusCode });
     }
-    console.error("[Feedback API] Error processing feedback:", error);
+    console.error("[Feedback API] Error processing feedback:", error instanceof Error ? error.name : "unknown");
 
     return NextResponse.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "Failed to submit feedback",
+        message: "Failed to submit feedback",
       },
       { status: 500 }
     );
