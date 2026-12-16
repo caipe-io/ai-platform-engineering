@@ -119,7 +119,7 @@ enough to determine which kind of evidence they provide.
 | SKL-02 | core | Private/team/global skill access and revoke hold in catalog, direct API and execution; installed baseline skills survive upgrade |
 | INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials. Host-managed feedback uses repository-scoped GitHub App installation tokens when configured |
 | OBS-01 | core | Health, audit and metrics agree with observed operations; mutations have attributable audit records without secrets |
-| RBAC-01 | core | Non-admin admin surfaces and direct mutation APIs enforce their declared boundary; UI hiding alone is insufficient |
+| RBAC-01 | core | Non-admin admin surfaces and direct mutation APIs enforce their declared boundary; UI hiding alone is insufficient. Keycloak token requests and administrative operations reject redirects, including after a 401 refresh. |
 | UX-01 | core | Changed routes/tabs support direct URL, refresh/back, async search, empty/error states, keyboard focus and narrow viewport; no stale page links |
 | QUAL-01 | core | Match tested SHA/digests to CI and publication; inspect skipped jobs and image scans; release/upgrade notes cover behavior changes and known limitations |
 | CLEAN-01 | core | Manifest-only cleanup runs even on failure; verify resource absence, zero stale grants and no active runs/schedules; report any repair separately |
