@@ -72,7 +72,7 @@ import re
 
 from fastmcp import FastMCP
 
-# Fixed executable: callers cannot choose the program or add flags.
+# Callers cannot choose the program or add flags.
 CLI = ["getent", "ahosts"]
 HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 TIMEOUT_SECONDS = 10
