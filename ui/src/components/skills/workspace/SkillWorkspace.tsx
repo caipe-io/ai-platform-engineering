@@ -39,7 +39,7 @@ ShieldCheck,
 Wrench,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import React,{ useCallback,useEffect,useMemo,useState } from "react";
+import React,{ useCallback,useEffect,useMemo,useRef,useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,8 +61,7 @@ import { useToast } from "@/components/ui/toast";
 import { getConfig } from "@/lib/config";
 import { pushWithNavigationProgress } from "@/lib/navigation-progress";
 import { cn } from "@/lib/utils";
-
-import { buildBlockingMessage,buildLastReview,useAiReview } from "@/components/ai-review";
+import { buildBlockingMessage, buildLastReview, sha256Hex, useAiReview } from "@/components/ai-review";
 import { SkillScanStatusIndicator } from "@/components/skills/SkillScanStatusIndicator";
 import {
 useSkillForm,
@@ -506,6 +505,33 @@ export function SkillWorkspace({
   const currentStepIsFullWidth =
     visibleSteps[currentIndex]?.fullWidth ?? false;
 
+  // Identifies the latest Save request so an older AI Review
+  // cannot proceed to persistence after a newer Save is accepted.
+  const saveIntentRef = useRef(0);
+
+  // Prevent another Save from superseding an active database write.
+  const saveWritingRef = useRef(false);
+  // Invalidate pending AI Reviews when the workspace unmounts.
+  useEffect(() => {
+    return () => {
+      saveIntentRef.current += 1;
+    };
+  }, []);
+
+  // Capture all editable values used by the Save payload.
+  const latestDraftSnapshotRef = useRef("");
+
+  latestDraftSnapshotRef.current = JSON.stringify({
+    formData: form.formData,
+    tags: form.tags,
+    visibility: form.visibility,
+    selectedTeamIds: form.selectedTeamIds,
+    inputVariables: form.inputVariables,
+    allowedTools: form.allowedTools,
+    ancillaryFiles: form.ancillaryFiles,
+    skillContent: form.skillContent,
+  });
+
   // ---------------------------------------------------------------------
   // Save / Next gating — when AI Review is configured as `blocking` for
   // skill-md, both Save buttons (header + footer) and Next-from-files
@@ -514,13 +540,26 @@ export function SkillWorkspace({
   // an LLM call.
   // ---------------------------------------------------------------------
   const handleSave = useCallback(async () => {
-    // Capture the freshly-run review result — `review.result` state lags by a
-    // render after an inline `ensurePassedOrRun`, so the grade we stamp below
-    // must come from the run we just awaited, not the stale closure value.
+    // Do not supersede a Save already writing to the database.
+    if (saveWritingRef.current || form.isSubmitting) return;
+    // Cancel an earlier completion timer before starting AI Review.
+    form.cancelPendingNavigation();
+
+    // A newer accepted click invalidates older pending reviews.
+    const intent = ++saveIntentRef.current;
+    const submittedContent = form.skillContent;
+    const submittedDraftSnapshot = latestDraftSnapshotRef.current;
+
     let reviewResult = review.result;
+
     if (review.isBlocking) {
       const { passed, result } = await review.ensurePassedOrRun();
+
+      // An older review must not submit or show a stale error.
+      if (intent !== saveIntentRef.current) return;
+
       reviewResult = result;
+
       if (!passed) {
         toast(
           buildBlockingMessage(
@@ -534,12 +573,47 @@ export function SkillWorkspace({
         return;
       }
     }
-    // Stamp the latest in-memory review verdict onto the saved row so the
-    // skills gallery can show a grade badge without re-running the LLM.
-    const lastReview = buildLastReview(reviewResult, "skill-md");
-    await form.handleSubmit(
-      lastReview ? { last_review: lastReview } : undefined,
-    );
+    if (review.isBlocking) {
+      const expectedHash = await sha256Hex(submittedContent);
+
+      if (intent !== saveIntentRef.current) return;
+
+      if (
+        !reviewResult?.passed ||
+        reviewResult.hash !== expectedHash
+      ) {
+        toast(
+          "Skill content changed or its AI Review is outdated. Please review and save again.",
+          "error",
+        );
+        return;
+      }
+    }
+    if (
+      intent !== saveIntentRef.current ||
+      saveWritingRef.current
+    ) {
+      return;
+    }
+
+    if (latestDraftSnapshotRef.current !== submittedDraftSnapshot) {
+      toast(
+        "Skill changed during review. Please save again.",
+        "error",
+      );
+      return;
+    }
+    saveWritingRef.current = true;
+
+    try {
+      const lastReview = buildLastReview(reviewResult, "skill-md");
+
+      await form.handleSubmit(
+        lastReview ? { last_review: lastReview } : undefined,
+      );
+    } finally {
+      saveWritingRef.current = false;
+    }
   }, [review, form, toast]);
 
   const handleNext = useCallback(async () => {
