@@ -30,6 +30,26 @@ MCP_PORT=18000
 set -a; source .env; set +a && uv run python mcp_jira/server.py
 ```
 
+## Use a shared account over HTTP
+
+For a shared account on an existing MCP instance, choose **Saved secret** and
+**Custom header** for each of these two credential bindings on the same server.
+
+| Header | Saved value |
+|---|---|
+| `X-Jira-Email` | The account email that owns the API token |
+| `X-Jira-API-Token` | The raw API token without an authorization prefix |
+
+Replace the provider-token binding on that server. Keep the gateway's own
+`Authorization` header for MCP authentication. Protect both custom headers in
+transit and exclude them from proxy logs.
+
+- The pair takes precedence for that request and uses Basic authentication at
+  the configured `ATLASSIAN_API_URL`. Verify it with `get_current_user_account_id`.
+- A missing half, blank value or duplicate header fails before contacting Jira.
+- With neither header, existing OAuth and static credentials work as before.
+  An empty `X-CAIPE-Provider-Token` still fails instead of using server defaults.
+
 ## Jira Cloud Rich Text
 
 The `add_comment`, `add_internal_comment`, and `update_comment` tools support
