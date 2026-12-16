@@ -152,7 +152,7 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
    - Install `fastmcp==3.4.10` in the image.
    - Put it on the same network as dynamic-agents (compose network, or a Kubernetes service).
 2. **Register it**: Agents → MCP Servers → Add Server → Custom / Blank form.
-   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp` (plain `http://` is for credential-free local testing).
+   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp`. Use plain `http://` only for local tests without a signed-in caller, because the runtime sends the caller's bearer to any HTTP endpoint.
    - The API names are `transport: http` and `endpoint`.
    - The id is generated as `mcp-<slug>` from the display name.
    - With AgentGateway configured, the stored endpoint becomes `<gateway>/mcp/<id>` and your URL is the gateway's target (`build_mcp_connections` in `services/mcp_client.py`).
