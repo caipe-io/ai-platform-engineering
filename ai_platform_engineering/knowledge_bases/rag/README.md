@@ -33,18 +33,31 @@ of the optional storage migration.
 
 ### Configure the admin connection
 
-Maintenance and migration use the deployment's RAG server URL. Set
-`RAG_SERVER_URL` in the UI service environment for Compose or in
-`caipe-ui.config` for Helm. Both routes accept HTTP or HTTPS, reject
-embedded credentials, queries and fragments, and refuse redirects.
+The UI sends the signed-in administrator's bearer token when it checks status,
+even before an administrator chooses an action. Use one of these connections.
+Set the variables on the UI service in Compose or under `caipe-ui.config` in Helm.
 
-**These requests carry the administrator's bearer token.** Use HTTPS with
-a trusted certificate or enforce mTLS between the UI and RAG workloads.
-For a service mesh, verify both workloads participate, the RAG port is
-intercepted and plaintext traffic is denied. An HTTP URL can work with
-transparent mTLS. Without transport protection, HTTP exposes the token
-to anyone able to observe the traffic. Restrict unencrypted local testing
-to an isolated network with disposable credentials.
+- **Shared HTTPS endpoint.** Keep `RAG_SERVER_URL` set to the final HTTPS URL.
+  No additional setting is needed.
+- **Separate HTTPS endpoint.** If local or existing ingestion uses HTTP,
+  leave `RAG_SERVER_URL` unchanged. Set `RAG_ADMIN_SERVER_URL` to a trusted
+  HTTPS endpoint for the same RAG server, for example
+  `https://rag.example.test/api`. The UI appends the admin paths to this base
+  URL. The override applies only to migration and maintenance. It requires
+  HTTPS and never falls back to the ingestion URL on failure.
+- **Transparent mesh mTLS.** Leave the admin override unset. Verify strict
+  mTLS between the UI and RAG workloads, including interception of the RAG
+  port and rejection of plaintext traffic. Then set `RAG_ADMIN_MTLS_ORIGIN`
+  to the exact HTTP origin of `RAG_SERVER_URL`, including its non-default
+  port, with no path or trailing slash. The setting records your verification.
+  It cannot detect or enable encryption.
+
+Both admin routes reject redirects, embedded credentials, queries and fragments.
+For local development, use a TLS listener in the RAG workload or a local
+reverse proxy with a protected upstream connection. Trust the issuing CA in
+the UI process. Never disable certificate validation. With plain HTTP alone,
+including localhost or the default Compose endpoint, the admin routes return
+503 before forwarding credentials. Ordinary ingestion keeps its existing URL.
 
 ### Drain and resume
 
