@@ -60,11 +60,13 @@ jest.mock('../api', () => ({
     listFollowUpChats: (...args: unknown[]) => mockListChats(...args),
   },
   AutonomousApiError: class extends Error {
-    status = 0;
-    detail: unknown = null;
+    constructor(public status: number, public detail: unknown, message: string) {
+      super(message);
+    }
   },
 }));
 
+import { AutonomousApiError } from '../api';
 import { RunHistory } from '../RunHistory';
 import type { TaskRun } from '../types';
 
@@ -273,6 +275,21 @@ describe('RunHistory manual follow-up chats', () => {
 });
 
 describe('RunHistory background refresh', () => {
+  it.each([401, 403, 404])('clears previously visible runs after HTTP %i', async status => {
+    const denial = new AutonomousApiError(status, null, 'Unavailable');
+    mockListRuns.mockResolvedValueOnce([makeRun()]).mockRejectedValueOnce(denial);
+    jest.useFakeTimers();
+    render(<RunHistory taskId="t-1" />);
+    fireEvent.click(await screen.findByText('r-1'));
+    expect(screen.getByText('all good')).toBeInTheDocument();
+
+    await act(async () => { jest.advanceTimersByTime(5000); });
+
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('r-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('all good')).not.toBeInTheDocument();
+  });
+
   it('keeps loaded and expanded runs visible after a failed poll and recovers on the next poll', async () => {
     const firstRun = makeRun({ run_id: 'run-1' });
     const secondRun = makeRun({
