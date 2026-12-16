@@ -2,7 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import type { RagStorageMigrationStatus } from "@/types/rag-storage-migration";
 
-import { RagStorageMigrationCard } from "../RagStorageMigrationCard";
+import { RagStorageMigrationCard as Card, useRagStorageMigration } from "../RagStorageMigrationCard";
+
+function RagStorageMigrationCard() {
+  const migration = useRagStorageMigration();
+  return <Card migration={migration} />;
+}
 
 const endpoint = "/api/admin/rebac/migrations/rag-storage";
 const mockFetch = jest.fn();

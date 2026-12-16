@@ -17,6 +17,13 @@ export const RAG_MIGRATION_FAILURES = [
 
 export const RAG_MIGRATION_EVENTS = [...RAG_MIGRATION_STAGES, "drained", "stopping", "stopped", "failed", "verified"] as const;
 
+export interface GuidedRagMigration {
+  id: "redis-to-mongo";
+  kind: "guided";
+  rag_state: RagStorageMigrationStatus["state"];
+  status: "not_started" | "running" | "failed" | "completed";
+}
+
 export interface RagStorageMigrationStatus {
   state: (typeof RAG_MIGRATION_STATES)[number];
   writes_paused: boolean;
