@@ -16,6 +16,7 @@ from starlette.requests import Request
 
 from api import client
 from tools.jira.users import get_current_user_account_id
+from utils.field_discovery import FieldDiscovery
 
 
 @pytest.fixture
@@ -147,3 +148,64 @@ async def test_concurrent_http_calls_keep_their_own_identity(jira_http: Mock) ->
             assert response.json()["result"]["content"][0]["text"] == identity
 
         await asyncio.gather(*(call(index) for index in range(12)))
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8080", "https://user@primary.example.test"])
+async def test_shared_auth_rejects_unsafe_destination(
+    monkeypatch: pytest.MonkeyPatch, jira_http: Mock, url: str,
+) -> None:
+    monkeypatch.setenv("ATLASSIAN_API_URL", url)
+    set_headers(monkeypatch, Headers({"X-Jira-Email": "user@example.test", "X-Jira-API-Token": "test-token"}))
+    ok, error = await client.make_api_request("rest/api/3/myself")
+    assert not ok and "HTTPS" in error["error"]
+    jira_http.assert_not_called()
+
+
+async def test_field_cache_enforces_identity_and_site(monkeypatch: pytest.MonkeyPatch, jira_http: Mock) -> None:
+    discovery = FieldDiscovery()
+    monkeypatch.delenv("ATLASSIAN_OAUTH_CLOUD_ID", raising=False)
+    shared = {"X-Jira-Email": "user@example.test", "X-Jira-API-Token": "test-token"}
+
+    def fields(name: str) -> httpx.Response:
+        return httpx.Response(200, json=[{
+            "id": name, "name": name, "custom": True, "schema": {"custom": discovery.EPIC_LINK_SCHEMA},
+        }])
+
+    jira_http.return_value = fields("restricted")
+    set_headers(monkeypatch, Headers(shared))
+    assert await discovery.get_epic_link_field_id() == "restricted"
+    assert await discovery.get_epic_link_field_id() == "restricted"
+    jira_http.assert_called_once()
+
+    set_headers(monkeypatch, Headers({"X-Jira-Email": "user@example.test"}))
+    with pytest.raises(ValueError, match="X-Jira-API-Token"):
+        await discovery.get_custom_fields()
+    with pytest.raises(ValueError):
+        discovery.get_cached_field_count()
+    jira_http.assert_called_once()
+
+    for index, headers in enumerate([
+        {**shared, "X-Jira-Email": "other@example.test"},
+        {**shared, "X-Jira-API-Token": "rotated"},
+        {},
+        {"X-CAIPE-Provider-Token": "test-provider"},
+    ]):
+        if "X-CAIPE-Provider-Token" in headers:
+            monkeypatch.setenv("ATLASSIAN_OAUTH_CLOUD_ID", "test-site")
+        set_headers(monkeypatch, Headers(headers))
+        jira_http.return_value = fields(str(index))
+        assert discovery.get_cached_field_count() == 0
+        assert await discovery.get_epic_link_field_id() == str(index)
+
+    set_headers(monkeypatch, Headers(shared))
+    monkeypatch.delenv("ATLASSIAN_OAUTH_CLOUD_ID")
+    assert await discovery.get_epic_link_field_id() == "restricted"
+    jira_http.return_value = httpx.Response(403, json={"error": "denied"})
+    with pytest.raises(RuntimeError, match="field metadata"):
+        await discovery.refresh_cache()
+    assert discovery.get_cached_field_count() == 0
+    jira_http.return_value = fields("first")
+    assert await discovery.get_epic_link_field_id() == "first"
+    monkeypatch.setenv("ATLASSIAN_API_URL", "https://secondary.example.test")
+    jira_http.return_value = fields("second")
+    assert await discovery.get_epic_link_field_id() == "second"

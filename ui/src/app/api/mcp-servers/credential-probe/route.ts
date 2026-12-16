@@ -99,6 +99,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       headers.set(key, value);
     }
     const response = await fetch(url, {
+      ...(headers.has("X-Jira-API-Token") ? { redirect: "error" as const } : {}),
       method: "GET",
       signal: controller.signal,
       headers,

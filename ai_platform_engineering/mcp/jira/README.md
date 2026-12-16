@@ -27,28 +27,46 @@ MCP_PORT=18000
 ```
 
 ```bash
-set -a; source .env; set +a && uv run python mcp_jira/server.py
+set -a; source .env; set +a && uv run python server.py
 ```
 
-## Use a shared account over HTTP
+## Three registrations on one HTTPS service
 
-For a shared account on an existing MCP instance, choose **Saved secret** and
-**Custom header** for each of these two credential bindings on the same server.
+Point separate AgentGateway routes at the same Jira MCP service. Check each
+route with `get_current_user_account_id` and confirm the expected account.
 
-| Header | Saved value |
-|---|---|
-| `X-Jira-Email` | The account email that owns the API token |
-| `X-Jira-API-Token` | The raw API token without an authorization prefix |
+| Registration | Credential bindings | Jira authentication |
+|---|---|---|
+| Static | None | Basic with `ATLASSIAN_EMAIL` and `ATLASSIAN_TOKEN` |
+| Per caller | Connected app on `X-CAIPE-Provider-Token` | OAuth bearer token |
+| Shared | Two **Saved secret** bindings with **Custom header** | Basic with the supplied pair |
 
-Replace the provider-token binding on that server. Keep the gateway's own
-`Authorization` header for MCP authentication. Protect both custom headers in
-transit and exclude them from proxy logs.
+For the shared registration, bind the account email to `X-Jira-Email` and its
+raw API token to `X-Jira-API-Token`. Use a custom registration so the gateway
+can install both header transformations. Leave `Authorization` for MCP
+authentication. Exclude both custom headers from access logs.
 
-- The pair takes precedence for that request and uses Basic authentication at
-  the configured `ATLASSIAN_API_URL`. Verify it with `get_current_user_account_id`.
-- A missing half, blank value or duplicate header fails before contacting Jira.
-- With neither header, existing OAuth and static credentials work as before.
-  An empty `X-CAIPE-Provider-Token` still fails instead of using server defaults.
+### Transport and rollout
+
+1. Use an HTTPS `ATLASSIAN_API_URL`. For native TLS on the MCP listener, set
+   `MCP_MODE=http` and mount a matching PEM certificate chain and private key
+   at `MCP_TLS_CERT_FILE` and `MCP_TLS_KEY_FILE`. Configure health checks and
+   all three upstream targets for HTTPS when switching the listener to TLS.
+2. Give AgentGateway a trusted chain for the service hostname. For a private
+   CA on the shared route, set `AGENTGATEWAY_JIRA_CA_FILE` on the config bridge
+   to the CA file path **inside AgentGateway**. Configure trust for the other
+   two routes in the gateway trust store or their backend TLS policies.
+3. Use verified HTTPS from the UI backend and Dynamic Agents to the gateway
+   or direct MCP endpoint. Enable `USE_IMPERSONATION_TOKENS=true` in Dynamic
+   Agents and use HTTPS for `CREDENTIAL_API_URL`. Install the CA in each client.
+4. Roll out the config bridge, MCP, Dynamic Agents and UI backend before
+   enabling the shared registration. Existing static and OAuth registrations
+   can continue without the shared bindings.
+
+A missing, blank or duplicate half fails the request. Failed secret lookups
+disable that connection for the call. The client validates credentials before
+reading field metadata and partitions the one-hour cache by site and identity.
+Failed refreshes discard the affected entry.
 
 ## Jira Cloud Rich Text
 

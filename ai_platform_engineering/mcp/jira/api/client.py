@@ -5,6 +5,7 @@ It handles authentication, request formatting, and response parsing.
 """
 
 import os
+import base64
 import hashlib
 import logging
 import asyncio
@@ -71,7 +72,8 @@ def validate_prerequisites(
 ) -> Tuple[bool, Dict[str, Any]]:
     """Validate required Jira credentials and reject placeholder URLs."""
     headers = _request_headers()
-    if "x-jira-email" in headers or "x-jira-api-token" in headers:
+    shared = "x-jira-email" in headers or "x-jira-api-token" in headers
+    if shared:
         # Treat the pair as one identity. Never fill a missing half from server defaults.
         email = _single_credential_header(headers, "x-jira-email")
         token = _single_credential_header(headers, "x-jira-api-token")
@@ -128,9 +130,9 @@ def validate_prerequisites(
             {"error": "ATLASSIAN_EMAIL is required. Please set the ATLASSIAN_EMAIL environment variable."},
         )
 
-    from urllib.parse import urlparse as _urlparse
-
-    _parsed = _urlparse(resolved_url)
+    _parsed = urlparse(resolved_url)
+    if shared and (_parsed.scheme != "https" or not _parsed.hostname or _parsed.username is not None):
+        return False, {"error": "Shared Jira credentials require an HTTPS Jira URL without user information."}
     _hostname = (_parsed.hostname or resolved_url).lower()
     if _hostname in ("example.com", "jira.example.com") or _hostname.endswith(".example.com"):
         logger.error(f"Invalid API URL detected: {resolved_url}. This appears to be a placeholder value.")
@@ -316,8 +318,6 @@ async def make_api_request(
     if auth_scheme == "bearer":
         authorization = f"Bearer {token}"
     else:
-        import base64
-
         auth_str = f"{email}:{token}"
         encoded_auth = base64.b64encode(auth_str.encode()).decode()
         authorization = f"Basic {encoded_auth}"
@@ -344,10 +344,10 @@ async def make_api_request(
     max_retries = 2
     retry_delay = 1  # seconds
 
+    url = f"{url.rstrip('/')}/{path.lstrip('/')}"
     for attempt in range(max_retries + 1):
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                url = f"{url}/{path}"
                 # Log only method + path. The full URL is built from the
                 # credential-bearing prerequisites, so logging it risks leaking
                 # the token (and CodeQL flags it as clear-text logging of a
