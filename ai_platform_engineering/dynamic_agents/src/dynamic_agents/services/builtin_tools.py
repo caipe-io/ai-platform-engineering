@@ -29,7 +29,6 @@ _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 _MAX_FETCH_REDIRECTS = 10
 
 
-# assisted-by claude code claude-sonnet-4-6
 def _is_publicly_routable_ip(ip_address: str) -> bool:
     addr = ipaddress.ip_address(ip_address)
     return addr.is_global and not (

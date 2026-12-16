@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";

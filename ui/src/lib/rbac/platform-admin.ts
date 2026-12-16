@@ -15,8 +15,6 @@
  * decodes an accessToken JWT to extract `sub` when session.sub is absent. That
  * richer variant is kept local to that route; the canonical check here covers
  * the majority of callers that receive session.sub directly from NextAuth.
- *
- * assisted-by Claude:claude-sonnet-4-6
  */
 
 import { isBootstrapAdmin } from "@/lib/auth-config";

@@ -1,6 +1,5 @@
 import { createHash,createCipheriv,createDecipheriv,randomBytes } from "crypto";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import { CredentialError,createCredentialError } from "./errors";
 import { DataKeyContext,KeyWrapper } from "./key-wrapper";

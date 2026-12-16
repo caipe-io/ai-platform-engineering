@@ -7,7 +7,7 @@ import { getServerSession } from "next-auth";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * Single team-scoped RAG tool operations (098 Enterprise RBAC — FR-009).
+ * Single team-scoped RAG tool operations.
  *
  * GET    /api/rag/tools/:toolId  — retrieve a tool by ID
  * PUT    /api/rag/tools/:toolId  — update a tool (name, datasources, description)

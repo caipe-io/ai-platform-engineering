@@ -351,7 +351,6 @@ function validated(value: string | undefined, allowed: string[], fallback: strin
 }
 
 /**
- * assisted-by Codex Codex-sonnet-4-6
  * Returns the internal server-side URL for the chat runtime.
  *
  * Use this in API routes that proxy or probe the runtime. It resolves to the

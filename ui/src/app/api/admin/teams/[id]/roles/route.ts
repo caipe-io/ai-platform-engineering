@@ -1,5 +1,5 @@
 /**
- * Spec 104 — Team-scoped RBAC: realm-role assignment endpoint.
+ * Team-scoped RBAC: realm-role assignment endpoint.
  *
  * GET  /api/admin/teams/[id]/roles
  *   → returns the team's currently-assigned realm roles plus the available

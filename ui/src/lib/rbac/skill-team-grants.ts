@@ -116,13 +116,9 @@ export interface ReconcileSkillTeamSharesInput {
 }
 
 /**
- * Reconcile a single skill's team-share grants through the shared shareable-
- * resource reconciler (spec 2026-06-03, the same tuple-core agents / RAG KBs /
- * MCP tools use). Unlike the write-only `grantSkillsToTeams` (kept for bulk
- * import / hub-refresh fan-out where there is no previous state), this diffs
- * `previousTeamRefs` against `nextTeamRefs` so un-sharing or re-sharing a skill
- * genuinely REVOKES the dropped `team:<slug>#member user skill:<id>` tuples
- * instead of orphaning them. Skills are user-owned (no owner team), so
+ * Compare `previousTeamRefs` with `nextTeamRefs` to revoke dropped team
+ * grants. Bulk imports and hub refreshes use `grantSkillsToTeams` because
+ * they have no previous state. Skills are user-owned (no owner team), so
  * `ownerTeamSlug` is null and only the shared-team set is reconciled with the
  * skill member relation `user`.
  */

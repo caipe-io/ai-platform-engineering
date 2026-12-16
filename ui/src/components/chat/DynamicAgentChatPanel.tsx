@@ -194,11 +194,7 @@ export function ChatPanel({
    * `sign_in`. Returns true so callers can short-circuit the inline error
    * rendering.
    *
-   * Why a toast over inline error text: auth failures are recoverable
-   * (sign in / contact admin), not part of the conversation. Burying them
-   * inside an `**Error:** ...` blob in the assistant turn taught users to
-   * blame the agent and made the recovery path invisible. See
-   * docs/docs/specs/098-enterprise-rbac-slack-ui/how-rbac-works.md.
+   * Keep sign-in and access recovery actions visible outside the assistant response.
    */
   const showAuthErrorToast = useCallback(
     (err: AuthError) => {

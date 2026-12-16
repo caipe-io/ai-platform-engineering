@@ -11,7 +11,6 @@ Authentication modes:
   configured. Requires ATLASSIAN_EMAIL to form the Basic auth credential.
 """
 
-# assisted-by claude code claude-sonnet-4-6
 
 import asyncio
 import hashlib

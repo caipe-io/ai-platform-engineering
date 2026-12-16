@@ -102,7 +102,6 @@ async function resolveListConversationAccessLevel(
   userEmail: string,
   session?: { role?: unknown; sub?: unknown },
 ): Promise<ConversationAccessLevel> {
-  // assisted-by Codex Codex-sonnet-4-6
   // The list already passed ReBAC filtering; derive display-level access without refetching the row.
   if (isListConversationOwner(conversation, userEmail, session)) return 'owner';
 
@@ -384,7 +383,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   // Dynamic agent conversation — gate on agent-level can_use.
   // Service-account callers are graphed as `service_account:<sub>` (their grants
-  // live under that type); see requireAgentUsePermission (spec 2026-06-05).
+  // live under that type); see requireAgentUsePermission.
   const denial = await requireAgentUsePermission({
     subject: session.sub,
     agentId: body.agent_id,

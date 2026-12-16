@@ -672,7 +672,7 @@ class AgentRuntime:
         self._auth_bearer: str | None = get_caller_token(user)
         self._platform_tool_mode = platform_tool_mode(config, self.settings.caipe_api_url, client_context)
         self._platform_mcp_available = self._platform_tool_mode is not None
-        # Spec 104: never silently substitute the dynamic-agents service
+        # Never silently substitute the dynamic-agents service
         # account token here — the runtime must run with the user's OBO
         # token so AgentGateway/OpenFGA can evaluate the signed active-team
         # context. If we have nothing, log loudly and let the
@@ -1848,7 +1848,7 @@ class AgentRuntime:
         tools: list = []
 
         # 1. Build MCP tools from subagent's allowed_tools config
-        #    Inherit parent's AG routing and auth (FR-038f)
+        #    Inherit parent's AG routing and auth
         server_ids = list(subagent_config.allowed_tools.keys())
         if server_ids:
             connections = build_mcp_connections(

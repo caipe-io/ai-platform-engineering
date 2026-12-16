@@ -17,7 +17,7 @@ interface RbacPermissionsState {
 /**
  * React hook — fetches the user's effective RBAC permissions from the Web UI backend
  * and exposes a `hasPermission(resource, scope)` helper for conditional
- * rendering (US2, FR-004).
+ * rendering.
  *
  * Permissions are cached per session and automatically invalidated
  * when the access token changes (token refresh).

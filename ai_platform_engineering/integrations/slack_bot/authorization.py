@@ -195,7 +195,7 @@ async def _rbac_enrich_context(
                     )
             if not team_resolution.team_slug:
                 if not require_mapping:
-                    # Slash commands (FR-036) and @mentions in unmapped
+                    # Slash commands and @mentions in unmapped
                     # channels still need to run — they're personal
                     # surfaces (commands return ephemeral replies). We
                     # mark the surface so downstream handlers can
@@ -571,7 +571,7 @@ def rbac_global_middleware(
     context["slack_user_id"] = slack_user_id
 
     # @mentions work in any channel; Q&A messages require a channel-to-team mapping.
-    # Slash commands (spec 2026-05-24 FR-036) are personal surfaces that ALWAYS
+    # Slash commands are personal surfaces that ALWAYS
     # run regardless of channel mapping — the command itself decides whether
     # its semantics require DM context. So we treat both like mentions for the
     # mapping requirement and the command handlers enforce DM-only semantics

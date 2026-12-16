@@ -264,7 +264,6 @@ export async function deleteWebexSpaceAgentRoute(
   return (result.deletedCount ?? 0) > 0;
 }
 
-// assisted-by Codex Codex-sonnet-4-6
 export async function deleteWebexSpaceAgentRoutes(
   workspaceId: string,
   spaceId: string,

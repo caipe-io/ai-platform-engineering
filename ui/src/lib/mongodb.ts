@@ -52,7 +52,6 @@ export async function connectToDatabase(): Promise<MongoDBConnection> {
     return connectionPromise;
   }
 
-  // assisted-by Codex Codex-sonnet-4-6
   // Concurrent route cold-starts share one Mongo connection and one index
   // warmup; otherwise load tests can fan out dozens of duplicate createIndex calls.
   connectionPromise = (async () => {
@@ -325,11 +324,8 @@ async function createIndexes(db: Db): Promise<void> {
     defineIndex('catalog_api_keys', { key_id: 1 }, { unique: true }),
     defineIndex('catalog_api_keys', { owner_user_id: 1, created_at: -1 }),
 
-    // Service accounts (user-minted machine identities; BFF-owned display
-    // metadata — credential lives in Keycloak, access in OpenFGA). See
-    // docs/docs/specs/2026-06-05-service-accounts/data-model.md.
-    // Name uniqueness (FR-002a) is enforced at the application layer (T007),
-    // not via a partial unique index, to keep "freed on revoke" semantics simple.
+    // MongoDB stores display metadata. Keycloak owns credentials and OpenFGA
+    // owns access. Application-level uniqueness lets teams reuse revoked names.
     defineIndex('service_accounts', { sa_sub: 1 }, { unique: true }),
     defineIndex('service_accounts', { client_id: 1 }, { unique: true }),
     defineIndex('service_accounts', { owning_team_id: 1, status: 1 }),

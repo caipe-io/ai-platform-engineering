@@ -5,9 +5,6 @@ import { AlertCircle,CheckCircle2,Loader2,Search } from "lucide-react";
 import { useCallback,useEffect,useState } from "react";
 
 /**
- * Explicit "search" capability toggle for a team
- * (spec 2026-06-03-explicit-search-capability).
- *
  * Reads/writes the org-level `searcher` grant for this team via
  * `/api/admin/teams/[id]/search-capability`. This is the feature-level gate for
  * Knowledge Base search: it controls whether the team's members see the Search
@@ -15,8 +12,6 @@ import { useCallback,useEffect,useState } from "react";
  * deliberately separate from per-tool sharing and per-KB read grants — holding
  * `can_call` on a shared tool does NOT grant search. Granting/revoking is
  * org-admin-only (enforced server-side); a 403 surfaces inline.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 interface SearchCapabilityToggleProps {
   teamId: string;
