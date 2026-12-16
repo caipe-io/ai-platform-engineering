@@ -89,3 +89,10 @@ it.each([401, 403, 404, 409])("hides the card on status %i", async (status) => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+it("explains a missing protected transport without exposing server details", async () => {
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ code: "RAG_ADMIN_TRANSPORT", error: "secret" }) });
+  render(<RagMaintenanceCard />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Configure HTTPS");
+  expect(screen.queryByText(/secret/)).not.toBeInTheDocument();
+});

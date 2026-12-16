@@ -4,7 +4,7 @@ import {
   ApiError, getAuthFromBearerOrSession, requireRbacPermission, successResponse, withErrorHandler,
 } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
-import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
+import { getRagAdminUrl } from "@/lib/rag-admin-transport.server";
 import type { RagMaintenanceAction, RagMaintenanceStatus } from "@/types/rag-maintenance";
 
 function validId(value: unknown): value is string {
@@ -49,7 +49,7 @@ const handle = withErrorHandler(async (request: NextRequest) => {
   if (!getConfig("ragEnabled")) throw new ApiError("RAG is disabled.", 409);
 
   const body = request.method === "POST" ? JSON.stringify(await readAction(request)) : undefined;
-  const server = getRagServerUrl().replace(/\/+$/, "");
+  const server = getRagAdminUrl();
   let response: Response;
   try {
     response = await fetch(`${server}/v1/admin/maintenance`, {

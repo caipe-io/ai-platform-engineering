@@ -28,6 +28,7 @@ function request(body?: unknown, contentType = "application/json") {
 
 beforeEach(() => {
   jest.replaceProperty(process, "env", { ...process.env, RAG_SERVER_URL: "https://rag.example.test/" });
+  delete process.env.RAG_ADMIN_MTLS_ORIGIN;
   mockFetch.mockReset();
   jest.spyOn(global, "fetch").mockImplementation(mockFetch);
   mockRequireMigrationAdmin.mockReset().mockResolvedValue({ user, session });
@@ -156,8 +157,25 @@ it("only forwards a scoped stop and returns safe activity and counts", async () 
   });
 });
 
-it.each(["http://localhost:9446", "http://rag-server:9446"])("uses the configured RAG service at %s", async (server) => {
+it.each(["http://localhost:9446", "http://rag-server:9446"])("blocks both admin methods on unprotected %s", async (server) => {
   process.env.RAG_SERVER_URL = server;
+  const read = await GET(request());
+  expect(read.status).toBe(503);
+  expect(await read.json()).toMatchObject({ code: "RAG_ADMIN_TRANSPORT" });
+  expect((await POST(request(validConfirmation))).status).toBe(503);
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it("forwards credentials only to the exact operator-verified mesh origin", async () => {
+  const server = "http://rag.example.test:9446";
+  process.env.RAG_ADMIN_MTLS_ORIGIN = server;
+  process.env.RAG_SERVER_URL = "http://rag.example.test:9447";
+  expect((await POST(request(validConfirmation))).status).toBe(503);
+  process.env.RAG_SERVER_URL = "http://other.example.test:9446";
+  expect((await GET(request())).status).toBe(503);
+  expect(mockFetch).not.toHaveBeenCalled();
+
+  process.env.RAG_SERVER_URL = server + "/";
   mockFetch.mockResolvedValueOnce(Response.json({ state: "ready", writes_paused: true, drained: false }));
   const result = await GET(request());
   expect(result.status).toBe(200);

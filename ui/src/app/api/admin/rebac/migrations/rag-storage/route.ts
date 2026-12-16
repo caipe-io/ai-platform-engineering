@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 
 import { ApiError, successResponse, withErrorHandler } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
-import { getRagServerUrl } from "@/lib/rag-source-ingestion.server";
+import { getRagAdminUrl } from "@/lib/rag-admin-transport.server";
 import {
   RAG_MIGRATION_EVENTS,
   RAG_MIGRATION_FAILURES,
@@ -103,7 +103,7 @@ function migrationHandler(method: "GET" | "POST") {
       }
     }
 
-    const server = getRagServerUrl().replace(/\/+$/, "");
+    const server = getRagAdminUrl();
     let response: Response;
     try {
       response = await fetch(`${server}${MIGRATION_PATH}`, {
