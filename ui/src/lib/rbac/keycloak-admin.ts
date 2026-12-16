@@ -236,15 +236,26 @@ export async function getAdminToken(signal?: AbortSignal): Promise<string> {
 }
 
 async function adminFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = await getAdminToken(init.signal ?? undefined);
-  init.signal?.throwIfAborted();
   const url = `${getAdminBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  if (init.body !== undefined && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  const method = (init.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  for (let attempt = 0; ; attempt++) {
+    const token = await getAdminToken(init.signal ?? undefined);
+    init.signal?.throwIfAborted();
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const response = await fetch(url, { ...init, headers });
+    if (response.status !== 401) return response;
+
+    // A token issued before kc-admin-api reconciliation lacks the new scope.
+    // A late 401 must not evict a concurrent request's replacement token.
+    if (tokenCache?.token === token) tokenCache = null;
+    if (!canRetry || attempt > 0) return response;
+    await response.body?.cancel();
   }
-  return fetch(url, { ...init, headers });
 }
 
 async function parseJsonArray<T>(response: Response): Promise<T[]> {
