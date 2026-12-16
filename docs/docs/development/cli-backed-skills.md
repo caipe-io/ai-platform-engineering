@@ -152,7 +152,7 @@ description: Resolve a hostname to IP addresses with the host-lookup MCP tool.
    - Install `fastmcp==3.4.10` in the image.
    - Put it on the same network as dynamic-agents (compose network, or a Kubernetes service).
 2. **Register it**: Agents → MCP Servers → Add Server → Custom / Blank form.
-   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp`.
+   - Display Name, Transport Type `Streamable HTTP`, Endpoint URL `http://<host>:<port>/mcp` (plain `http://` is for credential-free local testing).
    - The API names are `transport: http` and `endpoint`.
    - The id is generated as `mcp-<slug>` from the display name.
    - With AgentGateway configured, the stored endpoint becomes `<gateway>/mcp/<id>` and your URL is the gateway's target (`build_mcp_connections` in `services/mcp_client.py`).
@@ -195,7 +195,7 @@ Notes:
 - Put the CLI's credential in the MCP server's own environment. The [MCP guide](./creating-mcp-server.md) reads keys from environment variables and mounts them with `secretKeyRef` in Kubernetes.
 - For per-user or stored credentials, use `credential_sources` on the MCP server record. Kinds are `secret_ref`, `provider_connection` and `caller_token`; each is injected as an `env` var or a `header` (`models.py`).
   - Resolution runs only when `USE_IMPERSONATION_TOKENS=true` (`services/mcp_client.py`).
-  - Use `target: header` for an HTTP server. A `secret_ref` and a `caller_token` header both reached the example server in testing.
+  - Use `target: header` only for an HTTP server reached over `https://` or an authenticated encrypted tunnel. Plain `http://` sends these headers unencrypted. A `secret_ref` and a `caller_token` header both reached the example server in testing.
   - `target: env` is for `stdio` servers. On an HTTP server it stopped the whole server from loading (`unexpected keyword argument 'env'`).
 - The wrapper above passes the CLI only `PATH`.
 - The ACP threat model warns that tool arguments and results "can contain secrets or personal data" and that there is "no universal content redaction or model DLP guarantee".
