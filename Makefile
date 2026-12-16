@@ -502,11 +502,14 @@ scan-image: ## Scan a single image with grype (make scan-image IMG=ghcr.io/caipe
 # See docs/docs/specs/102-comprehensive-rbac-tests-and-completion/quickstart.md
 
 # Profile selection. Override with E2E_PROFILES=...
-# All profiles live in docker-compose.dev.yaml — no separate e2e compose file.
-E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot
-E2E_COMPOSE    := -f docker-compose.dev.yaml
-E2E_KC_URL     ?= http://localhost:7080
-E2E_KC_REALM   ?= cnoe
+# The E2E override gates UI startup on completion of the RBAC seed.
+# No MCP-server or chat-bot profiles: those containers exit without external
+# credentials, which fails `up --wait`, and no Playwright spec calls them.
+E2E_PROFILES   ?= rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag
+E2E_LOG_DIR    ?= test-results/docker-logs
+E2E_COMPOSE    := -f docker-compose.dev.yaml -f tests/rbac/e2e/compose.yaml
+E2E_KC_URL     ?= $(or $(KEYCLOAK_URL),http://localhost:7080)
+E2E_KC_REALM   ?= $(or $(KEYCLOAK_REALM),caipe)
 E2E_KC_RESOURCE_SERVER_ID ?= caipe-resource-server
 E2E_WAIT_SECS  ?= 120
 RBAC_PYTEST_DIRS ?= tests/rbac/unit/py tests/rbac/fixtures
@@ -522,12 +525,15 @@ E2E_MONGODB_HOST_PORT    ?= 28017
 # These are no-ops for `make test-up` (dev) — they only activate the e2e behavior
 # when the test-rbac-* targets export them.
 E2E_COMPOSE_ENV := \
+  E2E_KC_URL=$(E2E_KC_URL) \
+  E2E_KC_REALM=$(E2E_KC_REALM) \
+  E2E_KC_DISCOVERY_BASE=$(if $(filter http://localhost:7080,$(E2E_KC_URL)),http://keycloak:7080,$(E2E_KC_URL)) \
   E2E_RUN=true \
   MONGODB_HOST_PORT=$(E2E_MONGODB_HOST_PORT) \
   RBAC_FALLBACK_FILE=$(CURDIR)/deploy/keycloak/realm-config-extras.json \
   RBAC_FALLBACK_CONFIG_PATH=/etc/keycloak/realm-config-extras.json
 
-.PHONY: test-rbac test-rbac-lint test-rbac-up test-rbac-down test-rbac-jest test-rbac-pytest test-rbac-e2e
+.PHONY: test-rbac test-rbac-lint test-rbac-up test-rbac-logs test-rbac-down test-rbac-jest test-rbac-pytest test-rbac-e2e
 
 test-rbac-lint: ## Lint the RBAC matrix + realm-config-extras (T009/T011/T012). No services required.
 	@echo "[test-rbac-lint] running matrix linter (T009)…"
@@ -551,9 +557,16 @@ test-rbac-lint: ## Lint the RBAC matrix + realm-config-extras (T009/T011/T012). 
 	@echo "[test-rbac-lint] running FGA create-path ownership linter (spec 2026-06-04 Layer 3)…"
 	@PYTHONPATH=. uv run python scripts/validate-fga-create-paths.py
 
-test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + agents + mongo) and seed personas via init-idp.sh.
+test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + mongo) and seed the persona users.
 	@echo "[test-rbac-up] starting stack with profiles: $(E2E_PROFILES)"
 	@echo "[test-rbac-up] e2e ports: ui=3000 (IdP-pinned) mongo=$(E2E_MONGODB_HOST_PORT) keycloak=7080"
+	@# Personas must exist before caipe-ui starts: the UI creates a Keycloak user
+	@# for each BOOTSTRAP_ADMIN_EMAILS entry that has none, which would take the
+	@# admin persona's email.
+	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS) keycloak
+	@echo "[test-rbac-up] seeding persona users in $(E2E_KC_URL) realm $(E2E_KC_REALM)…"
+	@KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) node tests/rbac/fixtures/seed-personas.mts
 	@$(DOCKER_COMPOSE_BUILD_ENV) $(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
 	   docker compose $(E2E_COMPOSE) up -d --wait --wait-timeout $(E2E_WAIT_SECS)
 	@echo "[test-rbac-up] waiting for Keycloak readiness on $(E2E_KC_URL)…"
@@ -567,6 +580,14 @@ test-rbac-up: ## Boot the e2e stack (Keycloak + UI + dynamic-agents + agents + m
 	@echo "[test-rbac-up] running init-idp.sh to seed realm + personas…"
 	@KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) bash deploy/keycloak/init-idp.sh
 	@echo "[test-rbac-up] stack is ready. KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM)"
+
+test-rbac-logs: ## Save e2e stack container status and logs to $(E2E_LOG_DIR). Run before test-rbac-down.
+	@mkdir -p $(E2E_LOG_DIR)
+	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) ps -a > $(E2E_LOG_DIR)/ps.txt 2>&1 || true
+	@$(E2E_COMPOSE_ENV) COMPOSE_PROFILES='$(E2E_PROFILES)' \
+	   docker compose $(E2E_COMPOSE) logs --no-color --timestamps > $(E2E_LOG_DIR)/all.log 2>&1 || true
+	@echo "[test-rbac-logs] wrote $(E2E_LOG_DIR)/ps.txt and $(E2E_LOG_DIR)/all.log"
 
 test-rbac-down: ## Tear down the e2e stack (volumes removed).
 	@echo "[test-rbac-down] tearing down e2e stack…"
@@ -661,7 +682,8 @@ test-rbac-e2e: ## Run RBAC Playwright e2e suite (tests/rbac/e2e/). Requires `mak
 	     echo "[test-rbac-e2e] installing tests/rbac/e2e/node_modules (one-time)…"; \
 	     cd tests/rbac/e2e && npm install --no-audit --no-fund; cd $(CURDIR); \
 	   fi; \
-	   cd tests/rbac/e2e && npx playwright test --grep @rbac; \
+	   cd tests/rbac/e2e && KEYCLOAK_URL=$(E2E_KC_URL) KEYCLOAK_REALM=$(E2E_KC_REALM) \
+	     npx playwright test --grep @rbac; \
 	 else \
 	   echo "[test-rbac-e2e] tests/rbac/e2e/ not found; skipping"; \
 	 fi
@@ -673,6 +695,7 @@ test-rbac: ## Full comprehensive RBAC suite: lint + (optional online stack) + py
 	@if [ "$(RBAC_E2E)" = "1" ]; then \
 	   echo "[test-rbac] RBAC_E2E=1 — bringing up stack and running playwright"; \
 	   $(MAKE) test-rbac-up && $(MAKE) test-rbac-e2e || RC=$$?; \
+	   if [ -n "$${RC:-}" ]; then $(MAKE) test-rbac-logs; fi; \
 	   $(MAKE) test-rbac-down; \
 	   exit $${RC:-0}; \
 	 else \

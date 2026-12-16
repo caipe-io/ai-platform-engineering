@@ -194,7 +194,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      COMPOSE_PROFILES: "rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"
+      COMPOSE_PROFILES: "rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"
       RBAC_E2E: "1"
     steps:
       - name: 🔒 Harden runner
@@ -263,13 +263,6 @@ jobs:
         run: |
           RBAC_LINT_STRICT=1 RBAC_E2E=1 \
             make test-rbac
-
-      - name: Collect docker logs on failure
-        if: failure()
-        run: |
-          mkdir -p test-results/docker-logs
-          docker compose -f docker-compose.dev.yaml \
-            logs --no-color > test-results/docker-logs/all.log 2>&1 || true
 
       - name: Upload e2e artifacts
         if: always()

@@ -26,15 +26,18 @@ test.describe("@rbac Slack channel ReBAC", () => {
     expect((await resources.json()).data?.grants?.[0]?.resource?.id).toBe(resourceId);
 
     const check = await apiContext.post(
-      `/api/admin/slack/channels/${workspaceId}/${channelId}/access-check`,
+      `/api/integrations/slack/channels/${workspaceId}/${channelId}/access-check`,
       {
         data: {
-          user_subject: "team:platform-engineering#member",
           resource: { type: "agent", id: resourceId },
           action: "use",
         },
       }
     );
     expect(check.status()).toBe(200);
+    const checkBody = await check.json();
+    expect(checkBody.data?.allowed).toBe(true);
+    expect(checkBody.data?.channel_allowed).toBe(true);
+    expect(checkBody.data?.reason).toBe("allowed");
   });
 });
