@@ -222,22 +222,58 @@ describe("MigrationTab", () => {
     expect(screen.getByText("MIGRATE conversations TO v2")).toBeInTheDocument();
   });
 
-  it("shows the RAG migration separately from bulk platform updates", async () => {
+  function ragEntry(state: "ready" | "live") {
     const fetchMock = jest.mocked(global.fetch);
-    const originalImplementation = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation((request, options) => {
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (request, options) => {
       if (String(request) === "/api/admin/rebac/migrations/rag-storage") {
-        return Promise.resolve(jsonResponse({ success: true, data: { state: "ready", writes_paused: true } }));
+        return jsonResponse({ success: true, data: { state, writes_paused: state === "ready", verified_records: 3768 } });
       }
-      return originalImplementation(request, options);
+      const result = await original(request, options);
+      if (String(request) !== "/api/admin/rebac/migrations") return result;
+      const payload = await result.json();
+      const field = state === "ready" ? "migrations" : "completed_migrations";
+      payload.data[field] = [
+        { id: "redis-to-mongo", kind: "guided", rag_state: state, implemented: true },
+        ...(payload.data[field] ?? []),
+      ];
+      return jsonResponse(payload);
     });
+  }
 
+  it("keeps schema updates available without claiming success when RAG is unavailable", async () => {
+    const fetchMock = jest.mocked(global.fetch);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (request, options) => {
+      const result = await original(request, options);
+      if (String(request) !== "/api/admin/rebac/migrations") return result;
+      return jsonResponse({ success: true, data: { ...(await result.json()).data, rag_check_failed: true, migrations: [] } });
+    });
     render(<MigrationTab isAdmin />);
+    expect(await screen.findByText(/Could not verify RAG migration status/)).toBeInTheDocument();
+    expect(screen.queryByText("Everything is up to date.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "No automatic updates" })).toBeDisabled();
+  });
+
+  it("opens the guided RAG row without adding it to bulk execution", async () => {
+    ragEntry("ready");
+    render(<MigrationTab isAdmin />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review RAG migration" }));
     expect(await screen.findByText("RAG storage migration")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Apply all (6)" })).toBeEnabled();
-    await openAdvancedControls();
+    expect(screen.getByRole("button", { name: "Apply all (6)" })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "Select all pending updates (6)" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Start migration" })).toBeDisabled();
+    expect(screen.getByText("guided")).toBeInTheDocument();
+  });
+
+  it("shows the verified record count in completed updates without offering another import", async () => {
+    ragEntry("live");
+    render(<MigrationTab isAdmin />);
+    await openAdvancedControls();
+    expect(screen.queryByText("RAG storage migration")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show completed updates/i }));
+    expect(await screen.findByText(/3,768 records verified/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start migration" })).not.toBeInTheDocument();
   });
 
   it("shows only collections needing migration by default and marks unknown targeted areas amber", async () => {

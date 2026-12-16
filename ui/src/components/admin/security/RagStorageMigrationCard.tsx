@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { CollapsibleSection } from "@/components/shared/timeline/CollapsibleSection";
 import { useRagAdminStatus } from "@/hooks/useRagAdminStatus";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { RagStorageMigrationStatus } from "@/types/rag-storage-migration";
@@ -92,10 +93,16 @@ function stopConfirmed(status?: RagStorageMigrationStatus, runId?: string) {
   return !!runId && status?.run_id === runId && (status.stopping || status.state === "stopped");
 }
 
-export function RagStorageMigrationCard() {
+export function RagStorageMigrationCard({ onStateChange }: {
+  onStateChange?: (state: RagStorageMigrationStatus["state"]) => void;
+} = {}) {
   const { status, error, setError, checking, starting, checkStatus, post } = useRagAdminStatus(
     ENDPOINT, isRunning, "Could not check the RAG migration status.",
   );
+  const state = status?.state;
+  useEffect(() => {
+    if (state) onStateChange?.(state);
+  }, [state, onStateChange]);
   const [stopError, setStopError] = useState<string | null>(null);
   const [confirmedDrain, setConfirmedDrain] = useState<string>();
   const backupVerified = !!confirmedDrain && confirmedDrain === status?.drain_id;
@@ -127,7 +134,11 @@ export function RagStorageMigrationCard() {
     <Card>
       <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle className="text-base">RAG storage migration</CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className="text-base">RAG storage migration</CardTitle>
+            <Badge variant="outline">guided</Badge>
+            {state && <Badge variant="secondary">{completed ? "completed" : state}</Badge>}
+          </div>
           <CardDescription>Copy and verify legacy RAG Redis data in MongoDB.</CardDescription>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={checkStatus} disabled={checking || starting || running}>

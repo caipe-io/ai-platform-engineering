@@ -1226,8 +1226,12 @@ no `_id` / no endpoint), and the customisable AgentGateway base URL.
 
 ## RAG storage cutover
 
-Admin → Security → Access operations → Migrations includes a separate RAG
-storage action when a legacy source is configured. It requires a human
+Admin → Security → Access operations → Migrations lists RAG storage as a
+guided update. Choose **Review RAG migration** for the drain and backup
+checks. Under **Advanced controls → Show completed updates**, the list
+reads the verified record count and time from the RAG server's MongoDB
+`rag_migration_state` entry for `redis-to-mongo`. The same record covers
+1.5 cutovers and CLI verification. Running the migration requires a human
 organization admin and paused RAG writes. The BFF checks migration permissions,
 and the RAG API checks the caller's organization admin grant before accepting
 the request. The UI displays redacted progress and verification from the RAG

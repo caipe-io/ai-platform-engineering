@@ -5,10 +5,14 @@ import { NextRequest } from "next/server";
 import { ApiError } from "@/lib/api-middleware";
 import { getConfig } from "@/lib/config";
 
+import { GET as listMigrations } from "../../route";
 import { requireMigrationAdmin } from "../../_lib";
 import { GET, POST } from "../route";
 
 jest.mock("../../_lib");
+jest.mock("@/lib/rbac/migrations/registry", () => ({
+  listReleaseMigrations: async () => ({ migrations: [{ id: "schema" }], completed_migrations: [] }),
+}));
 jest.mock("@/lib/config", () => ({ getConfig: jest.fn() }));
 
 const session = { authMethod: "session", principalType: "oidc_user", sub: "example-admin", accessToken: "example-access-token" } as const;
@@ -193,4 +197,32 @@ it("blocks an older server and requires a valid drain identity", async () => {
     expect((await POST(request(body))).status).toBe(400);
   }
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+it.each(["ready", "running", "stopped", "blocked", "failed"])("lists a %s cutover without exposing the drain credential", async (state) => {
+  mockFetch.mockResolvedValue(Response.json({ state, writes_paused: true, drained: true, drain_id: "d".repeat(32) }));
+  const response = await listMigrations(request());
+  const { data } = await response.json();
+  expect(data.migrations[0]).toMatchObject({ id: "redis-to-mongo", kind: "guided", rag_state: state });
+  expect(data.migrations[0]).not.toHaveProperty("drain_id");
+  expect(data.completed_migrations).toEqual([]);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+});
+
+it.each(["verified", "live"])("projects the durable %s result into completed updates", async (state) => {
+  mockFetch.mockImplementation(async () => Response.json({ state, writes_paused: false, verified_records: 3768 }));
+  const { data } = await (await listMigrations(request())).json();
+  expect(data.migrations).toEqual([{ id: "schema" }]);
+  expect(data.completed_migrations).toEqual([expect.objectContaining({ status: "completed", verified_records: 3768 })]);
+  const all = new NextRequest("https://ui.example.test/api/admin/rebac/migrations?include_completed=true");
+  expect((await (await listMigrations(all)).json()).data.migrations[0].id).toBe("redis-to-mongo");
+});
+
+it("keeps schema updates available on a RAG error and omits fresh installs", async () => {
+  mockFetch.mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce(Response.json({ state: "not_needed", writes_paused: false }));
+  for (const failed of [true, false]) {
+    const { data } = await (await listMigrations(request())).json();
+    expect(data).toMatchObject({ rag_check_failed: failed, migrations: [{ id: "schema" }], completed_migrations: [] });
+  }
 });

@@ -32,6 +32,8 @@ import { refreshMigrationStatus } from "@/hooks/use-migration-status";
 import { schemaAreasNeedingVersionBootstrap } from "@/lib/rbac/migrations/schema-bootstrap";
 import { cn } from "@/lib/utils";
 
+import type { GuidedRagMigration, RagStorageMigrationStatus } from "@/types/rag-storage-migration";
+
 import { RagStorageMigrationCard } from "./RagStorageMigrationCard";
 
 type MigrationKind = "implicit" | "explicit" | "index";
@@ -67,8 +69,10 @@ interface MigrationListResponse {
   release: string;
   runtime: MigrationRuntime;
   schema_versions: MigrationSchemaVersion[];
-  migrations: MigrationListItem[];
-  completed_migrations: MigrationListItem[];
+  migrations: (MigrationListItem | GuidedRagMigration)[];
+  completed_migrations: (MigrationListItem | GuidedRagMigration)[];
+  rag_check_failed?: boolean;
+  rag_transport_error?: boolean;
 }
 
 interface MigrationBlockingStatus {
@@ -220,6 +224,15 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
   const [applyingAll, setApplyingAll] = useState(false);
   const [applyAllResult, setApplyAllResult] = useState<MigrationApplyAllResult | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [ragState, setRagState] = useState<RagStorageMigrationStatus["state"]>();
+  const [ragError, setRagError] = useState<string>();
+  const ragCompleted = ragState === "verified" || ragState === "live";
+  const ragPending = !!ragState && !ragCompleted;
+  const showRag = ragPending || (ragCompleted && showCompleted);
+  const updateRagState = useCallback((state: RagStorageMigrationStatus["state"]) => {
+    setRagState(state === "not_needed" || state === "unconfigured" ? undefined : state);
+    if (state === "verified" || state === "live") setShowCompleted(true);
+  }, []);
 
   const visibleMigrations = useMemo(
     () => (showCompleted ? [...migrations, ...completedMigrations] : migrations),
@@ -277,24 +290,31 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
           .catch(() => null),
       ]);
       setSchemaVersions(data.schema_versions ?? []);
-      setMigrations(data.migrations);
-      setCompletedMigrations(data.completed_migrations ?? []);
+      const pending = data.migrations.filter((entry) => entry.kind !== "guided");
+      const completed = (data.completed_migrations ?? []).filter((entry) => entry.kind !== "guided");
+      const guided = [...data.migrations, ...(data.completed_migrations ?? [])].find((entry) => entry.kind === "guided");
+      setRagState(guided?.rag_state);
+      setRagError(data.rag_transport_error
+        ? "Configure HTTPS or a verified mTLS origin for UI access to RAG, then refresh updates."
+        : data.rag_check_failed ? "Could not verify RAG migration status. Check admin access and the RAG connection, then refresh updates." : undefined);
+      setMigrations(pending);
+      setCompletedMigrations(completed);
       setBlockingStatus(status);
       refreshMigrationStatus();
       setSelectedBulkMigrationIds((current) => {
         const selectableIds = new Set(
-          data.migrations
+          pending
             .filter((migration) => migration.implemented && migration.status !== "completed")
             .map((migration) => migration.id),
         );
         return current.filter((migrationId) => selectableIds.has(migrationId));
       });
       setSelectedId((current) => {
-        const selectable = [...data.migrations, ...(data.completed_migrations ?? [])];
+        const selectable = [...pending, ...completed];
         if (options.keepSelection && current && selectable.some((migration) => migration.id === current)) {
           return current;
         }
-        return data.migrations[0]?.id ?? null;
+        return pending[0]?.id ?? null;
       });
     } finally {
       setLoading(false);
@@ -575,8 +595,6 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
         </CardHeader>
       </Card>
 
-      <RagStorageMigrationCard />
-
       <Card className="border-primary/40">
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1.5">
@@ -587,7 +605,7 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
             <CardDescription>
               {pendingImplementedCount > 0
                 ? `Apply all ${pendingImplementedCount} pending update${pendingImplementedCount === 1 ? "" : "s"} in the right order, in one step.`
-                : "Everything is up to date."}
+                : ragPending || ragError ? "No automatic updates pending." : "Everything is up to date."}
             </CardDescription>
           </div>
           <Button
@@ -599,9 +617,28 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
             disabled={pendingImplementedCount === 0 || applyingAll || loading}
           >
             {applyingAll ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Rocket className="mr-2 h-4 w-4" />}
-            {pendingImplementedCount > 0 ? `Apply all (${pendingImplementedCount})` : "Up to date"}
+            {pendingImplementedCount > 0 ? `Apply all (${pendingImplementedCount})` : ragPending || ragError ? "No automatic updates" : "Up to date"}
           </Button>
         </CardHeader>
+        {ragError && (
+          <CardContent role="alert" className="text-sm">
+            {ragError}
+          </CardContent>
+        )}
+        {(ragPending || ragState === "verified") && (
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <span>{ragState === "verified"
+              ? "RAG data verified. Review the steps to resume writes."
+              : "RAG storage requires a guided update. Apply all skips this migration."}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              setShowAdvanced(true);
+              if (ragCompleted) setShowCompleted(true);
+              requestAnimationFrame(() => document.getElementById("rag-storage-update")?.focus());
+            }}>
+              {ragState === "verified" ? "Review next steps" : "Review RAG migration"}
+            </Button>
+          </CardContent>
+        )}
         {applyAllResult && (
           <CardContent className="space-y-3">
             <div
@@ -774,7 +811,7 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
             {visibleSchemaVersions.length === 0 ? (
               <div className="rounded-lg border bg-card/60 p-3 text-sm text-muted-foreground md:col-span-2 xl:col-span-3">
-                Everything is up to date.
+                {ragPending || ragError ? "Schema versions are up to date." : "Everything is up to date."}
               </div>
             ) : (
               visibleSchemaVersions.map((schema) => {
@@ -873,10 +910,15 @@ export function MigrationTab({ isAdmin }: MigrationTabProps) {
                   checked={showCompleted}
                   onChange={(event) => setShowCompleted(event.target.checked)}
                 />
-                Show completed updates ({completedMigrations.length})
+                Show completed updates ({completedMigrations.length + Number(ragCompleted)})
               </label>
             </div>
-            {visibleMigrations.length === 0 && (
+            {showRag && (
+              <div id="rag-storage-update" tabIndex={-1}>
+                <RagStorageMigrationCard onStateChange={updateRagState} />
+              </div>
+            )}
+            {!showRag && !ragError && visibleMigrations.length === 0 && (
               <Card>
                 <CardContent className="pt-6 text-sm text-muted-foreground">No pending updates.</CardContent>
               </Card>
