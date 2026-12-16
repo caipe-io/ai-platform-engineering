@@ -656,6 +656,17 @@ describe("MigrationTab", () => {
     expect(screen.queryByRole("button", { name: /Record super-admin override/i })).not.toBeInTheDocument();
   });
 
+  it("keeps a failed schema check distinct from a current database", async () => {
+    (global.fetch as jest.Mock).mockRejectedValue(new Error("Registry unavailable"));
+    render(<MigrationTab isAdmin />);
+
+    expect(await screen.findByText("Registry unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Automatic update status unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText("Everything is up to date.")).not.toBeInTheDocument();
+    await openAdvancedControls();
+    expect(screen.queryByText("No pending updates.")).not.toBeInTheDocument();
+  });
+
   it("does not allow read-only users to run migrations", async () => {
     render(<MigrationTab isAdmin={false} />);
 
