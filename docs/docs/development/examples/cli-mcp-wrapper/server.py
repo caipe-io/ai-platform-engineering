@@ -22,7 +22,7 @@ mcp = FastMCP("cli-host-lookup")
 @mcp.tool()
 async def resolve_host(hostname: str) -> dict:
     """Resolve a hostname with `getent ahosts` and return its unique addresses."""
-    if not HOSTNAME.match(hostname):
+    if not HOSTNAME.fullmatch(hostname):
         raise ValueError("hostname must be a fully qualified DNS name")
 
     # Argument list, no shell: the hostname cannot inject flags or commands.

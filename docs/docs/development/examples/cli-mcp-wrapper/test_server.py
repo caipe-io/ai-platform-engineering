@@ -36,7 +36,7 @@ async def main() -> None:
             print("valid name  ->", ok.data)
             assert ok.data["hostname"] == "example.com" and ok.data["addresses"]
 
-            for bad in ["-h", "example.com; id", "a b.example.com", "$(id).example.com"]:
+            for bad in ["-h", "example.com; id", "a b.example.com", "$(id).example.com", "example.com\n"]:
                 try:
                     await client.call_tool("resolve_host", {"hostname": bad})
                 except ToolError as exc:
