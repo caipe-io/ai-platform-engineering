@@ -471,7 +471,7 @@ it.each([
   });
   const showMe = await within(dialog).findByRole("button", { name: `Show me ${label}` });
   const regenerate = await within(dialog).findByRole("button", { name: "Regenerate response" });
-  expect(showMe).toBeVisible();
+  await waitFor(() => expect(showMe).toBeVisible());
   expect(showMe.compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByTestId("platform-helper-spotlight")).not.toBeInTheDocument();
 });
@@ -493,6 +493,7 @@ it("stays open and can reopen while Show me tracks a covered target", async () =
     stream.finish();
   });
   const showMe = await within(dialog).findByRole("button", { name: "Show me Schedules" });
+  await waitFor(() => expect(showMe).toBeVisible());
   const bounds = jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 50, 100, 38));
   const hitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => dialog });
