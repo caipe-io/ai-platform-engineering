@@ -43,7 +43,10 @@ the dynamic-agents service's `/api/v1/chat/stream/start` endpoint, which runs
 it through that custom agent (its tools / system prompt / model / middleware).
 
 The picker and authenticated task writes require an enabled target with a
-Dynamic Agents model. Legacy model IDs remain supported. If the target later
+Dynamic Agents model. Legacy IDs require a supported provider or a ready registered
+connection. Restore validates the historical target under the original owner's
+identity before saving. Upgrade Dynamic Agents before Autonomous Agents so the
+read-only restore check is available. If the target later
 becomes incompatible, existing history stays readable and owners can pause
 the task. The runtime checks the stored configuration after authorization
 and fails before invoking tools or a model. Choose a compatible agent for

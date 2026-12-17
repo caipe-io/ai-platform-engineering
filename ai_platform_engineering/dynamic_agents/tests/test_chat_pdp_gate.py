@@ -186,3 +186,27 @@ async def test_invalid_saved_autonomous_target_fails_before_runtime(monkeypatch:
     assert exc.value.status_code == 422
     assert exc.value.detail == {"code": "autonomous_target_incompatible"}
     mongo.get_agent_mcp_servers.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [False, True])
+async def test_restore_checks_resolved_provider_without_starting_runtime(monkeypatch, registered):
+    authz = AsyncMock()
+    monkeypatch.setattr(chat, "_enforce_chat_authz", authz)
+    resolve = AsyncMock(return_value=Mock(provider="openai") if registered else None)
+    monkeypatch.setattr(chat, "resolve_registered_model", resolve)
+    mongo = Mock()
+    agent = _agent()
+    agent.model.provider = "unknown"
+    mongo.get_agent.return_value = agent
+    user = Mock(sub="owner")
+    request = chat.AutonomousTargetCheck(agent_id="agent-1")
+    if registered:
+        assert (await chat.check_autonomous_target(request, user, mongo)).status_code == 204
+    else:
+        with pytest.raises(HTTPException) as exc:
+            await chat.check_autonomous_target(request, user, mongo)
+        assert exc.value.status_code == 422
+    authz.assert_awaited_once_with(agent_id="agent-1", user_sub="owner", autonomous=True)
+    assert resolve.call_args.kwargs == {"metadata_only": True}
+    mongo.get_agent_mcp_servers.assert_not_called()

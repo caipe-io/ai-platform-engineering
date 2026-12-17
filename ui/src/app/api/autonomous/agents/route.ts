@@ -6,7 +6,7 @@ import {
   successResponse,
   withErrorHandler,
 } from "@/lib/api-middleware";
-import { type AutonomousTarget, supportsAutonomous, targetProjection } from "@/lib/autonomous-target";
+import { type AutonomousTarget, schedulableTargets, targetProjection } from "@/lib/autonomous-target";
 import { getConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
 import { checkOpenFgaTuple, listOpenFgaObjects } from "@/lib/rbac/openfga";
@@ -118,7 +118,7 @@ async function resolveAgents(request: NextRequest): Promise<NextResponse> {
     .toArray();
 
   return successResponse({
-    schedulable: (docs as AgentDoc[]).filter(supportsAutonomous).map(toSummary),
+    schedulable: (await schedulableTargets(docs as AgentDoc[])).map(toSummary),
     eligible,
   });
 }

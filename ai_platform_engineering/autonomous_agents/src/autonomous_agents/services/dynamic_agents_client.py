@@ -12,8 +12,8 @@ Notes on the wire contract:
 * It receives the task owner's identity in ``X-User-Context`` for attribution
   and a short-lived owner bearer minted through token exchange. The bearer is
   what downstream authorization and caller-scoped MCP credential exchange use.
-* Preflight is config-level only: the service exposes no read-only agent
-  endpoint, so we verify configuration and defer existence / authorization
+* Routine preflight is config-level only. Version restore checks the resolved
+  historical target separately. Other runs defer existence / authorization
   to run time (``mongo.get_agent`` + ``require_agent_use_permission`` on the
   ``/chat`` endpoints).
 """
@@ -245,6 +245,26 @@ async def _task_headers_with_auth(
 def _normalize_base_url(url: str) -> str:
     """Return ``url`` without a trailing slash (joining is then cheap)."""
     return url.rstrip("/")
+
+
+async def validate_restore_target(agent_id: str, owner_email: str, owner_sub: str) -> bool:
+    """Validate the saved target using the same owner identity as scheduled runs."""
+    settings = get_settings()
+    if not settings.dynamic_agents_url:
+        raise DynamicAgentsNotConfiguredError("Dynamic Agents is not configured.")
+    url = f"{_normalize_base_url(settings.dynamic_agents_url)}/api/v1/chat/autonomous-target"
+    timeout = settings.dynamic_agents_preflight_timeout_seconds
+    headers = await _task_headers_with_auth(owner_email, timeout, owner_sub)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(url, headers=headers, json={"agent_id": agent_id})
+    except httpx.RequestError as exc:
+        raise DynamicAgentsClientError("Target validation unavailable.") from exc
+    if response.status_code in (403, 422):
+        return False
+    if response.status_code != 204:
+        raise DynamicAgentsClientError("Target validation unavailable.")
+    return True
 
 
 async def invoke_dynamic_agent(
@@ -749,8 +769,7 @@ async def preflight_dynamic_agent(
 ) -> Acknowledgement:
     """Confirm the autonomous service is configured to dispatch ``agent_id``.
 
-    The dynamic-agents service exposes no read-only agent endpoint, so this
-    is a configuration-level preflight rather than a live existence probe: it
+    This is a configuration-level preflight rather than a live existence probe. It
     verifies ``DYNAMIC_AGENTS_URL`` is set and records the routing target.
     Agent existence and per-user authorization are enforced at run time by
     the dynamic-agents ``/api/v1/chat`` endpoints (``mongo.get_agent`` +

@@ -740,3 +740,17 @@ async def test_started_or_permanent_failures_are_not_retryable(configured, failu
         with pytest.raises(DynamicAgentsClientError) as raised:
             await invoke_dynamic_agent_streaming(prompt="Read status", task_id="example", agent_id="agent-example")
     assert raised.value.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [204, 403, 422, 404, 500])
+async def test_restore_target_requires_explicit_success_and_sends_only_agent_id(configured, status):
+    factory, client = _mock_async_client(_resp(status, {}))
+    with patch.object(da_client.httpx, "AsyncClient", factory):
+        if status in (404, 500):
+            with pytest.raises(DynamicAgentsClientError):
+                await da_client.validate_restore_target("saved", "owner@example.com", "owner-sub")
+        else:
+            assert await da_client.validate_restore_target("saved", "owner@example.com", "owner-sub") is (status == 204)
+    assert client.post.call_args.args[0].endswith("/api/v1/chat/autonomous-target")
+    assert client.post.call_args.kwargs["json"] == {"agent_id": "saved"}

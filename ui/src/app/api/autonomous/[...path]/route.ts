@@ -11,7 +11,7 @@ import {
   ApiError,
   resolveKeycloakSubFromSession,
 } from '@/lib/api-middleware';
-import { supportsAutonomous, targetProjection, type AutonomousTarget } from '@/lib/autonomous-target';
+import { schedulableTargets, targetProjection, type AutonomousTarget } from '@/lib/autonomous-target';
 import { getCollection } from '@/lib/mongodb';
 import { getConfig } from '@/lib/config';
 import { authenticateRequest, getDynamicAgentsConfig, proxyRequest } from '@/lib/da-proxy';
@@ -115,7 +115,7 @@ async function isPauseOnly(url: URL, headers: Record<string, string>, body: Reco
   if (current?.enabled !== true) return false;
   const definition = (task: Record<string, unknown>) => {
     const copy = { ...task };
-    for (const key of ['enabled', 'next_run', 'next_run_at', 'active_one_off_count', 'last_ack']) delete copy[key];
+    for (const key of ['enabled', 'next_run', 'next_run_at', 'active_one_off_count', 'last_ack', 'last_run']) delete copy[key];
     return copy;
   };
   return isDeepStrictEqual(definition(current), definition(body));
@@ -195,7 +195,14 @@ async function forward(
     if (body !== undefined) {
       if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
         const agentId = (body as Record<string, unknown>).dynamic_agent_id;
-        if (agentId !== undefined) {
+        const replacing = method === 'PUT' && pathSegments.length === 2 && pathSegments[0] === 'tasks';
+        if (replacing && (agentId === null || agentId === undefined)) {
+          // Legacy tasks serialize an absent target as null. Only an exact
+          // enabled-to-paused transition may preserve such a target.
+          if (agentId !== null || !await isPauseOnly(targetUrl, headers, body as Record<string, unknown>)) {
+            throw new ApiError('Invalid target agent', 400);
+          }
+        } else if (agentId !== undefined) {
           if (typeof agentId !== 'string' || !agentId.trim()) throw new ApiError('Invalid target agent', 400);
           const access = await checkOpenFgaTuple({
             user: openFgaUser, relation: 'can_use', object: `agent:${agentId}`,
@@ -204,8 +211,8 @@ async function forward(
           // Check access first. A forged target must not reveal agent configuration.
           const agents = await getCollection<AutonomousTarget & { _id: string }>('dynamic_agents');
           const target = await agents.findOne({ _id: agentId }, { projection: targetProjection });
-          if (!supportsAutonomous(target)) {
-            const pausing = method === 'PUT' && pathSegments.length === 2 && pathSegments[0] === 'tasks'
+          if (!target || !(await schedulableTargets([target])).length) {
+            const pausing = replacing
               && await isPauseOnly(targetUrl, headers, body as Record<string, unknown>);
             if (!pausing) throw new ApiError('Choose an enabled agent with a Dynamic Agents model for this task.', 422);
           }
