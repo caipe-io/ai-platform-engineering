@@ -132,32 +132,55 @@ def test_list_documents_allowed_via_real_helper_when_openfga_grants_access(monke
 # ---------------------------------------------------------------------------
 
 
-def test_get_chunk_content_404_when_missing(monkeypatch: pytest.MonkeyPatch):
-    calls = []
+@pytest.mark.parametrize("acl_enabled", [False, True])
+def test_missing_and_restricted_chunks_have_identical_responses(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, acl_enabled: bool
+) -> None:
+    monkeypatch.setattr(doc_acl, "DOC_ACL_TAGS_ENABLED", acl_enabled)
+    monkeypatch.setenv("OPENFGA_HTTP", "https://example.test")
+    monkeypatch.delenv("CAIPE_UNSAFE_RBAC_BYPASS", raising=False)
+    check = AsyncMock(return_value=False)
+    monkeypatch.setattr(rbac, "_openfga_check_data_source", check)
+    monkeypatch.setattr(rbac, "_openfga_check_org_admin", AsyncMock(return_value=False))
+    restapi.vector_db.client.query.side_effect = [
+        [],
+        [{"id": "chunk-1", "text": "secret text", "datasource_id": "secondary-ds"}],
+    ]
 
-    async def _spy(*args, **kwargs):
-        calls.append(args)
+    missing = client.get("/v1/chunk/chunk-1/content")
+    check.assert_not_awaited()
+    denied = client.get("/v1/chunk/chunk-1/content")
+    check.assert_awaited_once()
 
-    monkeypatch.setattr(restapi, "check_datasource_access", _spy, raising=False)
-    restapi.vector_db.client.query.return_value = []
-
-    client = TestClient(restapi.app, raise_server_exceptions=False)
-    response = client.get("/v1/chunk/missing-chunk/content")
-
-    assert response.status_code == 404
-    assert calls == []
+    assert missing.status_code == denied.status_code == 404
+    assert missing.json() == {"detail": "Chunk not found"}
+    assert missing.content == denied.content
+    assert missing.headers["content-type"] == denied.headers["content-type"]
 
 
-def test_get_chunk_content_denied_returns_403(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(restapi, "check_datasource_access", _deny(), raising=False)
+def test_chunk_search_denial_still_returns_403_before_lookup(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(restapi, "authorize_search", _deny(detail="Search denied"))
+
+    response = client.get("/v1/chunk/chunk-1/content")
+
+    assert response.status_code == 403
+    restapi.vector_db.client.query.assert_not_called()
+
+
+def test_chunk_authorization_outage_still_returns_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(restapi, "check_datasource_access", _deny(503, "Authorization unavailable"))
     restapi.vector_db.client.query.return_value = [
         {"id": "chunk-1", "text": "secret text", "datasource_id": "secondary-ds"}
     ]
 
-    client = TestClient(restapi.app, raise_server_exceptions=False)
     response = client.get("/v1/chunk/chunk-1/content")
 
-    assert response.status_code == 403
+    assert response.status_code == 503
+    assert "secret text" not in response.text
 
 
 def test_get_chunk_content_allowed_returns_text(monkeypatch: pytest.MonkeyPatch):
