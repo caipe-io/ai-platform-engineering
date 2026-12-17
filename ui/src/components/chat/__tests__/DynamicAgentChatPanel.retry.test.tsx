@@ -23,6 +23,8 @@ const mockChatState = {
   isConversationStreaming: () => mockStreaming,
   streamingConversations: new Map(),
   consumePendingMessage: () => null,
+  truncateConversationFromMessage: jest.fn(() => { mockConversation.messages = []; }),
+  clearConversationInputRequired: jest.fn(),
   addMessage: jest.fn((_conversationId: string, value: Omit<ChatMessage, "id" | "timestamp">, turnId?: string) => {
     const id = `new-message-${mockConversation.messages.length}`;
     mockConversation.messages.push(message(id, value.role as "user" | "assistant", value.content, { ...value, turnId }));
@@ -992,4 +994,73 @@ it("hides retry for every user bubble in a rejected batch while retaining other 
   expect(screen.getAllByRole("button", { name: "Retry this prompt" })).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Open agent settings" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Regenerate response" })).toHaveLength(1);
+});
+
+it("restores the edited prompt and file when limits expire during rewind", async () => {
+  const path = "/api/agentic-apps/runtime/rewind/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let outage = false;
+  const now = Date.now();
+  const clock = jest.spyOn(Date, "now").mockReturnValue(now);
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && !outage, status: outage ? 503 : 200, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setConversation([message("u1", "user", "original", { attachments: [mockAttachment] }), message("a1", "assistant", "answer")]);
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const first = render(panel);
+    await waitFor(() => expect(first.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    first.unmount();
+    outage = true;
+    mockRewind.mockImplementationOnce(async () => {
+      clock.mockReturnValue(now + 301_000);
+      return {} as never;
+    });
+    render(panel);
+    await screen.findByRole("button", { name: "Retry file support" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), { target: { value: "replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rewind and send" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("replacement"));
+    expect(screen.getByText("example.txt")).toBeInTheDocument();
+    expect(mockRewind).toHaveBeenCalledTimes(1);
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); fetchMock.mockRestore(); }
+});
+
+it("serializes Home and queued turns when discovery finishes during a stream", async () => {
+  const path = "/api/agentic-apps/runtime/serial/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "From Home", [mockAttachment]);
+    mockStreaming = true;
+    const panel = () => <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const view = render(panel());
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Queued later" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    await waitFor(() => expect(view.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    mockStreaming = false;
+    view.rerender(panel());
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalled());
+    expect(mockStreamMessage.mock.calls[0][0]).toMatchObject({ message: "From Home" });
+    expect(mockConversation.messages.filter(item => item.role === "user" && item.content === "From Home")).toHaveLength(1);
+    // This mock store does not notify React. Replay the two updates emitted by
+    // the real store when Home registers its stream and the stream completes.
+    mockStreaming = true;
+    view.rerender(panel());
+    mockStreaming = false;
+    view.rerender(panel());
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Queued later" }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(2);
+  } finally { fetchMock.mockRestore(); }
 });

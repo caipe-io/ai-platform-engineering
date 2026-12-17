@@ -1519,7 +1519,7 @@ export function ChatPanel({
 
   // A queued batch renders as separate user bubbles but is sent as one prompt,
   // producing one coherent assistant response for the whole batch.
-  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true, replay = false) => {
+  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true, replay = false, onRegistered?: () => void) => {
     if (isAutonomousHistory || platformReviewPending) return;
     const candidates = messagesToSend.filter(
       (message) => message.text.trim() || message.files.length > 0,
@@ -1633,6 +1633,7 @@ export function ChatPanel({
       streamAdapter: adapter,
     };
     setConversationStreaming(convId, { ...registration, awaitingAdmission: true });
+    onRegistered?.();
 
     const admissionIsCurrent = () => {
       const current = usePanelStore.getState().streamingConversations.get(convId);
@@ -1743,11 +1744,11 @@ export function ChatPanel({
   }, [policy, replayPolicy, checkFiles, isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
 
   const submitMessage = useCallback(
-    (messageToSend: string, filesToSend: InputFile[] = [], replay = false) => submitMessageBatch([{
+    (messageToSend: string, filesToSend: InputFile[] = []) => submitMessageBatch([{
       id: generateId(),
       text: messageToSend,
       files: filesToSend,
-    }], true, replay),
+    }]),
     [submitMessageBatch],
   );
 
@@ -1818,6 +1819,17 @@ export function ChatPanel({
     toast,
   ]);
 
+  // Keep an explicit replacement until the local transcript owns the bytes.
+  // A second validation can fail after a successful, irreversible rewind.
+  const restoreDraft = useCallback((text: string, files: InputFile[]) => {
+    const restored = files.map(file => ({
+      id: generateId(),
+      file: new File([Uint8Array.from(atob(file.data), c => c.charCodeAt(0))], file.name, { type: file.mime_type }),
+    }));
+    setInput(current => [current, text].filter(Boolean).join("\n"));
+    setAttachments(current => [...current, ...restored]);
+  }, []);
+
   const saveEditedMessage = useCallback(async () => {
     if (!editingMessageId || !activeConversationId || isSavingEdit || isRemoteResponse) return;
     const targetMessage = getActiveConversation()?.messages.find(
@@ -1854,6 +1866,7 @@ export function ChatPanel({
       return;
     }
     setIsSavingEdit(true);
+    let needsRestore = false;
     try {
       await saveMessagesToServer(activeConversationId);
       // Activity may have started while the pending message save completed.
@@ -1862,10 +1875,17 @@ export function ChatPanel({
         setIsRewindConfirmationOpen(false);
         return;
       }
+      const changed = checkFiles(files, true);
+      if (changed) {
+        setIsRewindConfirmationOpen(false);
+        toast(changed, "error");
+        return;
+      }
       await apiClient.rewindConversation(activeConversationId, {
         agent_id: agentId,
         message_id: editingMessageId,
       });
+      needsRestore = true;
       truncateConversationFromMessage(activeConversationId, editingMessageId);
       setQueuedMessages([]);
       setPendingUserInput(null);
@@ -1875,7 +1895,11 @@ export function ChatPanel({
       setIsRewindConfirmationOpen(false);
       setEditingMessageId(null);
       setEditDraft("");
-      await submitMessage(editDraft, files, true);
+      if (usePanelStore.getState().streamingConversations.has(activeConversationId) ||
+          usePanelStore.getState().externalActivity[activeConversationId]) return;
+      await submitMessageBatch([{ id: generateId(), text: editDraft, files }], true, true, () => {
+        needsRestore = false;
+      });
     } catch (error) {
       toast(
         `Could not edit message: ${error instanceof Error ? error.message : String(error)}`,
@@ -1884,6 +1908,7 @@ export function ChatPanel({
       );
     } finally {
       setIsSavingEdit(false);
+      if (needsRestore) restoreDraft(editDraft, files);
     }
   }, [
     activeConversationId,
@@ -1897,7 +1922,8 @@ export function ChatPanel({
     isRemoteResponse,
     isSavingEdit,
     saveMessagesToServer,
-    submitMessage,
+    submitMessageBatch,
+    restoreDraft,
     toast,
     truncateConversationFromMessage,
     usePanelStore,
@@ -1907,31 +1933,23 @@ export function ChatPanel({
   // before a message can be sent (this panel only mounts once a conversation
   // id is in the URL) — pick up its stashed first message and send it once
   // through the normal pipeline rather than duplicating it there.
-  const pendingFirstMessageSentRef = useRef(false);
   useEffect(() => {
     // Home can navigate here before the receiving agent's catalog entry arrives.
-    if (isPlatformHelper || pendingFirstMessageSentRef.current || panelReadOnly || policyPending ||
+    if (isPlatformHelper || panelReadOnly ||
         isThisConversationStreaming || isRemoteResponse || platformReviewPending || isAutonomousHistory ||
         pendingUserInput || pendingToolApproval || agent === null || agent?._id && agent._id !== agentId) return;
-    const pending = takePendingFirstMessage(conversationId);
+    if (usePanelStore.getState().streamingConversations.has(conversationId)) return;
+    const pending = takePendingFirstMessage(conversationId, policyPending);
     if (pending) {
-      pendingFirstMessageSentRef.current = true;
       const reason = checkFiles(pending.files);
       if (reason) {
-        setInput(current => [current, pending.text].filter(Boolean).join("\n"));
-        // This in-memory handoff contains only files encoded by Home. Restore
-        // the bytes as removable chips until the user explicitly resubmits.
-        const restored = pending.files.map(file => ({
-          id: generateId(),
-          file: new File([Uint8Array.from(atob(file.data), c => c.charCodeAt(0))], file.name, { type: file.mime_type }),
-        }));
-        setAttachments(current => [...current, ...restored]);
+        restoreDraft(pending.text, pending.files);
         toast(reason, "error");
         return;
       }
       void submitMessage(pending.text, pending.files);
     }
-  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper, policyPending, agent, agentId, checkFiles, toast,
+  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper, policyPending, agent, agentId, checkFiles, toast, restoreDraft, usePanelStore,
     isThisConversationStreaming, isRemoteResponse, platformReviewPending, isAutonomousHistory, pendingUserInput, pendingToolApproval]);
 
   // Keep file-bearing prompts separate when an app sets per-turn limits.
@@ -1946,6 +1964,8 @@ export function ChatPanel({
       platformReviewPending
     ) return;
 
+    // The Home effect may have registered a turn earlier in this same render.
+    if (activeConversationId && usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
     const waitingForAgent = agent === null || (agent?._id && agent._id !== agentId);
     const sendable = queuedMessages.filter(item => !item.files.length || (!waitingForAgent && !checkFiles(item.files)));
     if (!sendable.length) return;
@@ -1962,6 +1982,8 @@ export function ChatPanel({
     pendingUserInput,
     platformReviewPending,
     queuedMessages,
+    activeConversationId,
+    usePanelStore,
     agent,
     agentId,
     checkFiles,
