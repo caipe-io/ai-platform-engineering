@@ -336,6 +336,7 @@ it("keeps the composer text after a failed admission", async () => {
   fetchSpy.mockResolvedValueOnce({
     ok: false,
     status: 503,
+    headers: new Headers({ "content-type": "application/json" }),
     text: async () => JSON.stringify({ error: "The platform model is unavailable." }),
   } as Response);
   const log = jest.spyOn(console, "error").mockImplementation(() => {});
