@@ -3,6 +3,7 @@ import type { DynamicAgentConfig } from "@/types/dynamic-agent";
 import { resolveAgenticAppIcon } from "../../../app-sdk/agentic-app-manifest.mjs";
 import { agenticAppUserContextFromSession, canAccessAgenticApp, canLaunchAgenticApp } from "./access";
 import { loadConfiguredAgenticApps } from "./config";
+import { buildAgenticAppRuntimePath } from "./runtime";
 import { supportsAssistantClient } from "./assistant-clients";
 
 /** Apply only after the caller's agent CAS check; app metadata never grants agent access. */
@@ -49,7 +50,10 @@ export function projectAgentAppIdentity<T extends DynamicAgentConfig>(
       (!app.manifest.ui.assistant?.streamPath || supportsAssistantClient(app.manifest.ui.assistant, client));
     if (availableOnly && !available) return [];
     const icon = resolveAgenticAppIcon(app.manifest.id, app.manifest.catalog?.icon);
+    const stream = app.manifest.ui.assistant?.streamPath;
+    const discover = available && stream && app.manifest.catalog?.capabilities?.includes("assistant-attachments-v1");
     return [{ ...clean, presentation: {
+      ...(discover && { attachmentPolicyPath: buildAgenticAppRuntimePath(app.installation.appId, stream.slice(1).split("/")) }),
       app: { id: app.installation.appId, name: app.manifest.displayName, ...(icon ? { icon } : {}) },
       available,
     } }];

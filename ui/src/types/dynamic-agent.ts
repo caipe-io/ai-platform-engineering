@@ -431,6 +431,7 @@ export type ResumeData =
 
 /** Read-only catalog projection. Never persisted or used to select a runtime or grant access. */
 export interface AgentPresentation {
+  attachmentPolicyPath?: string;
   app: { id: string; name: string; icon?: string };
   available: boolean;
 }

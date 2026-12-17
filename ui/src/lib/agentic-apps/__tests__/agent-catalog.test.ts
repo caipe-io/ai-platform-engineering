@@ -87,3 +87,11 @@ it("offers native bot agents only when the app declares Webex support", () => {
   expect(projectAgentAppIdentity([agent], session, { availableOnly: true })).toHaveLength(1);
   expect(projectAgentAppIdentity([agent], { ...session, isServiceAccount: true }, { availableOnly: true })).toEqual([]);
 });
+
+it("only advertises file discovery for an available, opted-in app stream", () => {
+  app.manifest.catalog!.capabilities = ["assistant-attachments-v1"];
+  expect(projectAgentAppIdentity([agent], user)[0].presentation?.attachmentPolicyPath)
+    .toBe("/api/agentic-apps/runtime/example-app/api/example/chat");
+  app.installation.enabled = false;
+  expect(projectAgentAppIdentity([agent], user)[0].presentation?.attachmentPolicyPath).toBeUndefined();
+});

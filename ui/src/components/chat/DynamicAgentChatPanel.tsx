@@ -28,6 +28,8 @@ import { chatTurnStreamEvents } from "@/lib/chat-turn-stream-events";
 import { getConfig } from "@/lib/config";
 import { captureChatFeedbackContext } from "@/lib/chat-feedback";
 import { fetchEphemeralFileContent } from "@/lib/ephemeral-files";
+import { useAssistantAttachments } from "@/hooks/useAssistantAttachments";
+import { acceptedExtensions, normalizeAssistantFile, validateAssistantFiles } from "@/lib/assistant-attachments";
 import { ACCEPT_ATTRIBUTE,HELPER_IMAGE_LIMITS,fileToInputFile,type InputFile,validateFiles } from "@/lib/file-attachments";
 import { getGradientColors } from "@/lib/gradient-themes";
 import { takePendingFirstMessage } from "@/lib/pending-first-message";
@@ -66,6 +68,11 @@ import { ToolApprovalCard } from "./ToolApprovalCard";
 import { useSlashCommands } from "./useSlashCommands";
 import { RunFollowUpButton } from "@/components/autonomous/RunFollowUpButton";
 import { useAutonomousFollowUps } from "@/hooks/use-autonomous-follow-ups";
+
+const ATTACHMENT_ERROR_PREFIX = "Attachment rejected. ";
+function isAttachmentRejection(message?: ChatMessageType): boolean {
+  return message?.error === "ATTACHMENT_REJECTED";
+}
 
 const NO_AGENT_SKILLS: string[] = [];
 const PLATFORM_HELPER_MAX_MESSAGE_LENGTH = 4000;
@@ -173,9 +180,15 @@ export function ChatPanel({
   const agentGradient = agent?.ui?.gradient_theme ?? null;
   const agentCustomTheme = agent?.ui?.custom_theme_config ?? null;
   const isPlatformHelper = runtime === "platform-helper";
+  const { data: session } = useSession();
+  const { policy, replayPolicy, pending: policyPending, error: policyError, checkFiles, retry: retryPolicy } = useAssistantAttachments(
+    isPlatformHelper ? undefined : agent?.presentation?.attachmentPolicyPath,
+    conversationId ? JSON.stringify([session?.user?.email, agentId, conversationId]) : undefined,
+  );
+  const attachmentHint = policy ? "Attach " + acceptedExtensions(policy).split(",").join(", ")
+    : isPlatformHelper ? "Attach images" : "Attach files";
   const agentName = agentDisplayName ?? agent?.name;
   const agentSkills = isPlatformHelper ? NO_AGENT_SKILLS : agent?.skills;
-  const { data: session } = useSession();
   const { toast } = useToast();
   const router = useRouter();
   const initializeFeatureFlags = useFeatureFlagStore((s) => s.initialize);
@@ -1506,14 +1519,26 @@ export function ChatPanel({
 
   // A queued batch renders as separate user bubbles but is sent as one prompt,
   // producing one coherent assistant response for the whole batch.
-  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true) => {
+  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true, replay = false, onRegistered?: () => void) => {
     if (isAutonomousHistory || platformReviewPending) return;
-    const validMessages = messagesToSend.filter(
+    const candidates = messagesToSend.filter(
       (message) => message.text.trim() || message.files.length > 0,
     );
-    if (validMessages.length === 0 || isThisConversationStreaming || isRemoteResponse) return;
-    const messageToSend = buildQueuedBatchPrompt(validMessages);
+    if (candidates.length === 0 || isThisConversationStreaming || isRemoteResponse) return;
+    const limits = policy ?? (replay ? replayPolicy : undefined);
+    const validMessages = limits ? candidates.map(message => ({
+      ...message, files: message.files.map(file => normalizeAssistantFile(limits, file)),
+    })) : candidates;
+    const prompt = buildQueuedBatchPrompt(validMessages);
+    // App streams require a non-empty prompt even for file-only turns.
+    const messageToSend = limits && !prompt.trim() ? "Summarize the attached file." : prompt;
     const filesToSend = validMessages.flatMap((message) => message.files);
+
+    const reason = checkFiles(filesToSend, replay);
+    if (reason) {
+      toast(reason, "error");
+      return;
+    }
 
     // Create conversation if needed. This hits POST /api/chat/conversations
     // which is gated by the Web UI backend auth middleware, so we have to handle the
@@ -1561,6 +1586,11 @@ export function ChatPanel({
     // transcript (base64 size ≈ 3/4 of the string length, close enough for the
     // size label). Persistence caps large images in saveMessagesToServer.
     const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    // Hand off only admitted entries. Preserve edits and additions made while waiting.
+    if (!revealLatest) {
+      const sent = new Set(validMessages.map(message => message.id));
+      setQueuedMessages(current => current.filter(message => !sent.has(message.id)));
+    }
     validMessages.forEach((queuedMessage) => {
       const attachments: MessageAttachment[] = queuedMessage.files.map((file) => ({
         mime_type: file.mime_type,
@@ -1603,6 +1633,7 @@ export function ChatPanel({
       streamAdapter: adapter,
     };
     setConversationStreaming(convId, { ...registration, awaitingAdmission: true });
+    onRegistered?.();
 
     const admissionIsCurrent = () => {
       const current = usePanelStore.getState().streamingConversations.get(convId);
@@ -1665,6 +1696,15 @@ export function ChatPanel({
       finalizeStreamLoop(convId, assistantMsgId, loopState);
 
     } catch (error) {
+      if (dispatched && filesToSend.length && error instanceof StreamError && [400, 413, 415, 422].includes(error.status) &&
+          ["FILES_NOT_SUPPORTED", "ATTACHMENT_TOO_LARGE", "INVALID_ATTACHMENT"].includes(error.code ?? "")) {
+        if (usePanelStore.getState().streamingConversations.get(convId)?.messageId !== assistantMsgId) return;
+        updateMessage(convId, assistantMsgId, {
+          content: ATTACHMENT_ERROR_PREFIX + error.message.slice(0, 500), error: "ATTACHMENT_REJECTED", isFinal: true, turnStatus: "interrupted",
+        });
+        setConversationStreaming(convId, null);
+        return;
+      }
       if (!dispatched && !admissionIsCurrent()) {
         cancelPendingAdmission();
         return;
@@ -1701,7 +1741,7 @@ export function ChatPanel({
       });
       setConversationStreaming(convId, null);
     }
-  }, [isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
+  }, [policy, replayPolicy, checkFiles, isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
 
   const submitMessage = useCallback(
     (messageToSend: string, filesToSend: InputFile[] = []) => submitMessageBatch([{
@@ -1732,7 +1772,7 @@ export function ChatPanel({
         name: attachment.name,
         data: attachment.data!,
       })),
-    })));
+    })), true, true);
   }, [isThisConversationStreaming, submitMessageBatch, toast]);
 
   const startEditingMessage = useCallback((message: ChatMessageType) => {
@@ -1779,6 +1819,17 @@ export function ChatPanel({
     toast,
   ]);
 
+  // Keep an explicit replacement until the local transcript owns the bytes.
+  // A second validation can fail after a successful, irreversible rewind.
+  const restoreDraft = useCallback((text: string, files: InputFile[]) => {
+    const restored = files.map(file => ({
+      id: generateId(),
+      file: new File([Uint8Array.from(atob(file.data), c => c.charCodeAt(0))], file.name, { type: file.mime_type }),
+    }));
+    setInput(current => [current, text].filter(Boolean).join("\n"));
+    setAttachments(current => [...current, ...restored]);
+  }, []);
+
   const saveEditedMessage = useCallback(async () => {
     if (!editingMessageId || !activeConversationId || isSavingEdit || isRemoteResponse) return;
     const targetMessage = getActiveConversation()?.messages.find(
@@ -1808,7 +1859,14 @@ export function ChatPanel({
       data: attachment.data!,
     }));
 
+    const fileError = checkFiles(files, true);
+    if (fileError) {
+      toast(fileError, "error");
+      setIsRewindConfirmationOpen(false);
+      return;
+    }
     setIsSavingEdit(true);
+    let needsRestore = false;
     try {
       await saveMessagesToServer(activeConversationId);
       // Activity may have started while the pending message save completed.
@@ -1817,10 +1875,17 @@ export function ChatPanel({
         setIsRewindConfirmationOpen(false);
         return;
       }
+      const changed = checkFiles(files, true);
+      if (changed) {
+        setIsRewindConfirmationOpen(false);
+        toast(changed, "error");
+        return;
+      }
       await apiClient.rewindConversation(activeConversationId, {
         agent_id: agentId,
         message_id: editingMessageId,
       });
+      needsRestore = true;
       truncateConversationFromMessage(activeConversationId, editingMessageId);
       setQueuedMessages([]);
       setPendingUserInput(null);
@@ -1830,7 +1895,11 @@ export function ChatPanel({
       setIsRewindConfirmationOpen(false);
       setEditingMessageId(null);
       setEditDraft("");
-      await submitMessage(editDraft, files);
+      if (usePanelStore.getState().streamingConversations.has(activeConversationId) ||
+          usePanelStore.getState().externalActivity[activeConversationId]) return;
+      await submitMessageBatch([{ id: generateId(), text: editDraft, files }], true, true, () => {
+        needsRestore = false;
+      });
     } catch (error) {
       toast(
         `Could not edit message: ${error instanceof Error ? error.message : String(error)}`,
@@ -1839,11 +1908,13 @@ export function ChatPanel({
       );
     } finally {
       setIsSavingEdit(false);
+      if (needsRestore) restoreDraft(editDraft, files);
     }
   }, [
     activeConversationId,
     agentId,
     cancelEditingMessage,
+    checkFiles,
     clearConversationInputRequired,
     editDraft,
     editingMessageId,
@@ -1851,7 +1922,8 @@ export function ChatPanel({
     isRemoteResponse,
     isSavingEdit,
     saveMessagesToServer,
-    submitMessage,
+    submitMessageBatch,
+    restoreDraft,
     toast,
     truncateConversationFromMessage,
     usePanelStore,
@@ -1861,17 +1933,26 @@ export function ChatPanel({
   // before a message can be sent (this panel only mounts once a conversation
   // id is in the URL) — pick up its stashed first message and send it once
   // through the normal pipeline rather than duplicating it there.
-  const pendingFirstMessageSentRef = useRef(false);
   useEffect(() => {
-    if (isPlatformHelper || pendingFirstMessageSentRef.current || panelReadOnly) return;
-    const pending = takePendingFirstMessage(conversationId);
+    // Home can navigate here before the receiving agent's catalog entry arrives.
+    if (isPlatformHelper || panelReadOnly ||
+        isThisConversationStreaming || isRemoteResponse || platformReviewPending || isAutonomousHistory ||
+        pendingUserInput || pendingToolApproval || agent === null || agent?._id && agent._id !== agentId) return;
+    if (usePanelStore.getState().streamingConversations.has(conversationId)) return;
+    const pending = takePendingFirstMessage(conversationId, policyPending);
     if (pending) {
-      pendingFirstMessageSentRef.current = true;
+      const reason = checkFiles(pending.files);
+      if (reason) {
+        restoreDraft(pending.text, pending.files);
+        toast(reason, "error");
+        return;
+      }
       void submitMessage(pending.text, pending.files);
     }
-  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper]);
+  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper, policyPending, agent, agentId, checkFiles, toast, restoreDraft, usePanelStore,
+    isThisConversationStreaming, isRemoteResponse, platformReviewPending, isAutonomousHistory, pendingUserInput, pendingToolApproval]);
 
-  // Flush the entire queue atomically so it creates one assistant turn.
+  // Keep file-bearing prompts separate when an app sets per-turn limits.
   useEffect(() => {
     if (
       isThisConversationStreaming ||
@@ -1883,9 +1964,14 @@ export function ChatPanel({
       platformReviewPending
     ) return;
 
-    const batch = isPlatformHelper ? queuedMessages.slice(0, 1) : queuedMessages;
+    // The Home effect may have registered a turn earlier in this same render.
+    if (activeConversationId && usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
+    const waitingForAgent = agent === null || (agent?._id && agent._id !== agentId);
+    const sendable = queuedMessages.filter(item => !item.files.length || (!waitingForAgent && !checkFiles(item.files)));
+    if (!sendable.length) return;
+    const batch = isPlatformHelper || (policy && sendable.some(item => item.files.length))
+      ? sendable.slice(0, 1) : sendable;
     queueFlushInProgressRef.current = true;
-    setQueuedMessages((current) => current.slice(batch.length));
     void submitMessageBatch(batch, false).finally(() => {
       queueFlushInProgressRef.current = false;
     });
@@ -1896,6 +1982,12 @@ export function ChatPanel({
     pendingUserInput,
     platformReviewPending,
     queuedMessages,
+    activeConversationId,
+    usePanelStore,
+    agent,
+    agentId,
+    checkFiles,
+    policy,
     submitMessageBatch,
     isPlatformHelper,
   ]);
@@ -2051,8 +2143,12 @@ export function ChatPanel({
   // toasting anything rejected so the user knows why it didn't attach.
   const addFiles = useCallback((incoming: File[]) => {
     if (incoming.length === 0) return;
+    if (policyPending || policyError) {
+      toast(policyError ?? "Checking supported attachments…", "error");
+      return;
+    }
     setAttachments((prev) => {
-      const { accepted, rejected } = validateFiles(
+      const { accepted, rejected } = policy ? validateAssistantFiles(policy, prev.map(a => a.file), incoming) : validateFiles(
         prev.map((a) => a.file),
         incoming,
         isPlatformHelper ? HELPER_IMAGE_LIMITS : undefined,
@@ -2072,7 +2168,7 @@ export function ChatPanel({
       }));
       return [...prev, ...staged];
     });
-  }, [isPlatformHelper, toast]);
+  }, [isPlatformHelper, policy, policyError, policyPending, toast]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => prev.filter((a) => a.id !== id));
@@ -2140,11 +2236,29 @@ export function ChatPanel({
       }
     }
 
+    if (attachments.length && (agent === null || (agent?._id && agent._id !== agentId))) {
+      toast("Checking the selected agent’s attachments…", "error");
+      return;
+    }
+    if (attachments.length && (policyPending || policyError)) {
+      toast(policyError ?? "Checking supported attachments…", "error");
+      return;
+    }
     // Encode staged attachments once, up front, so both the queue and the
     // direct-send path carry the same InputFile[] shape the backend expects.
-    const encodedFiles: InputFile[] = attachments.length
-      ? await Promise.all(attachments.map((a) => fileToInputFile(a.file)))
-      : [];
+    let encodedFiles: InputFile[];
+    try {
+      encodedFiles = await Promise.all(attachments.map((a) => fileToInputFile(a.file)));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not read the attachment.", "error");
+      return;
+    }
+
+    const invalid = checkFiles(encodedFiles);
+    if (invalid) {
+      toast(invalid, "error");
+      return;
+    }
 
     // While a response streams, retain each prompt as a distinct queued bubble.
     if (isThisConversationStreaming && !forceSend) {
@@ -2189,7 +2303,7 @@ export function ChatPanel({
     setAttachments([]);
 
     await submitMessage(message, encodedFiles);
-  }, [input, attachments, submitMessage, isThisConversationStreaming, isStopping, activeConversationId, pendingUserInput, platformReviewPending, slashCommands, executeSlashCommand, handleEffortCommand, handleStop, isPlatformHelper, usePanelStore]);
+  }, [agent, agentId, checkFiles, policyPending, policyError, toast, input, attachments, submitMessage, isThisConversationStreaming, isStopping, activeConversationId, pendingUserInput, platformReviewPending, slashCommands, executeSlashCommand, handleEffortCommand, handleStop, isPlatformHelper, usePanelStore]);
 
   // Auto-submit pending message from use case selection
   useEffect(() => {
@@ -2788,9 +2902,9 @@ export function ChatPanel({
                       const turnResponse = msg.role === "assistant" ? msg
                         : (msg.turnId ? arr.findLast(message => message.role === "assistant" && message.turnId === msg.turnId) : undefined)
                           ?? (arr[index + 1]?.role === "assistant" ? arr[index + 1] : undefined);
-                      const configurationBlockedTurn = turnResponse?.error === "HARNESS_AGENT_NOT_READY";
+                      const blockedTurn = turnResponse?.error === "HARNESS_AGENT_NOT_READY" || isAttachmentRejection(turnResponse);
                       const canRetryMessage = !panelReadOnly &&
-                        !configurationBlockedTurn &&
+                        !blockedTurn &&
                         !isAutonomousHistory &&
                         !isThisConversationStreaming &&
                         !isRemoteResponse &&
@@ -3103,6 +3217,9 @@ export function ChatPanel({
                           ×
                         </button>
                       </div>
+                      {queuedMsg.files.length > 0 && checkFiles(queuedMsg.files) && (
+                        <p role="status" className="text-xs text-destructive">{checkFiles(queuedMsg.files)}</p>
+                      )}
                       {queuedMsg.text && (
                         <p className="text-sm text-foreground/90 break-words">{queuedMsg.text}</p>
                       )}
@@ -3306,15 +3423,17 @@ export function ChatPanel({
               {/* Hidden native picker driven by the paperclip button. */}
               <input
                 ref={fileInputRef}
+                disabled={policyPending || !!policyError}
                 type="file"
-                multiple
-                accept={isPlatformHelper ? HELPER_IMAGE_LIMITS.mimeTypes.join(",") : ACCEPT_ATTRIBUTE}
+                multiple={policy?.maxFiles !== 1}
+                accept={policy ? acceptedExtensions(policy) : isPlatformHelper ? HELPER_IMAGE_LIMITS.mimeTypes.join(",") : ACCEPT_ATTRIBUTE}
                 className="hidden"
                 onChange={handleFileInputChange}
               />
 
               {/* Staged attachment previews (above the input row). */}
               {composerHeader}
+              {policyError && <p role="status" className="mb-2 text-xs text-destructive">{policyError} <button type="button" className="underline" onClick={retryPolicy}>Retry file support</button></p>}
               <AttachmentChips attachments={attachments} onRemove={removeAttachment} />
               {isStopping && <p role="status" className="mb-2 text-xs text-muted-foreground">Stopping… Waiting for active work to finish. You can send another message once the server confirms.</p>}
               {stopError && <p role="alert" className="mb-2 text-xs text-destructive">{stopError}</p>}
@@ -3395,8 +3514,9 @@ export function ChatPanel({
                     onClick={() => fileInputRef.current?.click()}
                     variant="ghost"
                     className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
-                    title={isPlatformHelper ? "Attach images" : "Attach files"}
-                    aria-label={isPlatformHelper ? "Attach images" : "Attach files"}
+                    disabled={policyPending || !!policyError}
+                    title={attachmentHint}
+                    aria-label={attachmentHint}
                   >
                     <Paperclip className="h-4 w-4" />
                   </Button>
@@ -3574,6 +3694,7 @@ const ChatMessage = React.memo(function ChatMessage({
   assistantFooter,
 }: ChatMessageProps) {
   const isUser = message.role === "user";
+  const attachmentRejected = isAttachmentRejection(message);
   const configurationBlocked = message.error === "HARNESS_AGENT_NOT_READY";
   const [isHovered, setIsHovered] = useState(false);
   const displayContent = message.content;
@@ -3819,8 +3940,13 @@ const ChatMessage = React.memo(function ChatMessage({
           <>
             {effectiveTurnStatus === "unknown" && <p role="status" className="mb-3 text-xs text-muted-foreground">Completion has not been confirmed by the server.</p>}
             {effectiveTurnStatus === "cancelled" && <p role="status" className="mb-3 text-xs text-muted-foreground">Response stopped</p>}
+            {attachmentRejected && (
+              <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
+                {message.content || "Choose another attachment and send a new message."}
+              </p>
+            )}
             {/* Recovery / interrupted banner */}
-            {(isRecovering || !isStreaming && (message.isInterrupted || effectiveTurnStatus === "interrupted")) && (
+            {!attachmentRejected && (isRecovering || !isStreaming && (message.isInterrupted || effectiveTurnStatus === "interrupted")) && (
               <motion.div
                 initial={{ opacity: 0, y: -5 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -3862,7 +3988,7 @@ const ChatMessage = React.memo(function ChatMessage({
             )}
 
             {/* Main content: timeline (streaming or completed with events) or fallback */}
-            {isStreaming || turnEvents.length > 0 ? (
+            {attachmentRejected ? null : isStreaming || turnEvents.length > 0 ? (
               phases.map((phase, index) => {
                 const active = index === phases.length - 1;
                 return (
