@@ -2015,7 +2015,7 @@ async def get_chunk_content(
   chunk_id: str,
   user: UserContext = Depends(require_role(Role.READONLY)),
 ):
-  """Fetch the text content of a specific chunk."""
+  """Fetch chunk text. Missing chunks and chunks in unreadable datasources both return 404."""
   if not vector_db or not vector_db_query_service:
     raise HTTPException(status_code=500, detail="Server not initialized")
 
@@ -2038,7 +2038,13 @@ async def get_chunk_content(
       raise HTTPException(status_code=404, detail="Chunk not found")
 
     chunk = results[0]
-    await check_datasource_access(user, chunk.get("datasource_id"), "read")
+    try:
+      await check_datasource_access(user, chunk.get("datasource_id"), "read")
+    except HTTPException as exc:
+      if exc.status_code != 403:
+        raise
+      # A search grant does not entitle the caller to know this chunk exists.
+      raise HTTPException(status_code=404, detail="Chunk not found") from None
 
     return ChunkContentResponse(
       id=chunk.get("id", chunk_id),
