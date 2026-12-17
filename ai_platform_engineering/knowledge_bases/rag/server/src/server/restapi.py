@@ -2021,12 +2021,15 @@ async def get_chunk_content(
 
   await authorize_search(user)
   try:
-    # Query Milvus for the specific chunk by ID
-    filters = merge_acl_filter({"id": chunk_id}, user)
-    filter_expression = await vector_db_query_service.build_filter_expression(filters)
+    # Chunk IDs are exact record identifiers, outside the public metadata filter vocabulary.
+    acl_expression = await vector_db_query_service.build_filter_expression(merge_acl_filter(None, user))
+    expression = "id == {chunk_id}"
+    if acl_expression:
+      expression += f" AND ({acl_expression})"
     results = vector_db.client.query(
       collection_name=default_collection_name_docs,
-      filter=filter_expression,
+      filter=expression,
+      filter_params={"chunk_id": chunk_id},
       output_fields=["id", "text", "datasource_id"],
       limit=1,
     )
@@ -2045,8 +2048,8 @@ async def get_chunk_content(
   except HTTPException:
     raise
   except Exception as e:
-    logger.error(f"Failed to fetch chunk content for {chunk_id}: {e}")
-    raise HTTPException(status_code=500, detail=str(e))
+    logger.error("Chunk content lookup failed (%s)", type(e).__name__)
+    raise HTTPException(status_code=500, detail="Failed to fetch chunk content") from e
 
 
 # ============================================================================
