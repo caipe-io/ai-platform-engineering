@@ -167,3 +167,9 @@ describe("document input checks", () => {
     expect(validateFiles([], [new File([], "empty.txt")]).accepted).toHaveLength(0);
   });
 });
+
+it.each([["error.log", "text/plain"], ["photo.jfif", "image/jpeg"]])("preserves supported suffix %s", (name, type) => {
+  const file = new File(["example"], name, { type });
+  expect(validateFiles([], [file]).accepted).toEqual([file]);
+  expect(validateFiles([], [new File(["x"], name, { type: "application/pdf" })]).accepted).toHaveLength(0);
+});

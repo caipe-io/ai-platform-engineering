@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { setPendingFirstMessage } from "@/lib/pending-first-message";
 import type { StreamCallbacks } from "@/lib/streaming/callbacks";
 import { apiClient, APIClientError } from "@/lib/api-client";
 import type { useChatStore } from "@/store/chat-store";
@@ -767,31 +768,6 @@ describe("retry is unavailable when it would be unsafe", () => {
   });
 });
 
-it("shows a configuration action instead of Retry for a rejected admission", () => {
-  setConversation([message("user", "user", "what is your harness?"), message("assistant", "assistant", "MCP server disabled. Nothing was executed.", { isFinal: true, turnStatus: "interrupted", error: "HARNESS_AGENT_NOT_READY" })]);
-  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
-  expect(screen.getByText("Agent configuration needs attention")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open agent settings" })).toHaveAttribute("href", "/dynamic-agents?tab=agents&agent=example-agent");
-  expect(screen.queryByRole("button", { name: "Retry", exact: true })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Regenerate response" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Retry this prompt" })).not.toBeInTheDocument();
-  expect(screen.queryByText("Response was interrupted")).not.toBeInTheDocument();
-});
-
-it("hides retry for every user bubble in a rejected batch while retaining other turns", () => {
-  setConversation([
-    message("healthy-user", "user", "Earlier request", { turnId: "healthy-turn" }),
-    message("healthy-answer", "assistant", "Completed response", { turnId: "healthy-turn", isFinal: true }),
-    message("blocked-user-one", "user", "First queued prompt", { turnId: "blocked-turn" }),
-    message("blocked-user-two", "user", "Second queued prompt", { turnId: "blocked-turn" }),
-    message("blocked-answer", "assistant", "MCP connection needs repair", { turnId: "blocked-turn", isFinal: true, turnStatus: "interrupted", error: "HARNESS_AGENT_NOT_READY" }),
-  ]);
-  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
-  expect(screen.getAllByRole("button", { name: "Retry this prompt" })).toHaveLength(1);
-  expect(screen.getByRole("link", { name: "Open agent settings" })).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Regenerate response" })).toHaveLength(1);
-});
-
 it("enforces the app policy for picker, paste, drop and file-only submission", async () => {
   const path = "/api/agentic-apps/runtime/example/api/chat";
   const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
@@ -880,4 +856,88 @@ it.each([
       message: "Find the marker", files: [{ name, mime_type: mime, data: btoa(content) }],
     }));
   } finally { fetchMock.mockRestore(); }
+});
+
+it("retains the Home handoff on discovery failure and rechecks the draft after recovery", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let ready = false;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && ready, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["md"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "", [{ name: "draft.md", data: "YWJj", mime_type: "text/markdown" }]);
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    expect(await screen.findByText("draft.md")).toBeInTheDocument();
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    ready = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry file support" }));
+    await waitFor(() => expect(container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".md"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      files: [{ name: "draft.md", data: "YWJj", mime_type: "text/plain" }],
+    }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("keeps a rejection readable when an older writer omitted the code", () => {
+  setConversation([
+    message("u", "user", "read", { turnId: "t", attachments: [mockAttachment] }),
+    message("a", "assistant", "Attachment rejected. Choose a readable file.", { turnId: "t", isFinal: true, turnStatus: "interrupted" }),
+  ]);
+  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Choose a readable file.");
+  expect(screen.queryByRole("button", { name: /Retry|Regenerate response/ })).toBeNull();
+});
+
+it("keeps a queued file when policy lookup fails and sends the independent text", async () => {
+  const agent = { presentation: { attachmentPolicyPath: "/api/agentic-apps/runtime/example/api/chat" } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false } as Response);
+  try {
+    mockStreaming = true;
+    const view = render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["%PDF-"], "queued.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.change(composer, { target: { value: "Read my file" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    fireEvent.change(composer, { target: { value: "Independent question" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    mockStreaming = false;
+    view.rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Independent question" }));
+    expect(screen.getByText("Read my file")).toBeInTheDocument();
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("shows a configuration action instead of Retry for a rejected admission", () => {
+  setConversation([message("user", "user", "what is your harness?"), message("assistant", "assistant", "MCP server disabled. Nothing was executed.", { isFinal: true, turnStatus: "interrupted", error: "HARNESS_AGENT_NOT_READY" })]);
+  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getByText("Agent configuration needs attention")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open agent settings" })).toHaveAttribute("href", "/dynamic-agents?tab=agents&agent=example-agent");
+  expect(screen.queryByRole("button", { name: "Retry", exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Regenerate response" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry this prompt" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Response was interrupted")).not.toBeInTheDocument();
+});
+
+it("hides retry for every user bubble in a rejected batch while retaining other turns", () => {
+  setConversation([
+    message("healthy-user", "user", "Earlier request", { turnId: "healthy-turn" }),
+    message("healthy-answer", "assistant", "Completed response", { turnId: "healthy-turn", isFinal: true }),
+    message("blocked-user-one", "user", "First queued prompt", { turnId: "blocked-turn" }),
+    message("blocked-user-two", "user", "Second queued prompt", { turnId: "blocked-turn" }),
+    message("blocked-answer", "assistant", "MCP connection needs repair", { turnId: "blocked-turn", isFinal: true, turnStatus: "interrupted", error: "HARNESS_AGENT_NOT_READY" }),
+  ]);
+  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getAllByRole("button", { name: "Retry this prompt" })).toHaveLength(1);
+  expect(screen.getByRole("link", { name: "Open agent settings" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Regenerate response" })).toHaveLength(1);
 });

@@ -37,7 +37,7 @@ export function HeroComposer() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | undefined>(undefined);
   const [policyPath, setPolicyPath] = useState<string>();
   const userPickedAgent = useRef(false);
-  const { policy, pending, error, checkFiles } = useAssistantAttachments(policyPath);
+  const { policy, pending, error, checkFiles, retry } = useAssistantAttachments(policyPath);
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -109,6 +109,7 @@ export function HeroComposer() {
     if ((!trimmed && attachments.length === 0) || submitting) return;
     setSubmitting(true);
     try {
+      if (attachments.length && !selectedAgentId) throw new Error("Choose an agent before sending attachments.");
       // The selected agent can change after files were staged.
       if (attachments.length && (pending || error)) throw new Error(error ?? "Checking supported attachments…");
       const staged = attachments.map(a => a.file);
@@ -164,7 +165,7 @@ export function HeroComposer() {
           data-testid="hero-composer-file-input"
           onChange={handleFileInputChange}
         />
-        {error && <p role="status" className="mb-2 text-xs text-destructive">{error}</p>}
+        {error && <p role="status" className="mb-2 text-xs text-destructive">{error} <button type="button" className="underline" onClick={retry}>Retry file support</button></p>}
         <AttachmentChips
           attachments={attachments}
           onRemove={removeAttachment}
@@ -213,7 +214,7 @@ export function HeroComposer() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={(!text.trim() && attachments.length === 0) || submitting}
+              disabled={(!text.trim() && attachments.length === 0) || submitting || (attachments.length > 0 && (!selectedAgentId || pending || !!error))}
               aria-label="Send"
               data-testid="hero-composer-send"
               className={cn(

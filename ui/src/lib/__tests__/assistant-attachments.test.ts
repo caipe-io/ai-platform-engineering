@@ -1,4 +1,4 @@
-import { acceptedExtensions, encodedFileError, parseAttachmentPolicy, validateAssistantFiles } from "../assistant-attachments";
+import { acceptedExtensions, encodedFileError, normalizeAssistantFile, parseAttachmentPolicy, validateAssistantFiles } from "../assistant-attachments";
 
 const policy = parseAttachmentPolicy({ maxFiles: 1, formats: [
   { extensions: ["txt"], mimeType: "text/plain", maxBytes: 3 },
@@ -44,4 +44,19 @@ it("normalizes known aliases without retyping arbitrary data and rechecks the wi
     { mime_type: "text/html" }, { data: "YWJjZGU=" }]) {
     expect(encodedFileError(yaml, [{ ...file, ...change }])).toBeDefined();
   }
+});
+
+it.each([
+  ["md", "text/markdown"], ["markdown", "text/x-markdown"], ["csv", "text/csv"], ["csv", "application/csv"],
+])("normalizes %s (%s) on selection and replay without rewriting history", (extension, type) => {
+  const app = parseAttachmentPolicy({ maxFiles: 1, formats: [
+    { extensions: [extension], mimeType: "text/plain", maxBytes: 10 },
+  ] });
+  const name = "draft." + extension;
+  const stored = { name, mime_type: type, data: "YQ==" };
+  expect(validateAssistantFiles(app, [], [new File(["a"], name, { type })]).accepted[0].type).toBe("text/plain");
+  expect(encodedFileError(app, [stored])).toBeUndefined();
+  expect(normalizeAssistantFile(app, stored).mime_type).toBe("text/plain");
+  expect(stored.mime_type).toBe(type);
+  expect(encodedFileError(app, [{ ...stored, mime_type: "image/jpeg" }])).toBeDefined();
 });

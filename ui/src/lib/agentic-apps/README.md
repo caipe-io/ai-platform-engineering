@@ -26,7 +26,10 @@ before opening a dialog or mutating history; other rows remain unloaded.
 
 An app that owns its chat stream can add `assistant-attachments-v1` to
 `catalog.capabilities`. The host uses an authenticated GET on the declared
-stream path through the existing app proxy. The response describes the files
+stream path through the existing app proxy. Add an exact GET entry for that
+path in `access.policyActions` with `defaultEffect` set to `allow` and the
+appropriate required scopes. Keep the POST policy for sending messages.
+A POST-only policy denies discovery. The response describes the files
 the app can read. For example, a text-only assistant could return
 
 ```json
@@ -51,3 +54,10 @@ their advertised MIME types. File extensions also support platforms without a
 MIME mapping. Known browser aliases are normalized, while conflicting types,
 empty input, malformed UTF-8 and obvious signature mismatches are rejected
 before sending. A signature check cannot validate an entire document.
+
+For rolling upgrades, deploy message writers and readers before enabling the
+capability. Older APIs may omit the rejection code. New readers also recognize
+the plain-text rejection prefix on interrupted assistant turns. Clients that
+predate both checks may still offer Retry until refreshed. If discovery fails,
+retry file support in the composer. Queued files and Home drafts stay in
+memory and remain subject to the current limits. Reloading discards drafts.

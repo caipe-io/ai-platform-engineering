@@ -1,4 +1,4 @@
-import { asDocument, fileExtension, filenameError, formatBytes, MAX_FILE_BYTES, MAX_TOTAL_BYTES, type InputFile, type ValidationResult } from "./file-attachments";
+import { asDocument, matchesDocumentMime, fileExtension, filenameError, formatBytes, MAX_FILE_BYTES, MAX_TOTAL_BYTES, type InputFile, type ValidationResult } from "./file-attachments";
 
 interface AttachmentFormat {
   extensions: string[];
@@ -95,8 +95,15 @@ export function encodedFileError(policy: AttachmentPolicy, files: InputFile[]): 
     const format = fileFormat(policy, file.name);
     const size = file.data.length * 3 / 4 - (file.data.endsWith("==") ? 2 : file.data.endsWith("=") ? 1 : 0);
     total += size;
-    if (total > MAX_TOTAL_BYTES || !format || file.mime_type !== format.mimeType || size < 1 || size > format.maxBytes) {
+    if (total > MAX_TOTAL_BYTES || !format || !matchesDocumentMime(file.name, file.mime_type, format.mimeType) || size < 1 || size > format.maxBytes) {
       return "Choose a supported file within the agent’s size limit and send a new message.";
     }
   }
+}
+
+/** Return a copy for transmission. Never mutate a shared history entry. */
+export function normalizeAssistantFile(policy: AttachmentPolicy, file: InputFile): InputFile {
+  const format = fileFormat(policy, file.name);
+  return format && matchesDocumentMime(file.name, file.mime_type, format.mimeType)
+    ? { ...file, mime_type: format.mimeType } : file;
 }

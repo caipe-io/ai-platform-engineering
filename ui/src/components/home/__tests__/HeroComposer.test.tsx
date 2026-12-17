@@ -162,6 +162,19 @@ describe('HeroComposer', () => {
     expect(mockResolveUsableChatAgentId).not.toHaveBeenCalled()
   })
 
+  it('does not create a file-bearing conversation while the agent is unresolved', async () => {
+    mockResolveUsableChatAgent.mockReturnValueOnce(new Promise(() => {}))
+    render(<HeroComposer />)
+    fireEvent.change(screen.getByTestId('hero-composer-file-input'), {
+      target: { files: [new File(['%PDF-'], 'a.pdf'), new File(['%PDF-'], 'b.pdf')] },
+    })
+    expect(await screen.findByText('b.pdf')).toBeInTheDocument()
+    expect(screen.getByTestId('hero-composer-send')).toBeDisabled()
+    fireEvent.keyDown(screen.getByTestId('hero-composer-input'), { key: 'Enter' })
+    expect(mockCreateConversation).not.toHaveBeenCalled()
+    expect(mockResolveUsableChatAgentId).not.toHaveBeenCalled()
+  })
+
   it('falls back to resolveUsableChatAgentId() if no default has resolved yet', async () => {
     mockResolveUsableChatAgent.mockReturnValue(new Promise(() => {})) // never resolves
     render(<HeroComposer />)

@@ -52,7 +52,7 @@ export const ACCEPTED_MIME_TYPES: readonly string[] = [
 // Some desktop pickers have no MIME mapping for these extensions. The default
 // runtime can read JSON and YAML as plain UTF-8, but has no PowerPoint reader.
 const documentTypes = new Map<string, string>([
-  ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"],
+  ["log", "text/plain"], ["jfif", "image/jpeg"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"],
   ["webp", "image/webp"], ["gif", "image/gif"],
   ["html", "text/html"], ["htm", "text/html"], ["xml", "application/xml"],
   ["pdf", "application/pdf"], ["doc", "application/msword"],
@@ -65,8 +65,8 @@ const documentTypes = new Map<string, string>([
 export const ACCEPT_ATTRIBUTE = [...ACCEPTED_MIME_TYPES, ...Array.from(documentTypes.keys(), ext => "." + ext)].join(",");
 
 const aliases = new Map<string, string[]>([
-  ["md", ["text/plain", "text/x-markdown"]],
-  ["csv", ["text/plain", "application/vnd.ms-excel", "application/csv"]],
+  ["md", ["text/markdown", "text/plain", "text/x-markdown"]],
+  ["csv", ["text/csv", "text/plain", "application/vnd.ms-excel", "application/csv"]],
   ["json", ["text/plain", "application/json", "text/json"]],
   ["yaml", ["text/plain", "application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"]],
   ["xml", ["text/xml", "application/xml"]],
@@ -76,12 +76,17 @@ export function fileExtension(name: string): string {
   return name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() ?? "";
 }
 
-/** Normalize missing OS metadata and known aliases, never arbitrary conflicts. */
+/** Use the same alias rules for the picker, drafts and persisted messages. */
+export function matchesDocumentMime(name: string, type: string, mime: string): boolean {
+  if (typeof type !== "string") return false;
+  const ext = fileExtension(name);
+  const key = ext === "yml" ? "yaml" : ext === "markdown" ? "md" : ext;
+  return type === mime || !type || type === "application/octet-stream" || aliases.get(key)?.includes(type) === true;
+}
+
 export function asDocument(file: File, mime: string): File | undefined {
   if (file.type === mime) return file;
-  const ext = fileExtension(file.name);
-  const key = ext === "yml" ? "yaml" : ext === "markdown" ? "md" : ext;
-  if (file.type && file.type !== "application/octet-stream" && !aliases.get(key)?.includes(file.type)) return;
+  if (!matchesDocumentMime(file.name, file.type, mime)) return;
   return new File([file], file.name, { type: mime, lastModified: file.lastModified });
 }
 
@@ -101,7 +106,7 @@ function checkDocumentContent(name: string, data: string): void {
       ? "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" : "PK\x03\x04";
     if (!start.startsWith(signature)) throw new Error("The document content does not match its extension.");
   }
-  if (!["txt", "csv", "md", "markdown", "json", "yaml", "yml"].includes(ext)) return;
+  if (!["txt", "log", "csv", "md", "markdown", "json", "yaml", "yml"].includes(ext)) return;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let nonBlank = false;
   // Base64 chunks must end on quartet boundaries. Stream UTF-8 across chunks.
