@@ -1,3 +1,11 @@
+## 1.6.2 (2026-12-17)
+
+### Fix
+
+- **autonomous**: reject incompatible agent targets before execution (#3657)
+- **chat**: respect app attachment limits and explain rejected uploads (#3654)
+- **platform**: prevent duplicate chat writes and bound directory and catalog lookups (#3652)
+
 ## 1.6.1 (2026-12-17)
 
 ### Feat
