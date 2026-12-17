@@ -7,8 +7,9 @@ from typing import Any, AsyncGenerator, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from llm_wrapper.providers import is_bedrock, normalize, supported_providers
+from pydantic import BaseModel, Field, ValidationError
 
 from dynamic_agents.auth.auth import get_user_context
 from dynamic_agents.auth.authz import (
@@ -24,6 +25,7 @@ from dynamic_agents.services.app_context_prompt import app_context_scope
 from dynamic_agents.services.execution_lease import NativeThreadBusyError, reserve_native_thread
 from dynamic_agents.services.llm_clients import LLMConfigError
 from dynamic_agents.services.model_capabilities import supports_reasoning_effort
+from dynamic_agents.services.model_connections import resolve_registered_model
 from dynamic_agents.services.mongo import MongoDBService, get_mongo_service
 from dynamic_agents.services.platform_helper import (
     PlatformHelperAdmission,
@@ -476,6 +478,38 @@ async def start_platform_helper(
     )
 
 
+async def _autonomous_target(agent_id: str, user: UserContext, mongo: MongoDBService) -> DynamicAgentConfig:
+    """After authorization, check target metadata without starting a run or fetching secrets."""
+    incompatible = HTTPException(status_code=422, detail={"code": "autonomous_target_incompatible"})
+    try:
+        agent = mongo.get_agent(agent_id)
+        if not agent or not agent.enabled or not agent.model.id.strip() or not agent.model.provider.strip():
+            raise incompatible
+        plan = await resolve_registered_model(get_settings(), user, mongo, agent.model.id, metadata_only=True)
+        provider = plan.provider if plan else agent.model.provider
+        if normalize(provider) not in supported_providers() and not is_bedrock(provider):
+            raise incompatible
+    except (ValidationError, LLMConfigError) as exc:
+        raise incompatible from exc
+    return agent
+
+
+class AutonomousTargetCheck(BaseModel):
+    agent_id: str = Field(min_length=1)
+
+
+@router.post("/autonomous-target", status_code=204)
+async def check_autonomous_target(
+    request: AutonomousTargetCheck,
+    user: UserContext = Depends(get_user_context),
+    mongo: MongoDBService = Depends(get_mongo_service),
+) -> Response:
+    """Validate a historical target as its task owner before restoring a version."""
+    await _enforce_chat_authz(agent_id=request.agent_id, user_sub=user.sub, autonomous=True)
+    await _autonomous_target(request.agent_id, user, mongo)
+    return Response(status_code=204)
+
+
 @router.post("/stream/start")
 async def chat_start_stream(
     request: ChatRequest,
@@ -511,8 +545,7 @@ async def chat_start_stream(
         autonomous=getattr(request, "autonomous", False),
     )
 
-    # Get agent config after the runtime policy check passes.
-    agent = mongo.get_agent(request.agent_id)
+    agent = await _autonomous_target(request.agent_id, user, mongo) if request.autonomous else mongo.get_agent(request.agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
 
