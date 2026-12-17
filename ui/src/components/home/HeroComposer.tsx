@@ -1,5 +1,7 @@
 "use client";
 
+import { useAssistantAttachments } from "@/hooks/useAssistantAttachments";
+import { acceptedExtensions, validateAssistantFiles } from "@/lib/assistant-attachments";
 import { AgentSelector } from "@/components/chat/AgentSelector";
 import {
   AttachmentChips,
@@ -33,6 +35,8 @@ export function HeroComposer() {
   const [, startTransition] = useTransition();
   const [text, setText] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState<string | undefined>(undefined);
+  const [policyPath, setPolicyPath] = useState<string>();
+  const { policy, pending, error } = useAssistantAttachments(policyPath);
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -41,7 +45,10 @@ export function HeroComposer() {
     let cancelled = false;
     resolveUsableChatAgent()
       .then((agent) => {
-        if (!cancelled) setSelectedAgentId(agent.id);
+        if (!cancelled) {
+          setSelectedAgentId(agent.id);
+          setPolicyPath(agent.config?.presentation?.attachmentPolicyPath);
+        }
       })
       .catch(() => {
         // No usable default — AgentSelector will just show nothing to pick from.
@@ -53,8 +60,12 @@ export function HeroComposer() {
 
   const addFiles = useCallback((incoming: File[]) => {
     if (incoming.length === 0) return;
+    if (pending || error) {
+      toast(error ?? "Checking supported attachments…", "error");
+      return;
+    }
     setAttachments((current) => {
-      const { accepted, rejected } = validateFiles(
+      const { accepted, rejected } = policy ? validateAssistantFiles(policy, current.map(a => a.file), incoming) : validateFiles(
         current.map((attachment) => attachment.file),
         incoming,
       );
@@ -76,7 +87,7 @@ export function HeroComposer() {
         })),
       ];
     });
-  }, [toast]);
+  }, [policy, pending, error, toast]);
 
   const handleFileInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -97,9 +108,12 @@ export function HeroComposer() {
     if ((!trimmed && attachments.length === 0) || submitting) return;
     setSubmitting(true);
     try {
-      const files = await Promise.all(
-        attachments.map((attachment) => fileToInputFile(attachment.file)),
-      );
+      // The selected agent can change after files were staged.
+      if (attachments.length && (pending || error)) throw new Error(error ?? "Checking supported attachments…");
+      const staged = attachments.map(a => a.file);
+      const checked = policy ? validateAssistantFiles(policy, [], staged) : validateFiles([], staged);
+      if (checked.rejected.length) throw new Error(checked.rejected[0].reason);
+      const files = await Promise.all(checked.accepted.map(file => fileToInputFile(file)));
       const agentId = selectedAgentId ?? (await resolveUsableChatAgentId());
       const conversationId = await useChatStore.getState().createConversation(agentId);
       setPendingFirstMessage(conversationId, trimmed, files);
@@ -133,12 +147,13 @@ export function HeroComposer() {
         <input
           ref={fileInputRef}
           type="file"
-          multiple
-          accept={ACCEPT_ATTRIBUTE}
+          multiple={policy?.maxFiles !== 1}
+          accept={policy ? acceptedExtensions(policy) : ACCEPT_ATTRIBUTE}
           className="hidden"
           data-testid="hero-composer-file-input"
           onChange={handleFileInputChange}
         />
+        {error && <p role="status" className="mb-2 text-xs text-destructive">{error}</p>}
         <AttachmentChips
           attachments={attachments}
           onRemove={removeAttachment}
@@ -160,7 +175,7 @@ export function HeroComposer() {
         />
         <div className="mt-2 flex items-center justify-between">
           <div className="flex items-center gap-1">
-            <AgentSelector selectedAgentId={selectedAgentId} onSelectAgent={setSelectedAgentId} />
+            <AgentSelector selectedAgentId={selectedAgentId} onSelectAgent={(id, path) => { setSelectedAgentId(id); setPolicyPath(path); }} />
           </div>
           <div className="flex items-center gap-1">
             <Button
@@ -168,9 +183,9 @@ export function HeroComposer() {
               size="icon"
               variant="ghost"
               className="h-8 w-8 shrink-0 rounded-full"
-              title="Attach files"
+              title={policy ? "Attach " + acceptedExtensions(policy).split(",").join(", ") : "Attach files"}
               aria-label="Attach files"
-              disabled={submitting}
+              disabled={submitting || pending || !!error}
               onClick={() => fileInputRef.current?.click()}
             >
               <Paperclip className="h-4 w-4" />

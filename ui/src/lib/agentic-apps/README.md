@@ -21,3 +21,28 @@ History rows display lightweight action controls on hover/focus. They perform
 no app, agent, or conversation-detail reads until Rename, Share, or Archive is
 requested. The requested row then uses the canonical app/agent/owner validation
 before opening a dialog or mutating history; other rows remain unloaded.
+
+## Assistant document attachments
+
+An app that owns its chat stream can add `assistant-attachments-v1` to
+`catalog.capabilities`. The host uses an authenticated GET on the declared
+stream path through the existing app proxy. The response describes the files
+the app can read. For example, a text-only assistant could return
+
+```json
+{
+  "maxFiles": 1,
+  "formats": [
+    { "extensions": ["txt"], "mimeType": "text/plain", "maxBytes": 131072 }
+  ]
+}
+```
+
+Use lowercase extensions without a dot. The host applies the declared limits
+to file selection, drop, paste and sending. The runtime must independently
+validate file contents and limits after authorization. For permanent file
+errors return HTTP 400, 413, 415 or 422 with a short user-facing `error` and
+a `code` of `FILES_NOT_SUPPORTED`, `ATTACHMENT_TOO_LARGE` or `INVALID_ATTACHMENT`.
+The chat displays the explanation as plain text and suppresses retry for
+that turn. Transient failures remain retryable. Apps without this capability
+keep the standard composer.

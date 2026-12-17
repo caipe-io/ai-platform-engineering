@@ -9,7 +9,7 @@ import React from "react";
 
 export interface AgentPickerProps {
   selectedAgentId?: string;
-  onSelectAgent: (agentId: string) => void;
+  onSelectAgent: (agentId: string, attachmentPolicyPath?: string) => void;
   disabled?: boolean;
 }
 
@@ -113,7 +113,9 @@ export function AgentPicker({ selectedAgentId, onSelectAgent, disabled }: AgentP
   const selectedOption = options.find((opt) => opt.id === selectedAgentId) || options[0];
 
   const handleSelect = (optionId: string) => {
-    onSelectAgent(optionId);
+    const path = options.find(option => option.id === optionId)?.presentation?.attachmentPolicyPath;
+    if (path) onSelectAgent(optionId, path);
+    else onSelectAgent(optionId);
     setOpen(false);
     setSearchQuery("");
   };

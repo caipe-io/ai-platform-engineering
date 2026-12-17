@@ -1,0 +1,30 @@
+import { acceptedExtensions, encodedFileError, parseAttachmentPolicy, validateAssistantFiles } from "../assistant-attachments";
+
+const policy = parseAttachmentPolicy({ maxFiles: 1, formats: [
+  { extensions: ["txt"], mimeType: "text/plain", maxBytes: 3 },
+  { extensions: ["pdf"], mimeType: "application/pdf", maxBytes: 8 },
+] });
+const text = new File(["abc"], "example.TXT");
+
+it("uses the declared extensions, normalizes missing MIME and counts staged files", () => {
+  expect(acceptedExtensions(policy)).toBe(".txt,.pdf");
+  const result = validateAssistantFiles(policy, [], [text, text]);
+  expect(result.accepted[0].type).toBe("text/plain");
+  expect(result.rejected).toHaveLength(1);
+  expect(validateAssistantFiles(policy, [text], [text]).accepted).toHaveLength(0);
+});
+
+it("rejects empty, unsupported and oversized files, including encoded input", () => {
+  expect(validateAssistantFiles(policy, [], [new File([], "x.txt"), new File(["abc"], "x.exe"),
+    new File(["abcd"], "x.txt")]).rejected).toHaveLength(3);
+  const file = { name: "a.txt", mime_type: "text/plain", data: "YWJj" };
+  expect(encodedFileError(policy, [file])).toBeUndefined();
+  expect(encodedFileError(policy, [{ ...file, data: "YWJjZA==" }])).toBeDefined();
+  expect(encodedFileError(policy, [file, file])).toBeDefined();
+});
+
+it("rejects malformed or overbroad discovery data", () => {
+  for (const change of [{ extensions: ["*"] }, { mimeType: "image/svg+xml" }, { maxBytes: 1e12 }]) {
+    expect(() => parseAttachmentPolicy({ maxFiles: 1, formats: [{ ...policy.formats[0], ...change }] })).toThrow();
+  }
+});

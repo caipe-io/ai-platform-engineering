@@ -182,3 +182,24 @@ describe('HeroComposer', () => {
     expect(mockPush).not.toHaveBeenCalled()
   })
 })
+
+it("revalidates staged app documents after the user switches agents", async () => {
+  jest.clearAllMocks();
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  mockResolveUsableChatAgent.mockResolvedValueOnce({ id: "app-agent", config: { presentation: { attachmentPolicyPath: path } } });
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+    ok: true, json: async () => ({ maxFiles: 1, formats: [{ extensions: ["json"], mimeType: "application/json", maxBytes: 1024 }] }),
+  } as Response);
+  try {
+    render(<HeroComposer />);
+    const picker = screen.getByTestId("hero-composer-file-input");
+    await waitFor(() => expect(picker).toHaveAttribute("accept", ".json"));
+    fireEvent.change(picker, { target: { files: [new File(["{}"], "example.json")] } });
+    expect(await screen.findByText("example.json")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-selector-pick"));
+    expect(picker.getAttribute("accept")).toContain("application/pdf");
+    fireEvent.click(screen.getByTestId("hero-composer-send"));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("Unsupported"), "error"));
+    expect(mockCreateConversation).not.toHaveBeenCalled();
+  } finally { fetchMock.mockRestore(); }
+});

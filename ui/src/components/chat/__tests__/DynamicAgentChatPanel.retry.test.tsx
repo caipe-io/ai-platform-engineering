@@ -791,3 +791,62 @@ it("hides retry for every user bubble in a rejected batch while retaining other 
   expect(screen.getByRole("link", { name: "Open agent settings" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Regenerate response" })).toHaveLength(1);
 });
+
+it("enforces the app policy for picker, paste, drop and file-only submission", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: true, json: async () => url === path ? { maxFiles: 1, formats: [
+      { extensions: ["pdf"], mimeType: "application/pdf", maxBytes: 10 },
+    ] } : { data: [] },
+  } as Response));
+  try {
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    const picker = container.querySelector('input[type="file"]')!;
+    await waitFor(() => expect(picker).toHaveAttribute("accept", ".pdf"));
+    expect(picker).not.toHaveAttribute("multiple");
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.paste(composer, { clipboardData: { files: [new File(["x"], "invalid.png")] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("supported file"), "error", 6000));
+    fireEvent.drop(composer, { dataTransfer: { files: [new File(["12345678901"], "large.pdf")] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("10 B"), "error", 6000));
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [new File(["%PDF-"], "sample.pdf")] } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Summarize the attached file.",
+      files: [{ name: "sample.pdf", mime_type: "application/pdf", data: "JVBERi0=" }] }));
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("shows an attachment rejection as plain text and removes retries from both bubbles", async () => {
+  setConversation([]);
+  const { StreamError } = jest.requireActual("@/lib/streaming/stream-error");
+  mockStreamMessage.mockRejectedValueOnce(new StreamError("Select an unlocked file.", 422, "INVALID_ATTACHMENT"));
+  const { container, rerender } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["%PDF-"], "example.pdf", { type: "application/pdf" })] },
+  });
+  const composer = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(composer, { target: { value: "Summarize" } });
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(mockConversation.messages.at(-1)).toMatchObject({ error: "ATTACHMENT_REJECTED", isFinal: true }));
+  rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Select an unlocked file.");
+  expect(screen.queryByText("Response was interrupted")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry|Regenerate response/ })).toBeNull();
+});
+
+it("leaves text available when attachment discovery fails", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false } as Response);
+  try {
+    render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    expect(await screen.findByText(/File support is unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeDisabled();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Text only" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Text only" }));
+  } finally { fetchMock.mockRestore(); }
+});
