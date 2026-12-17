@@ -14,14 +14,15 @@ Redis / Neo4j connections) is not triggered.
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import quote
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from common.models.rbac import Role, UserContext
-from server import restapi
-from server import rbac
+from server import doc_acl, rbac, restapi
+from server.query_service import VectorDBQueryService
 from server.rbac import require_authenticated_user
 
 
@@ -58,13 +59,7 @@ def client() -> TestClient:
 def _wire(monkeypatch: pytest.MonkeyPatch):
     restapi.app.dependency_overrides[require_authenticated_user] = _user
     monkeypatch.setattr(restapi, "vector_db", MagicMock(), raising=False)
-    query_service = AsyncMock()
-
-    async def _build_filter_expression(filters: dict) -> str:
-        return " and ".join(f'{key} == "{value}"' for key, value in filters.items())
-
-    query_service.build_filter_expression.side_effect = _build_filter_expression
-    monkeypatch.setattr(restapi, "vector_db_query_service", query_service, raising=False)
+    monkeypatch.setattr(restapi, "vector_db_query_service", VectorDBQueryService(restapi.vector_db))
     monkeypatch.setattr(restapi, "authorize_search", AsyncMock(return_value=None))
     yield
     restapi.app.dependency_overrides.clear()
@@ -195,3 +190,32 @@ def test_get_chunk_content_resolves_datasource_id_from_chunk_metadata(monkeypatc
     assert calls == [("primary-ds", "read")]
     _, kwargs = restapi.vector_db.client.query.call_args
     assert "datasource_id" in kwargs["output_fields"]
+
+@pytest.mark.parametrize("acl_enabled", [False, True])
+def test_chunk_id_is_bound_separately_from_acl(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, acl_enabled: bool
+) -> None:
+    monkeypatch.setattr(doc_acl, "DOC_ACL_TAGS_ENABLED", acl_enabled)
+    monkeypatch.setattr(restapi, "check_datasource_access", _allow())
+    chunk_id = 'folder/record" OR id != "other_chunk_1'
+    restapi.vector_db.client.query.return_value = [
+        {"id": chunk_id, "text": "example", "datasource_id": "primary-ds"}
+    ]
+
+    response = client.get(f"/v1/chunk/{quote(chunk_id, safe='')}/content")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == chunk_id
+    kwargs = restapi.vector_db.client.query.call_args.kwargs
+    assert kwargs["filter_params"] == {"chunk_id": chunk_id}
+    expected = "id == {chunk_id}"
+    if acl_enabled:
+        expected += ' AND (metadata["acl_tags"] in ["__public__"])'
+    assert kwargs["filter"] == expected
+
+
+def test_chunk_lookup_does_not_expose_database_errors(client: TestClient) -> None:
+    restapi.vector_db.client.query.side_effect = RuntimeError("internal query details")
+    response = client.get("/v1/chunk/example/content")
+    assert response.status_code == 500
+    assert "internal query details" not in response.text
