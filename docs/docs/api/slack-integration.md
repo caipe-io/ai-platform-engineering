@@ -209,3 +209,16 @@ There is no interactive/bearer-link onboarding path: a signed link is redeemable
 | `SLACK_JIT_ALLOWED_EMAIL_DOMAINS` | Optional comma-separated allowlist restricting which email domains may be JIT-provisioned |
 | `SLACK_LINKING_PROMPT_COOLDOWN` | Rate limit (seconds) between unlinked-access nudges to the same user |
 | `KEYCLOAK_*` | Admin API + AuthZ + OBO (`keycloak_authz.py`, `obo_exchange.py`) |
+
+---
+
+## Slack DM commands
+
+In direct messages with the bot, commands use the configured app name as the prefix (default: `caipe`, or your custom Slack app display name in lowercase):
+
+| Command | Description |
+|---------|-------------|
+| `<prefix> list` | List available agents |
+| `<prefix> use <agent>` | Switch the active agent for your DM session |
+| `<prefix> effort <level>` | Set reasoning effort (`low`, `medium`, `high`, or `default`) |
+| `<prefix> help` | Show available DM commands |
