@@ -242,3 +242,14 @@ def test_chunk_lookup_does_not_expose_database_errors(client: TestClient) -> Non
     response = client.get("/v1/chunk/example/content")
     assert response.status_code == 500
     assert "internal query details" not in response.text
+
+
+@pytest.mark.parametrize("field", ["id", "unknown_field", "metadata.invalid-key"])
+def test_query_rejects_invalid_filter_without_leaking_schema(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setattr(restapi, "inject_kb_filter", AsyncMock(return_value=False))
+    response = client.post("/v1/query", json={"query": "example", "filters": {field: "sample"}})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid search filter"}
+    restapi.vector_db.asimilarity_search_with_score.assert_not_called()

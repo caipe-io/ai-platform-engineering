@@ -6,9 +6,11 @@
  * batch coalescing/caching, admin-grant separation, and empty/invalid slugs.
  */
 
+const mockRead = jest.fn();
 const mockListOpenFgaObjects = jest.fn();
 
 jest.mock("../openfga", () => ({
+  readOpenFgaTuples: (...args: unknown[]) => mockRead(...args),
   listOpenFgaObjects: (...args: unknown[]) => mockListOpenFgaObjects(...args),
   // Run mapWithConcurrency synchronously-ish for deterministic tests.
   mapWithConcurrency: async (
@@ -20,6 +22,7 @@ jest.mock("../openfga", () => ({
 }));
 
 import {
+  readTeamDirectoryGrants,
   TeamResourceListingCache,
   listTeamKbGrants,
   listTeamResourceIds,
@@ -171,4 +174,24 @@ describe("listTeamResourceIdsBatch", () => {
     expect(result.get("platform")?.agents).toEqual(["a1"]);
     expect(result.get("payments")?.agents).toEqual(["a2"]);
   });
+});
+
+it("pages directory grants, scopes them to visible teams and counts each KB once", async () => {
+  const grant = (user: string, relation: string, object: string) => ({ key: { user, relation, object } });
+  mockRead.mockResolvedValueOnce({ continuationToken: "next", tuples: [
+    grant("team:a#member", "user", "agent:primary"),
+    grant("team:a#member", "reader", "knowledge_base:docs"),
+    grant("team:hidden#member", "caller", "tool:hidden"),
+    grant("team:a#admin", "user", "skill:ignored"),
+  ] }).mockResolvedValueOnce({ tuples: [
+    grant("team:a#admin", "manager", "knowledge_base:docs"),
+    grant("team:a#member", "caller", "tool:__all_mcp_servers_intent__"),
+    grant("team:a#member", "user", "task:secondary"),
+  ] });
+  const { sources, resources } = await readTeamDirectoryGrants(["a", "b"]);
+  expect(mockRead).toHaveBeenLastCalledWith({ continuationToken: "next", pageSize: 100 });
+  expect(resources.get("a")).toMatchObject({ agents: ["primary"], skills: [], workflows: ["secondary"], tools: ["__all_mcp_servers_intent__"] });
+  expect(resources.has("hidden")).toBe(false);
+  expect(sources.get("a")?.size).toBe(1);
+  expect(resources.get("b")?.tools).toEqual([]);
 });

@@ -119,7 +119,7 @@ from pymongo.errors import PyMongoError
 import time
 import os
 import httpx
-from server.query_service import VectorDBQueryService
+from server.query_service import InvalidQueryFilter, VectorDBQueryService
 from server.doc_acl import merge_acl_filter
 from langchain_core.globals import set_verbose as set_langchain_verbose
 from server.ingestion import DocumentProcessor
@@ -2326,13 +2326,16 @@ async def query_documents(
   if await inject_kb_filter(query_request, user):
     return []
 
-  results = await vector_db_query_service.query(
-    query=query_request.query,
-    filters=query_request.filters,
-    limit=query_request.limit,
-    ranker=query_request.ranker_type,
-    ranker_params=query_request.ranker_params,
-  )
+  try:
+    results = await vector_db_query_service.query(
+      query=query_request.query,
+      filters=query_request.filters,
+      limit=query_request.limit,
+      ranker=query_request.ranker_type,
+      ranker_params=query_request.ranker_params,
+    )
+  except InvalidQueryFilter:
+    raise HTTPException(status_code=400, detail="Invalid search filter") from None
   return results
 
 

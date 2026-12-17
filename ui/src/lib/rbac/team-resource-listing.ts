@@ -1,5 +1,6 @@
 import {
   listOpenFgaObjects,
+  readOpenFgaTuples,
   mapWithConcurrency,
   openFgaReadConcurrency,
 } from "@/lib/rbac/openfga";
@@ -287,4 +288,41 @@ export async function listTeamKbGrantsBatch(
   );
   slugs.forEach((slug, i) => out.set(slug, resolved[i]));
   return out;
+}
+
+/**
+ * Counts for a large directory, never an authorization decision. These are
+ * direct userset relations in the model. Page through tuples once instead
+ * of issuing eight ListObjects requests per team. Only retain visible slugs.
+ */
+export async function readTeamDirectoryGrants(slugs: readonly string[]) {
+  const resources = new Map(slugs.map(slug => [slug, emptyTeamResourceIds()]));
+  const sources = new Map<string, Set<string>>();
+  const kinds = Object.entries(RESOURCE_RELATIONS) as [TeamResourceKind, ResourceRelationSpec][];
+  let continuationToken: string | undefined;
+  do {
+    const page = await readOpenFgaTuples({ continuationToken, pageSize: 100 });
+    for (const { key } of page.tuples) {
+      const subject = /^team:([^#]+)#(member|admin)$/.exec(key.user);
+      if (!subject) continue;
+      const [, slug, userset] = subject;
+      const row = resources.get(slug);
+      if (!row) continue;
+      const source = stripObjectType(key.object, "knowledge_base");
+      if (source && KB_RELATION_TO_PERMISSION.some(spec =>
+        spec.userset === userset && spec.relation === key.relation)) {
+        const ids = sources.get(slug) ?? new Set<string>();
+        ids.add(source);
+        sources.set(slug, ids);
+      }
+      if (userset !== "member") continue;
+      for (const [kind, spec] of kinds) {
+        if (key.relation !== spec.memberRelation) continue;
+        const id = stripObjectType(key.object, spec.type);
+        if (id) row[kind].push(id);
+      }
+    }
+    continuationToken = page.continuationToken;
+  } while (continuationToken);
+  return { resources, sources };
 }

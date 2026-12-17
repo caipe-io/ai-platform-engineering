@@ -16,7 +16,7 @@ simulationSubjectCanManageAdminSurface,
 import { isEveryoneTeamSlug } from '@/lib/rbac/reserved-teams';
 import { isValidTeamSlug } from '@/lib/rbac/keycloak-admin';
 import { listOpenFgaObjects } from '@/lib/rbac/openfga';
-import { listTeamKbGrantsBatch, listTeamResourceIdsBatch, TEAM_TOOL_WILDCARD_SENTINEL_ID } from '@/lib/rbac/team-resource-listing';
+import { readTeamDirectoryGrants, listTeamKbGrantsBatch, listTeamResourceIdsBatch, TEAM_TOOL_WILDCARD_SENTINEL_ID } from '@/lib/rbac/team-resource-listing';
 import { requireAdminSurfaceManage,requireBaselineAdminSurfaceRead } from '@/lib/rbac/require-openfga';
 import { upsertTeamMembershipSource } from '@/lib/rbac/team-membership-source-store';
 import { loadTeamIdpSourceTypes,loadTeamMemberCounts } from '@/lib/rbac/team-membership-store';
@@ -197,33 +197,25 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   // "synced from <IdP>" badge on the Admin team cards.
   const idpSourceTypes = slugs.length > 0 ? await loadTeamIdpSourceTypes(slugs) : new Map<string, string[]>();
 
-  // Decorate each team with `kb_count` read live from OpenFGA (the single
-  // source of truth — there is no `team_kb_ownership` store anymore). Every KB
-  // write path (the kb-assignments PUT and the RAG-server upload) lands the
-  // same `knowledge_base` tuples, so one batched list-objects per page slug
-  // returns owned + shared together. Keyed by slug. Fail-closed to zero on
-  // OpenFGA error (the grid still renders; counts read 0 until FGA heals).
+  // Small pages use targeted lookups. Large directories would otherwise
+  // trigger thousands of independent OpenFGA requests on every picker load.
   const kbCounts = new Map<string, number>();
-  if (slugs.length > 0) {
+  let resourceCounts = new Map<string, { agents: string[]; skills: string[]; workflows: string[]; tools: string[] }>();
+  if (slugs.length > 100) {
+    try {
+      const { resources, sources } = await readTeamDirectoryGrants(slugs);
+      resourceCounts = resources;
+      for (const [slug, ids] of sources) kbCounts.set(slug, ids.size);
+    } catch (err) {
+      console.error('[Admin Teams] failed to load directory counts', err);
+    }
+  } else if (slugs.length > 0) {
     try {
       const kbGrants = await listTeamKbGrantsBatch(slugs);
-      for (const [slug, grants] of kbGrants) {
-        kbCounts.set(slug, grants.kbIds.length);
-      }
+      for (const [slug, grants] of kbGrants) kbCounts.set(slug, grants.kbIds.length);
     } catch (err) {
       console.error('[Admin Teams] failed to load OpenFGA KB counts', err);
     }
-  }
-
-  // Decorate each team with owned+shared agent/skill/workflow counts read live
-  // from OpenFGA (the single source of truth — the legacy `team.resources`
-  // array is gone). The reconcilers write the same `team:<slug>#member <rel>`
-  // tuple for owner AND shared teams, so one list-objects per (team, type)
-  // returns owned + shared together. Bounded to the current page's slugs ×
-  // 3 types via the batched + request-cached helper. Fail-closed to zero on
-  // OpenFGA error (the grid still renders; counts just read 0 until FGA heals).
-  let resourceCounts = new Map<string, { agents: string[]; skills: string[]; workflows: string[]; tools: string[] }>();
-  if (slugs.length > 0) {
     try {
       resourceCounts = await listTeamResourceIdsBatch(slugs, ['agents', 'skills', 'workflows', 'tools']);
     } catch (err) {

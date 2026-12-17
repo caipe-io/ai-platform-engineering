@@ -282,6 +282,32 @@ describe('POST /api/chat/conversations/[id]/messages', () => {
     expect(res.status).toBe(401);
   });
 
+  it('retries a concurrent insert only against the same message without incrementing twice', async () => {
+    mockGetServerSession.mockResolvedValue(authenticatedSession());
+    const conversations = createMockCollection();
+    conversations.findOne.mockResolvedValue({ _id: testConversationId, owner_id: 'user@example.com' });
+    mockCollections['conversations'] = conversations;
+    mockCollections['users'] = createMockCollection();
+    mockCollections['sharing_access'] = createMockCollection();
+    const messages = createMockCollection();
+    mockCollections['messages'] = messages;
+    messages.updateOne.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: 11000 }))
+      .mockResolvedValueOnce({ matchedCount: 1, upsertedId: null });
+    messages.findOne.mockResolvedValue({ message_id: 'reply', role: 'assistant' });
+    const respond = () => POST(makeRequest(`/api/chat/conversations/${testConversationId}/messages`, {
+      method: 'POST', body: JSON.stringify({ role: 'assistant', message_id: 'reply', content: 'example' }),
+    }), { params: Promise.resolve({ id: testConversationId }) });
+    expect((await respond()).status).toBe(200);
+    const id = messages.updateOne.mock.calls[0][1].$setOnInsert._id;
+    expect(id).toBeInstanceOf(ObjectId);
+    expect(messages.updateOne.mock.calls[1]).toEqual([
+      { conversation_id: testConversationId, message_id: 'reply', _id: id }, expect.any(Object),
+    ]);
+    expect(conversations.updateOne.mock.calls[0][1]).not.toHaveProperty("$inc");
+    await respond();
+    expect(messages.updateOne.mock.calls[2][1].$setOnInsert._id).toEqual(id);
+  });
+
   it('saves a user message with client-generated message_id', async () => {
     mockGetServerSession.mockResolvedValue(authenticatedSession());
 

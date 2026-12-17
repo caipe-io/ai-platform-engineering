@@ -71,3 +71,19 @@ it("aborts catalog requests when the admission check budget expires", async () =
     expect(mockList).toHaveBeenCalledTimes(1);
   } finally { jest.useRealTimers(); }
 });
+
+it("bounds parallel catalog reads and preserves failures from any worker", async () => {
+  const servers = Array.from({ length: 9 }, (_, i) => ({ _id: "sample" + i, enabled: true }));
+  mockServers.mockReturnValue(servers);
+  let active = 0;
+  let peak = 0;
+  mockList.mockImplementation(async ({ serverId }) => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return { tools: serverId === "sample6" ? [] : [{ name: "lookup" }] };
+  });
+  const result = await checkHarnessMcpReadiness("example", servers.map(s => s._id + ".lookup"), auth);
+  expect(peak).toBe(4);
+  expect(result?.ready).toBe(false);
+});

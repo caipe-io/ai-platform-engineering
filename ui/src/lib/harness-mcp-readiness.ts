@@ -32,8 +32,10 @@ export async function checkHarnessMcpReadiness(agentId: string, tools: string[],
   // behavior. Never substitute a diagnostic agent or another caller's identity.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
-  try {
-    for (const server of permitted) {
+  // Share the admission deadline. A slow catalog must not serialize every other check.
+  const queue = permitted.values();
+  const worker = async () => {
+    for (const server of queue) {
       if (controller.signal.aborted) return unavailable();
       const serverId = String(server._id);
       try {
@@ -49,5 +51,9 @@ export async function checkHarnessMcpReadiness(agentId: string, tools: string[],
         return unavailable();
       }
     }
+  };
+  try {
+    const results = await Promise.all(Array.from({ length: Math.min(4, permitted.length) }, worker));
+    return results.find(result => result !== undefined);
   } finally { clearTimeout(timeout); }
 }
