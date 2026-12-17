@@ -313,6 +313,9 @@ function deserializeMessages(rawItems: StoredMessage[]): ChatMessage[] {
     }
 
     const hasHitlForm = streamEvents.some((event) => event.type === 'input_required');
+    // Older message APIs preserve artifacts even when they drop newer metadata.
+    const rejection = msg.role === "assistant" && msg.metadata?.turn_status === "interrupted" &&
+      msg.artifacts?.some(item => item?.type === "validation" && item.name === "ATTACHMENT_REJECTED");
     const attachments = (msg.artifacts || [])
       .filter((artifact) => artifact.type === 'attachment')
       .map((artifact) => {
@@ -338,7 +341,8 @@ function deserializeMessages(rawItems: StoredMessage[]): ChatMessage[] {
       autonomousMessageKind: msg.metadata?.kind,
       autonomousExecutionContextId: msg.metadata?.execution_context_id,
       turnStatus: msg.metadata?.turn_status as TurnStatus | undefined,
-      ...((msg.metadata?.execution_error_code === "HARNESS_AGENT_NOT_READY" || msg.metadata?.execution_error_code === "ATTACHMENT_REJECTED") && { error: msg.metadata.execution_error_code }),
+      ...((msg.metadata?.execution_error_code === "HARNESS_AGENT_NOT_READY" || msg.metadata?.execution_error_code === "ATTACHMENT_REJECTED")
+        ? { error: msg.metadata.execution_error_code } : rejection ? { error: "ATTACHMENT_REJECTED" } : {}),
       // A non-final message may still be streaming in another tab. Only a
       // persisted terminal status can confirm that its response was interrupted.
       isInterrupted: !hasHitlForm && (
@@ -1383,7 +1387,9 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
                 ...(msg.latencyMs != null && { latency_ms: msg.latencyMs }),
               },
               stream_events: serializedStreamEvents,
-              ...(attachmentArtifacts && { artifacts: attachmentArtifacts }),
+              ...(msg.role === "assistant" && msg.error === "ATTACHMENT_REJECTED"
+                ? { artifacts: [{ type: "validation", name: "ATTACHMENT_REJECTED", data: {} }] }
+                : attachmentArtifacts && { artifacts: attachmentArtifacts }),
             });
 
             savedCount++;

@@ -29,7 +29,14 @@ An app that owns its chat stream can add `assistant-attachments-v1` to
 stream path through the existing app proxy. Add an exact GET entry for that
 path in `access.policyActions` with `defaultEffect` set to `allow` and the
 appropriate required scopes. Keep the POST policy for sending messages.
-A POST-only policy denies discovery. The response describes the files
+A POST-only policy denies discovery. New file submissions require successful
+discovery. During a timeout or HTTP 5xx, explicit retries and edits of saved turns
+can use the most recent validated limits for the same user, agent, conversation
+and path for up to five minutes in the current tab. A denial or invalid policy
+disables this fallback. Without known limits, retain the turn until discovery
+recovers. An interrupted assistant reply is only treated as a permanent file
+rejection when a structured rejection code or validation artifact survives.
+The response describes the files
 the app can read. For example, a text-only assistant could return
 
 ```json

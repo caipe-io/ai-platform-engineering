@@ -69,11 +69,9 @@ import { useSlashCommands } from "./useSlashCommands";
 import { RunFollowUpButton } from "@/components/autonomous/RunFollowUpButton";
 import { useAutonomousFollowUps } from "@/hooks/use-autonomous-follow-ups";
 
-// Older message APIs retain content and turn status but may omit the code.
 const ATTACHMENT_ERROR_PREFIX = "Attachment rejected. ";
 function isAttachmentRejection(message?: ChatMessageType): boolean {
-  return message?.error === "ATTACHMENT_REJECTED" || (message?.role === "assistant" &&
-    message.turnStatus === "interrupted" && message.content.startsWith(ATTACHMENT_ERROR_PREFIX));
+  return message?.error === "ATTACHMENT_REJECTED";
 }
 
 const NO_AGENT_SKILLS: string[] = [];
@@ -182,14 +180,15 @@ export function ChatPanel({
   const agentGradient = agent?.ui?.gradient_theme ?? null;
   const agentCustomTheme = agent?.ui?.custom_theme_config ?? null;
   const isPlatformHelper = runtime === "platform-helper";
-  const { policy, pending: policyPending, error: policyError, checkFiles, retry: retryPolicy } = useAssistantAttachments(
+  const { data: session } = useSession();
+  const { policy, replayPolicy, pending: policyPending, error: policyError, checkFiles, retry: retryPolicy } = useAssistantAttachments(
     isPlatformHelper ? undefined : agent?.presentation?.attachmentPolicyPath,
+    conversationId ? JSON.stringify([session?.user?.email, agentId, conversationId]) : undefined,
   );
   const attachmentHint = policy ? "Attach " + acceptedExtensions(policy).split(",").join(", ")
     : isPlatformHelper ? "Attach images" : "Attach files";
   const agentName = agentDisplayName ?? agent?.name;
   const agentSkills = isPlatformHelper ? NO_AGENT_SKILLS : agent?.skills;
-  const { data: session } = useSession();
   const { toast } = useToast();
   const router = useRouter();
   const initializeFeatureFlags = useFeatureFlagStore((s) => s.initialize);
@@ -1520,21 +1519,22 @@ export function ChatPanel({
 
   // A queued batch renders as separate user bubbles but is sent as one prompt,
   // producing one coherent assistant response for the whole batch.
-  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true) => {
+  const submitMessageBatch = useCallback(async (messagesToSend: QueuedMessage[], revealLatest = true, replay = false) => {
     if (isAutonomousHistory || platformReviewPending) return;
     const candidates = messagesToSend.filter(
       (message) => message.text.trim() || message.files.length > 0,
     );
     if (candidates.length === 0 || isThisConversationStreaming || isRemoteResponse) return;
-    const validMessages = policy ? candidates.map(message => ({
-      ...message, files: message.files.map(file => normalizeAssistantFile(policy, file)),
+    const limits = policy ?? (replay ? replayPolicy : undefined);
+    const validMessages = limits ? candidates.map(message => ({
+      ...message, files: message.files.map(file => normalizeAssistantFile(limits, file)),
     })) : candidates;
     const prompt = buildQueuedBatchPrompt(validMessages);
     // App streams require a non-empty prompt even for file-only turns.
-    const messageToSend = policy && !prompt.trim() ? "Summarize the attached file." : prompt;
+    const messageToSend = limits && !prompt.trim() ? "Summarize the attached file." : prompt;
     const filesToSend = validMessages.flatMap((message) => message.files);
 
-    const reason = checkFiles(filesToSend);
+    const reason = checkFiles(filesToSend, replay);
     if (reason) {
       toast(reason, "error");
       return;
@@ -1740,14 +1740,14 @@ export function ChatPanel({
       });
       setConversationStreaming(convId, null);
     }
-  }, [policy, checkFiles, isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
+  }, [policy, replayPolicy, checkFiles, isAutonomousHistory, isThisConversationStreaming, activeConversationId, agentId, agentProtocol, getActiveConversation, createConversation, clearStreamEvents, addMessage, appendToMessage, updateMessage, setConversationStreaming, buildStreamCallbacks, finalizeStreamLoop, requestReasoningEffort, session?.user, showAuthErrorToast, suppliedClientContext, toast, requestOptions, isRemoteResponse, isPlatformHelper, platformReviewPending, runtime, onHelperConversationSaved, usePanelStore]);
 
   const submitMessage = useCallback(
-    (messageToSend: string, filesToSend: InputFile[] = []) => submitMessageBatch([{
+    (messageToSend: string, filesToSend: InputFile[] = [], replay = false) => submitMessageBatch([{
       id: generateId(),
       text: messageToSend,
       files: filesToSend,
-    }]),
+    }], true, replay),
     [submitMessageBatch],
   );
 
@@ -1771,7 +1771,7 @@ export function ChatPanel({
         name: attachment.name,
         data: attachment.data!,
       })),
-    })));
+    })), true, true);
   }, [isThisConversationStreaming, submitMessageBatch, toast]);
 
   const startEditingMessage = useCallback((message: ChatMessageType) => {
@@ -1847,7 +1847,7 @@ export function ChatPanel({
       data: attachment.data!,
     }));
 
-    const fileError = checkFiles(files);
+    const fileError = checkFiles(files, true);
     if (fileError) {
       toast(fileError, "error");
       setIsRewindConfirmationOpen(false);
@@ -1875,7 +1875,7 @@ export function ChatPanel({
       setIsRewindConfirmationOpen(false);
       setEditingMessageId(null);
       setEditDraft("");
-      await submitMessage(editDraft, files);
+      await submitMessage(editDraft, files, true);
     } catch (error) {
       toast(
         `Could not edit message: ${error instanceof Error ? error.message : String(error)}`,
@@ -1911,13 +1911,14 @@ export function ChatPanel({
   useEffect(() => {
     // Home can navigate here before the receiving agent's catalog entry arrives.
     if (isPlatformHelper || pendingFirstMessageSentRef.current || panelReadOnly || policyPending ||
-        agent === null || agent?._id && agent._id !== agentId) return;
+        isThisConversationStreaming || isRemoteResponse || platformReviewPending || isAutonomousHistory ||
+        pendingUserInput || pendingToolApproval || agent === null || agent?._id && agent._id !== agentId) return;
     const pending = takePendingFirstMessage(conversationId);
     if (pending) {
       pendingFirstMessageSentRef.current = true;
       const reason = checkFiles(pending.files);
       if (reason) {
-        setInput(pending.text);
+        setInput(current => [current, pending.text].filter(Boolean).join("\n"));
         // This in-memory handoff contains only files encoded by Home. Restore
         // the bytes as removable chips until the user explicitly resubmits.
         const restored = pending.files.map(file => ({
@@ -1930,7 +1931,8 @@ export function ChatPanel({
       }
       void submitMessage(pending.text, pending.files);
     }
-  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper, policyPending, agent, agentId, checkFiles, toast]);
+  }, [conversationId, panelReadOnly, submitMessage, isPlatformHelper, policyPending, agent, agentId, checkFiles, toast,
+    isThisConversationStreaming, isRemoteResponse, platformReviewPending, isAutonomousHistory, pendingUserInput, pendingToolApproval]);
 
   // Keep file-bearing prompts separate when an app sets per-turn limits.
   useEffect(() => {
@@ -3399,6 +3401,7 @@ export function ChatPanel({
               {/* Hidden native picker driven by the paperclip button. */}
               <input
                 ref={fileInputRef}
+                disabled={policyPending || !!policyError}
                 type="file"
                 multiple={policy?.maxFiles !== 1}
                 accept={policy ? acceptedExtensions(policy) : isPlatformHelper ? HELPER_IMAGE_LIMITS.mimeTypes.join(",") : ACCEPT_ATTRIBUTE}

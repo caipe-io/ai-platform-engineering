@@ -60,3 +60,10 @@ it.each([
   expect(stored.mime_type).toBe(type);
   expect(encodedFileError(app, [{ ...stored, mime_type: "image/jpeg" }])).toBeDefined();
 });
+
+it.each([undefined, null, 42, {}])("rejects a malformed stored name on Retry without throwing (%p)", name => {
+  const stored = Object.freeze({ name, mime_type: "text/plain", data: "YQ==" });
+  const file = normalizeAssistantFile(policy, stored as unknown as Parameters<typeof normalizeAssistantFile>[1]);
+  expect(file).toBe(stored);
+  expect(encodedFileError(policy, [file])).toContain("Choose the file again");
+});

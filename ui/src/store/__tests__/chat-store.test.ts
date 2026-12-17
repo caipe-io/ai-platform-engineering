@@ -2921,6 +2921,19 @@ describe('chat-store', () => {
 
 });
 
+it("recovers a structured rejection after an older API drops execution_error_code", async () => {
+  const conv = makeConversation({ id: "legacy-rejection", agent_id: "example" });
+  conv.messages = [makeMessage({ id: "rejected", role: "assistant", content: "Choose a readable file.", isFinal: true, turnStatus: "interrupted", error: "ATTACHMENT_REJECTED" })];
+  useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, streamingConversations: new Map() });
+  await useChatStore.getState().saveMessagesToServer(conv.id);
+  const artifacts = mockApiClient.addMessage.mock.calls.at(-1)?.[1].artifacts;
+  expect(artifacts).toEqual([{ type: "validation", name: "ATTACHMENT_REJECTED", data: {} }]);
+  mockApiClient.getMessages.mockResolvedValueOnce({ items: [{ _id: "saved", message_id: "rejected", conversation_id: conv.id, role: "assistant", content: "Choose a readable file.", created_at: new Date(), metadata: { is_final: true, turn_status: "interrupted" }, artifacts }], total: 1, page: 1, page_size: 100, has_more: false } as never);
+  useChatStore.setState({ conversations: [{ ...conv, messages: [] }], loadingConversations: new Set() } as never);
+  await useChatStore.getState().loadMessagesFromServer(conv.id, { force: true });
+  expect(useChatStore.getState().getActiveConversation()?.messages[0].error).toBe("ATTACHMENT_REJECTED");
+});
+
 it.each(["HARNESS_AGENT_NOT_READY", "ATTACHMENT_REJECTED"])("persists and reloads the rejection code %s", async (code) => {
   const conv = makeConversation({ id: "readiness-chat", agent_id: "example" });
   conv.messages = [makeMessage({ id: "readiness-message", role: "assistant", content: "Nothing was executed.", isFinal: true, turnStatus: "interrupted", error: code })];

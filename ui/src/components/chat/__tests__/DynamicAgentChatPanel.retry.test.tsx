@@ -883,14 +883,66 @@ it("retains the Home handoff on discovery failure and rechecks the draft after r
   } finally { fetchMock.mockRestore(); }
 });
 
-it("keeps a rejection readable when an older writer omitted the code", () => {
+it("does not classify ordinary interrupted text as a permanent rejection", () => {
   setConversation([
-    message("u", "user", "read", { turnId: "t", attachments: [mockAttachment] }),
-    message("a", "assistant", "Attachment rejected. Choose a readable file.", { turnId: "t", isFinal: true, turnStatus: "interrupted" }),
+    message("u", "user", "read", { turnId: "t" }),
+    message("a", "assistant", "Attachment rejected. Here is an example.", { turnId: "t", isFinal: true, turnStatus: "interrupted" }),
   ]);
   render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
-  expect(screen.getByRole("alert")).toHaveTextContent("Choose a readable file.");
-  expect(screen.queryByRole("button", { name: /Retry|Regenerate response/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry this prompt" })).toBeInTheDocument();
+});
+
+it("holds the Home handoff until the current response has finished", async () => {
+  const path = "/api/agentic-apps/runtime/handoff/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "Home question", [mockAttachment]);
+    mockStreaming = true;
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const view = render(panel);
+    await waitFor(() => expect(view.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    mockStreaming = false;
+    view.rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      message: "Home question", files: [expect.objectContaining({ data: mockAttachment.data })],
+    }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it.each([503, 403])("only reuses known limits for saved turns during a transient policy outage (%i)", async status => {
+  const path = "/api/agentic-apps/runtime/replay" + status + "/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let outage = false;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && !outage, status: outage ? status : 200, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setConversation([message("u1", "user", "read this", { attachments: [mockAttachment] }), message("a1", "assistant", "answer")]);
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const first = render(panel);
+    await waitFor(() => expect(first.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    first.unmount();
+    outage = true;
+    render(panel);
+    await screen.findByRole("button", { name: "Retry file support" });
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry this prompt" }));
+    if (status === 503) {
+      await waitFor(() => expect(lastRequest()).toMatchObject({ files: [expect.objectContaining({ data: mockAttachment.data })] }));
+    } else {
+      expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("unavailable"), "error");
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+    }
+  } finally { fetchMock.mockRestore(); }
 });
 
 it("keeps a queued file when policy lookup fails and sends the independent text", async () => {

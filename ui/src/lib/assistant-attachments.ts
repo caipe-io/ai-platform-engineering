@@ -103,6 +103,8 @@ export function encodedFileError(policy: AttachmentPolicy, files: InputFile[]): 
 
 /** Return a copy for transmission. Never mutate a shared history entry. */
 export function normalizeAssistantFile(policy: AttachmentPolicy, file: InputFile): InputFile {
+  // Leave malformed history intact for encodedFileError to reject before sending.
+  if (typeof file?.name !== "string") return file;
   const format = fileFormat(policy, file.name);
   return format && matchesDocumentMime(file.name, file.mime_type, format.mimeType)
     ? { ...file, mime_type: format.mimeType } : file;
