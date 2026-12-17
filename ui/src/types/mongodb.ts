@@ -151,6 +151,7 @@ export interface Conversation {
 // ============================================================================
 
 export interface Message {
+  client_save?: boolean; // Only new client-keyed inserts participate in the unique index.
   _id?: ObjectId;
   message_id?: string; // Client-generated ID for cross-reference
   conversation_id: string;

@@ -641,7 +641,7 @@ function AdminPage() {
           const users = (payload.users ?? payload.data?.users ?? []) as SimulationUserOption[];
           if (!cancelled) setSimulationUsers(users);
         } else {
-          const response = await fetch("/api/admin/teams");
+          const response = await fetch("/api/admin/teams?view=picker");
           const payload = await response.json();
           const rows = (payload.data?.teams ?? payload.teams ?? []) as SimulationTeamOption[];
           const normalizedQuery = query.toLowerCase();
@@ -999,7 +999,7 @@ function AdminPage() {
     loadTabDataEvent(activeTab);
   }, [activeTab, adminRoleLoading, adminTabGatesLoading, resetStatsSections, resetTopUserPages, simulationScopeKey, status]);
   const fetchTeamsFromDb = async (): Promise<Team[]> => {
-    const response = await fetch(withAdminSimulationParams(`/api/admin/teams?fresh=${Date.now()}`, simulationTarget), {
+    const response = await fetch(withAdminSimulationParams(`/api/admin/teams?view=picker&fresh=${Date.now()}`, simulationTarget), {
       cache: 'no-store',
     });
     const result = await response.json();

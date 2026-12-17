@@ -823,7 +823,7 @@ describe('Admin Dashboard Page', () => {
           '/api/admin/users?page=1&pageSize=20&simulate_type=user&simulate_id=kc-user'
         );
         expect(fetchMock).toHaveBeenCalledWith(
-          '/api/admin/teams?simulate_type=user&simulate_id=kc-user'
+          '/api/admin/teams?view=picker&simulate_type=user&simulate_id=kc-user'
         );
       });
 

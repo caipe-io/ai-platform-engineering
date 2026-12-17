@@ -67,12 +67,15 @@ export async function connectToDatabase(): Promise<MongoDBConnection> {
 
     const db = client.db(dbName);
 
-    // Cache the connection
+    // Do not let concurrent callers write before the unique indexes exist.
+    try {
+      indexesPromise ??= createIndexes(db);
+      await indexesPromise;
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
     cachedConnection = { client, db };
-
-    // Create indexes on first connection
-    indexesPromise ??= createIndexes(db);
-    await indexesPromise;
 
     console.log(`✅ Connected to MongoDB database: ${dbName}`);
 
@@ -233,7 +236,13 @@ async function buildCollectionIndexes(db: Db, collectionName: string, indexes: B
     // isolate the failing definition and retain unique-key cleanup and conflict handling.
     console.warn(`⚠️  Index batch on ${collectionName} failed; recovering indexes individually:`, error);
     for (const { key, ...options } of indexes) {
-      await safeCreateIndex(db, collectionName, key, options);
+      if (collectionName === 'messages' && options.name === 'unique_client_save') {
+        // Never run automatic deduplication against chat history. The partial
+        // index excludes old rows, including any pre-existing duplicates.
+        await withIndexBuildRetry(() => db.collection(collectionName).createIndex(key, options));
+      } else {
+        await safeCreateIndex(db, collectionName, key, options);
+      }
     }
   }
 }
@@ -300,6 +309,9 @@ async function createIndexes(db: Db): Promise<void> {
 
     // Messages collection
     defineIndex('messages', { conversation_id: 1, created_at: 1 }),
+    defineIndex('messages', { conversation_id: 1, message_id: 1 }, {
+      name: 'unique_client_save', unique: true, partialFilterExpression: { client_save: true },
+    }),
     defineIndex('messages', { 'metadata.turn_id': 1 }),
     defineIndex('messages', { role: 1 }),
     defineIndex('messages', { 'metadata.source': 1, created_at: -1 }),

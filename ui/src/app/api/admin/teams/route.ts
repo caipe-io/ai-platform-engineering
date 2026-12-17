@@ -135,8 +135,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   // Pagination + server-side search are OPT-IN via the `page` query param.
   // The Admin Teams grid sends `?page=&page_size=&search=` so it only ever
   // pulls one page of rows into the browser. Callers that omit `page` (the
-  // shared Stats/Feedback team-filter dropdowns and the access-simulation
-  // team picker) still get the full list, exactly as before.
+  // shared filters and simulation picker) can request just the option fields.
   const paginated = url.searchParams.has('page');
   const page = paginated ? Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1) : 1;
   const pageSizeRaw = parseInt(url.searchParams.get('page_size') || '24', 10) || 24;
@@ -171,6 +170,18 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     andClauses.push({ $or: [{ name: rx }, { slug: rx }, { description: rx }, { owner_id: rx }] });
   }
   const query: Record<string, unknown> = andClauses.length > 0 ? { $and: andClauses } : {};
+
+  // Pickers only need labels and stable identifiers. Apply the same visibility
+  // and archive filters before projecting fields. Never use this for the grid.
+  if (!paginated && url.searchParams.get('view') === 'picker') {
+    const rows = await teams.find(query, {
+      projection: { _id: 1, id: 1, slug: 1, name: 1, description: 1 },
+    }).sort({ created_at: -1 }).toArray();
+    const options = rows.map(({ _id, id, slug, name, description }) => ({ _id, id, slug, name, description }));
+    const response = successResponse({ teams: options, total: options.length });
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
+    return response;
+  }
 
   // The page (or full set) of team documents to decorate + return.
   let pageTeams: TeamListDocument[];

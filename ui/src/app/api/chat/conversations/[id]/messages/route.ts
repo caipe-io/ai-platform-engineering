@@ -19,6 +19,7 @@ import type { ConversationAccessLevel } from '@/lib/api-middleware';
 import { getCollection } from '@/lib/mongodb';
 import { requireConversationResourcePermission } from '@/lib/rbac/conversation-implicit-authz';
 import type { AddMessageRequest,Conversation,Message } from '@/types/mongodb';
+import type { UpdateFilter } from 'mongodb';
 import { NextRequest } from 'next/server';
 
 // GET /api/chat/conversations/[id]/messages
@@ -92,6 +93,9 @@ export const POST = withErrorHandler(async (
   // (e.g. the Slack bot records message stats/linking without duplicating the
   // Slack-hosted content), so only `role` is strictly required.
   validateRequired(body, ['role']);
+  if (body.message_id != null && typeof body.message_id !== 'string') {
+    throw new ApiError('Invalid message ID', 400);
+  }
 
   // First-party service callers (e.g. the Slack bot) authenticate via Bearer
   // JWT and are NOT the human owner-by-email, so requireConversationAccess
@@ -167,9 +171,11 @@ export const POST = withErrorHandler(async (
   // Upsert: update if message_id exists, insert otherwise.
   // $set updates content/metadata/events on every call (idempotent).
   // $setOnInsert sets immutable fields only on first insert.
-  const result = await messages.updateOne(
-    { message_id: body.message_id, conversation_id: conversationId },
-    {
+  // Keep row identity independent of the client key. A rewind followed by
+  // a re-save must allocate a fresh ObjectId so stale raw-ID writes miss it.
+  const filter = { message_id: body.message_id, conversation_id: conversationId };
+  const writeMessage = () => {
+    const update: UpdateFilter<Message> = {
       $set: {
         content: body.content ?? '',
         metadata: {
@@ -203,6 +209,7 @@ export const POST = withErrorHandler(async (
         updated_at: now,
       },
       $setOnInsert: {
+        ...(body.message_id && { client_save: true }),
         message_id: body.message_id,
         conversation_id: conversationId,
         owner_id: ownerId,
@@ -213,9 +220,20 @@ export const POST = withErrorHandler(async (
         ...(senderName && { sender_name: senderName }),
         ...(senderImage && { sender_image: senderImage }),
       },
-    },
-    { upsert: true }
-  );
+    };
+    return messages.updateOne(filter, update, { upsert: true });
+  };
+  const result = await writeMessage().catch(async (error: unknown) => {
+    if (!body.message_id || !(error instanceof Error) || !('code' in error) || error.code !== 11000) throw error;
+    // A concurrent insert won. Never replay this write against a replacement
+    // after a rewind, and never increment the conversation counter twice.
+    if (!('keyPattern' in error) || !error.keyPattern || typeof error.keyPattern !== 'object'
+      || !('conversation_id' in error.keyPattern) || !('message_id' in error.keyPattern)) throw error;
+    const winner = await messages.findOne({ ...filter, client_save: true });
+    if (!winner) throw new ApiError('Message changed during save', 409);
+    return successResponse(winner, 200);
+  });
+  if (result instanceof Response) return result;
 
   // Only increment total_messages on new inserts (not updates)
   if (result.upsertedId) {
