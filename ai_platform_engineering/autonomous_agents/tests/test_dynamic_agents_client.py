@@ -488,6 +488,16 @@ class TestInvokeDynamicAgentStreaming:
                 )
 
     @pytest.mark.asyncio
+    async def test_incompatible_target_has_safe_actionable_error(self, configured) -> None:
+        response = _stream_response(422, [])
+        response.json.return_value = {"detail": {"code": "autonomous_target_incompatible"}, "private": "redacted"}
+        factory, _ = _mock_streaming_client(response)
+        with patch("autonomous_agents.services.dynamic_agents_client.httpx.AsyncClient", factory):
+            with pytest.raises(DynamicAgentsClientError, match="Choose an enabled agent") as exc:
+                await invoke_dynamic_agent_streaming(prompt="hi", task_id="t1", agent_id="agent-x")
+        assert "redacted" not in str(exc.value)
+
+    @pytest.mark.asyncio
     async def test_404_raises_typed_error(self, configured):
         """404 raises ``DynamicAgentsClientError`` with ``no agent with id ...``."""
         response = _stream_response(404, [])

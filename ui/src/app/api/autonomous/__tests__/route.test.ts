@@ -41,11 +41,10 @@ const mockGetServerSession = jest.requireMock<{ getServerSession: jest.Mock }>(
 
 jest.mock('@/lib/auth-config', () => ({ authOptions: {} }));
 
-// MongoDB fallback inside `getAuthenticatedUser` -- not relevant for the proxy,
-// but the helper still runs through `withAuth`, so we keep the mock null.
+const mockTarget = jest.fn();
 jest.mock('@/lib/mongodb', () => ({
-  getCollection: jest.fn().mockResolvedValue({
-    findOne: jest.fn().mockResolvedValue(null),
+  getCollection: async (name: string) => ({
+    findOne: name === 'dynamic_agents' ? mockTarget : async () => null,
   }),
 }));
 
@@ -151,6 +150,7 @@ function okJsonResponse(body: unknown) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockAutonomousAgentsEnabled = true;
+  mockTarget.mockResolvedValue({ model: { id: "example", provider: "example" } });
   mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
   mockAuthenticateRequest.mockResolvedValue({ email: 'user@example.com', bearerToken: 'test-token' });
   mockDynamicAgentsConfig.mockReturnValue({ dynamicAgentsUrl: 'http://runtime.example.test' });
@@ -347,6 +347,30 @@ describe('native MCP bearer callers', () => {
     expect(mockCheckOpenFgaTuple).toHaveBeenCalledWith(expect.objectContaining({ relation: 'can_use', object: 'agent:example-agent' }));
   });
 
+  it.each([null, {}, { model: { id: 'x' } }, { enabled: false, model_id: 'x' }])(
+    'rejects unavailable targets before forwarding %p', async target => {
+      mockTarget.mockResolvedValue(target);
+      const request = new NextRequest('https://platform.example.test/api/autonomous/tasks', {
+        method: 'POST', headers: { Authorization: 'Bearer caller-token' },
+        body: JSON.stringify({ dynamic_agent_id: 'example-agent', model: { id: 'spoof', provider: 'spoof' } }),
+      });
+      expect((await POST(request, paramsFor('tasks'))).status).toBe(422);
+      expect(mockFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])('only allows a pause of an existing incompatible target (unchanged %p)', async unchanged => {
+    mockTarget.mockResolvedValue({});
+    const current = { id: 't1', dynamic_agent_id: 'old', enabled: true, version: 2 };
+    mockFetch.mockResolvedValueOnce(Response.json(current));
+    const request = new NextRequest('https://platform.example.test/api/autonomous/tasks/t1', {
+      method: 'PUT', headers: { Authorization: 'Bearer caller-token' },
+      body: JSON.stringify({ ...current, enabled: false, dynamic_agent_id: unchanged ? 'old' : 'new' }),
+    });
+    expect((await PUT(request, paramsFor('tasks/t1'))).status).toBe(unchanged ? 200 : 422);
+    expect(mockFetch).toHaveBeenCalledTimes(unchanged ? 2 : 1);
+  });
+
   it('rejects inaccessible target agents before forwarding a task mutation', async () => {
     mockCheckOpenFgaTuple.mockImplementation(async ({ relation }: { relation: string }) => ({ allowed: relation !== 'can_use' }));
     const request = new NextRequest('https://platform.example.test/api/autonomous/tasks', {
@@ -355,6 +379,7 @@ describe('native MCP bearer callers', () => {
     });
     const response = await POST(request, paramsFor('tasks'));
     expect(response.status).toBe(403);
+    expect(mockTarget).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

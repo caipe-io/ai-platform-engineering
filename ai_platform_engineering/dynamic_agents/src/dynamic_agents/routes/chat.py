@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from dynamic_agents.auth.auth import get_user_context
 from dynamic_agents.auth.authz import (
@@ -512,9 +512,18 @@ async def chat_start_stream(
     )
 
     # Get agent config after the runtime policy check passes.
-    agent = mongo.get_agent(request.agent_id)
+    # A saved task can outlive its target configuration. Only inspect it
+    # after both permission checks, and never return the stored document.
+    try:
+        agent = mongo.get_agent(request.agent_id)
+    except ValidationError as exc:
+        if not request.autonomous:
+            raise
+        raise HTTPException(status_code=422, detail={"code": "autonomous_target_incompatible"}) from exc
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
+    if request.autonomous and (not agent.enabled or not agent.model.id.strip() or not agent.model.provider.strip()):
+        raise HTTPException(status_code=422, detail={"code": "autonomous_target_incompatible"})
 
     # Apply config_override if provided (deep merge, validated)
     if request.config_override:

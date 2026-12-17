@@ -81,12 +81,15 @@ it("returns no agents when the user has no Autonomous entitlement", async () => 
   expect(mockGetCollection).not.toHaveBeenCalled();
 });
 
-it("lists every usable agent for an eligible user, including global agents", async () => {
+it("lists only compatible, usable agents for an eligible user, including global agents", async () => {
   mockCheckTuple.mockResolvedValue({ allowed: true });
-  mockListObjects.mockResolvedValue({ objects: ["agent:global-agent", "agent:team-agent"] });
+  mockListObjects.mockResolvedValue({ objects: ["agent:global-agent", "agent:team-agent", "agent:missing", "agent:blank", "agent:disabled"] });
   mockAgents([
-    { _id: "global-agent", name: "Global Agent" },
-    { _id: "team-agent", name: "Team Agent", owner_team_slug: "team-b" },
+    { _id: "missing" },
+    { _id: "blank", model: { id: "ok", provider: " " }, model_id: "no-fallback" },
+    { _id: "disabled", enabled: false, model: { id: "ok", provider: "ok" } },
+    { _id: "global-agent", name: "Global Agent", model: { id: "example", provider: "provider" } },
+    { _id: "team-agent", name: "Team Agent", owner_team_slug: "team-b", model_id: "legacy" },
   ]);
 
   const response = await GET(request());

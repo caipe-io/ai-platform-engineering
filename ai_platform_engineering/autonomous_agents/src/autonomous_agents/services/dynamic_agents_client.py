@@ -658,6 +658,16 @@ async def invoke_dynamic_agent_streaming(
                     )
                 if response.status_code >= 400:
                     await response.aread()
+                    if response.status_code == 422:
+                        try:
+                            payload = response.json()
+                        except ValueError:
+                            payload = None
+                        if isinstance(payload, dict) and payload.get("detail") == {"code": "autonomous_target_incompatible"}:
+                            raise DynamicAgentsClientError(
+                                "This agent cannot run autonomous tasks. Choose an enabled agent "
+                                "with a valid Dynamic Agents model."
+                            )
                     if _is_autonomous_authorization_revoked(response.status_code, response.text):
                         raise DynamicAgentsAuthorizationRevokedError(
                             f"autonomous access revoked for agent '{agent_id}'"
