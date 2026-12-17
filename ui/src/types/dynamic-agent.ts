@@ -11,18 +11,13 @@ export type TransportType = "stdio" | "sse" | "http";
 /**
  * Visibility of a dynamic agent.
  *
- *   - `team`:   the owner team's members get `can_use`; the owner team's
- *               admins get `can_manage`. Additional teams in
- *               `shared_with_teams` get `can_use`.
- *   - `global`: everyone gets `can_use` (via `user:* user agent:<id>`).
- *               The owner team's admins still manage the agent.
+ *   - `team`: members of the owner team can use and manage the agent.
+ *     Sharing with other teams grants use only, including for their admins.
+ *   - `global`: all authenticated users can use the agent. If it has an
+ *     owner team, that team's members can also manage it.
  *
- * NOTE: `'private'` was retired on 2026-05-22. Every dynamic agent is now
- * team-owned. Users who want a truly personal agent should create a
- * single-member team and own the agent through that team. Legacy
- * `visibility: 'private'` documents are coerced to `'team'` at read time
- * and converted in place by the admin "Reconcile dynamic agent OpenFGA"
- * migration. See `docs/docs/changes/2026-05-22-remove-private-agents.md`.
+ * Legacy `private` visibility maps to `team` on read. The admin reconciliation
+ * migration persists that conversion.
  */
 export type VisibilityType = "team" | "global";
 
@@ -236,6 +231,7 @@ export interface BuiltinToolsConfig {
   current_datetime?: CurrentDatetimeToolConfig;
   user_info?: UserInfoToolConfig;
   sleep?: SleepToolConfig;
+  platform_management?: { enabled: boolean };
   workflows?: string[] | null; // Workflow config IDs the agent can trigger/monitor
   // Allow dynamic tool configs for future extensibility
   // Using Record type to avoid index signature conflicts with specific tool types
@@ -490,12 +486,9 @@ export interface DynamicAgentConfig {
   owner_id: string;
   owner_subject?: string;
   /**
-   * Every dynamic agent is owned by a team (visibility was either `team`
-   * or `global`). `owner_team_slug` is the source of truth; `owner_team_id`
-   * is the matching Mongo ObjectId string for legacy lookups. Both are
-   * effectively required from 2026-05-22 onward — the BFF rejects writes
-   * that omit them. They remain optional on the type only so the legacy
-   * coercion path (`normalizeLegacyVisibility`) can flag drift.
+   * Creating a team-visible agent requires an owner team by slug or MongoDB
+   * ID. The BFF stores both after resolving the team. Platform admins can
+   * create global agents without an owner team.
    */
   owner_team_slug?: string;
   owner_team_id?: string;
@@ -525,7 +518,11 @@ export interface AgentRowPermissions {
   can_discover: boolean;
 }
 
+export type AgentCatalogRelationship = "owner" | "team_owner" | "team_shared" | "global" | "available";
+
 export interface DynamicAgentConfigWithPermissions extends DynamicAgentConfig {
+  catalog_relationship?: AgentCatalogRelationship;
+  catalog_created_by_you?: boolean;
   permissions: AgentRowPermissions;
 }
 
@@ -551,7 +548,7 @@ export interface DynamicAgentConfigCreate {
   /** Accepts legacy `'private'` for back-compat; the BFF coerces it to `'team'`. */
   visibility?: LegacyVisibilityType;
   shared_with_teams?: string[];
-  /** Required for the new contract. */
+  /** For team visibility, supply either the owner team's slug or its MongoDB ID. */
   owner_team_slug?: string;
   owner_team_id?: string;
   subagents?: SubAgentRef[];

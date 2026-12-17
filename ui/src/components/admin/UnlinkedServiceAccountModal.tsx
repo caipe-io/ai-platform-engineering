@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 /**
  * Unlinked Access Modal
  *
@@ -26,9 +24,6 @@
  * applied together via one "Add" click) rather than the single-type dropdown
  * this modal used to have, so editing the unlinked SA behaves the same way
  * editing any other service account does.
- *
- * assisted-by Claude:claude-sonnet-4-6
- * assisted-by Codex Codex-sonnet-4-6
  */
 
 import React, { useCallback, useEffect, useState } from "react";

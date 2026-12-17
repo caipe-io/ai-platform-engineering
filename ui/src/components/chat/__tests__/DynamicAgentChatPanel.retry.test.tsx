@@ -40,6 +40,12 @@ const mockChatState = {
   }),
   saveMessagesToServer: jest.fn().mockResolvedValue(undefined),
   cancelConversationRequest: jest.fn(),
+  resolveDeferredStop: jest.fn((id: string, messageId: string, confirmed: boolean, runId: string) => {
+    const registration = mockChatState.streamingConversations.get(id);
+    if (!confirmed && registration?.messageId === messageId) {
+      Object.assign(registration, { stopError: "Stop unconfirmed", stopping: false, runId });
+    }
+  }),
   loadMessagesFromServer: jest.fn(),
   externalActivity: {} as Record<string, ExternalChatActivity>,
   contextUsageByConversation: {},
@@ -500,6 +506,7 @@ describe("durable turn admission", () => {
     expect(pending).toMatchObject({ isFinal: true, turnStatus: "cancelled" });
     expect(mockChatState.streamingConversations.get("chat-1")).toBe(newer);
     expect(mockChatState.setConversationStreaming).not.toHaveBeenCalledWith("chat-1", null);
+    expect(mockChatState.saveMessagesToServer).toHaveBeenLastCalledWith("chat-1", { assistantMessageId: pending.id });
   });
 
   it("does not dispatch while its registration is marked stopping", async () => {
@@ -789,4 +796,28 @@ it("hides retry for every user bubble in a rejected batch while retaining other 
   expect(screen.getAllByRole("button", { name: "Retry this prompt" })).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Open agent settings" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Regenerate response" })).toHaveLength(1);
+});
+
+it("keeps Stop available for the same run after an unconfirmed stream ends", async () => {
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+    ok: true, json: async () => ({ data: { runtime: "harness_engine", run_id: "other", turn_id: "other" } }),
+  } as Response);
+  mockStreamMessage.mockImplementationOnce(async (_params, callbacks) => {
+    callbacks.onError?.("Worker may still be running");
+    callbacks.onDeferredStopResult?.(false, "run-original");
+  });
+  try {
+    const view = render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "check" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(mockChatState.streamingConversations.get("chat-1")).toMatchObject({
+      runId: "run-original", stopping: false, disconnected: true, stopError: "Worker may still be running",
+    }));
+    mockStreaming = true;
+    view.rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(mockChatState.cancelConversationRequest).toHaveBeenCalledWith("chat-1");
+    expect(mockRecoverRun).not.toHaveBeenCalled();
+  } finally { fetchMock.mockRestore(); }
 });

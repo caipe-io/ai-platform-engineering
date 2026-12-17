@@ -120,7 +120,7 @@ export class CustomStreamAdapter implements StreamAdapter {
         body: JSON.stringify({
           conversation_id: conversationId,
           agent_id: agentId,
-          ...(runId ? { run_id: runId } : {}),
+          ...((runId ?? this.runId) ? { run_id: runId ?? this.runId } : {}),
         }),
       });
 
@@ -130,7 +130,8 @@ export class CustomStreamAdapter implements StreamAdapter {
       }
 
       const result = await response.json();
-      return result.cancelled === true || result.cancellation_requested === true;
+      // An accepted request still needs a live subscriber to observe release.
+      return result.cancelled === true || (this.abortController !== null && result.cancellation_requested === true);
     } catch (error) {
       console.error("[CustomAdapter] Cancel error:", error);
       return false;
@@ -226,6 +227,9 @@ export class CustomStreamAdapter implements StreamAdapter {
         if (!this.persistentRun || !scope || !fenceRunId) {
           // Nothing was admitted, so no producer is running and the turn is
           // dead as soon as this request closes.
+          // A legacy stream has no named run. Never send a speculative
+          // cancel-active while an Engine admission is pending.
+          if (scope && response.ok && response.headers.get("content-type")?.includes("text/event-stream")) void this.cancelStream(scope.conversationId, scope.agentId);
           callbacks.onDeferredStopResult?.(true, null);
           this.abort();
           return;

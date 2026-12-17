@@ -10,7 +10,6 @@ from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
-# assisted-by Codex Codex-sonnet-4-6
 PUBLIC_FLUSH_ERROR = "audit flush failed; see audit-service logs"
 
 

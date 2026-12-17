@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 export type CredentialOwnerType = "organization" | "team" | "user" | "service_account";
 export type CredentialSecretType = "api_key" | "basic_auth" | "bearer_token" | "custom";
 export type ProviderConnectionStatus =

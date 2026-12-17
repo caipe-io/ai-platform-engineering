@@ -1,6 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type PlatformProbeStatus = "checking" | "healthy" | "degraded" | "down";

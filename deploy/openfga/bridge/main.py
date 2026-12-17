@@ -71,7 +71,7 @@ AGENT_CONTEXT_MAX_AGE_SECONDS = int(os.environ.get("CAIPE_AGENT_CONTEXT_MAX_AGE_
 AGENT_CONTEXT_LOCAL_MAX_AGE_SECONDS = int(
     os.environ.get("CAIPE_AGENT_CONTEXT_LOCAL_MAX_AGE_SECONDS", "28800")  # 8h
 )
-# Caller-keyed tool-authorization rollout flag (FR-012c / SC-011 / T022a).
+# Caller-keyed tool-authorization rollout flag.
 # When OFF (default), the bridge keeps the legacy agent-only tool check so
 # enabling the new subject→tool check in a shared environment never silently
 # breaks existing human callers who rely on transitive (agent-granted) tool
@@ -802,7 +802,7 @@ class OpenFgaAuthorizationService:
         # Namespace the caller subject. Service-account tokens (Keycloak
         # client-credentials) are graphed as `service_account:<sub>`; everything
         # else stays `user:<sub>`. The rule (preferred_username startsWith
-        # "service-account-") matches the BFF and DA layers (T002). SA-ness is
+        # "service-account-") matches the BFF and DA layers. SA-ness is
         # read from `caipe.auth` gRPC metadata (the gateway consumes the bearer
         # and doesn't forward it — #46/#49), falling back to the bearer header.
         if request_caller_is_service_account(request, headers):
@@ -966,13 +966,13 @@ class OpenFgaAuthorizationService:
                         subject_ref=subject_ref,
                     )
                     _log_tool_call_authz("allow", "OK_LOCAL_AGENT_CONTEXT")
-                # Caller-keyed tool authorization (FR-012/012a/012b). The agent
+                # Caller-keyed tool authorization. The agent
                 # being allowed to call the tool is NOT sufficient — the calling
                 # subject (human user OR service account) must ALSO hold the tool
                 # grant. This closes the confused-deputy gap where a caller's
                 # effective tool reach was the union of every agent they may use.
                 # Applies to all subjects; gated behind a config flag for safe
-                # rollout (FR-012c, see CALLER_TOOL_CHECK_ENABLED).
+                # rollout (see CALLER_TOOL_CHECK_ENABLED).
                 if CALLER_TOOL_CHECK_ENABLED:
                     caller_tool_obj = f"tool:{tool_call[0]}/{tool_call[1]}"
                     if tool_call[0] in SEARCH_CAPABILITY_MCP_SERVERS:

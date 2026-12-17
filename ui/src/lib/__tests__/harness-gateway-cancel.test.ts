@@ -118,3 +118,15 @@ it("falls back to the active run when no run id is known", async () => {
   );
   expect(await response.json()).toMatchObject({ success: true, cancelled: true });
 });
+
+it.each(["", ".", "..", "a/b", "%2f", "  ", "x".repeat(257), {}, null])(
+  "rejects malformed named cancellation %p without any engine operation", async (run_id) => {
+    const fetchMock = jest.spyOn(global, "fetch").mockClear();
+    const response = await cancelHarnessGatewayRun(
+      { agent_id: "agent-example", conversation_id: "conversation-example", run_id },
+      { subject: "test-user" },
+    );
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);

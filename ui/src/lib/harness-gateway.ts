@@ -842,6 +842,10 @@ export async function cancelHarnessGatewayRun(
 ): Promise<Response> {
   const config = getHarnessEngineConfig();
   if (config instanceof NextResponse) return config;
+  // Invalid named requests must never fall through to cancel-active.
+  if (body.run_id !== undefined && (typeof body.run_id !== "string" || !/^[a-zA-Z0-9_-]{1,256}$/.test(body.run_id))) {
+    return NextResponse.json({ success: false, error: "Invalid run id" }, { status: 400 });
+  }
   const targetRunId = typeof body.run_id === "string" && body.run_id ? body.run_id : null;
   if (targetRunId) {
     // The chat route authorized this caller for body.agent_id and

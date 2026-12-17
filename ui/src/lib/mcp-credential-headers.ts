@@ -2,10 +2,10 @@
  * Resolve MCP server credential_sources into outbound HTTP headers for probe/test paths.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import { getCredentialRetrievalService } from "@/lib/credentials/retrieval-service-factory";
 import {
+  McpCredentialUnavailableError,
   effectiveConnectionScope,
   isMcpCredentialUnavailableError,
   resolveProviderConnectionCredential,
@@ -294,6 +294,29 @@ export function userAuthorizationHeader(
   return requestAuthorization?.toLowerCase().startsWith("bearer ") ? requestAuthorization : null;
 }
 
+const jiraHeaders = new Set(["x-jira-email", "x-jira-api-token"]);
+
+function requireSharedJiraTransport(server: MCPServerConfig): void {
+  const bindings = (server.credential_sources ?? []).filter(
+    (source) => source.target === "header" && jiraHeaders.has(source.name.trim().toLowerCase()),
+  );
+  if (!bindings.length) return;
+  if (
+    bindings.length !== 2 ||
+    new Set(bindings.map((s) => s.name.toLowerCase())).size !== 2 ||
+    bindings.some((s) => s.kind !== "secret_ref" || !s.secret_ref || s.name !== s.name.trim())
+  ) {
+    throw new McpCredentialUnavailableError("Shared Jira requires both saved secret bindings");
+  }
+  const endpoints = [server.endpoint, ...(server.agentgateway_target_endpoint ? [server.agentgateway_target_endpoint] : [])];
+  if (
+    endpoints.some((url) => !url?.toLowerCase().startsWith("https://")) ||
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0"
+  ) {
+    throw new McpCredentialUnavailableError("Shared Jira requires a verified HTTPS MCP endpoint");
+  }
+}
+
 export async function resolveMcpHeaderCredentials(input: {
   request: NextRequest;
   session: ResourceAuthzSession & { accessToken?: string };
@@ -301,6 +324,7 @@ export async function resolveMcpHeaderCredentials(input: {
   viaAgentGateway: boolean;
   retrievalCaller?: string;
 }): Promise<McpCredentialResolution> {
+  requireSharedJiraTransport(input.server);
   const headers: Record<string, string> = {};
   const sources: McpCredentialSourceDebug[] = [];
   const retrievalCaller = input.retrievalCaller ?? "mcp-http-server-client";
@@ -316,6 +340,9 @@ export async function resolveMcpHeaderCredentials(input: {
       retrievalCaller,
       callerAuthorization,
     );
+    if (source.target === "header" && jiraHeaders.has(source.name.toLowerCase()) && !resolved?.credential?.trim()) {
+      throw new McpCredentialUnavailableError("Shared Jira credential lookup failed");
+    }
     if (!resolved) continue;
 
     sources.push(resolved.debug);

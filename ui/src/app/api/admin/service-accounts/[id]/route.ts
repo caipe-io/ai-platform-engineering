@@ -23,13 +23,13 @@ import {
  *
  * Detail for a single service account. `[id]` is the SA's OpenFGA subject id
  * (`sa_sub`). Gated by `check(user:<caller>, can_manage, service_account:<id>)`
- * — i.e. the caller must belong to the owning team (FR-021/022) — OR be an
+ * — i.e. the caller must belong to the owning team — OR be an
  * org admin (`hasOrganizationAdmin`), mirroring the bypass every other
  * shareable resource type grants org admins. Non-members get 404 (do not
  * reveal existence).
  *
  * Current scopes are read AUTHORITATIVELY from OpenFGA (not the Mongo display
- * snapshot, FR-014). NEVER returns credential material (FR-005).
+ * snapshot). NEVER returns credential material.
  *
  * Response: { success, data: { id, name, description, owning_team_id,
  *   created_by, created_at, status, scopes: [{type,ref}] } }
@@ -74,7 +74,7 @@ export async function GET(_request: Request, context: RouteContext) {
       object: `service_account:${id}`,
     });
     if (!decision.allowed && !(await hasOrganizationAdmin(session))) {
-      // Do not reveal existence to non-members (FR-022).
+      // Do not reveal existence to non-members.
       return NextResponse.json(
         { success: false, error: "Service account not found" },
         { status: 404 },
@@ -142,7 +142,7 @@ export async function GET(_request: Request, context: RouteContext) {
 /**
  * DELETE /api/admin/service-accounts/[id]
  *
- * Revoke a service account (US4; FR-018/018a) — terminal. Gated by can_manage
+ * Revoke a service account — terminal. Gated by can_manage
  * OR org admin.
  * Steps:
  *  1. Delete the Keycloak client (the credential stops authenticating).
@@ -256,7 +256,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
       ...knowledgeScopes.map((scope) => scopeWriteTuple(scope, saSubject)),
     ];
 
-    // Ordering rationale (FR-018): kill the CREDENTIAL first. The primary
+    // Ordering rationale: kill the CREDENTIAL first. The primary
     // security guarantee of revoke is "the credential no longer authenticates",
     // so we delete the Keycloak client before anything else — once it's gone the
     // SA's tokens fail validation and any lingering OpenFGA tuples are unusable

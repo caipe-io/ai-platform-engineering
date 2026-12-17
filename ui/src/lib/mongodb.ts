@@ -52,7 +52,6 @@ export async function connectToDatabase(): Promise<MongoDBConnection> {
     return connectionPromise;
   }
 
-  // assisted-by Codex Codex-sonnet-4-6
   // Concurrent route cold-starts share one Mongo connection and one index
   // warmup; otherwise load tests can fan out dozens of duplicate createIndex calls.
   connectionPromise = (async () => {
@@ -127,7 +126,7 @@ async function safeCreateIndex(
   db: Db,
   collectionName: string,
   keys: Record<string, 1 | -1>,
-  options?: { unique?: boolean; expireAfterSeconds?: number; sparse?: boolean },
+  options?: Omit<BootstrapIndex, "key">,
 ): Promise<boolean> {
   try {
     await withIndexBuildRetry(() => db.collection(collectionName).createIndex(keys, options ?? {}));
@@ -215,9 +214,11 @@ async function deduplicateCollection(
 
 type BootstrapIndex = {
   key: Record<string, 1 | -1>;
+  name?: string;
   unique?: boolean;
   expireAfterSeconds?: number;
   sparse?: boolean;
+  partialFilterExpression?: Document;
 };
 
 // Bound per-process index DDL so simultaneous replicas leave database connections
@@ -249,6 +250,25 @@ async function createIndexes(db: Db): Promise<void> {
     defineIndex('harness_attachment_blobs', { expires_at: 1 }, { expireAfterSeconds: 0 }),
     // Session expiry is enforced on reads; TTL only reclaims expired records.
     defineIndex('auth_sessions', { expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    // Keep applied and uncertain decisions available to conversation history.
+    defineIndex('platform_changes', { expires_at: 1 }, {
+      name: 'unapplied_review_expiry',
+      expireAfterSeconds: 7 * 24 * 60 * 60,
+      partialFilterExpression: { status: { $in: ['pending', 'cancelled', 'expired'] } },
+    }),
+    defineIndex('platform_helper_attachment_blobs', { expires_at: 1 }, { expireAfterSeconds: 0 }),
+    defineIndex('platform_helper_attachment_blobs', { scope: 1 }),
+    defineIndex('platform_helper_turn_tickets', { expires_at: 1 }, { expireAfterSeconds: 0 }),
+    defineIndex('platform_helper_turn_tickets', { subject: 1, conversation_id: 1 }),
+    defineIndex('platform_mcp_bot_chat_tickets', { expires_at: 1 }, { expireAfterSeconds: 0 }),
+    defineIndex('platform_helper_history', { subject: 1, conversation_id: 1, created_at: 1, _id: 1 }),
+    defineIndex('platform_helper_history', { subject: 1, lifecycle_managed: 1, conversation_id: 1 }),
+    defineIndex('platform_helper_history', { lifecycle_managed: 1, updated_at: 1 }),
+    defineIndex('platform_helper_conversations', { subject: 1, updated_at: -1, conversation_id: -1 }),
+    defineIndex('platform_helper_conversations', { subject: 1, deleted_at: -1, conversation_id: -1 }),
+    defineIndex('platform_helper_conversations', { updated_at: 1 }),
+    defineIndex('platform_helper_conversations', { deleted_at: 1 }),
+    defineIndex('platform_helper_conversations', { purging: 1, deleted_at: 1 }),
     // Retire old-format records through their existing TTL after the cutover.
     defineIndex('auth_token_cache', { updatedAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 }),
 
@@ -265,6 +285,7 @@ async function createIndexes(db: Db): Promise<void> {
     // Conversations collection
     defineIndex('conversation_viewers', { expires_at: 1 }, { expireAfterSeconds: 0 }),
     defineIndex('conversation_viewers', { conversation_id: 1, expires_at: 1 }),
+    defineIndex('conversations', { idempotency_key: 1 }, { sparse: true }),
     defineIndex('conversations', { owner_id: 1 }),
     defineIndex('conversations', { created_at: -1 }),
     defineIndex('conversations', { updated_at: -1 }),
@@ -303,11 +324,8 @@ async function createIndexes(db: Db): Promise<void> {
     defineIndex('catalog_api_keys', { key_id: 1 }, { unique: true }),
     defineIndex('catalog_api_keys', { owner_user_id: 1, created_at: -1 }),
 
-    // Service accounts (user-minted machine identities; BFF-owned display
-    // metadata — credential lives in Keycloak, access in OpenFGA). See
-    // docs/docs/specs/2026-06-05-service-accounts/data-model.md.
-    // Name uniqueness (FR-002a) is enforced at the application layer (T007),
-    // not via a partial unique index, to keep "freed on revoke" semantics simple.
+    // MongoDB stores display metadata. Keycloak owns credentials and OpenFGA
+    // owns access. Application-level uniqueness lets teams reuse revoked names.
     defineIndex('service_accounts', { sa_sub: 1 }, { unique: true }),
     defineIndex('service_accounts', { client_id: 1 }, { unique: true }),
     defineIndex('service_accounts', { owning_team_id: 1, status: 1 }),
@@ -347,6 +365,9 @@ async function createIndexes(db: Db): Promise<void> {
     defineIndex('policies', { is_system: 1 }),
 
     // Feedback collection (unified feedback from web + Slack)
+    defineIndex('agent_suggestions', { ownerSubject: 1, status: 1, createdAt: -1 }),
+    defineIndex('agent_suggestions', { expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    defineIndex('agent_suggestions', { notificationAvailableAt: 1 }, { sparse: true }),
     defineIndex('feedback', { created_at: -1 }),
     defineIndex('feedback', { source: 1, created_at: -1 }),
     defineIndex('feedback', { rating: 1, created_at: -1 }),
@@ -358,6 +379,7 @@ async function createIndexes(db: Db): Promise<void> {
     // Turns collection (per-turn persistence decoupled from messages)
     defineIndex('turns', { conversation_id: 1, client_type: 1, turn_id: 1 }, { unique: true }),
     defineIndex('turns', { conversation_id: 1, client_type: 1, created_at: 1 }),
+    defineIndex('app_assistant_completions', { conversation_id: 1, message_id: 1 }),
 
     // Slack metadata on conversations (for stats queries filtering by source)
     defineIndex('conversations', { source: 1, created_at: -1 }),
@@ -440,6 +462,16 @@ async function createIndexes(db: Db): Promise<void> {
   const pending = collectionIndexes.entries();
   await Promise.all(Array.from({ length: Math.min(INDEX_BUILD_CONCURRENCY, collectionIndexes.size) }, async () => {
     for (const [collectionName, indexes] of pending) {
+      if (collectionName === 'platform_changes') {
+        // The old TTL can delete completed reviews until it is removed.
+        try {
+          await db.collection(collectionName).dropIndex('expires_at_1');
+        } catch (error) {
+          if (![26, 27].includes((error as { code: number }).code)) {
+            console.error('Could not remove the legacy Platform review TTL index', error);
+          }
+        }
+      }
       await buildCollectionIndexes(db, collectionName, indexes);
     }
   }));

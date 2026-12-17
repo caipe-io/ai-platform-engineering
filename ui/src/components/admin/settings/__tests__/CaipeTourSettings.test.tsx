@@ -29,6 +29,7 @@ it("loads the saved checks and saves only the selected tour IDs", async () => {
     expect.stringMatching(/^Add an agent/),
     expect.stringMatching(/^Add an MCP server/),
     expect.stringMatching(/^Chat with an agent/),
+    expect.stringMatching(/^Connect an AI client/),
     expect.stringMatching(/^Connect credentials/),
     expect.stringMatching(/^Workspace tour/),
   ]);

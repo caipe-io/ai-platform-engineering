@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { Eye, EyeOff, Info, RefreshCw, Share2, Trash2, X } from "lucide-react";
 import React from "react";
 

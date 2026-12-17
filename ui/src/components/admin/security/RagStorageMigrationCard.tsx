@@ -1,15 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 
+import { CollapsibleSection } from "@/components/shared/timeline/CollapsibleSection";
+import { useRagAdminStatus } from "@/hooks/useRagAdminStatus";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { RagStorageMigrationStatus } from "@/types/rag-storage-migration";
 
 const ENDPOINT = "/api/admin/rebac/migrations/rag-storage";
-const POLL_INTERVAL_MS = 2_000;
+const isRunning = (status: RagStorageMigrationStatus) => status.state === "running";
 
 const BLOCKED_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["reason"]>, string> = {
+  upgrade_required: "Keep writes paused. Deploy matching RAG server and UI versions with drain and resume support, then refresh status.",
   migration_disabled: "Enable the RAG migration in the deployment.",
   source_unconfigured: "Configure the legacy RAG Redis connection for this deployment.",
   writes_not_paused: "Set global.rag.writesPaused=true and roll out the RAG services before starting.",
@@ -20,8 +27,11 @@ const BLOCKED_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["reason"]>,
 const FAILURE_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["failure_code"]>, string> = {
   interrupted: "The migration was interrupted. Keep writes paused and retry.",
   legacy_source_unavailable: "The legacy Redis connection failed. Check its configuration and availability.",
+  legacy_unpause_failed: "Could not confirm that Redis released its write pause. Check the dedicated legacy server before retrying.",
   legacy_source_empty: "No RAG records were found. Confirm that the connection points to the legacy RAG Redis database.",
-  active_legacy_jobs: "Legacy ingestion jobs are still active. Drain or explicitly terminate them before retrying.",
+  active_legacy_jobs: "Wait for active jobs to finish. Review abandoned jobs in the legacy service and explicitly terminate them before retrying.",
+  legacy_clients_connected: "Other clients are connected to legacy Redis. Stop old writers and disconnect any other clients before retrying.",
+  source_changed: "Legacy records changed after the drain. Check for writers, drain again and refresh the backup.",
   snapshot_invalid: "The protected snapshot could not be verified. Inspect it using the migration runbook.",
   snapshot_unavailable: "The protected snapshot is unavailable. Restore it before retrying.",
   destination_unavailable: "The destination MongoDB is unavailable. Check its configuration and availability.",
@@ -30,93 +40,94 @@ const FAILURE_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["failure_co
 };
 
 const STAGE_MESSAGES: Record<NonNullable<RagStorageMigrationStatus["stage"]>, string> = {
+  drain: "Pausing legacy Redis writes and checking for active jobs and connected writers.",
   snapshot: "Reading legacy Redis records.",
   import: "Copying records into MongoDB.",
   verify: "Verifying the copied data.",
 };
 
-export function RagStorageMigrationCard() {
-  const [status, setStatus] = useState<RagStorageMigrationStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [writersStopped, setWritersStopped] = useState(false);
-  const [backupVerified, setBackupVerified] = useState(false);
+const EVENT_LABELS = {
+  drain: "Checking legacy writers", drained: "Drain check passed", snapshot: "Opening source snapshot",
+  import: "Copying records", verify: "Comparing records", verified: "Verification passed",
+  stopping: "Stop requested", stopped: "Stopped safely", failed: "Operation failed",
+};
 
-  const refreshStatus = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await fetch(ENDPOINT, { cache: "no-store", signal });
-      if (!response.ok) throw new Error();
-      const { data } = await response.json() as { data: RagStorageMigrationStatus };
-      if (signal?.aborted) return;
-      setStatus(data);
-      setError(null);
-      return data;
-    } catch {
-      if (!signal?.aborted) setError("Could not check the RAG migration status.");
-    }
-  }, []);
+function MigrationProgress({ status }: { status: RagStorageMigrationStatus }) {
+  const progress = status.progress;
+  const copying = status.stage === "import";
+  return (
+    <div className="space-y-2">
+      {copying && progress && (
+        <div>
+          <div className="flex flex-wrap justify-between gap-2 text-sm tabular-nums">
+            <span>{progress.completed.toLocaleString()} of {progress.total.toLocaleString()} records processed</span>
+            {progress.total > 0 && <span>{Math.floor(100 * progress.completed / progress.total)}%</span>}
+          </div>
+          <Progress label="Records processed" value={progress.completed} max={progress.total} />
+          {progress.size > 0 && <p className="text-xs text-muted-foreground">Current list · {progress.entries.toLocaleString()} of {progress.size.toLocaleString()} entries copied</p>}
+        </div>
+      )}
+      {status.stage === "verify" && status.state === "running" && <Progress label="Verifying MongoDB records" />}
+      {!copying && status.scanned !== undefined && (
+        <p>{status.scanned.toLocaleString()} {status.stage === "verify" ? "MongoDB documents scanned" : "source records read"}</p>
+      )}
+      {!!status.activity?.length && (
+        <CollapsibleSection title="Migration activity" defaultExpanded={false}>
+          <ol className="mt-2 max-h-48 space-y-1 overflow-auto">
+            {status.activity.map(({ name, at }, i) => (
+              <li key={`${at}-${i}`} className="flex flex-wrap gap-x-3">
+                <time className="text-muted-foreground tabular-nums" dateTime={at}>{new Date(at).toLocaleTimeString()}</time>
+                {EVENT_LABELS[name]}
+              </li>
+            ))}
+          </ol>
+        </CollapsibleSection>
+      )}
+    </div>
+  );
+}
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void refreshStatus(controller.signal);
-    return () => controller.abort();
-  }, [refreshStatus]);
+const STOP_ERROR = "Could not confirm the stop request. Check the current run before retrying.";
 
+function stopConfirmed(status?: RagStorageMigrationStatus, runId?: string) {
+  return !!runId && status?.run_id === runId && (status.stopping || status.state === "stopped");
+}
+
+export function useRagStorageMigration() {
+  return useRagAdminStatus(
+    ENDPOINT, isRunning, "Could not check the RAG migration status.",
+  );
+}
+
+export function RagStorageMigrationCard({ migration }: {
+  migration: ReturnType<typeof useRagStorageMigration>;
+}) {
+  const { status, error, setError, checking, starting, checkStatus, post } = migration;
+  const state = status?.state;
+  const [stopError, setStopError] = useState<string | null>(null);
+  const [confirmedDrain, setConfirmedDrain] = useState<string>();
+  const backupVerified = !!confirmedDrain && confirmedDrain === status?.drain_id;
   const running = status?.state === "running";
-  useEffect(() => {
-    if (!running) return;
-    const controller = new AbortController();
-    let timer = window.setTimeout(poll, POLL_INTERVAL_MS);
-    async function poll() {
-      const next = await refreshStatus(controller.signal);
-      if (!controller.signal.aborted && (!next || next.state === "running")) {
-        timer = window.setTimeout(poll, POLL_INTERVAL_MS);
-      }
-    }
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [running, refreshStatus]);
-
   if (status?.state === "unconfigured" || status?.state === "not_needed" || (!status && !error)) return null;
 
-  const eligible = status?.state === "ready" || status?.state === "failed";
+  const eligible = status?.state === "ready" || status?.state === "failed" || status?.state === "stopped";
   const canStart = !error && eligible && status.writes_paused;
   const completed = status?.state === "verified" || status?.state === "live";
 
-  async function checkStatus() {
-    setChecking(true);
-    try {
-      await refreshStatus();
-    } finally {
-      setChecking(false);
-    }
-  }
-
-  async function startMigration() {
-    if (!canStart || !writersStopped || !backupVerified || starting || checking) return;
-    setStarting(true);
-    setError(null);
-    setWritersStopped(false);
-    setBackupVerified(false);
-    try {
-      const response = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ legacy_writers_stopped: writersStopped, backup_verified: backupVerified }),
-      });
-      if (!response.ok) throw new Error();
-      const { data } = await response.json() as { data: RagStorageMigrationStatus };
-      setStatus(data);
-    } catch {
-      const refreshed = await refreshStatus();
-      if (refreshed && !["running", "verified", "live"].includes(refreshed.state)) {
-        setError("The migration did not start. Check its status and prerequisites before retrying.");
-      }
-    } finally {
-      setStarting(false);
+  async function submit(action: "drain" | "migrate" | "stop") {
+    if (starting || checking) return;
+    if (action === "migrate" && (!canStart || !status?.drained || !backupVerified)) return;
+    setStopError(null);
+    setConfirmedDrain(undefined);
+    const { accepted, data } = await post(action === "migrate" ? { backup_verified: true, drain_id: confirmedDrain }
+      : action === "stop" ? { action, run_id: status?.run_id } : { action });
+    if (action === "stop") {
+      if (!stopConfirmed(data, status?.run_id)) setStopError(STOP_ERROR);
+    } else if (!accepted && data) {
+      const succeeded = action === "drain" ? data.state === "ready" && data.drained
+        : data.state === "verified" || data.state === "live";
+      const inFlight = isRunning(data) && (action === "drain" ? data.stage === "drain" : data.stage !== "drain");
+      if (!succeeded && !inFlight) setError("Could not confirm the requested action. Refresh status before retrying.");
     }
   }
 
@@ -124,7 +135,11 @@ export function RagStorageMigrationCard() {
     <Card>
       <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle className="text-base">RAG storage migration</CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className="text-base">RAG storage migration</CardTitle>
+            <Badge variant="outline">Manual</Badge>
+            {state && <Badge variant="secondary">{completed ? "completed" : state}</Badge>}
+          </div>
           <CardDescription>Copy and verify legacy RAG Redis data in MongoDB.</CardDescription>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={checkStatus} disabled={checking || starting || running}>
@@ -133,7 +148,19 @@ export function RagStorageMigrationCard() {
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {error && <p role="alert" className="text-destructive">{error}</p>}
+        {stopError && <p role="alert" className="text-destructive">{stopError}</p>}
         {running && <p role="status">{status.stage ? STAGE_MESSAGES[status.stage] : "Migration is running."}</p>}
+        {status && <MigrationProgress status={status} />}
+        {running && status.run_id && (
+          <Button type="button" variant="outline" disabled={starting || status.stopping} onClick={() => submit("stop")}>
+            {status.stopping ? "Stopping safely…" : status.stage === "drain" ? "Stop drain check" : "Stop migration"}
+          </Button>
+        )}
+        {status?.state === "stopped" && <p role="status">
+          {status.drained
+            ? "Stopped safely. Writes remain paused. Confirm the backup before resuming. A sealed snapshot is reused when available."
+            : "Drain check stopped. Writes remain paused. Run the drain check again before migrating."}
+        </p>}
         {status?.state === "blocked" && (
           <p role="status">{status.reason ? BLOCKED_MESSAGES[status.reason] : "Check the migration prerequisites before continuing."}</p>
         )}
@@ -143,16 +170,21 @@ export function RagStorageMigrationCard() {
         {eligible && !status.writes_paused && <p>{BLOCKED_MESSAGES.writes_not_paused}</p>}
         {canStart && (
           <div className="space-y-3">
-            <label className="flex items-start gap-2">
-              <input type="checkbox" checked={writersStopped} onChange={(event) => setWritersStopped(event.target.checked)} disabled={starting} />
-              I stopped all legacy RAG writers and drained their jobs.
-            </label>
-            <label className="flex items-start gap-2">
-              <input type="checkbox" checked={backupVerified} onChange={(event) => setBackupVerified(event.target.checked)} disabled={starting} />
+            {status.drained ? (
+              <p role="status">Drain check passed. Keep legacy writers stopped and verify the external backup.</p>
+            ) : (
+              <>
+                <p>Stop legacy producers before continuing. Older services cannot be stopped remotely. This check briefly pauses writes on dedicated legacy Redis and refuses connected clients or running jobs.</p>
+                {status.active_jobs !== undefined && <p>Active legacy jobs {status.active_jobs}</p>}
+                <Button type="button" onClick={() => submit("drain")} disabled={starting || checking}>Drain legacy RAG</Button>
+              </>
+            )}
+            <Label className="flex items-start gap-2 leading-5">
+              <Input className="mt-0.5 size-4 shrink-0 p-0 accent-primary" type="checkbox" checked={backupVerified} onChange={(event) => setConfirmedDrain(event.target.checked ? status.drain_id : undefined)} disabled={!status.drained || !status.drain_id || starting} />
               I saved a readable external backup of legacy Redis.
-            </label>
-            <Button type="button" onClick={startMigration} disabled={!writersStopped || !backupVerified || starting || checking}>
-              {starting ? "Starting migration…" : status.state === "failed" ? "Retry migration" : "Start migration"}
+            </Label>
+            <Button type="button" onClick={() => submit("migrate")} disabled={!status.drained || !backupVerified || starting || checking}>
+              {starting ? "Starting migration…" : status.state === "failed" ? "Retry migration" : status.state === "stopped" && status.drained ? "Resume migration" : "Start migration"}
             </Button>
           </div>
         )}

@@ -1,6 +1,6 @@
 /**
  * `PATCH /api/rag/sources/[sourceId]/status` — lets a recognized ingestor
- * service account (spec 2026-07-21-rag-source-config-db) report ingestion
+ * service account report ingestion
  * progress by updating `status` only.
  *
  * Scoped to `RAG_INGESTOR_SERVICE_ACCOUNTS`: the caller must be a service

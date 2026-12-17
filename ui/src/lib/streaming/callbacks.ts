@@ -56,6 +56,8 @@ export interface StreamParams {
   resumeData?: string;
   /** Turn ID for request/response pairing */
   turnId?: string;
+  /** Host message ID for binding an app assistant reply to its saved row. */
+  assistantMessageId?: string;
   /** Client source identifier */
   source?: string;
   /** Additional properties forwarded to the backend */
@@ -74,6 +76,9 @@ export interface StreamParams {
 // ═══════════════════════════════════════════════════════════════
 
 export interface StreamCallbacks {
+  /** The server accepted the stream request. */
+  onAdmitted?(): void;
+
   /** Server-confirmed runtime for an admitted, pinned Engine conversation. */
   onRuntime?(harnessId: string): void;
 

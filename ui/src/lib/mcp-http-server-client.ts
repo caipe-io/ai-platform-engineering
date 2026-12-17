@@ -2,7 +2,6 @@
  * Shared HTTP MCP JSON-RPC helpers for BFF probe and test-tool routes.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import crypto from "crypto";
 
@@ -166,6 +165,7 @@ async function mcpJsonRpc(input: {
   const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? 15_000);
   try {
     const response = await fetch(input.endpoint, {
+      ...(new Headers(input.headers).has("X-Jira-API-Token") ? { redirect: "error" as const } : {}),
       method: "POST",
       signal: input.signal ? AbortSignal.any([controller.signal, input.signal]) : controller.signal,
       headers: {
@@ -437,7 +437,6 @@ export async function listDirectHttpMcpTools(input: {
   endpoint: string;
   timeoutMs?: number;
 }): Promise<{ tools: MCPToolInfo[]; sessionId?: string }> {
-  // assisted-by Codex Codex-sonnet-4-6
   // Health diagnostics are read-only: list tools directly without temporary
   // AgentGateway authorization tuples or tool invocation smoke tests.
   const headers: Record<string, string> = {};

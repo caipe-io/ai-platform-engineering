@@ -713,7 +713,6 @@ export function ConnectorOnboardingWizard({
                               triggerClassName="h-8 min-w-0 text-sm"
                             />
                           )}
-                          {/* assisted-by Codex Codex-sonnet-4-6 */}
                           {/* Editing a selectable row implies intent to set it up, so the checkbox follows. */}
                           {rowNeedsTeam(row) ? (
                             <TeamPicker

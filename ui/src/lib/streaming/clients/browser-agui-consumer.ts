@@ -11,10 +11,12 @@
  *   POST /api/v1/chat/stream/cancel
  */
 
+import { isPlatformChangeId } from "@/lib/platform-mcp/change-id";
 import { buildStreamErrorFromResponse } from "../stream-error";
 import type { StreamAdapter } from "../adapter";
 import { EXECUTION_UNCONFIRMED_CODE } from "../callbacks";
 import type { RawStreamEvent,StreamCallbacks,StreamParams } from "../callbacks";
+import { ASSISTANT_MESSAGE_ID_HEADER, ASSISTANT_TURN_ID_HEADER } from "@/lib/agentic-apps/request-headers";
 import { type RawSSEEvent } from "../parse-sse";
 import { recoverableStream } from "./recoverable-stream";
 import {
@@ -63,7 +65,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
     return this.persistentRun;
   }
 
-  constructor() {
+  constructor(private readonly destination?: "platform-helper") {
     this.protocolState = createAGUIProtocolState();
   }
 
@@ -76,6 +78,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
   }
 
   requestCancelOnAdmission(scope: { conversationId: string; agentId: string }): boolean {
+    if (this.destination === "platform-helper") return false;
     // A stream whose headers already arrived without a run id has nothing to
     // fence and no run id coming, so close it now instead of leaving it open.
     if (this.admissionResolved && !this.persistentRun) {
@@ -108,6 +111,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
   }
 
   async cancelStream(conversationId: string, agentId: string, runId?: string): Promise<boolean> {
+    if (this.destination === "platform-helper") { this.abort(); return true; }
     // A Stop pressed before the server admitted the run must not close the
     // request that is still waiting for the run id: the fence in _stream
     // cancels the producer as soon as the server admits it, and closing the
@@ -131,7 +135,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
         body: JSON.stringify({
           conversation_id: conversationId,
           agent_id: agentId,
-          ...(runId ? { run_id: runId } : {}),
+          ...((runId ?? this.runId) ? { run_id: runId ?? this.runId } : {}),
         }),
       });
 
@@ -141,7 +145,8 @@ export class AGUIStreamAdapter implements StreamAdapter {
       }
 
       const result = await response.json();
-      return result.cancelled === true || result.cancellation_requested === true;
+      // An accepted request still needs a live subscriber to observe release.
+      return result.cancelled === true || (this.abortController !== null && result.cancellation_requested === true);
     } catch (error) {
       console.error("[AGUIAdapter] Cancel error:", error);
       return false;
@@ -151,6 +156,19 @@ export class AGUIStreamAdapter implements StreamAdapter {
   }
 
   async streamMessage(params: StreamParams, callbacks: StreamCallbacks): Promise<void> {
+    if (this.destination === "platform-helper") {
+      await this._stream("/api/platform/helper", JSON.stringify({
+        conversation_id: params.conversationId,
+        message: params.message,
+        turn_id: params.turnId,
+        page_id: params.clientContext?.page_id,
+        focused_resource: params.clientContext?.focused_resource,
+        chat_issues: params.clientContext?.chat_issues,
+        ...(params.files?.length && { files: params.files }),
+      }), callbacks);
+      return;
+    }
+
     const url = `${STREAM_BASE}/start`;
     const body = JSON.stringify({
       message: params.message,
@@ -165,23 +183,39 @@ export class AGUIStreamAdapter implements StreamAdapter {
       ...(params.files?.length && { files: params.files }),
     });
 
-    await this._stream(url, body, callbacks);
+    await this._stream(url, body, callbacks, params);
   }
 
   async resumeStream(params: StreamParams, callbacks: StreamCallbacks): Promise<void> {
+    if (this.destination === "platform-helper") {
+      const resume = JSON.parse(params.resumeData ?? "null");
+      if (resume?.type !== "platform_change" || !isPlatformChangeId(resume.change_id) || !params.turnId) {
+        throw new Error("The Helper can only resume a paused platform review.");
+      }
+      await this._stream("/api/platform/helper", JSON.stringify({
+        conversation_id: params.conversationId,
+        turn_id: params.turnId,
+        resume_change_id: resume.change_id,
+        page_id: params.clientContext?.page_id,
+        focused_resource: params.clientContext?.focused_resource,
+        chat_issues: params.clientContext?.chat_issues,
+      }), callbacks);
+      return;
+    }
     const url = `${STREAM_BASE}/resume`;
     const body = JSON.stringify({
       conversation_id: params.conversationId,
       agent_id: params.agentId,
       ...(params.reasoningEffort && { reasoning_effort: params.reasoningEffort }),
       resume_data: params.resumeData,
+      ...(params.turnId && { turn_id: params.turnId }),
       client_request_id: crypto.randomUUID(),
       protocol: "agui",
       ...(params.forwardedProps && { forwarded_props: params.forwardedProps }),
       ...(params.clientContext && { client_context: params.clientContext }),
     });
 
-    await this._stream(url, body, callbacks);
+    await this._stream(url, body, callbacks, params);
   }
 
   async recoverRun(runId: string, callbacks: StreamCallbacks, conversationId?: string): Promise<void> {
@@ -191,7 +225,12 @@ export class AGUIStreamAdapter implements StreamAdapter {
 
   // ── Private: shared stream loop ────────────────────────────
 
-  private async _stream(url: string, body: string | undefined, callbacks: StreamCallbacks): Promise<void> {
+  private async _stream(
+    url: string,
+    body: string | undefined,
+    callbacks: StreamCallbacks,
+    reply?: Pick<StreamParams, "assistantMessageId" | "turnId">,
+  ): Promise<void> {
     this.persistentRun = false;
     this.admissionResolved = false;
     this.runId = null;
@@ -203,12 +242,18 @@ export class AGUIStreamAdapter implements StreamAdapter {
     if (this.abortController) {
       this.abortController.abort();
     }
-    this.abortController = new AbortController();
+    const controller = new AbortController();
+    this.abortController = controller;
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "Accept": "text/event-stream",
     };
+
+    if (reply?.assistantMessageId && reply.turnId) {
+      headers[ASSISTANT_MESSAGE_ID_HEADER] = reply.assistantMessageId;
+      headers[ASSISTANT_TURN_ID_HEADER] = reply.turnId;
+    }
 
     try {
       const response = await fetch(url, {
@@ -216,7 +261,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
         credentials: "same-origin",
         headers,
         body,
-        signal: this.abortController.signal,
+        signal: controller.signal,
       });
 
       // The server can admit a run and still answer with an error status (a 503
@@ -237,6 +282,9 @@ export class AGUIStreamAdapter implements StreamAdapter {
         if (!this.persistentRun || !scope || !fenceRunId) {
           // Nothing was admitted, so no producer is running and the turn is
           // dead as soon as this request closes.
+          // A legacy stream has no named run. Never send a speculative
+          // cancel-active while an Engine admission is pending.
+          if (scope && response.ok && response.headers.get("content-type")?.includes("text/event-stream")) void this.cancelStream(scope.conversationId, scope.agentId);
           callbacks.onDeferredStopResult?.(true, null);
           this.abort();
           return;
@@ -284,9 +332,14 @@ export class AGUIStreamAdapter implements StreamAdapter {
       if (!response.ok) {
         throw await buildStreamErrorFromResponse(response);
       }
+
+      controller.signal.throwIfAborted();
+      if (response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        callbacks.onAdmitted?.();
+      }
       const harnessId = response.headers.get("X-Harness-ID");
       if (this.persistentRun && harnessId) callbacks.onRuntime?.(harnessId);
-      for await (const raw of recoverableStream(response, "agui", this.abortController.signal)) {
+      for await (const raw of recoverableStream(response, "agui", controller.signal)) {
         this._emitRawEvent(raw, callbacks);
 
         // Parse and dispatch via protocol state machine
@@ -311,7 +364,7 @@ export class AGUIStreamAdapter implements StreamAdapter {
       }
       throw error;
     } finally {
-      this.abortController = null;
+      if (this.abortController === controller) this.abortController = null;
     }
   }
 

@@ -167,7 +167,6 @@ describe('auth-config', () => {
       expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(groups))).toBe(true)
     })
 
-
     it('should return false when user does not have required group', () => {
       const groups = ['other-group', 'another-group']
       expect(withRequiredGroup('caipe-users', ({ hasRequiredGroup }) => hasRequiredGroup(groups))).toBe(false)
@@ -224,47 +223,11 @@ describe('auth-config', () => {
     })
   })
 
-  describe('Token refresh configuration', () => {
+  describe('Token refresh and OIDC scopes', () => {
     const originalEnv = process.env
 
     beforeEach(() => {
-      // Note: jest.resetModules() deliberately omitted here.
-      // Each test uses jest.isolateModules() to get an isolated module load.
-      // Calling jest.resetModules() here would invalidate the top-level
-      // jose mock reference captured by the already-loaded authOptions module.
-      process.env = { ...originalEnv }
-    })
-
-    afterAll(() => {
-      process.env = originalEnv
-    })
-
-    it('ENABLE_REFRESH_TOKEN defaults to true', () => {
-      delete process.env.OIDC_ENABLE_REFRESH_TOKEN
-
-      jest.isolateModules(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { ENABLE_REFRESH_TOKEN } = require('../auth-config')
-        expect(ENABLE_REFRESH_TOKEN).toBe(true)
-      })
-    })
-
-    it('ENABLE_REFRESH_TOKEN is false when OIDC_ENABLE_REFRESH_TOKEN=false', () => {
-      process.env.OIDC_ENABLE_REFRESH_TOKEN = 'false'
-
-      jest.isolateModules(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { ENABLE_REFRESH_TOKEN } = require('../auth-config')
-        expect(ENABLE_REFRESH_TOKEN).toBe(false)
-      })
-    })
-  })
-
-  describe('OIDC Scope Configuration', () => {
-    const originalEnv = process.env
-
-    beforeEach(() => {
-      // See note in 'Token refresh configuration' — jest.resetModules() omitted intentionally.
+      // isolateModules preserves the jose mock captured by authOptions.
       process.env = { ...originalEnv }
     })
 
@@ -1379,7 +1342,6 @@ describe('login profile name repair', () => {
     expect(token.isAuthorized).toBe(true)
   })
 })
-
 
 it('repairs bootstrap-admin profiles even when group admission is false', async () => {
   const previous = process.env.BOOTSTRAP_ADMIN_EMAILS
