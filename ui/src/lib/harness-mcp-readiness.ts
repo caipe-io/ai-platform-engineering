@@ -31,29 +31,40 @@ export async function checkHarnessMcpReadiness(agentId: string, tools: string[],
   // Permission/credential denials retain the broker's existing unavailable-tool
   // behavior. Never substitute a diagnostic agent or another caller's identity.
   const controller = new AbortController();
+  // Race the workers against cancellation. Credential providers need not
+  // cooperate with AbortSignal for admission to settle on time.
+  const cancelled = new Promise<AgentExecutionReadiness>(resolve => {
+    controller.signal.addEventListener("abort", () => resolve(unavailable()), { once: true });
+  });
   const timeout = setTimeout(() => controller.abort(), 10_000);
   // Share the admission deadline. A slow catalog must not serialize every other check.
   const queue = permitted.values();
   const worker = async () => {
     for (const server of queue) {
-      if (controller.signal.aborted) return unavailable();
+      if (controller.signal.aborted) return;
       const serverId = String(server._id);
       try {
         const catalog = await listHttpMcpTools({ request, session, agentId, serverId, signal: controller.signal, server: { ...server, source: "agentgateway", endpoint: normalizeMcpEndpointForServer({ endpoint: gateway, serverId, agentGatewayBaseUrl: gateway })! } });
-        if (selectedTools.get(serverId)!.some(id => !catalog.tools.some(tool => `${serverId}.${tool.name}` === id || `${serverId}.${tool.namespaced_name}` === id))) return unavailable();
+        if (selectedTools.get(serverId)!.some(id => !catalog.tools.some(tool => `${serverId}.${tool.name}` === id || `${serverId}.${tool.namespaced_name}` === id))) {
+          controller.abort();
+          return;
+        }
       } catch (error) {
+        if (controller.signal.aborted) return;
         if (error instanceof ApiError && ["MCP_AUTH_REQUIRED", "MCP_CREDENTIAL_UNAVAILABLE", "MCP_TOOL_ACCESS_DENIED"].includes(error.code ?? "")) continue;
-        const category = controller.signal.aborted || (error instanceof Error || error instanceof DOMException) && error.name === "AbortError" ? "timeout"
+        const category = (error instanceof Error || error instanceof DOMException) && error.name === "AbortError" ? "timeout"
           : error instanceof ApiError
             ? ["MCP_INIT_FAILED", "MCP_LIST_FAILED", "MCP_LIST_INVALID", "AGENT_CONTEXT_UNAVAILABLE"].includes(error.code ?? "") ? error.code : "mcp_error"
             : error instanceof SyntaxError ? "invalid_response" : error instanceof TypeError ? "connection" : "unexpected";
         console.warn("[harness-mcp-readiness] Catalog initialization failed", { agentId, serverId, category });
-        return unavailable();
+        controller.abort();
+        return;
       }
     }
   };
   try {
-    const results = await Promise.all(Array.from({ length: Math.min(4, permitted.length) }, worker));
-    return results.find(result => result !== undefined);
+    const finished = Promise.all(Array.from({ length: Math.min(4, permitted.length) }, worker))
+      .then(() => controller.signal.aborted ? unavailable() : undefined);
+    return await Promise.race([finished, cancelled]);
   } finally { clearTimeout(timeout); }
 }

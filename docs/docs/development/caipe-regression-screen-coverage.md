@@ -459,5 +459,5 @@ in the run report and feature plan.
 | ID | Steps | Expected result |
 |---|---|---|
 | CHAT-04.01 | Submit five simultaneous saves for the same client message ID in one new conversation, then repeat in another conversation | Each conversation contains one row and its total increments once. Distinct turns with identical text persist independently |
-| IDN-01.01 | Compare full and paged directory counts with more than 100 visible teams and overlapping KB grants | The same visible teams have equal counts and wildcard indicators. Full directory reads page through grants without per-team fan-out |
-| MCP-05.04 | Start a chat bound to multiple allowed catalogs, then repeat with one unavailable tool | Up to four catalogs initialize concurrently within the shared deadline. Missing tools still block admission |
+| IDN-01.01 | Compare the picker, full and paged directories with over 100 visible teams, archived teams and overlapping KB grants | Pickers return only visible team labels and IDs without reading grant counts. Full and paginated views agree on counts and wildcard indicators. A KB lookup failure leaves other counts intact |
+| MCP-05.04 | Start a chat bound to multiple allowed catalogs, then repeat with one unavailable tool | At most four catalogs initialize concurrently. A missing tool or the 10-second deadline ends admission even with stalled credentials. No queued catalog starts after refusal |

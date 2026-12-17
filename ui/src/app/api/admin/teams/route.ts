@@ -16,7 +16,7 @@ simulationSubjectCanManageAdminSurface,
 import { isEveryoneTeamSlug } from '@/lib/rbac/reserved-teams';
 import { isValidTeamSlug } from '@/lib/rbac/keycloak-admin';
 import { listOpenFgaObjects } from '@/lib/rbac/openfga';
-import { readTeamDirectoryGrants, listTeamKbGrantsBatch, listTeamResourceIdsBatch, TEAM_TOOL_WILDCARD_SENTINEL_ID } from '@/lib/rbac/team-resource-listing';
+import { listTeamKbGrantsBatch, listTeamResourceIdsBatch, TEAM_TOOL_WILDCARD_SENTINEL_ID } from '@/lib/rbac/team-resource-listing';
 import { requireAdminSurfaceManage,requireBaselineAdminSurfaceRead } from '@/lib/rbac/require-openfga';
 import { upsertTeamMembershipSource } from '@/lib/rbac/team-membership-source-store';
 import { loadTeamIdpSourceTypes,loadTeamMemberCounts } from '@/lib/rbac/team-membership-store';
@@ -135,8 +135,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   // Pagination + server-side search are OPT-IN via the `page` query param.
   // The Admin Teams grid sends `?page=&page_size=&search=` so it only ever
   // pulls one page of rows into the browser. Callers that omit `page` (the
-  // shared Stats/Feedback team-filter dropdowns and the access-simulation
-  // team picker) still get the full list, exactly as before.
+  // shared filters and simulation picker) can request just the option fields.
   const paginated = url.searchParams.has('page');
   const page = paginated ? Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1) : 1;
   const pageSizeRaw = parseInt(url.searchParams.get('page_size') || '24', 10) || 24;
@@ -172,6 +171,18 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   }
   const query: Record<string, unknown> = andClauses.length > 0 ? { $and: andClauses } : {};
 
+  // Pickers only need labels and stable identifiers. Apply the same visibility
+  // and archive filters before projecting fields. Never use this for the grid.
+  if (!paginated && url.searchParams.get('view') === 'picker') {
+    const rows = await teams.find(query, {
+      projection: { _id: 1, id: 1, slug: 1, name: 1, description: 1 },
+    }).sort({ created_at: -1 }).toArray();
+    const options = rows.map(({ _id, id, slug, name, description }) => ({ _id, id, slug, name, description }));
+    const response = successResponse({ teams: options, total: options.length });
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
+    return response;
+  }
+
   // The page (or full set) of team documents to decorate + return.
   let pageTeams: TeamListDocument[];
   let total: number;
@@ -197,25 +208,33 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   // "synced from <IdP>" badge on the Admin team cards.
   const idpSourceTypes = slugs.length > 0 ? await loadTeamIdpSourceTypes(slugs) : new Map<string, string[]>();
 
-  // Small pages use targeted lookups. Large directories would otherwise
-  // trigger thousands of independent OpenFGA requests on every picker load.
+  // Decorate each team with `kb_count` read live from OpenFGA (the single
+  // source of truth — there is no `team_kb_ownership` store anymore). Every KB
+  // write path (the kb-assignments PUT and the RAG-server upload) lands the
+  // same `knowledge_base` tuples, so one batched list-objects per page slug
+  // returns owned + shared together. Keyed by slug. Fail-closed to zero on
+  // OpenFGA error (the grid still renders; counts read 0 until FGA heals).
   const kbCounts = new Map<string, number>();
-  let resourceCounts = new Map<string, { agents: string[]; skills: string[]; workflows: string[]; tools: string[] }>();
-  if (slugs.length > 100) {
-    try {
-      const { resources, sources } = await readTeamDirectoryGrants(slugs);
-      resourceCounts = resources;
-      for (const [slug, ids] of sources) kbCounts.set(slug, ids.size);
-    } catch (err) {
-      console.error('[Admin Teams] failed to load directory counts', err);
-    }
-  } else if (slugs.length > 0) {
+  if (slugs.length > 0) {
     try {
       const kbGrants = await listTeamKbGrantsBatch(slugs);
-      for (const [slug, grants] of kbGrants) kbCounts.set(slug, grants.kbIds.length);
+      for (const [slug, grants] of kbGrants) {
+        kbCounts.set(slug, grants.kbIds.length);
+      }
     } catch (err) {
       console.error('[Admin Teams] failed to load OpenFGA KB counts', err);
     }
+  }
+
+  // Decorate each team with owned+shared agent/skill/workflow counts read live
+  // from OpenFGA (the single source of truth — the legacy `team.resources`
+  // array is gone). The reconcilers write the same `team:<slug>#member <rel>`
+  // tuple for owner AND shared teams, so one list-objects per (team, type)
+  // returns owned + shared together. Bounded to the current page's slugs ×
+  // 3 types via the batched + request-cached helper. Fail-closed to zero on
+  // OpenFGA error (the grid still renders; counts just read 0 until FGA heals).
+  let resourceCounts = new Map<string, { agents: string[]; skills: string[]; workflows: string[]; tools: string[] }>();
+  if (slugs.length > 0) {
     try {
       resourceCounts = await listTeamResourceIdsBatch(slugs, ['agents', 'skills', 'workflows', 'tools']);
     } catch (err) {

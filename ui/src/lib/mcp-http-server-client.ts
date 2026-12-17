@@ -161,6 +161,8 @@ async function mcpJsonRpc(input: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; status: number; payload: unknown; sessionId?: string }> {
+  // An admission deadline may have elapsed while credentials were resolving.
+  input.signal?.throwIfAborted();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? 15_000);
   try {

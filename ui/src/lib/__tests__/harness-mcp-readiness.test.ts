@@ -87,3 +87,39 @@ it("bounds parallel catalog reads and preserves failures from any worker", async
   expect(peak).toBe(4);
   expect(result?.ready).toBe(false);
 });
+
+it.each(["missing", "error"])("settles on a %s catalog without waiting for credentials or starting queued work", async failure => {
+  const servers = Array.from({ length: 7 }, (_, i) => ({ _id: "catalog" + i, enabled: true }));
+  mockServers.mockReturnValue(servers);
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  mockList.mockImplementation(async ({ serverId }) => {
+    if (serverId !== "catalog1") await blocked;
+    else if (failure === "error") throw new Error("private detail");
+    return { tools: serverId === "catalog1" ? [] : [{ name: "lookup" }] };
+  });
+  try {
+    const result = await checkHarnessMcpReadiness("example", servers.map(s => s._id + ".lookup"), auth);
+    expect(result?.ready).toBe(false);
+    expect(mockList.mock.calls.every(([arg]) => arg.signal.aborted)).toBe(true);
+  } finally { release(); }
+  await new Promise(resolve => setImmediate(resolve));
+  expect(mockList).toHaveBeenCalledTimes(4);
+});
+
+it("enforces the shared deadline even for credential resolution that ignores abort", async () => {
+  jest.useFakeTimers();
+  try {
+    mockList.mockImplementation(() => new Promise(() => {}));
+    const check = checkHarnessMcpReadiness("example", ["primary.lookup"], auth);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockList).toHaveBeenCalledTimes(1);
+    const signal = mockList.mock.calls[0][0].signal;
+    await jest.advanceTimersByTimeAsync(9_999);
+    expect(signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect((await check)?.ready).toBe(false);
+    expect(signal.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally { jest.useRealTimers(); }
+});

@@ -178,57 +178,63 @@ export const POST = withErrorHandler(async (
     ? new ObjectId(createHash('sha256').update(JSON.stringify([conversationId, body.message_id])).digest().subarray(0, 12))
     : undefined;
   const filter = { message_id: body.message_id, conversation_id: conversationId };
-  const update: UpdateFilter<Message> = {
-    $set: {
-      content: body.content ?? '',
-      metadata: {
-        // Source defaults to 'web' for backward compat; integrations (Slack
-        // bot, scheduler) pass their own so stats can attribute per-surface.
-        source: body.metadata?.source || 'web',
-        turn_id: body.metadata?.turn_id || `turn-${Date.now()}`,
-        model: body.metadata?.model,
-        latency_ms: body.metadata?.latency_ms,
-        agent_name: agentName,
-        is_final: body.metadata?.is_final,
-        ...(body.role === "assistant" && body.metadata?.execution_error_code === "HARNESS_AGENT_NOT_READY" && { execution_error_code: "HARNESS_AGENT_NOT_READY" as const }),
-        ...(body.metadata?.turn_status && { turn_status: body.metadata.turn_status }),
-        ...(body.metadata?.is_interrupted && { is_interrupted: body.metadata.is_interrupted }),
-        ...(body.metadata?.task_id && { task_id: body.metadata.task_id }),
-        ...(body.metadata?.timeline_segments && { timeline_segments: body.metadata.timeline_segments }),
-        // Integration linking metadata keeps scoped Insights queries and
-        // deep links attributable to the originating channel or space.
-        ...(body.metadata?.channel_id && { channel_id: body.metadata.channel_id }),
-        ...(body.metadata?.channel_name && { channel_name: body.metadata.channel_name }),
-        ...(body.metadata?.thread_ts && { thread_ts: body.metadata.thread_ts }),
-        ...(body.metadata?.slack_permalink && { slack_permalink: body.metadata.slack_permalink }),
-        ...(body.metadata?.webex_space_id && { webex_space_id: body.metadata.webex_space_id }),
-        ...(body.metadata?.webex_room_id && { webex_room_id: body.metadata.webex_room_id }),
-        ...(body.metadata?.webex_thread_parent_id && { webex_thread_parent_id: body.metadata.webex_thread_parent_id }),
-        ...(body.metadata?.webex_message_id && { webex_message_id: body.metadata.webex_message_id }),
-        ...(typeof body.metadata?.webex_is_direct === 'boolean' && { webex_is_direct: body.metadata.webex_is_direct }),
+  const turnId = body.metadata?.turn_id || `turn-${Date.now()}`;
+  const writeMessage = (retryId?: ObjectId) => {
+    const update: UpdateFilter<Message> = {
+      $set: {
+        content: body.content ?? '',
+        metadata: {
+          // Source defaults to 'web' for backward compat; integrations (Slack
+          // bot, scheduler) pass their own so stats can attribute per-surface.
+          source: body.metadata?.source || 'web',
+          turn_id: turnId,
+          model: body.metadata?.model,
+          latency_ms: body.metadata?.latency_ms,
+          agent_name: agentName,
+          is_final: body.metadata?.is_final,
+          ...(body.role === "assistant" && body.metadata?.execution_error_code === "HARNESS_AGENT_NOT_READY" && { execution_error_code: "HARNESS_AGENT_NOT_READY" as const }),
+          ...(body.metadata?.turn_status && { turn_status: body.metadata.turn_status }),
+          ...(body.metadata?.is_interrupted && { is_interrupted: body.metadata.is_interrupted }),
+          ...(body.metadata?.task_id && { task_id: body.metadata.task_id }),
+          ...(body.metadata?.timeline_segments && { timeline_segments: body.metadata.timeline_segments }),
+          // Integration linking metadata keeps scoped Insights queries and
+          // deep links attributable to the originating channel or space.
+          ...(body.metadata?.channel_id && { channel_id: body.metadata.channel_id }),
+          ...(body.metadata?.channel_name && { channel_name: body.metadata.channel_name }),
+          ...(body.metadata?.thread_ts && { thread_ts: body.metadata.thread_ts }),
+          ...(body.metadata?.slack_permalink && { slack_permalink: body.metadata.slack_permalink }),
+          ...(body.metadata?.webex_space_id && { webex_space_id: body.metadata.webex_space_id }),
+          ...(body.metadata?.webex_room_id && { webex_room_id: body.metadata.webex_room_id }),
+          ...(body.metadata?.webex_thread_parent_id && { webex_thread_parent_id: body.metadata.webex_thread_parent_id }),
+          ...(body.metadata?.webex_message_id && { webex_message_id: body.metadata.webex_message_id }),
+          ...(typeof body.metadata?.webex_is_direct === 'boolean' && { webex_is_direct: body.metadata.webex_is_direct }),
+        },
+        ...(body.stream_events !== undefined && { stream_events: body.stream_events }),
+        ...(body.artifacts !== undefined && { artifacts: body.artifacts }),
+        updated_at: now,
       },
-      ...(body.stream_events !== undefined && { stream_events: body.stream_events }),
-      ...(body.artifacts !== undefined && { artifacts: body.artifacts }),
-      updated_at: now,
-    },
-    $setOnInsert: {
-      ...(insertId && { _id: insertId }),
-      message_id: body.message_id,
-      conversation_id: conversationId,
-      owner_id: ownerId,
-      role: body.role,
-      created_at: now,
-      // Sender identity — set only on insert (immutable per message)
-      ...(senderEmail && { sender_email: senderEmail }),
-      ...(senderName && { sender_name: senderName }),
-      ...(senderImage && { sender_image: senderImage }),
-    },
+      $setOnInsert: {
+        ...(insertId && { _id: insertId }),
+        message_id: body.message_id,
+        conversation_id: conversationId,
+        owner_id: ownerId,
+        role: body.role,
+        created_at: now,
+        // Sender identity — set only on insert (immutable per message)
+        ...(senderEmail && { sender_email: senderEmail }),
+        ...(senderName && { sender_name: senderName }),
+        ...(senderImage && { sender_image: senderImage }),
+      },
+    };
+    return retryId
+      ? messages.updateOne({ ...filter, _id: retryId }, update)
+      : messages.updateOne(filter, update, { upsert: true });
   };
-  const result = await messages.updateOne(filter, update, { upsert: true }).catch(async (error: unknown) => {
+  const result = await writeMessage().catch(async (error: unknown) => {
     if (!insertId || !(error instanceof Error) || !('code' in error) || error.code !== 11000) throw error;
     // Only retry against the exact winner. Never upsert again or increment
     // message counts twice after a concurrent insert.
-    const retry = await messages.updateOne({ ...filter, _id: insertId }, update);
+    const retry = await writeMessage(insertId);
     if (!retry.matchedCount) throw error;
     return retry;
   });
