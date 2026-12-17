@@ -145,3 +145,64 @@ it("guards same-tab navigation to settings from the subscriptions panel", async 
   expect(fireEvent.click(link)).toBe(false);
   expect(mockRequestNavigation).toHaveBeenCalledWith("/settings/notifications");
 });
+
+it("exposes unread status in accessible text on unread rows and clears it when read", async () => {
+  let firstAlertRead = false;
+  const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/notifications?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          notifications: [
+            {
+              id: "notif-unread",
+              title: "First alert",
+              message: "Needs attention.",
+              href: "/admin",
+              severity: "info",
+              created_at: "2026-01-01T00:00:00.000Z",
+              read: firstAlertRead,
+            },
+            {
+              id: "notif-read",
+              title: "Second alert",
+              message: "Already seen.",
+              href: "/admin",
+              severity: "info",
+              created_at: "2026-01-01T00:00:00.000Z",
+              read: true,
+            },
+          ],
+          unread_count: firstAlertRead ? 0 : 1,
+          pagination: { page: 1, page_size: 10, total: 2, total_pages: 1 },
+        }),
+      } as Response;
+    }
+    firstAlertRead = true;
+    return { ok: true, json: async () => ({ read: true }) } as Response;
+  });
+  global.fetch = fetchMock;
+
+  render(<NotificationBell enabled />);
+  fireEvent.click(await screen.findByRole("button", { name: "1 unread notifications" }));
+
+  const unreadButton = await screen.findByRole("button", { name: /First alert.*Unread/ });
+  const readButton = screen.getByRole("button", { name: /Second alert/ });
+  expect(unreadButton).toHaveTextContent("Unread");
+  expect(readButton).not.toHaveTextContent("Unread");
+
+  fireEvent.click(unreadButton);
+  const bellAfterRead = await screen.findByRole("button", { name: "Notifications" });
+  fireEvent.click(bellAfterRead);
+
+  await waitFor(() => {
+    const listCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith("/api/notifications?")
+    );
+    expect(listCalls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  const markedReadButton = await screen.findByRole("button", { name: /First alert/ });
+  expect(markedReadButton).not.toHaveTextContent("Unread");
+});
