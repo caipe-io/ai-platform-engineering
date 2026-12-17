@@ -36,6 +36,13 @@ npm run serve
 
 [![Publish Docs](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/publish-gh-pages.yml/badge.svg)](https://github.com/caipe-io/ai-platform-engineering/actions/workflows/publish-gh-pages.yml)
 
+## Website analytics
+
+- Use the GA4 web stream provisioned by CNCF for the public site. See the [CNCF analytics guidance](https://contribute.cncf.io/techdocs/analytics/).
+- Before enabling collection, turn off Enhanced Measurement for the stream. The site sends page views itself with query strings and fragments removed, including on client-side navigation. Keep advertising integrations disabled, email redaction enabled, and retention at the minimum approved by CNCF for this property.
+- Set the GitHub Actions repository variable `CAIPE_DOCS_GA_MEASUREMENT_ID` to the stream's public measurement ID and run the Pages publication workflow from `main`. An unset variable disables analytics on the next deployment. The tag loads only on the canonical site after the visitor allows analytics.
+- After deployment, use a fresh browser profile to verify that Google receives zero requests before consent and after decline or withdrawal. After allowing analytics, confirm one `page_view` per page in GA4 DebugView or Realtime.
+
 ## Foundation branding
 
 - The homepage uses the Sandbox statement from the [CNCF website guidelines](https://github.com/cncf/foundation/blob/main/policies-guidance/website-guidelines.md).

@@ -1,0 +1,43 @@
+.settings {
+  background: transparent;
+  border: 0;
+  color: var(--ifm-footer-link-color);
+  cursor: pointer;
+  font: inherit;
+  min-block-size: 2rem;
+  padding-inline: 0.5rem;
+  text-decoration: underline;
+}
+
+.panel {
+  position: fixed;
+  z-index: var(--ifm-z-index-fixed);
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  inline-size: min(28rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  overflow: auto;
+  border: 1px solid var(--ifm-color-emphasis-400);
+  border-radius: var(--ifm-global-radius);
+  background: var(--ifm-background-color);
+  color: var(--ifm-font-color-base);
+  box-shadow: var(--ifm-global-shadow-md);
+  text-align: start;
+  padding: 1rem;
+}
+
+.panel h2 {
+  font-size: 1.25rem;
+  margin-block-end: 0.5rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.actions button {
+  min-block-size: 2.75rem;
+  white-space: normal;
+}
