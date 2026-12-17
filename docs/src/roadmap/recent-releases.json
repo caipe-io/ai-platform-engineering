@@ -1,5 +1,13 @@
 [
   {
+    "date": "2026-12-17",
+    "title": "Open knowledge base passages again",
+    "href": "/releases/release-1-6-1",
+    "summary": "Open indexed passages without reindexing. Restricted and missing passages return the same response.",
+    "version": "1.6.1",
+    "features": ["knowledge-bases", "access-and-security"]
+  },
+  {
     "date": "2026-12-04",
     "title": "Use supported context references in workflow prompts",
     "href": "/releases/release-1-4-2",
