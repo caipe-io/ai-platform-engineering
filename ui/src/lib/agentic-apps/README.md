@@ -45,4 +45,9 @@ errors return HTTP 400, 413, 415 or 422 with a short user-facing `error` and
 a `code` of `FILES_NOT_SUPPORTED`, `ATTACHMENT_TOO_LARGE` or `INVALID_ATTACHMENT`.
 The chat displays the explanation as plain text and suppresses retry for
 that turn. Transient failures remain retryable. Apps without this capability
-keep the standard composer.
+keep the standard composer. Standard chat sends UTF-8 JSON and YAML as plain
+text using their original filenames. Apps that declare those formats receive
+their advertised MIME types. File extensions also support platforms without a
+MIME mapping. Known browser aliases are normalized, while conflicting types,
+empty input, malformed UTF-8 and obvious signature mismatches are rejected
+before sending. A signature check cannot validate an entire document.

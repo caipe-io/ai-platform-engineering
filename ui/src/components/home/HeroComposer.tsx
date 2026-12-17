@@ -36,7 +36,8 @@ export function HeroComposer() {
   const [text, setText] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState<string | undefined>(undefined);
   const [policyPath, setPolicyPath] = useState<string>();
-  const { policy, pending, error } = useAssistantAttachments(policyPath);
+  const userPickedAgent = useRef(false);
+  const { policy, pending, error, checkFiles } = useAssistantAttachments(policyPath);
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -45,7 +46,7 @@ export function HeroComposer() {
     let cancelled = false;
     resolveUsableChatAgent()
       .then((agent) => {
-        if (!cancelled) {
+        if (!cancelled && !userPickedAgent.current) {
           setSelectedAgentId(agent.id);
           setPolicyPath(agent.config?.presentation?.attachmentPolicyPath);
         }
@@ -114,6 +115,8 @@ export function HeroComposer() {
       const checked = policy ? validateAssistantFiles(policy, [], staged) : validateFiles([], staged);
       if (checked.rejected.length) throw new Error(checked.rejected[0].reason);
       const files = await Promise.all(checked.accepted.map(file => fileToInputFile(file)));
+      const fileError = checkFiles(files);
+      if (fileError) throw new Error(fileError);
       const agentId = selectedAgentId ?? (await resolveUsableChatAgentId());
       const conversationId = await useChatStore.getState().createConversation(agentId);
       setPendingFirstMessage(conversationId, trimmed, files);
@@ -130,6 +133,14 @@ export function HeroComposer() {
   return (
     <div
       data-testid="hero-composer"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        if (!submitting) addFiles(Array.from(event.dataTransfer.files));
+      }}
       className="home-hero-surface rounded-xl border border-primary/25 bg-card/60 p-6 shadow-sm [@media(max-height:800px)]:p-4"
     >
       <div className="flex items-center gap-3 [@media(max-height:800px)]:gap-2">
@@ -162,6 +173,11 @@ export function HeroComposer() {
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(event) => {
+            if (!event.clipboardData.files.length) return;
+            event.preventDefault();
+            if (!submitting) addFiles(Array.from(event.clipboardData.files));
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -175,7 +191,11 @@ export function HeroComposer() {
         />
         <div className="mt-2 flex items-center justify-between">
           <div className="flex items-center gap-1">
-            <AgentSelector selectedAgentId={selectedAgentId} onSelectAgent={(id, path) => { setSelectedAgentId(id); setPolicyPath(path); }} />
+            <AgentSelector selectedAgentId={selectedAgentId} onSelectAgent={(id, path) => {
+              userPickedAgent.current = true;
+              setSelectedAgentId(id);
+              setPolicyPath(path);
+            }} />
           </div>
           <div className="flex items-center gap-1">
             <Button

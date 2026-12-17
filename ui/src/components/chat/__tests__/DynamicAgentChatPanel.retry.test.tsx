@@ -850,3 +850,34 @@ it("leaves text available when attachment discovery fails", async () => {
     await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Text only" }));
   } finally { fetchMock.mockRestore(); }
 });
+
+it.each([
+  ["slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "", "PK\x03\x04slides"],
+  ["example.json", "application/json", "application/json", '{"value":42}'],
+  ["config.yml", "application/yaml", "application/x-yaml", "enabled: true"],
+])("sends advertised %s through the full chat with its original bytes", async (name, mime, browserType, content) => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const extension = name.split(".").pop()!;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: true, json: async () => url === path ? { maxFiles: 1, formats: [
+      { extensions: [extension], mimeType: mime, maxBytes: 64 },
+    ] } : { data: [] },
+  } as Response));
+  try {
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    const picker = container.querySelector('input[type="file"]')!;
+    await waitFor(() => expect(picker).toHaveAttribute("accept", "." + extension));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Find the marker" } });
+    fireEvent.change(picker, { target: { files: [new File([content], name, { type: "image/png" })] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("does not match"), "error", 6000));
+    expect(composer).toHaveValue("Find the marker");
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [new File([content], name, { type: browserType })] } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      message: "Find the marker", files: [{ name, mime_type: mime, data: btoa(content) }],
+    }));
+  } finally { fetchMock.mockRestore(); }
+});

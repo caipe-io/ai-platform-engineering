@@ -188,18 +188,40 @@ it("revalidates staged app documents after the user switches agents", async () =
   const path = "/api/agentic-apps/runtime/example/api/chat";
   mockResolveUsableChatAgent.mockResolvedValueOnce({ id: "app-agent", config: { presentation: { attachmentPolicyPath: path } } });
   const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
-    ok: true, json: async () => ({ maxFiles: 1, formats: [{ extensions: ["json"], mimeType: "application/json", maxBytes: 1024 }] }),
+    ok: true, json: async () => ({ maxFiles: 1, formats: [{ extensions: ["pptx"], mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", maxBytes: 1024 }] }),
   } as Response);
   try {
     render(<HeroComposer />);
     const picker = screen.getByTestId("hero-composer-file-input");
-    await waitFor(() => expect(picker).toHaveAttribute("accept", ".json"));
-    fireEvent.change(picker, { target: { files: [new File(["{}"], "example.json")] } });
-    expect(await screen.findByText("example.json")).toBeInTheDocument();
+    await waitFor(() => expect(picker).toHaveAttribute("accept", ".pptx"));
+    fireEvent.change(picker, { target: { files: [new File(["PK\x03\x04"], "example.pptx")] } });
+    expect(await screen.findByText("example.pptx")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("agent-selector-pick"));
     expect(picker.getAttribute("accept")).toContain("application/pdf");
     fireEvent.click(screen.getByTestId("hero-composer-send"));
     await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("Unsupported"), "error"));
     expect(mockCreateConversation).not.toHaveBeenCalled();
   } finally { fetchMock.mockRestore(); }
+});
+
+it("validates pasted and dropped documents and keeps the draft after an invalid file", async () => {
+  jest.clearAllMocks();
+  mockCreateConversation.mockResolvedValueOnce("new-conv-id");
+  mockResolveUsableChatAgent.mockResolvedValueOnce({ id: "default-agent" });
+  render(<HeroComposer />);
+  const input = screen.getByTestId("hero-composer-input");
+  fireEvent.change(input, { target: { value: "Read my file" } });
+  fireEvent.paste(input, { clipboardData: { files: [new File(["x"], "bad.pdf", { type: "text/plain" })] } });
+  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("not attached"), "error", 6000));
+  fireEvent.drop(input, { dataTransfer: { files: [new File(["bad"], "bad.pdf")] } });
+  fireEvent.click(screen.getByTestId("hero-composer-send"));
+  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("content"), "error"));
+  expect(mockCreateConversation).not.toHaveBeenCalled();
+  expect(input).toHaveValue("Read my file");
+  fireEvent.click(screen.getByRole("button", { name: "Remove bad.pdf" }));
+  fireEvent.paste(input, { clipboardData: { files: [new File(["a: 1"], "x.yaml", { type: "application/x-yaml" })] } });
+  fireEvent.click(screen.getByTestId("hero-composer-send"));
+  await waitFor(() => expect(mockSetPendingFirstMessage).toHaveBeenCalledWith(
+    "new-conv-id", "Read my file", [{ name: "x.yaml", mime_type: "text/plain", data: "YTogMQ==" }],
+  ));
 });

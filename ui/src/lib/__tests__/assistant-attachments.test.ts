@@ -28,3 +28,20 @@ it("rejects malformed or overbroad discovery data", () => {
     expect(() => parseAttachmentPolicy({ maxFiles: 1, formats: [{ ...policy.formats[0], ...change }] })).toThrow();
   }
 });
+
+it("normalizes known aliases without retyping arbitrary data and rechecks the wire format", () => {
+  const yaml = parseAttachmentPolicy({ maxFiles: 1, formats: [
+    { extensions: ["yaml", "yml"], mimeType: "application/yaml", maxBytes: 4 },
+  ] });
+  const staged = validateAssistantFiles(yaml, [], [new File(["a: 1"], "case.YML", { type: "application/x-yaml" })]);
+  expect(staged.accepted[0].type).toBe("application/yaml");
+  for (const file of [new File(["a"], "../a.yml"), new File(["a"], "a.yml", { type: "image/png" })]) {
+    expect(validateAssistantFiles(yaml, [], [file]).rejected).toHaveLength(1);
+  }
+  const file = { name: "x.yml", mime_type: "application/yaml", data: "YTogMQ==" };
+  expect(encodedFileError(yaml, [file])).toBeUndefined();
+  for (const change of [{ data: "!!!!" }, { data: "a" }, { data: "ab=c" }, { name: "../x.yml" },
+    { mime_type: "text/html" }, { data: "YWJjZGU=" }]) {
+    expect(encodedFileError(yaml, [{ ...file, ...change }])).toBeDefined();
+  }
+});

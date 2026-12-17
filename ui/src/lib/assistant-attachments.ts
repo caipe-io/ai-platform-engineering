@@ -1,4 +1,4 @@
-import { formatBytes, MAX_FILE_BYTES, MAX_TOTAL_BYTES, type InputFile, type ValidationResult } from "./file-attachments";
+import { asDocument, fileExtension, filenameError, formatBytes, MAX_FILE_BYTES, MAX_TOTAL_BYTES, type InputFile, type ValidationResult } from "./file-attachments";
 
 interface AttachmentFormat {
   extensions: string[];
@@ -37,7 +37,7 @@ export function acceptedExtensions(policy: AttachmentPolicy): string {
 }
 
 function fileFormat(policy: AttachmentPolicy, name: string) {
-  const ext = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  const ext = fileExtension(name);
   return ext ? policy.formats.find(format => format.extensions.includes(ext)) : undefined;
 }
 
@@ -51,6 +51,11 @@ export function validateAssistantFiles(policy: AttachmentPolicy, existing: File[
   const rejected: ValidationResult["rejected"] = [];
   let total = existing.reduce((sum, file) => sum + file.size, 0);
   for (const file of incoming) {
+    const unsafe = filenameError(file.name);
+    if (unsafe) {
+      rejected.push({ name: file.name, reason: unsafe });
+      continue;
+    }
     const format = fileFormat(policy, file.name);
     if (!format) {
       rejected.push({ name: file.name, reason: "Choose a supported file (" + acceptedExtensions(policy).split(",").join(", ") + ")." });
@@ -66,8 +71,13 @@ export function validateAssistantFiles(policy: AttachmentPolicy, existing: File[
         : `Keep attachments under ${formatBytes(MAX_TOTAL_BYTES)} in total.` });
       continue;
     }
+    const normalized = asDocument(file, format.mimeType);
+    if (!normalized) {
+      rejected.push({ name: file.name, reason: "The file type does not match its extension." });
+      continue;
+    }
     total += file.size;
-    accepted.push(file.type === format.mimeType ? file : new File([file], file.name, { type: format.mimeType }));
+    accepted.push(normalized);
   }
   return { accepted, rejected };
 }
@@ -77,6 +87,11 @@ export function encodedFileError(policy: AttachmentPolicy, files: InputFile[]): 
   if (files.length > policy.maxFiles) return countError(policy);
   let total = 0;
   for (const file of files) {
+    if (!file || typeof file.name !== "string" || filenameError(file.name) ||
+        typeof file.data !== "string" || file.data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4 ||
+        file.data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.data)) {
+      return "The attachment is invalid. Choose the file again.";
+    }
     const format = fileFormat(policy, file.name);
     const size = file.data.length * 3 / 4 - (file.data.endsWith("==") ? 2 : file.data.endsWith("=") ? 1 : 0);
     total += size;

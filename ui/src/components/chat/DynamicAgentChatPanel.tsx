@@ -2190,9 +2190,13 @@ export function ChatPanel({
     }
     // Encode staged attachments once, up front, so both the queue and the
     // direct-send path carry the same InputFile[] shape the backend expects.
-    const encodedFiles: InputFile[] = attachments.length
-      ? await Promise.all(attachments.map((a) => fileToInputFile(a.file)))
-      : [];
+    let encodedFiles: InputFile[];
+    try {
+      encodedFiles = await Promise.all(attachments.map((a) => fileToInputFile(a.file)));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not read the attachment.", "error");
+      return;
+    }
 
     const invalid = checkFiles(encodedFiles);
     if (invalid) {
