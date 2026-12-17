@@ -322,6 +322,13 @@ def _target_policies(route: dict[str, Any]) -> dict[str, Any] | None:
     return copy.deepcopy(policies) if isinstance(policies, dict) else None
 
 
+_JIRA_HEADERS = {"x-jira-email", "x-jira-api-token"}
+
+
+def _jira_headers(target: McpGatewayTarget) -> set[str]:
+    return _JIRA_HEADERS.intersection(_credential_source_transformations(target.credential_sources))
+
+
 def _mcp_route(
     target: McpGatewayTarget,
     policies: dict[str, Any],
@@ -332,6 +339,15 @@ def _mcp_route(
         "name": target.id,
         "mcp": {"host": target.upstream_url},
     }
+    if _jira_headers(target):
+        # Never inherit a stale backend credential or an insecure TLS policy.
+        root = os.getenv("AGENTGATEWAY_JIRA_CA_FILE")
+        target_policies = {"backendTLS": {"root": root} if root else {}}
+        if "extAuthz" in policies:
+            # Keep the saved credentials out of the authorization service request.
+            policies["extAuthz"]["includeRequestHeaders"] = [
+                "x-caipe-agent-context", "x-caipe-agent-context-signature",
+            ]
     if target_policies:
         mcp_target["policies"] = copy.deepcopy(target_policies)
     return {
@@ -541,7 +557,15 @@ def merge_agentgateway_mcp_routes(
     builtin_paths = {f"/mcp/{target_id}" for target_id in builtin_ids}
     targets_by_id = {target.id: target for target in targets}
     # Dynamic (BFF-managed) targets are everything not shipped as a built-in.
-    dynamic_targets = [target for target in targets if target.id not in builtin_ids]
+    dynamic_targets = []
+    for target in targets_by_id.values():
+        if target.id in builtin_ids:
+            continue
+        jira = _jira_headers(target)
+        if jira and (jira != _JIRA_HEADERS or not target.upstream_url.startswith("https://")):
+            LOGGER.error("Omitting MCP route %s: shared Jira requires HTTPS and both headers", target.id)
+            continue
+        dynamic_targets.append(target)
     desired_by_path = {f"/mcp/{target.id}": target for target in dynamic_targets}
     target_policies_by_path = {
         path: target_policies
@@ -578,6 +602,10 @@ def merge_agentgateway_mcp_routes(
     # bootstrap definition unless the BFF reports empty credential_sources — then
     # strip credential header transforms so the upstream MCP uses its own config.
     for target_id in sorted(builtin_ids):
+        if target_id in targets_by_id and _jira_headers(targets_by_id[target_id]):
+            # Built-ins have fixed upstreams and do not install custom header bindings.
+            LOGGER.error("Shared Jira credentials require a dedicated registration: %s", target_id)
+            continue
         route = copy.deepcopy(builtin_routes[target_id])
         if not _forward_credentials_through_gateway(targets_by_id.get(target_id)):
             route = _strip_route_credential_forwarding(route)

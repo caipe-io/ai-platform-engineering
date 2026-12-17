@@ -21,7 +21,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from dynamic_agents.auth.token_context import current_user_token
 from dynamic_agents.config import get_settings
-from dynamic_agents.models import MCPServerConfig, TransportType
+from dynamic_agents.models import MCPCredentialSource, MCPServerConfig, TransportType
 from dynamic_agents.services.credential_exchange import CredentialExchangeClient
 from dynamic_agents.services.mcp_endpoint_normalizer import (
     normalize_mcp_endpoint_for_server,
@@ -445,6 +445,40 @@ async def mint_service_client_credentials_token() -> str | None:
             return None
 
 
+_JIRA_HEADERS = {"x-jira-email", "x-jira-api-token"}
+
+
+def _jira_bindings(server: MCPServerConfig) -> list[MCPCredentialSource]:
+    return [
+        source for source in server.credential_sources or []
+        if source.target == "header" and source.name.strip().lower() in _JIRA_HEADERS
+    ]
+
+
+def _require_jira_transport(
+    server: MCPServerConfig, config: dict[str, Any], credential_client: CredentialExchangeClient | None
+) -> None:
+    bindings = _jira_bindings(server)
+    if not bindings:
+        return
+    if (
+        len(bindings) != 2
+        or {s.name.lower() for s in bindings} != _JIRA_HEADERS
+        or any(s.kind != "secret_ref" or not s.secret_ref for s in bindings)
+    ):
+        raise McpCredentialUnavailableError("Shared Jira requires both saved secret bindings")
+    if not _use_impersonation_tokens():
+        raise McpCredentialUnavailableError("Shared Jira credential resolution is disabled")
+    if credential_client is None or not credential_client.uses_https:
+        raise McpCredentialUnavailableError("Shared Jira requires an HTTPS credential service")
+    try:
+        url = httpx.URL(config.get("url") or "")
+    except httpx.InvalidURL as exc:
+        raise McpCredentialUnavailableError("Invalid shared Jira endpoint") from exc
+    if url.scheme != "https" or not url.host or os.getenv("SSL_VERIFY", "true").lower() == "false":
+        raise McpCredentialUnavailableError("Shared Jira requires a verified HTTPS MCP endpoint")
+
+
 async def resolve_mcp_credential_refs(
     server: MCPServerConfig,
     config: dict[str, Any],
@@ -467,6 +501,7 @@ async def resolve_mcp_credential_refs(
     per-caller identity end-to-end (#64).
     """
 
+    _require_jira_transport(server, config, credential_client)
     if not _use_impersonation_tokens() or not server.credential_sources:
         return config
 
@@ -533,7 +568,9 @@ async def resolve_mcp_credential_refs(
                     origin = "user_jwt"
         except McpCredentialUnavailableError:
             raise
-        except Exception as exc:  # noqa: BLE001 - fall back to static credential below
+        except Exception as exc:  # noqa: BLE001 - retain fallback only for optional sources
+            if source.target == "header" and source.name.lower() in _JIRA_HEADERS:
+                raise McpCredentialUnavailableError("Shared Jira credential lookup failed") from None
             logger.debug(
                 "credential exchange for server=%s source=%s failed (%s); "
                 "falling back to static credential if configured",
@@ -541,6 +578,13 @@ async def resolve_mcp_credential_refs(
                 source.name,
                 type(exc).__name__,
             )
+
+        # A missing shared binding must never select an environment or service identity.
+        if (
+            source.target == "header" and source.name.lower() in _JIRA_HEADERS
+            and (not credential or not credential.strip())
+        ):
+            raise McpCredentialUnavailableError("Shared Jira credential lookup failed")
 
         # Static service-account fallback: keeps shared-token MCP servers
         # (e.g. GitHub/GitLab) working for callers without a personal connection.
@@ -620,15 +664,14 @@ async def resolve_mcp_connections_credential_refs(
     from ``connections`` and recorded in ``failures`` with structured reasons.
     """
 
-    if credential_client is None or not _use_impersonation_tokens():
-        return McpCredentialResolutionResult(connections=dict(connections))
-
     server_map = {server.id: server for server in servers}
     resolved: dict[str, dict[str, Any]] = {}
     failures: dict[str, McpCredentialUnavailableError] = {}
     for server_id, config in connections.items():
         server = server_map.get(server_id)
-        if server is None:
+        if server is None or (
+            (credential_client is None or not _use_impersonation_tokens()) and not _jira_bindings(server)
+        ):
             resolved[server_id] = config
             continue
         try:
@@ -1025,7 +1068,7 @@ async def _resolve_probe_credentials(
     kinds); the ``caller_token`` kind reads ``current_user_token`` directly and the
     client-credentials fallback mints its own token, so a missing client is safe.
     """
-    if not _use_impersonation_tokens() or not server.credential_sources:
+    if not server.credential_sources or (not _use_impersonation_tokens() and not _jira_bindings(server)):
         return connection
 
     credential_client: CredentialExchangeClient | None = None

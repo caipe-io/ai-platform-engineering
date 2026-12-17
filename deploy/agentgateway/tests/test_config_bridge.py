@@ -1025,3 +1025,26 @@ def test_reconcile_once_enforces_jwt_issuer(tmp_path: Path, monkeypatch) -> None
     rendered = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     jwt_auth = rendered["binds"][0]["listeners"][0]["policies"]["jwtAuth"]
     assert jwt_auth["issuer"] == "https://example.test/realms/caipe"
+
+
+def test_shared_jira_route_requires_secure_pair_and_preserves_other_modes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENTGATEWAY_JIRA_CA_FILE", "/trust/ca.crt")
+    upstream = "https://primary.example.test/mcp"
+    pair = tuple({"kind": "secret_ref", "target": "header", "name": name}
+                 for name in ("X-Jira-Email", "X-Jira-API-Token"))
+    oauth = ({"kind": "provider_connection", "target": "header", "name": "X-CAIPE-Provider-Token"},)
+    modes = [bridge.McpGatewayTarget("primary", upstream), bridge.McpGatewayTarget("secondary", upstream, oauth)]
+    shared = bridge.McpGatewayTarget("shared", upstream, pair)
+    config = bridge.merge_agentgateway_mcp_routes(_baseline_config(), [*modes, shared])
+    routes = {r["matches"][0]["path"]["pathPrefix"]: r for r in config["binds"][0]["listeners"][0]["routes"]}
+    assert "transformations" not in routes["/mcp/primary"]["policies"]
+    assert "x-caipe-provider-token" in routes["/mcp/secondary"]["policies"]["transformations"]["request"]["set"]
+    route = routes["/mcp/shared"]
+    assert set(route["policies"]["transformations"]["request"]["set"]) == {"x-jira-email", "x-jira-api-token"}
+    assert not any("jira" in h for h in route["policies"]["extAuthz"]["includeRequestHeaders"])
+    target = route["backends"][0]["mcp"]["targets"][0]
+    assert target["policies"] == {"backendTLS": {"root": "/trust/ca.crt"}}
+    for unsafe in (bridge.McpGatewayTarget("shared", "http://primary.example.test/mcp", pair),
+                   bridge.McpGatewayTarget("shared", upstream, pair[:1])):
+        updated = bridge.merge_agentgateway_mcp_routes(config, [*modes, unsafe])
+        assert "/mcp/shared" not in str(updated)
