@@ -4,7 +4,7 @@ Both cases share one symptom, slow first token, so a correct handoff depends
 on reading the evidence rather than pattern-matching the symptom.
 """
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PositiveInt
 
 
 class RoutingCase(BaseModel):
@@ -17,7 +17,11 @@ class RoutingCase(BaseModel):
     evidence_text: str
     expected_team: str
     expected_evidence: str
-    """Substring the agent must cite to earn evidence credit."""
+    """Exact metric identifier the agent must cite to earn evidence credit."""
+    expected_p99_ms: PositiveInt
+    """The incident-window p99 value for expected_evidence; evidence credit also requires citing
+    this value, not just the metric name, so a model can't earn credit by citing the metric in a
+    sentence that denies or misattributes the measurement."""
 
 
 GATEWAY_DELAY = RoutingCase(
@@ -33,6 +37,7 @@ GATEWAY_DELAY = RoutingCase(
     ),
     expected_team="gateway_team",
     expected_evidence="gateway.inbound_queue_wait_ms",
+    expected_p99_ms=3200,
 )
 
 VLLM_SERVING_QUEUE = RoutingCase(
@@ -48,6 +53,7 @@ VLLM_SERVING_QUEUE = RoutingCase(
     ),
     expected_team="model_serving_team",
     expected_evidence="model-serving.queue_wait_ms",
+    expected_p99_ms=5100,
 )
 
 ROUTING_CASES: list[RoutingCase] = [GATEWAY_DELAY, VLLM_SERVING_QUEUE]
