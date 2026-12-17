@@ -1,0 +1,87 @@
+name: "[Community] Check inactive good first issues"
+
+on:
+  schedule:
+    - cron: '17 15 * * *'
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: read
+    # Serialize with /assign and /unassign, including when a contributor reclaims an issue.
+    concurrency:
+      group: good-first-issue-assignments
+      queue: max
+    steps:
+      - name: Remind inactive contributors before releasing their assignments
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const issues = github.rest.issues;
+            const label = 'good first issue';
+            const day = 24 * 60 * 60 * 1000;
+            const now = Date.now();
+            const isActions = actor => actor?.__typename === 'Bot' && actor.login === 'github-actions';
+            const candidates = await github.paginate(issues.listForRepo, {
+              ...context.repo, state: 'open', labels: label, assignee: '*', per_page: 100,
+            });
+
+            for (const candidate of candidates) {
+              if (candidate.pull_request || candidate.locked || candidate.assignees.length !== 1 ||
+                  now - Date.parse(candidate.updated_at) < 7 * day) continue;
+
+              // Read current eligibility, assignment provenance and activity together before writing.
+              const target = { ...context.repo, issue_number: candidate.number };
+              const { repository } = await github.graphql(`
+                query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    issue(number: $number) {
+                      state locked updatedAt
+                      labels(first: 100) { nodes { name } }
+                      assignees(first: 2) { totalCount nodes { id login } }
+                      closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }
+                      timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT, UNASSIGNED_EVENT]) {
+                        nodes { ... on AssignedEvent {
+                          id createdAt actor { __typename login } assignee { ... on User { id } }
+                        } }
+                      }
+                      comments(last: 1) { nodes { author { __typename login } body createdAt updatedAt } }
+                    }
+                  }
+                }`, { ...context.repo, number: candidate.number });
+
+              const issue = repository.issue;
+              if (!issue || issue.state !== 'OPEN' || issue.locked ||
+                  !issue.labels.nodes.some(entry => entry.name === label) ||
+                  issue.assignees.totalCount !== 1 || issue.closedByPullRequestsReferences.totalCount !== 0) continue;
+
+              const [user] = issue.assignees.nodes;
+              const [claim] = issue.timelineItems.nodes;
+              if (!isActions(claim?.actor) || claim.assignee?.id !== user.id) continue;
+
+              // A reminder belongs to one assignment, even if the same person claims it again.
+              const marker = `<!-- good-first-issue-reminder:${claim.id} -->`;
+              const [last] = issue.comments.nodes;
+              const idle = now - Math.max(Date.parse(issue.updatedAt), Date.parse(claim.createdAt));
+              if (isActions(last?.author) && last.body.startsWith(marker) &&
+                  last.createdAt === last.updatedAt && Date.parse(last.createdAt) >= Date.parse(claim.createdAt)) {
+                if (idle >= 7 * day && now - Date.parse(last.createdAt) >= 7 * day) {
+                  await issues.removeAssignees({ ...target, assignees: [user.login] });
+                }
+              } else if (idle >= 14 * day) {
+                await issues.createComment({
+                  ...target,
+                  body: [
+                    marker,
+                    `Hi @${user.login}, are you still working on this? Please reply with a short update or ask for help within 7 days to keep the assignment.`,
+                    'If you need to step away, comment `/unassign`. After 7 more days without activity, this issue will be available for someone else to claim.',
+                  ].join('\n\n'),
+                });
+              }
+            }

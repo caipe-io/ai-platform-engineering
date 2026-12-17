@@ -1,0 +1,21 @@
+name: "[Tests] Good first issue assignments"
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/*good-first-issue*.yml
+      - .github/scripts/good-first-issue.test.cjs
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise issue commands and reminders with a mock API
+        run: node --test .github/scripts/good-first-issue.test.cjs

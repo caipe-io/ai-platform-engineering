@@ -2,9 +2,12 @@
 
 ## How to Contribute
 
-We welcome contributions to CAIPE! To get started, please review our [Contributing Guide](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md). It outlines the process for submitting issues, proposing changes, and creating pull requests.
+Start with the [first-time contributor guide](./first-time-contributors.md) to meet the community and prepare your first PR.
 
-Making your first PR? Learn how to claim an issue, meet the community, and use coding agents responsibly. [First-time contributor guide](./first-time-contributors.md)
+- For your first contribution, we recommend saying hello in [CAIPE Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) first. Share your GitHub username, issue link, and proposed approach.
+- [Claim a good first issue](./first-time-contributors.md#claim-an-issue) with `/assign`. You can do this without waiting for a Slack reply or approval.
+- [Keep or release your assignment](./first-time-contributors.md#keep-or-release-your-assignment) by replying to a reminder or commenting `/unassign`.
+- Review the [commit and sign-off requirements](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md#commit-requirements) before opening a PR.
 
 ### Steps to Contribute
 
