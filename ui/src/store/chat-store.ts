@@ -118,11 +118,15 @@ interface StreamingState {
   streamAdapter?: StreamAdapter;
   /** The user turn is saving and the stream can still be cancelled locally. */
   awaitingAdmission?: boolean;
+  /** An uncertain Stop outlived the stream. Only a named retry may release it. */
+  disconnected?: boolean;
   /** View-only subscriptions must never send execution controls. */
   readOnly?: boolean;
   /** Keep the subscription and execution fence until the server confirms stop. */
   stopping?: boolean;
   stopError?: string;
+  /** Run this turn was admitted as, once the server has named it. */
+  runId?: string | null;
 }
 
 interface SaveMessagesOptions {
@@ -178,6 +182,8 @@ interface ChatState {
   setConversationStreaming: (conversationId: string, state: StreamingState | null) => void;
   isConversationStreaming: (conversationId: string) => boolean;
   cancelConversationRequest: (conversationId: string) => void;
+  /** Resolve a Stop whose cancellation reply arrives after the turn was fenced. */
+  resolveDeferredStop: (conversationId: string, messageId: string, confirmed: boolean, runId: string | null) => void;
   // Stream events (for Dynamic Agents)
   addStreamEvent: (event: StreamEvent, conversationId?: string) => void;
   setContextUsage: (conversationId: string,usage: ContextUsageEventData) => void;
@@ -693,23 +699,27 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
         const state = get();
         const streamingState = state.streamingConversations.get(conversationId);
         if (streamingState) {
-          if (streamingState.readOnly) return;
+          if (streamingState.readOnly || streamingState.stopping) return;
           // Get conversation to check if it's a Dynamic Agent
           const conv = state.conversations.find((c: Conversation) => c.id === conversationId);
           const dispatchedAdapter = streamingState.awaitingAdmission ? undefined : streamingState.streamAdapter;
-          if (dispatchedAdapter?.canRecoverOnRefresh) {
-            if (streamingState.stopping) return;
+          if (dispatchedAdapter && (dispatchedAdapter.canRecoverOnRefresh || streamingState.runId)) {
             const agentId = conv ? getAgentId(conv) : undefined;
             if (!agentId) return;
             const pending = { ...streamingState, stopping: true, stopError: undefined };
             set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, pending) });
-            void dispatchedAdapter.cancelStream(conversationId, agentId).catch((error) => {
+            // Target the run this turn was admitted as when the server has named
+            // one, so a retry after a rejected Stop cannot cancel a newer turn.
+            void dispatchedAdapter.cancelStream(conversationId, agentId, streamingState.runId ?? undefined).catch((error) => {
               console.error('[ChatStore] Backend cancel failed:', error);
               return false;
             }).then((accepted) => {
               // A completed response or a newer turn must not be changed by a
               // late cancellation reply. Keep following the current producer.
-              if (!accepted && get().streamingConversations.get(conversationId) === pending) {
+              if (get().streamingConversations.get(conversationId) !== pending) return;
+              if (pending.disconnected && accepted) {
+                get().resolveDeferredStop(conversationId, pending.messageId, true, pending.runId ?? null);
+              } else if (!accepted) {
                 set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, {
                   ...pending, stopping: false, stopError: 'Could not confirm Stop. The response is still active; try again.',
                 }) });
@@ -719,12 +729,21 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
           }
           
           // For Dynamic Agents, send backend cancel request before aborting client
+          let fencedCancel = false;
           if (dispatchedAdapter) {
             const agentId = conv ? getAgentId(conv) : undefined;
             if (agentId) {
               debugLog(`[ChatStore] Cancelling Dynamic Agent stream: conv=${conversationId.substring(0, 8)}, agent=${agentId}`);
+              // The adapter reports canRecoverOnRefresh only after the server answers with a
+              // durable run id, so the run may not exist yet and this cancel can land before it.
+              // Leave the adapter a fence so it cancels the producer as soon as the server
+              // admits it, instead of letting it run on with no client attached.
+              const fence = dispatchedAdapter.requestCancelOnAdmission;
+              // The adapter answers false when the stream was never admitted and
+              // it closed the request itself: nothing is left to wait for.
+              fencedCancel = fence ? fence.call(dispatchedAdapter, { conversationId, agentId }) === true : false;
               // Fire-and-forget backend cancel - the abort below will close the client connection
-              dispatchedAdapter.cancelStream(conversationId, agentId)
+              if (!fencedCancel) void dispatchedAdapter.cancelStream(conversationId, agentId)
                 .then((cancelled) => {
                   debugLog(`[ChatStore] Backend cancel result: cancelled=${cancelled}`);
                 })
@@ -736,36 +755,70 @@ function createChatState(ephemeral = false): StateCreator<ChatState> {
             }
           }
 
-          // Abort the active stream (Dynamic Agent wrapper)
-          streamingState.client.abort();
-          // Remove from streaming map
-          const newMap = new Map(state.streamingConversations);
-          newMap.delete(conversationId);
-          set({
-            streamingConversations: newMap,
-            isStreaming: newMap.size > 0,
-          });
-          const msg = conv?.messages.find((m: ChatMessage) => m.id === streamingState.messageId);
-          if (msg && !msg.isFinal) {
-            // CRITICAL: Copy conversation-level streamEvents to the message for persistence.
-            // During streaming, events are collected at conversation.streamEvents. When we cancel,
-            // we must attach them to the message so historical messages render timelines correctly.
-            const turnStreamEvents = conv?.streamEvents || [];
-            if (!streamingState.awaitingAdmission) {
-              state.appendToMessage(conversationId, streamingState.messageId, "\n\n*Request cancelled*");
-            }
-            state.updateMessage(conversationId, streamingState.messageId, { 
-              isFinal: true,
-              turnStatus: streamingState.awaitingAdmission ? "cancelled" : "interrupted",
-              streamEvents: turnStreamEvents.length > 0 ? turnStreamEvents : undefined,
-            });
+          if (fencedCancel) {
+            // The run may not exist yet, so keep the turn registered in its
+            // stopping state. The adapter reports the deferred cancellation
+            // once the server admits the run, and a rejected one has to leave
+            // the turn retryable instead of detaching it silently.
+            set({ streamingConversations: new Map(get().streamingConversations).set(conversationId, {
+              ...streamingState, stopping: true, stopError: undefined,
+            }) });
+            return;
           }
 
-          if (ephemeral) return;
-
-          eventCountSinceLastSave.delete(conversationId);
-          saveCompletedTurn(get(), conversationId, streamingState.messageId);
+          // Nothing was fenced, so the turn is dead as soon as the client
+          // connection closes. Resolve it through the same path a confirmed
+          // deferred stop takes.
+          get().resolveDeferredStop(conversationId, streamingState.messageId, true, null);
         }
+      },
+
+      resolveDeferredStop: (conversationId: string, messageId: string, confirmed: boolean, runId: string | null) => {
+        const state = get();
+        const current = state.streamingConversations.get(conversationId);
+        // Only the turn that asked for this stop may be resolved by its reply,
+        // so a late answer cannot touch a newer turn's registration.
+        if (!current || current.messageId !== messageId) return;
+        if (!confirmed) {
+          set({ streamingConversations: new Map(state.streamingConversations).set(conversationId, {
+            ...current,
+            runId: runId ?? current.runId ?? null,
+            stopping: false,
+            stopError: 'Could not confirm Stop. The response is still active; try again.',
+          }) });
+          return;
+        }
+        // Abort the active stream (Dynamic Agent wrapper). With a fence armed the
+        // request stays open until the server admits the run, because aborting it
+        // would reject the fetch that carries the run id and the producer would
+        // keep running with no client. The adapter aborts itself once it cancels.
+        current.client.abort();
+        // Remove from streaming map
+        const newMap = new Map(state.streamingConversations);
+        newMap.delete(conversationId);
+        set({
+          streamingConversations: newMap,
+          isStreaming: newMap.size > 0,
+        });
+        // Mark the message as cancelled with interrupted status
+        const conv = state.conversations.find((c: Conversation) => c.id === conversationId);
+        const msg = conv?.messages.find((m: ChatMessage) => m.id === messageId);
+        if (msg && !msg.isFinal) {
+          // CRITICAL: Copy conversation-level streamEvents to the message for persistence.
+          // During streaming, events are collected at conversation.streamEvents. When we cancel,
+          // we must attach them to the message so historical messages render timelines correctly.
+          const turnStreamEvents = conv?.streamEvents || [];
+          if (!current.awaitingAdmission) state.appendToMessage(conversationId, messageId, "\n\n*Request cancelled*");
+          state.updateMessage(conversationId, messageId, {
+            isFinal: true,
+            turnStatus: current.awaitingAdmission ? "cancelled" : "interrupted",
+            streamEvents: turnStreamEvents.length > 0 ? turnStreamEvents : undefined,
+          });
+        }
+
+        if (ephemeral) return;
+        eventCountSinceLastSave.delete(conversationId);
+        saveCompletedTurn(get(), conversationId, messageId);
       },
 
       // ═══════════════════════════════════════════════════════════════

@@ -1338,7 +1338,13 @@ export function ChatPanel({
       loopState.hasError = true;
       loopState.errorMessage = message;
     },
-  }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage, isPlatformHelper]);
+
+    onDeferredStopResult(confirmed, runId) {
+      // A Stop pressed before admission is answered here. The store decides
+      // whether the reply still belongs to this turn before acting on it.
+      usePanelStore.getState().resolveDeferredStop(convId, assistantMsgId, confirmed, runId);
+    },
+  }; }, [agentId, addStreamEvent, updateMessage, setPendingUserInput, setFilesFetchKey, setTimelineTasks, setContextUsage, isPlatformHelper, usePanelStore]);
 
   /**
    * Finalize a stream loop — copies conversation-level streamEvents to the
@@ -1362,9 +1368,23 @@ export function ChatPanel({
       return;
     }
 
+    const current = usePanelStore.getState().streamingConversations.get(conversationId);
+    if (current && current.messageId !== assistantMsgId) return;
+    if (current?.stopError && current.runId && !state.serverCompleted && !state.hitlFormRequested) {
+      // No subscriber remains. Keep the warning and the exact run available for Stop.
+      updateMessage(conversationId, assistantMsgId, { error: state.errorMessage ?? current.stopError });
+      setConversationStreaming(conversationId, {
+        ...current, stopping: false, disconnected: true,
+        stopError: state.errorMessage || current.stopError,
+      });
+      return;
+    }
     if (!state.hitlFormRequested && !state.serverCompleted && !state.hasError) {
       state.hasError = true;
-      state.errorMessage = "The connection ended before the server confirmed completion.";
+      // A Stop the server never confirmed leaves its own error on the turn, so
+      // the message names the unconfirmed Stop instead of a dropped connection.
+      const pendingStopError = current?.stopError;
+      state.errorMessage = pendingStopError ?? "The connection ended before the server confirmed completion.";
     }
     const isFinal = !state.hitlFormRequested;
     const turnStatus: TurnStatus = state.serverCancelled ? "cancelled" : state.hitlFormRequested
@@ -1401,6 +1421,12 @@ export function ChatPanel({
     setConversationStreaming(conversationId, null);
   }, [updateMessage, setConversationStreaming, agentName, usePanelStore]);
 
+  // A failed recovery has no live reader. Keep Stop actionable while the
+  // existing status poll locates the *same* run and restores its subscription.
+  const disconnectedRunId = usePanelStore(state => {
+    const current = activeConversationId && state.streamingConversations.get(activeConversationId);
+    return current && current.disconnected ? current.runId : undefined;
+  });
   const recoveredRuns = useRef(new Map<string, string>());
   const discoveredRuns = useRef(new Map<string, string>());
   const recoveryRetries = useRef(new Map<string, { runId: string; attempts: number; after: number }>());
@@ -1409,7 +1435,7 @@ export function ChatPanel({
   const recoveryMessageFinal = conversation?.messages?.at(-1)?.isFinal;
   const recoveryTurnId = conversation?.messages?.at(-1)?.turnId;
   useEffect(() => {
-    if (isPlatformHelper || !activeConversationId || isLoadingMessages || isThisConversationStreaming || isAutonomousHistory) return;
+    if (isPlatformHelper || !activeConversationId || isLoadingMessages || (isThisConversationStreaming && !disconnectedRunId) || isAutonomousHistory) return;
     let disposed = false;
     let polling = false;
     let watchEngine = true;
@@ -1431,10 +1457,15 @@ export function ChatPanel({
             ? current : { conversationId: activeConversationId, harnessId: data.harness_id });
         }
         if (!watchEngine || typeof data.run_id !== "string" || !data.run_id || typeof data.turn_id !== "string" || !data.turn_id) return;
-        if (usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
+        const prior = usePanelStore.getState().streamingConversations.get(activeConversationId);
+        if (disconnectedRunId) {
+          if (!prior?.disconnected || prior.stopping || prior.runId !== disconnectedRunId ||
+              data.run_id !== disconnectedRunId || data.is_run_owner === false) return;
+        } else if (prior) return;
         // Maintenance runs (handoff/rewind) have no chat turn identity. They must
         // never replace an unfinished answer or confirm that earlier turn.
         let messages = usePanelStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
+        if (prior && !messages?.some(m => m.id === prior.messageId && m.turnId === data.turn_id)) return;
         if (!messages?.some(message => message.turnId === data.turn_id)) {
           discoveredRuns.current.set(activeConversationId, data.run_id);
           await usePanelStore.getState().loadMessagesFromServer(activeConversationId, { force: true });
@@ -1442,7 +1473,7 @@ export function ChatPanel({
           messages = usePanelStore.getState().conversations.find(c => c.id === activeConversationId)?.messages;
         }
         const last = messages?.findLast(message => message.turnId === data.turn_id);
-        if (!last || data.status === "waiting_for_input") return;
+        if (!last || (prior && last.id !== prior.messageId) || data.status === "waiting_for_input") return;
         const retry = recoveryRetries.current.get(activeConversationId);
         const retrying = retry?.runId === data.run_id;
         if (retrying && Date.now() < retry.after) return;
@@ -1450,7 +1481,7 @@ export function ChatPanel({
         if (recoveredRuns.current.get(activeConversationId) === data.run_id) return;
         // A popup and the full chat share this store. Only one subscriber rebuilds
         // the current turn; its command and checkpoints remain server-owned.
-        if (usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
+        if (usePanelStore.getState().streamingConversations.get(activeConversationId) !== prior) return;
         recoveredRuns.current.set(activeConversationId, data.run_id);
         const observeOnly = panelReadOnly || data.is_run_owner === false || discoveredRuns.current.get(activeConversationId) === data.run_id || last.id !== messages?.at(-1)?.id;
         // Periodic persistence omits an unfinished assistant placeholder. Rebuild
@@ -1465,14 +1496,17 @@ export function ChatPanel({
           ...(last.role === "user" && { timestamp: last.timestamp }) });
         setConversationStreaming(activeConversationId, { conversationId: activeConversationId, messageId: assistantId,
           client: { abort: () => adapter.abort() }, streamAdapter: adapter, readOnly: observeOnly,
-          stopping: data.cancellation_requested === true });
+          runId: data.run_id, stopError: prior?.stopError, stopping: !prior && data.cancellation_requested === true });
         try {
           await adapter.recoverRun(data.run_id, buildStreamCallbacks(activeConversationId, assistantId, state, new Map()), activeConversationId);
         } catch (error) {
           state.hasError = true;
           state.errorMessage = error instanceof Error ? error.message : "Run recovery failed";
         }
-        if (!state.serverCompleted && !state.hitlFormRequested) {
+        if (prior && !state.serverCompleted && !state.hitlFormRequested) {
+          // The failed recovery must not spin a new request on every render.
+          recoveredRuns.current.set(activeConversationId, data.run_id);
+        } else if (!state.serverCompleted && !state.hitlFormRequested) {
           recoveredRuns.current.delete(activeConversationId);
           const attempts = retrying ? retry.attempts + 1 : 1;
           recoveryRetries.current.set(activeConversationId, { runId: data.run_id, attempts,
@@ -1501,7 +1535,7 @@ export function ChatPanel({
       recoveryController.abort();
     };
   }, [activeConversationId, agentId, agentProtocol, isLoadingMessages, isThisConversationStreaming, isRemoteResponse,
-    isAutonomousHistory, panelReadOnly, recoveryMessageId, recoveryMessageRole, recoveryMessageFinal, recoveryTurnId, addMessage, clearStreamEvents, updateMessage, setConversationStreaming,
+    isAutonomousHistory, panelReadOnly, disconnectedRunId, recoveryMessageId, recoveryMessageRole, recoveryMessageFinal, recoveryTurnId, addMessage, clearStreamEvents, updateMessage, setConversationStreaming,
     buildStreamCallbacks, finalizeStreamLoop, isPlatformHelper, usePanelStore]);
 
   // A queued batch renders as separate user bubbles but is sent as one prompt,
@@ -1667,6 +1701,12 @@ export function ChatPanel({
     } catch (error) {
       if (!dispatched && !admissionIsCurrent()) {
         cancelPendingAdmission();
+        return;
+      }
+      const current = usePanelStore.getState().streamingConversations.get(convId);
+      if (current && current.messageId !== assistantMsgId) return;
+      if (current?.stopError && current.runId) {
+        finalizeStreamLoop(convId, assistantMsgId, loopState);
         return;
       }
       console.error("[DynamicAgent] Stream error:", error);
