@@ -1,3 +1,14 @@
+## 1.6.1 (2026-12-17)
+
+### Feat
+
+- **jira**: support request-scoped API token and email headers (#3639)
+
+### Fix
+
+- **rag**: hide restricted chunk existence in content lookups (#3650)
+- **rag**: bind chunk IDs separately from metadata filters (#3649)
+
 ## 1.6.0 (2026-12-16)
 
 ### Feat
