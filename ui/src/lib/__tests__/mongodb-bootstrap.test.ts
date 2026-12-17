@@ -13,6 +13,7 @@ const mockDropIndex = jest.fn();
 jest.mock('mongodb', () => ({
   MongoClient: jest.fn().mockImplementation(() => ({
     connect: mockConnect,
+    close: jest.fn(),
     db: () => ({
       collection: (name: string) => ({
         createIndexes: (indexes: IndexSpec[]) => mockCreateIndexes(name, indexes),
@@ -361,4 +362,23 @@ describe('individual recovery after a rejected batch', () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('users'), cleanupError);
   });
 
+});
+
+
+it('enforces uniqueness only on new keyed saves without deleting chat history on index failure', async () => {
+  mockCreateIndexes.mockImplementation(async name => {
+    if (name === 'messages') throw { code: 11000 };
+    return ['created'];
+  });
+  mockCreateIndex.mockImplementation(async (name, keys) => {
+    if (name === 'messages' && keys.message_id) throw { code: 11000 };
+    return 'created';
+  });
+  const api = await import('../mongodb');
+  await expect(api.connectToDatabase()).rejects.toMatchObject({ code: 11000 });
+  expect(mockCreateIndex).toHaveBeenCalledWith('messages', { conversation_id: 1, message_id: 1 }, {
+    name: 'unique_client_save', unique: true, partialFilterExpression: { client_save: true },
+  });
+  expect(mockDeleteMany).not.toHaveBeenCalled();
+  expect(mockAggregate).not.toHaveBeenCalled();
 });

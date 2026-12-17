@@ -19,8 +19,7 @@ import type { ConversationAccessLevel } from '@/lib/api-middleware';
 import { getCollection } from '@/lib/mongodb';
 import { requireConversationResourcePermission } from '@/lib/rbac/conversation-implicit-authz';
 import type { AddMessageRequest,Conversation,Message } from '@/types/mongodb';
-import { createHash } from 'node:crypto';
-import { ObjectId, type UpdateFilter } from 'mongodb';
+import type { UpdateFilter } from 'mongodb';
 import { NextRequest } from 'next/server';
 
 // GET /api/chat/conversations/[id]/messages
@@ -172,14 +171,10 @@ export const POST = withErrorHandler(async (
   // Upsert: update if message_id exists, insert otherwise.
   // $set updates content/metadata/events on every call (idempotent).
   // $setOnInsert sets immutable fields only on first insert.
-  // Existing rows keep their original ObjectIds. Concurrent first saves of a
-  // client message must contend on MongoDB's unique _id index, even across pods.
-  const insertId = body.message_id
-    ? new ObjectId(createHash('sha256').update(JSON.stringify([conversationId, body.message_id])).digest().subarray(0, 12))
-    : undefined;
+  // Keep row identity independent of the client key. A rewind followed by
+  // a re-save must allocate a fresh ObjectId so stale raw-ID writes miss it.
   const filter = { message_id: body.message_id, conversation_id: conversationId };
-  const turnId = body.metadata?.turn_id || `turn-${Date.now()}`;
-  const writeMessage = (retryId?: ObjectId) => {
+  const writeMessage = () => {
     const update: UpdateFilter<Message> = {
       $set: {
         content: body.content ?? '',
@@ -187,7 +182,7 @@ export const POST = withErrorHandler(async (
           // Source defaults to 'web' for backward compat; integrations (Slack
           // bot, scheduler) pass their own so stats can attribute per-surface.
           source: body.metadata?.source || 'web',
-          turn_id: turnId,
+          turn_id: body.metadata?.turn_id || `turn-${Date.now()}`,
           model: body.metadata?.model,
           latency_ms: body.metadata?.latency_ms,
           agent_name: agentName,
@@ -214,7 +209,7 @@ export const POST = withErrorHandler(async (
         updated_at: now,
       },
       $setOnInsert: {
-        ...(insertId && { _id: insertId }),
+        ...(body.message_id && { client_save: true }),
         message_id: body.message_id,
         conversation_id: conversationId,
         owner_id: ownerId,
@@ -226,18 +221,19 @@ export const POST = withErrorHandler(async (
         ...(senderImage && { sender_image: senderImage }),
       },
     };
-    return retryId
-      ? messages.updateOne({ ...filter, _id: retryId }, update)
-      : messages.updateOne(filter, update, { upsert: true });
+    return messages.updateOne(filter, update, { upsert: true });
   };
   const result = await writeMessage().catch(async (error: unknown) => {
-    if (!insertId || !(error instanceof Error) || !('code' in error) || error.code !== 11000) throw error;
-    // Only retry against the exact winner. Never upsert again or increment
-    // message counts twice after a concurrent insert.
-    const retry = await writeMessage(insertId);
-    if (!retry.matchedCount) throw error;
-    return retry;
+    if (!body.message_id || !(error instanceof Error) || !('code' in error) || error.code !== 11000) throw error;
+    // A concurrent insert won. Never replay this write against a replacement
+    // after a rewind, and never increment the conversation counter twice.
+    if (!('keyPattern' in error) || !error.keyPattern || typeof error.keyPattern !== 'object'
+      || !('conversation_id' in error.keyPattern) || !('message_id' in error.keyPattern)) throw error;
+    const winner = await messages.findOne({ ...filter, client_save: true });
+    if (!winner) throw new ApiError('Message changed during save', 409);
+    return successResponse(winner, 200);
   });
+  if (result instanceof Response) return result;
 
   // Only increment total_messages on new inserts (not updates)
   if (result.upsertedId) {

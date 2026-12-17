@@ -168,6 +168,7 @@ function asBearerToken(value: string): string {
 }
 
 async function resolveSourceCredential(
+  request: NextRequest,
   session: ResourceAuthzSession,
   source: MCPCredentialSource,
   server: MCPServerConfig,
@@ -207,6 +208,7 @@ async function resolveSourceCredential(
   if (source.kind === "provider_connection") {
     try {
       const exchanged = await resolveProviderConnectionCredential({
+        request,
         session,
         source,
         mcpServer: server,
@@ -333,6 +335,7 @@ export async function resolveMcpHeaderCredentials(input: {
 
   for (const source of input.server.credential_sources ?? []) {
     const resolved = await resolveSourceCredential(
+      input.request,
       input.session,
       source,
       input.server,
