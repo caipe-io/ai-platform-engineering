@@ -10,6 +10,7 @@ on:
     paths:
       - 'ai_platform_engineering/dynamic_agents/**'
       - 'ai_platform_engineering/llm_wrapper/**'
+      - 'ai_platform_engineering/telemetry/**'
   workflow_dispatch:
     inputs:
       tag_version:
@@ -56,6 +57,7 @@ jobs:
             dynamic_agents:
               - 'ai_platform_engineering/dynamic_agents/**'
               - 'ai_platform_engineering/llm_wrapper/**'
+              - 'ai_platform_engineering/telemetry/**'
 
       - name: Set Outputs
         id: set-outputs

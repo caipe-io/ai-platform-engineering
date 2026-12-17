@@ -10,6 +10,7 @@ on:
       - ai_platform_engineering/harness_engine/**
       - ai_platform_engineering/dynamic_agents/**
       - ai_platform_engineering/llm_wrapper/**
+      - ai_platform_engineering/telemetry/**
       - tests/test_harness_engine_installation.py
       - tests/test_harness_helm.py
       - tests/test_harness_release_workflow.py
@@ -23,6 +24,7 @@ on:
       - ai_platform_engineering/harness_engine/**
       - ai_platform_engineering/dynamic_agents/**
       - ai_platform_engineering/llm_wrapper/**
+      - ai_platform_engineering/telemetry/**
       - tests/test_harness_engine_installation.py
       - tests/test_harness_helm.py
       - tests/test_harness_release_workflow.py
