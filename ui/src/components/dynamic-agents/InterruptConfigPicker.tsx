@@ -80,7 +80,7 @@ function getToolOptions(
   namespace: string,
   allowedTools: Record<string, string[] | boolean>,
   builtinTools?: BuiltinToolsConfig,
-  probedTools?: Record<string, string[]>,
+  probedTools?: Record<string, string[] | null>,
 ): string[] {
   if (namespace === "builtin") {
     if (!builtinTools) return [];
@@ -111,32 +111,39 @@ export function InterruptConfigPicker({
 }: InterruptConfigPickerProps) {
   const [rows, setRows] = React.useState<InterruptRow[]>(() => configToRows(value));
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(new Set());
-  const [probedTools, setProbedTools] = React.useState<Record<string, string[]>>({});
+  const [probedTools, setProbedTools] = React.useState<Record<string, string[] | null>>({});
   const [probingServers, setProbingServers] = React.useState<Set<string>>(new Set());
+  const pendingProbes = React.useRef(new Set<string>());
 
   // Probe a single MCP server for its tools
   const probeServer = React.useCallback((serverId: string) => {
-    if (probedTools[serverId] || probingServers.has(serverId)) return;
+    if (probedTools[serverId] || pendingProbes.current.has(serverId)) return;
+    pendingProbes.current.add(serverId);
     setProbingServers((prev) => new Set(prev).add(serverId));
-    fetch(`/api/mcp-servers/probe?id=${serverId}`, { method: "POST" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.data?.tools) {
-          setProbedTools((prev) => ({
-            ...prev,
-            [serverId]: (data.data.tools as { name: string }[]).map((t) => t.name),
-          }));
-        }
+    fetch(`/api/mcp-servers/probe?id=${encodeURIComponent(serverId)}&list_only=true`, { method: "POST" })
+      .then((res) => {
+        if (!res.ok) throw new Error("Tool probe request failed");
+        return res.json();
       })
-      .catch(() => {})
+      .then((data) => {
+        if (data?.success !== true || data.data?.success !== true || !Array.isArray(data.data.tools)) {
+          throw new Error("Tool discovery failed");
+        }
+        const tools = (data.data.tools as { name: string }[]).map((tool) => tool.name);
+        setProbedTools((prev) => ({ ...prev, [serverId]: tools }));
+      })
+      .catch(() => {
+        setProbedTools((prev) => ({ ...prev, [serverId]: null }));
+      })
       .finally(() => {
+        pendingProbes.current.delete(serverId);
         setProbingServers((prev) => {
           const next = new Set(prev);
           next.delete(serverId);
           return next;
         });
       });
-  }, [probedTools, probingServers]);
+  }, [probedTools]);
 
   // On mount, probe any MCP servers that existing rows reference (deduplicated)
   React.useEffect(() => {
@@ -291,6 +298,8 @@ export function InterruptConfigPicker({
           const isExpanded = expandedRows.has(row.id);
           const stale = isStaleRow(row);
           const locked = isLockedRow(row);
+          const probing = probingServers.has(row.namespace);
+          const probeFailed = probedTools[row.namespace] === null;
           const toolOptions = getToolOptions(row.namespace, allowedTools, builtinTools, probedTools);
           // Filter out tools that already have a rule (one rule per namespace+tool)
           const usedTools = new Set(
@@ -352,7 +361,7 @@ export function InterruptConfigPicker({
                 </div>
 
                 {/* Tool dropdown */}
-                {row.namespace !== "builtin" && row.tool !== "*" && probingServers.has(row.namespace) ? (
+                {row.tool !== "*" && probing && !probeFailed ? (
                   <span className="h-8 rounded-md border bg-background px-2 text-xs font-mono min-w-[140px] flex-1 flex items-center text-muted-foreground">
                     Loading tools…
                   </span>
@@ -442,6 +451,23 @@ export function InterruptConfigPicker({
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>
+
+              {probeFailed && (
+                <div className="w-fit flex flex-wrap items-center gap-x-2 text-xs text-destructive">
+                  <span role="alert">Could not discover tools for {row.namespace}.</span>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 text-xs"
+                    aria-label={`Retry discovery for ${row.namespace}`}
+                    disabled={disabled || probing}
+                    onClick={() => probeServer(row.namespace)}
+                  >
+                    {probing ? "Retrying…" : "Retry"}
+                  </Button>
+                </div>
+              )}
 
               {/* Expanded: decision checkboxes */}
               {isExpanded && (
