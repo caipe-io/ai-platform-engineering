@@ -56,6 +56,7 @@ type RawInstallation = {
   enabled?: unknown;
   visible?: unknown;
   runtime_mount_path?: unknown;
+  public_app_alias?: unknown;
   runtime_origin_override?: unknown;
   access_overrides?: unknown;
   host_route_claims?: unknown;
@@ -210,6 +211,9 @@ export function loadConfiguredAgenticApps(
             ),
           }
         : {}),
+      ...(raw.public_app_alias !== undefined
+        ? { publicAppAlias: requiredAppId(raw.public_app_alias, `${path}.public_app_alias`) }
+        : {}),
       ...(raw.runtime_origin_override !== undefined
         ? {
             runtimeOriginOverride: requiredHttpOrigin(
@@ -294,6 +298,9 @@ export function loadConfiguredAgenticApps(
       throw new Error(
         `${path}: native package is not compiled into this image`,
       );
+    if (installation.publicAppAlias && (profile?.mode !== "iframe" || installation.hostRouteClaims?.length)) {
+      throw new Error(`${path}: public_app_alias requires an iframe app without host route claims`);
+    }
     for (const claim of installation.hostRouteClaims ?? []) {
       if (!manifest.ui.routes.some(route => route.path === claim) ||
           RESERVED_HOST_PATHS.some(root => claim === root || claim.startsWith(`${root}/`)))
@@ -375,6 +382,14 @@ export function loadConfiguredAgenticApps(
     }
   }
 
+  const aliases = new Set<string>(["embed", ...appIds]);
+  for (const { installation } of apps) {
+    const alias = installation.publicAppAlias;
+    if (!alias) continue;
+    if (aliases.has(alias)) throw new Error(`Conflicting public_app_alias "${alias}"`);
+    aliases.add(alias);
+  }
+
   const activeApps = apps.filter(app => app.installation.installed && app.installation.enabled);
   const claims = activeApps.flatMap(app => agenticAppHostPaths(app).map(path => ({ appId: app.installation.appId, path })));
   for (let index = 0; index < claims.length; index++) {
@@ -413,6 +428,12 @@ export function getConfiguredAgenticApp(
       (app) => app.installation.appId === appId,
     ) ?? null
   );
+}
+
+export function agenticAppIdForPublicSlug(slug: string): string {
+  return getAgenticAppRoutingSnapshot().find(({ installation }) =>
+    installation.installed && installation.enabled && installation.publicAppAlias === slug,
+  )?.installation.appId ?? slug;
 }
 
 function parseManifest(value: unknown, path: string): AgenticAppManifest {

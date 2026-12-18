@@ -41,10 +41,12 @@ type ShellState =
 
 export function AgenticAppShell({
   appId,
+  publicAppSlug = appId,
   path,
   hostRoute = false,
 }: {
   appId: string;
+  publicAppSlug?: string;
   path: string[];
   hostRoute?: boolean;
 }): React.ReactElement {
@@ -85,8 +87,8 @@ export function AgenticAppShell({
     agent: ResolvedChatAgent;
   } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const initialPublicPath = hostRoute ? `/${path.map(encodeURIComponent).join("/")}` : buildAgenticAppPublicPath(appId, path);
-  const roots = [...(state.status === "ready" ? state.app.hostPaths ?? [] : []), `/apps/${appId}`];
+  const initialPublicPath = hostRoute ? `/${path.map(encodeURIComponent).join("/")}` : buildAgenticAppPublicPath(publicAppSlug, path);
+  const roots = [...(state.status === "ready" ? state.app.hostPaths ?? [] : []), `/apps/${publicAppSlug}`];
   const publicPath = pathname && roots.some(root => ownsAppPath(root, pathname)) ? pathname : initialPublicPath;
   const [managedFrame, setManagedFrame] = useState<{ identity: string; appId: string; src: string } | null>(null);
   const latestHostQueryKeys = useRef<string[]>([]);
@@ -287,7 +289,7 @@ export function AgenticAppShell({
         // approved host-route navigation on the existing router path.
         if (queryBridge.current?.isConnected() && url.pathname === publicPath) return;
         if (message.history !== undefined && !["push", "replace"].includes(message.history)) { reply("invalid_route"); return; }
-        const roots = [...(app.hostPaths ?? []), `/apps/${appId}`];
+        const roots = [...(app.hostPaths ?? []), `/apps/${publicAppSlug}`];
         if (url.origin !== window.location.origin || !roots.some(root => ownsAppPath(root, url.pathname))) { reply("route_not_owned"); return; }
         const destination = retainHostQuery(url, new URL(window.location.href), assistantConversationQueryKeys(app.assistantOptions));
         if (queryBridge.current?.isConnected()) {
@@ -299,7 +301,7 @@ export function AgenticAppShell({
         return;
       }
       if (message.type === "caipe.agenticApp.breadcrumbs.v1") {
-        const roots = [...(app.hostPaths ?? []), `/apps/${appId}`];
+        const roots = [...(app.hostPaths ?? []), `/apps/${publicAppSlug}`];
         const items = parseFrameBreadcrumbs(message.breadcrumbs, roots);
         const route = message.route;
         if (!items || typeof route !== "string" || route.length > 2048 || !route.startsWith("/") || /[\\\u0000-\u0020]/.test(route) || !roots.some(root => ownsAppPath(root, route))) { reply("invalid_breadcrumbs"); return; }
@@ -339,7 +341,7 @@ export function AgenticAppShell({
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [appId, assistantConfigured, assistantAgent, assistantOpen, publicPath, router, state, session, hostBuild, feedbackEnabled]);
+  }, [appId, assistantConfigured, assistantAgent, assistantOpen, publicAppSlug, publicPath, router, state, session, hostBuild, feedbackEnabled]);
 
   useEffect(() => {
     const target = iframeRef.current?.contentWindow;
@@ -383,6 +385,9 @@ export function AgenticAppShell({
 
   const runtimeSearch = new URLSearchParams(search);
   for (const key of assistantConversationQueryKeys(state.app.assistantOptions)) runtimeSearch.delete(key);
+  // This hint only selects an app view. Authentication and the iframe runtime stay bound to appId.
+  runtimeSearch.delete("__grid_app_alias");
+  if (publicAppSlug !== appId) runtimeSearch.set("__grid_app_alias", publicAppSlug);
   const query = runtimeSearch.toString();
   const requestedRuntimePath = `${buildAgenticAppPublicPath(appId, path)}${query ? `?${query}` : ""}${hash}`;
   if (hostRoute && !(state.app.hostPaths ?? []).some(root => ownsAppPath(root, publicPath))) return <></>;
