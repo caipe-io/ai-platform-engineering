@@ -63,11 +63,11 @@ release alias. Keep existing variant suffixes alongside this setting.
 
 Prebuild artifacts let you test Docker images or Helm charts from a PR before it merges, without waiting for an official tag.
 
-1. Create a branch called `prebuild/*`, for example `prebuild/feat/add-feature-a`.
+1. In the base repository, create a branch called `prebuild/*`, for example `prebuild/feat/add-feature-a`.
 2. Open a PR from the prebuild branch to the intended target branch.
-3. Each `prebuild-*.yml` workflow triggers directly off that PR and publishes only the component(s) whose paths changed, tagged `<latest-stable-tag>-<branch>-<N>` — for example `1.1.0-feat-add-feature-a-3`, where `1.1.0` is the latest stable release and `3` is the commit count on the branch.
-4. Each new commit increments `N` and publishes a new tag.
-5. `prebuild-image-cleanup.yml` deletes every tag for that branch once the PR merges or closes.
+3. The UI uses `pr-<number>-<12-hex-sha>`. Each other publishing workflow triggers directly off that PR and publishes only the component(s) whose paths changed, tagged `<latest-stable-tag>-<branch>-<N>` — for example `1.1.0-feat-add-feature-a-3`, where `1.1.0` is the latest stable release and `3` is the commit count on the branch.
+4. New commits update the SHA or increment `N`.
+5. On close or merge, `prebuild-image-cleanup.yml` targets versions exclusive to that prebuild. It preserves mixed tags and shared image manifests. Fork PRs and label removal do not trigger cleanup.
 
 ## Release Candidate & Hotfix Flow
 

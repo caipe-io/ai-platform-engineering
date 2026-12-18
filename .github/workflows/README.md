@@ -202,6 +202,6 @@ uv run --no-project --with pytest==9.1.1 pytest -q tests/test_release_blog_links
 See the [scoped policy and administrator rollout](../actions-policies/README.md).
 The policy JSON requires administrator application; merging it does not change repository settings.
 
-## Image/chart cleanup security proposal
+## Image and chart cleanup
 
-See the [saved proposal and validation limits](cleanup-security.md).
+See the [prebuild cleanup safeguards](cleanup-security.md).
