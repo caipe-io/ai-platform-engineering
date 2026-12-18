@@ -81,7 +81,8 @@ def test_pr_checks(case: str, expected: bool) -> None:
       console.log(JSON.stringify(run));
     });
     """
-    assert json.loads(subprocess.check_output(["node", "-e", script, case])) is expected
+    output = subprocess.check_output(["node", "-e", script, case])
+    assert json.loads(output) is expected
 
 
 @pytest.mark.parametrize("case", ["valid", "extra", "missing", "traversal", "link", "large", "version"])
@@ -141,5 +142,6 @@ def test_publish(tmp_path: Path, case: str) -> None:
     assert git("rev-parse", branch) == candidate
     other = git("commit-tree", tree, "-p", head, "-m", "concurrent")
     git("update-ref", branch, other)
-    assert subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env).returncode != 0
+    rejected = subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env)
+    assert rejected.returncode != 0
     assert git("rev-parse", branch) == other
