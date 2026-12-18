@@ -2,14 +2,27 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncIterator
+from importlib import import_module
+from importlib.util import find_spec
+from unittest.mock import AsyncMock
 
 import mongomock
 import pytest
 from fastapi.testclient import TestClient
 
-from harness_engine.adapters.deep_agents import DeepAgentsSessionManager
+from harness_engine.adapters.deep_agents import DeepAgentsAdapter, DeepAgentsSessionManager
+from harness_engine.config import Settings
 from harness_engine.main import create_app
-from harness_engine.models import CanonicalEventDraft, CapabilityLevel, CapabilityResult, RunContext, TurnOutcome
+from harness_engine.models import (
+    AgentBlueprint,
+    AgentRecord,
+    AgentVersion,
+    CanonicalEventDraft,
+    CapabilityLevel,
+    CapabilityResult,
+    RunContext,
+    TurnOutcome,
+)
 from harness_engine.repository import InMemoryRunRepository, MongoRunRepository
 from harness_engine.sessions import ProviderSessionContext
 from tests.conftest import FakeHarnessAdapter, auth_headers, blueprint
@@ -55,6 +68,109 @@ def wait_for_run(client: TestClient, run_id: str) -> dict:
             return run
         time.sleep(0.01)
     raise AssertionError("Run did not terminate")
+
+
+@pytest.mark.skipif(find_spec("dynamic_agents") is None, reason="Requires the deep-agents extra")
+@pytest.mark.parametrize("durable", [False, True])
+def test_seed_refresh_applies_only_to_new_unpinned_chats(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, durable: bool
+) -> None:
+    models = import_module("dynamic_agents.models")
+    agent = models.DynamicAgentConfig(
+        _id="agent-example",
+        name="Example",
+        owner_id="system",
+        config_driven=True,
+        system_prompt="Look up a request.",
+        allowed_tools={"example": ["lookup"]},
+        model={"id": "example-model", "provider": "example"},
+    )
+    mongo = mongomock.MongoClient(tz_aware=True)
+    monkeypatch.setattr("harness_engine.repository.MongoClient", lambda *args, **kwargs: mongo)
+    repository = MongoRunRepository("mongodb://example.test", "example", 3600) if durable else InMemoryRunRepository()
+    adapter = DeepAgentsAdapter()
+    monkeypatch.setattr(adapter.runtime, "initialize", AsyncMock())
+    monkeypatch.setattr(adapter.runtime.mongo, "get_agent", lambda agent_id: agent)
+    calls: list[RunContext] = []
+
+    async def execute(context: RunContext) -> AsyncIterator[TurnOutcome]:
+        calls.append(context)
+        yield TurnOutcome(status="completed")
+
+    monkeypatch.setattr(adapter.runtime, "execute", execute)
+    settings.deep_agents_enabled = True
+    app = create_app(settings=settings, repository=repository, adapters=[adapter])
+    headers = {**auth_headers(), "X-Harness-Caller-Token": "example"}
+
+    with TestClient(app) as client:
+
+        def start(conversation: str, version: int | None = None) -> RunContext:
+            response = client.post(
+                "/api/v1/runs",
+                headers=headers,
+                json={"agent_id": agent.id, "conversation_id": conversation, "agent_version": version, "message": "hello"},
+            )
+            assert response.status_code == 202, response.text
+            assert wait_for_run(client, response.json()["data"]["run_id"])["status"] == "completed"
+            return calls[-1]
+
+        save = repository.save_agent
+
+        async def concurrent_save(
+            draft: AgentBlueprint,
+            fingerprint: str,
+            catalog: str,
+            revision: int | None,
+        ) -> tuple[AgentRecord, AgentVersion]:
+            # A second replica commits the identical seed between the read and the write.
+            await save(draft, fingerprint, catalog, revision)
+            return await save(draft, fingerprint, catalog, revision)
+
+        with monkeypatch.context() as race:
+            race.setattr(repository, "save_agent", concurrent_save)
+            assert start("original").binding.agent_version == 1
+            agent.system_prompt = "Collect the request form first."
+            agent.allowed_tools = {"example": ["lookup", "submit"]}
+            updated = start("new")
+        assert updated.prompt.system == agent.system_prompt
+        assert updated.blueprint.harness.options["runtime"]["allowed_tools"] == agent.allowed_tools
+        assert updated.binding.agent_version == 2
+        assert start("unchanged").binding.agent_version == 2
+        assert start("original").prompt.system == "Look up a request."
+        assert start("explicit", 1).binding.agent_version == 1
+
+        agent.allowed_tools = {"example": ["lookup"]}
+        restricted = start("restricted")
+        assert restricted.binding.agent_version == 3
+        assert restricted.blueprint.harness.options["runtime"]["allowed_tools"] == agent.allowed_tools
+
+        # A model-only seed change preserves the operator's Engine limits and approval policy.
+        draft = restricted.blueprint.model_dump(mode="json")
+        draft["limits"]["max_tool_calls"] = 5
+        draft["tools"]["approval_policy"] = "always"
+        published = client.put(
+            f"/api/v1/agents/{agent.id}", headers=headers, json={"blueprint": draft, "expected_revision": 3}
+        )
+        assert published.status_code == 200
+        agent.model = agent.model.model_copy(update={"id": "updated-model"})
+        refreshed = start("model-update").blueprint
+        assert refreshed.model.id == refreshed.harness.options["runtime"]["model"]["id"] == "updated-model"
+        assert refreshed.limits.max_tool_calls == 5
+        assert refreshed.tools.approval_policy == "always"
+        assert refreshed.harness.options["runtime"]["allowed_tools"] == agent.allowed_tools
+
+        agent.enabled = False
+        rejected = client.post(
+            "/api/v1/runs", headers=headers, json={"agent_id": agent.id, "conversation_id": "disabled", "message": "hello"}
+        )
+        assert rejected.status_code == 409
+        agent.enabled = True
+        agent.system_prompt = "Unpublished edit"
+        agent.execution_harness_id = "dynamic_agents"
+        assert start("published").binding.agent_version == 5
+        agent.execution_harness_id = None
+        agent.config_driven = False
+        assert start("manual").binding.agent_version == 5
 
 
 @pytest.mark.parametrize("durable", [False, True])

@@ -62,27 +62,31 @@ class DeepAgentsRuntime:
         config = DynamicAgentConfigBase.model_validate(_strip_nulls(options["runtime"]))
         return {"runtime": config.model_dump(mode="json")}
 
-    async def snapshot(self, agent_id: str) -> AgentBlueprint:
+    async def snapshot(self, agent_id: str, *, previous: AgentBlueprint | None = None) -> AgentBlueprint | None:
         await self.initialize()
         agent = await asyncio.to_thread(self.mongo.get_agent, agent_id)
         if agent is None or not agent.enabled:
             raise ValueError("Deep Agents configuration is unavailable")
+        # Builder-managed agents publish versions explicitly through the BFF.
+        if previous is not None and (not agent.config_driven or agent.execution_harness_id):
+            return None
         config = {
             key: value
             for key, value in agent.model_dump(mode="json").items()
             if key in DynamicAgentConfigBase.model_fields
         }
-        return AgentBlueprint.model_validate(
-            {
-                "id": agent.id,
-                "name": agent.name,
-                "description": agent.description or "",
-                "harness": {"id": "dynamic_agents", "profile_id": "existing", "options": {"runtime": config}},
-                "prompt": {"system": agent.system_prompt},
-                "model": {"policy": "configured", "id": agent.model.id, "provider": agent.model.provider},
-                "delegation": {"agents": [child.agent_id for child in agent.subagents]},
-            }
+        # Keep Engine-owned limits, approval policy and session settings across reseeds.
+        draft = previous.model_dump() if previous is not None else {}
+        draft.update(
+            id=agent.id,
+            name=agent.name,
+            description=agent.description or "",
+            harness={"id": "dynamic_agents", "profile_id": "existing", "options": {"runtime": config}},
+            model={"policy": "configured", "id": agent.model.id, "provider": agent.model.provider},
         )
+        draft.setdefault("prompt", {})["system"] = agent.system_prompt
+        draft.setdefault("delegation", {})["agents"] = [child.agent_id for child in agent.subagents]
+        return AgentBlueprint.model_validate(draft)
 
     async def cancel_run(self, run_id: str) -> bool:
         runtime = self.active.get(run_id)
