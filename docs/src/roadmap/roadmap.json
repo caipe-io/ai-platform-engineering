@@ -63,6 +63,34 @@
         ]
       },
       {
+        "id": "model-budgets",
+        "issue": 2537,
+        "title": "Set spending limits for AI agents",
+        "status": "In development",
+        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
+        "details": [
+          "Administrators can already save and test model connections. The planned work builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
+        ],
+        "links": [
+          {
+            "label": "Saved model connections",
+            "href": "/releases/release-1-4-0#easier-setup-model-connections-and-skills"
+          },
+          {
+            "label": "LiteLLM key mode",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/3463"
+          },
+          {
+            "label": "Per-agent budget tracking",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
+          },
+          {
+            "label": "Model fallback",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
+          }
+        ]
+      },
+      {
         "id": "answer-quality",
         "issue": 2538,
         "title": "Check the quality of answers",
@@ -120,7 +148,7 @@
         ],
         "links": [
           {
-            "label": "Per-agent budget work",
+            "label": "Per-agent budget work in 1.7.0",
             "href": "#model-budgets"
           }
         ]
@@ -220,34 +248,6 @@
   {
     "release": "No release target",
     "items": [
-      {
-        "id": "model-budgets",
-        "issue": 2537,
-        "title": "Set spending limits for AI agents",
-        "status": "In development",
-        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
-        "details": [
-          "Administrators can already save and test model connections. The planned work builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
-        ],
-        "links": [
-          {
-            "label": "Saved model connections",
-            "href": "/releases/release-1-4-0#easier-setup-model-connections-and-skills"
-          },
-          {
-            "label": "LiteLLM key mode",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/3463"
-          },
-          {
-            "label": "Per-agent budget tracking",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
-          },
-          {
-            "label": "Model fallback",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
-          }
-        ]
-      },
       {
         "id": "autonomous-scheduling",
         "issue": 2832,
