@@ -1,5 +1,3 @@
-// assisted-by Cursor Claude:claude-opus-4-7
-//
 // Persistence for the "Onboarding Default Selection" cards on the Slack
 // and Webex admin panels.
 //

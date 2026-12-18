@@ -956,7 +956,7 @@ spec:
 
 - **[Connect an agent to MCP](./creating-an-agent.md)** - Use your MCP server in an agent
 - **[Add Evaluations](../evaluations/index.md)** - Test MCP server quality
-- **[Deploy to Production](../installation/index.md)** - Deploy with Kubernetes
+- **[Deploy with Helm](../getting-started/helm/setup.md)** - Deploy with Kubernetes
 
 ## Resources
 

@@ -434,7 +434,7 @@ function QuickStartSection() {
         </div>
 
         <div style={{marginTop: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap'}}>
-          <Link className={styles.heroPrimary} to="/docs/installation">
+          <Link className={styles.heroPrimary} to="/docs/getting-started/helm/setup">
             Full Install Guide →
           </Link>
           <Link className={styles.heroSecondaryDark} to="/docs/getting-started/quick-start">

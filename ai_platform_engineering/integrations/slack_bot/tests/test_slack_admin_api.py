@@ -12,6 +12,7 @@ from ai_platform_engineering.integrations.slack_bot.utils.config_models import (
     Config,
     EmojiEscalation,
     EscalationConfig,
+    ExecutionIdentity,
     OverthinkConfig,
     UsersConfig,
     VictorOpsEscalation,
@@ -24,12 +25,12 @@ from ai_platform_engineering.integrations.slack_bot.utils.slack_admin_api import
 
 class _RoutesCollection:
     def __init__(self) -> None:
-        self.update_calls: list[tuple[dict[str, object], dict[str, object], bool]] = []
+        self.update_calls: list[tuple[dict[str, object], Any, bool]] = []
 
     def update_one(
         self,
         filter_query: dict[str, object],
-        update: dict[str, object],
+        update: dict[str, object] | list[dict[str, object]],
         upsert: bool = False,
     ) -> None:
         self.update_calls.append((filter_query, update, upsert))
@@ -316,6 +317,11 @@ def test_sync_from_config_upserts_routes_writes_openfga_and_invalidates_cache() 
     # The static YAML config predates execution_identity, so an import must
     # persist the default "User" identity rather than leaving it unset.
     assert routes.update_calls[0][1]["$set"]["execution_identity"] == {"mode": "obo_user"}
+    assert routes.update_calls[0][1]["$set"]["suggestion_revision"]
+    assert routes.update_calls[0][1]["$unset"] == {
+        "feedback_suggestions": "",
+        "channel_instructions": "",
+    }
 
 
 def test_sync_from_config_defaults_execution_identity_to_user() -> None:
@@ -344,3 +350,27 @@ def test_sync_from_config_defaults_execution_identity_to_user() -> None:
     # Persisted doc carries it explicitly.
     service.sync_from_config(workspace_id="CAIPE", dry_run=False)
     assert routes.update_calls[0][1]["$set"]["execution_identity"] == {"mode": "obo_user"}
+
+
+def test_sync_from_config_preserves_feedback_only_for_the_same_active_service_account() -> None:
+    routes = _RoutesCollection()
+    service = SlackBotAdminService(
+        config=Config(channels={"CEXAMPLE": ChannelConfig(name="#example", agents=[AgentBinding(
+            agent_id="example-agent",
+            execution_identity=ExecutionIdentity(mode="service_account", service_account_sub="example-account"),
+        )])}),
+        resolver=_Resolver(),
+        collection_factory=lambda _name: routes,
+        openfga_writer=lambda _tuple_key: None,
+    )
+
+    service.sync_from_config(workspace_id="example", dry_run=False)
+
+    set_fields = routes.update_calls[0][1][0]["$set"]
+    same_account = {"$and": [
+        {"$eq": ["$status", "active"]},
+        {"$eq": ["$execution_identity.mode", "service_account"]},
+        {"$eq": ["$execution_identity.service_account_sub", {"$literal": "example-account"}]},
+    ]}
+    assert set_fields["feedback_suggestions"] == {"$cond": [same_account, "$feedback_suggestions", "$$REMOVE"]}
+    assert set_fields["channel_instructions"] == {"$cond": [same_account, "$channel_instructions", "$$REMOVE"]}

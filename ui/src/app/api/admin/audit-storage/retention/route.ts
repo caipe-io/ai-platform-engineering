@@ -1,4 +1,3 @@
-// assisted-by claude code claude-sonnet-4-6
 import { ApiError, requireRbacPermission, withErrorHandler } from "@/lib/api-middleware";
 import { authOptions } from "@/lib/auth-config";
 import { getServerSession } from "next-auth";

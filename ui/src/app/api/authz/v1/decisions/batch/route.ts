@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // POST /api/authz/v1/decisions/batch — batch decision: one subject + action
 // across a list of resource ids. Returns one Decision per id. Used for
 // list-filtering (accessible agents, datasources, workflow configs, …).

@@ -1,0 +1,13 @@
+.authors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.author {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}

@@ -2,13 +2,15 @@
 sidebar_position: 6
 ---
 
-# CI/CD and Releases
+# CI/CD and Release Artifacts
 
-This page is the map for the repo's CI/CD flow: prebuild artifacts, the `canary` main tag, RC/hotfix tags, and final releases.
+Use this reference to understand CI triggers, artifact tags, and what each workflow publishes. For the maintainer procedure, see [Cutting a Release](../repo-ops/releases.md).
 
 ## The Release Ladder
 
-Every image and Helm chart carries the same tag, so you can tell how stable a build is just by looking at it. RCs and hotfixes both graduate into a final release using the same steps — see [Final Release Flow](#final-release-flow) below.
+<a id="tagging-convention"></a>
+
+Images and charts follow the same promotion stages. The tag identifies the stage and whether the artifact is fixed or replaced by later builds.
 
 | Tag | Stage | Created from | Meaning |
 | --- | --- | --- | --- |
@@ -25,6 +27,10 @@ Chart version and image tag always match — with one exception. Helm requires a
 | --- | --- | --- |
 | Docker images | all release and prebuild flows | `ghcr.io/caipe-io/<image>` |
 | Helm charts | all release and prebuild flows | `ghcr.io/caipe-io/charts` |
+
+The UI uses `caipe-ui`, Dynamic Agents uses `caipe-dynamic-agents`, and bundled
+MCP servers use the `mcp-<name>` image family. Each Helm component's values
+identify its registry, repository, and tag.
 
 ## PR Flow
 
@@ -65,50 +71,17 @@ Prebuild artifacts let you test Docker images or Helm charts from a PR before it
 
 ## Release Candidate & Hotfix Flow
 
-Use a `release/x.y.z` branch to prepare a new release, or `release/x.y.z-hotfix` to patch an already-released version — the flow is identical either way:
-
-1. Create or update the branch.
-2. Open PRs targeting it and merge them.
-3. `auto-tag.yml` creates `x.y.z-rc.N` (or `x.y.z-hotfix.N`) on every push to the branch.
-4. The tag push triggers Docker and Helm CI for every component.
-5. Test the published artifacts from GHCR.
-
-When ready to publish, run the final release flow below with the intended final semver tag.
-
-To build an RC on demand, use the prerelease workflow:
-
-```bash
-gh workflow run release-prerelease.yml -f release_branch=release/1.4.0
-```
-
-RC builds publish image and chart artifacts, then `release-finalize.yml` creates a
-GitHub **Pre-release** after every required tag-push build succeeds at the tag's
-exact commit. RC notes show changes since the previous reachable RC in the same
-series (or the preceding reachable stable tag for the first RC), a full comparison
-against that stable tag, and exact Helm/image installation commands. RCs require
-no release blog and never update `CHANGELOG.md` or the `latest` image alias.
-Hotfix test tags, canary, and dev builds remain artifacts only.
-Manual promotion must run from `main` (`--ref main`); other dispatch refs are
-rejected before release credentials or version files are touched. Hotfix branch
-merge-backs skip stable preparation and automatic promotion. Older-series stable
-maintenance releases are currently unsupported; merge the tested fix into main
-and select a stable version newer than the latest stable tag.
-Retain RC Git tags after a stable release so their original commits remain
-available from the Tags tab.
+Versioned builds from release branches are candidates. RC tags publish a GitHub
+pre-release once every required artifact build succeeds at the tagged commit.
+Hotfix test tags publish artifacts only. Neither channel changes the stable
+changelog or moves the image `latest` alias.
 
 ## Final Release Flow
 
-Final releases use plain `x.y.z` tags and are always cut manually:
-
-1. Open a PR from `release/x.y.z` to `main`. `pr-version-bump.yml` detects the release merge and commits the final version files and changelog onto that PR branch.
-2. Merge the release PR to `main`. `auto-tag.yml` detects the merge and dispatches `release-manual.yml`.
-3. `release-manual.yml` validates the stable version — a plain `x.y.z` strictly greater than the latest stable tag — then creates the final tag, pushes it, and creates a draft GitHub Release. The same workflow accepts increasing RC/hotfix inputs for candidate builds; RC publication follows the separate pre-release policy above.
-4. The tag triggers Docker and Helm CI for every component; each notifies `release-finalize.yml` on completion.
-5. `release-finalize.yml` publishes the draft once all required workflows pass, then dispatches post-release security scanning and sanity tests. It retains existing RC Git tags.
-
-If a required workflow fails, the stable release stays a draft with a failure note
-for investigation. Stable publication also waits for the canonical release-blog
-URL to become reachable; RC publication does not depend on a blog.
+Stable promotion runs from `main` and creates a draft release. The finalizer
+publishes it after required builds pass and the canonical release notes are
+reachable. [Cutting a Release](../repo-ops/releases.md) covers the release branch,
+candidate validation, manual promotion, and hotfix merge-back steps.
 
 ## Changelog Policy
 
@@ -127,6 +100,24 @@ URL to become reachable; RC publication does not depend on a blog.
 
 ## Useful Workflow Reference
 
+### Build and quality checks
+
+<a id="build--test"></a>
+<a id="quality-gates"></a>
+
+| Workflow | What it covers |
+| --- | --- |
+| [`ci-mcp-servers.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/ci-mcp-servers.yml) | MCP server checks and image builds |
+| [`caipe-ui-tests.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/caipe-ui-tests.yml) | UI unit tests and mocked RBAC browser flows |
+| [`helm-chart-test.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/helm-chart-test.yml) | Helm lint and manifest rendering checks across chart configurations |
+| [`docs-build-check.yml`](https://github.com/caipe-io/ai-platform-engineering/blob/main/.github/workflows/docs-build-check.yml) | Documentation build on PRs that change docs |
+
+See [CI infrastructure](./advanced/ci-infrastructure.md) for the component build, scan, and artifact pipeline details.
+
+### Release and artifact workflows
+
+<a id="release"></a>
+
 | Workflow or action | Responsibility |
 | --- | --- |
 | `.github/workflows/pr-version-bump.yml` | PR labels, branch freshness checks, release/*→main version preparation |
@@ -143,6 +134,14 @@ URL to become reachable; RC publication does not depend on a blog.
 | `.github/actions/update-version-files/action.yml` | Sets version + appVersion + local dependency refs across pyproject, lockfile, and every chart |
 | `.github/actions/determine-release-tag/action.yml` | Resolves the tag used by image and chart CI workflows (`canary`, a pushed tag, or a manual input) |
 | `.github/actions/prepare-release/action.yml` | Updates final release files and generates changelog |
+| `.github/workflows/docs-release.yml` | Generates release docs for a stable version on manual dispatch |
+| `.github/workflows/docs-snapshot.yml` | Registers a published docs version |
+| `.github/workflows/publish-gh-pages.yml` | Builds and deploys the docs site |
+
+## Running a workflow manually
+
+Use **Actions → Run workflow** for workflows that support `workflow_dispatch`.
+The [GitHub Actions guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) covers UI and CLI dispatch. Use the release runbook for the required branch and inputs for publication.
 
 ## Troubleshooting
 

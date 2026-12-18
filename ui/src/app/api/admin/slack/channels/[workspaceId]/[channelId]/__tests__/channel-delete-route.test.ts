@@ -22,6 +22,7 @@ const mockDeleteExactOpenFgaTuples = jest.fn();
 const mockDeleteSlackChannelAgentRoutes = jest.fn();
 const mockDeleteSlackChannelGrants = jest.fn();
 const mockGetCollection = jest.fn();
+const mockReloadSlackSuggestionRoute = jest.fn();
 
 jest.mock("@/lib/rbac/openfga", () => ({
   readOpenFgaTuples: (...args: unknown[]) => mockReadOpenFgaTuples(...args),
@@ -40,6 +41,9 @@ jest.mock("@/lib/rbac/slack-channel-route-store", () => ({
 
 jest.mock("@/lib/mongodb", () => ({
   getCollection: (...args: unknown[]) => mockGetCollection(...args),
+}));
+jest.mock("@/lib/slack-suggestion-route.server", () => ({
+  reloadSlackSuggestionRoute: (...args: unknown[]) => mockReloadSlackSuggestionRoute(...args),
 }));
 
 // Auth wrapper: pass through to the handler (authorization is exercised
@@ -134,11 +138,13 @@ describe("DELETE channel", () => {
     expect(deleteMany).not.toHaveBeenCalled();
     expect(mockDeleteSlackChannelAgentRoutes).not.toHaveBeenCalled();
     expect(mockDeleteSlackChannelGrants).not.toHaveBeenCalled();
+    expect(mockReloadSlackSuggestionRoute).not.toHaveBeenCalled();
   });
 
   it("purges Mongo metadata (mappings, routes, grants) after a successful OpenFGA delete", async () => {
     const deleteMany = jest.fn(async () => ({ deletedCount: 1 }));
     mockGetCollection.mockResolvedValue({ deleteMany });
+    mockDeleteSlackChannelAgentRoutes.mockResolvedValue(1);
 
     const res = await DELETE(req(), ctx());
     const body = await res.json();
@@ -147,6 +153,7 @@ describe("DELETE channel", () => {
     expect(deleteMany).toHaveBeenCalled(); // channel_team_mappings purge
     expect(mockDeleteSlackChannelAgentRoutes).toHaveBeenCalledWith(WS, CH);
     expect(mockDeleteSlackChannelGrants).toHaveBeenCalledWith(WS, CH);
+    expect(mockReloadSlackSuggestionRoute).toHaveBeenCalledWith(WS, CH);
     expect(body.data.deleted.channel_id).toBe(CH);
   });
 });

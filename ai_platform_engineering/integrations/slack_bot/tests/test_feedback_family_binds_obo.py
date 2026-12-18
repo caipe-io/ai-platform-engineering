@@ -56,7 +56,7 @@ def _load_slack_app(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.syspath_prepend(str(_APP_DIR))
     app_module = load_handler_module("actions")
 
-    monkeypatch.setattr(app_module, "submit_feedback_score", MagicMock(return_value=True))
+    monkeypatch.setattr(app_module, "submit_feedback_score", MagicMock(return_value=app_module.FeedbackResult(saved=True)))
     monkeypatch.setattr(app_module, "_resolve_conversation_id", MagicMock(return_value="conv-123"))
     return app_module
 

@@ -6,6 +6,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/caipe-io/ai-platform-engineering?logo=github&label=Stars)](https://github.com/caipe-io/ai-platform-engineering/stargazers)
 [![Join the CAIPE Slack channel](https://img.shields.io/badge/Slack-CAIPE-4A154B?logo=slack)](https://cloud-native.slack.com/archives/C08N0AKR52S)
 [![OpenSSF Baseline Level 1](https://www.bestpractices.dev/projects/16518/baseline)](https://www.bestpractices.dev/en/projects/16518/baseline-1)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering?ref=badge_shield)
 
 ## What is CAIPE?
 
@@ -17,7 +18,10 @@
 
 * **Every Monday**
   * 🕕 19:00–20:00 CET | 🕔 18:00–19:00 GMT (London) | 🕘 10:00–11:00 PST
-* 🔗 [LFX Zoom meeting invite](https://app.lfx.dev/meetings/98086663485) | 📅 [Public CAIPE Community calendar](https://app.lfx.dev/projects/caipe/calendar) | 📥 [.ics Download](https://github.com/caipe-io/ai-platform-engineering/raw/main/docs/docs/community/caipe-community-meeting.ics)
+
+- [CAIPE Community Zoom meeting invite](https://app.lfx.dev/meetings/98086663485)
+- [Public CAIPE calendar](https://app.lfx.dev/projects/caipe/calendar)
+  Register to get future invites.
 
 ## Code of Conduct
 
@@ -63,3 +67,6 @@ Licensed under the [Apache-2.0 License](LICENSE).
 ---
 
 *Made with ❤️ by the [CAIPE contributors](https://caipe.io/community)*
+
+
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2Fcaipe-io%2Fai-platform-engineering?ref=badge_large)

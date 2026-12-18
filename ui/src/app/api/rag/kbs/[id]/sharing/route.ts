@@ -239,11 +239,9 @@ function getRagServerUrl(): string {
 }
 
 /**
- * Read the persisted owner team + creator from the datasource config (the
- * source of truth — see spec 2026-06-03, US5). A data_source is 1:1 with its
- * knowledge_base (same id), so we look up the datasource by `kbId` from the
- * RAG server's `/v1/datasources` list. Returns nulls when the config is
- * unavailable or carries no ownership (pre-migration datasources).
+ * Ownership lives in the RAG data source configuration. Each KB shares its
+ * ID with its data source. Return nulls when the configuration is missing
+ * or has no ownership fields.
  */
 interface DatasourceConfigSnapshot {
   ownerTeamSlug: string | null;

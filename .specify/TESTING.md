@@ -2,7 +2,13 @@
 
 ## Philosophy
 
-Tests are derived from specifications, not written after implementation. Every acceptance criterion in a `spec.md` becomes an automated test scenario. The `quickstart.md` in each feature spec captures the key validation scenarios that gate release.
+Map each acceptance criterion to a test scenario. Exercise the actual
+implementation and check an observable result. A single scenario can cover
+multiple criteria. Avoid duplicating production logic inside a test or
+asserting only on values supplied by its mocks.
+
+Paths to planning files below are relative to the active
+`docs/docs/specs/<YYYY-MM-DD-feature-name>/` directory.
 
 Quality gates are enforced by CI and must pass before any PR merges.
 
@@ -12,10 +18,10 @@ Quality gates are enforced by CI and must pass before any PR merges.
 
 Before implementation begins, verify:
 
-- [ ] `specs/<###>/spec.md` exists with no `[NEEDS CLARIFICATION]` markers
+- [ ] `spec.md` exists with no `[NEEDS CLARIFICATION]` markers
 - [ ] All acceptance criteria are testable and unambiguous
-- [ ] `specs/<###>/plan.md` exists and has passed constitutional review
-- [ ] `specs/<###>/tasks.md` exists with dependency-ordered tasks
+- [ ] `plan.md` exists and has passed constitutional review
+- [ ] `tasks.md` exists with dependency-ordered tasks
 
 ### Gate 2: Unit Tests
 
@@ -37,12 +43,12 @@ Required for:
 - Any change touching `contracts/` in a spec
 
 - **Framework**: `pytest` for backend; `jest` for UI
-- **Location**: `integration/` for backend; `ui/tests/` for UI
+- **Location**: component test directories or `tests/` for cross-component behavior
 - **Environment**: Must run in CI with mocked external dependencies
 
 ### Gate 4: Contract Tests
 
-For any feature that defines API contracts (`specs/<###>/contracts/`):
+For any feature that defines API contracts (`contracts/`):
 
 - [ ] Contract tests exist that validate all endpoints/events defined in `contracts/`
 - [ ] Contract tests run against the actual implementation (not just mocks)
@@ -62,65 +68,25 @@ For any feature that defines API contracts (`specs/<###>/contracts/`):
 
 ### Gate 7: Quickstart Validation
 
-From `specs/<###>/quickstart.md`:
+From `quickstart.md`:
 
 - [ ] All key validation scenarios pass manually or via automated E2E tests
 - [ ] Performance goals stated in `plan.md` are met (benchmarks run if applicable)
 
 ## Make Targets
 
-All quality gates are accessible through `make`:
+Use the [Makefile](../Makefile) for current target definitions.
 
-| Target | What It Runs |
-|--------|-------------|
-| `make lint` | Ruff linting (Python) |
-| `make lint-fix` | Auto-fix linting issues |
-| `make test` | All tests (supervisor + multi-agents + agents) |
-| `make test-supervisor` | Supervisor tests only |
-| `make test-multi-agents` | Multi-agent system tests |
-| `make test-agents` | All agent MCP tests |
-| `make caipe-ui-tests` | UI Jest tests |
-| `make quick-sanity` | Integration smoke tests (A2A prompts) |
+| Target | Scope |
+| --- | --- |
+| `make lint` | Python lint checks |
+| `make test` | Core workspace and the MCP suites included in `test-agents` |
+| `make test-rag-unit` | RAG unit tests |
+| `make caipe-ui-tests` | UI Jest suite |
 
-### Minimal Integration Test Environment
-
-For basic integration validation, only three services are required:
-
-| Service | Profile | Port | Purpose |
-|---------|---------|------|---------|
-| `caipe-supervisor` | *(default)* | 8080 | Supervisor orchestration |
-| `agent-github` | `github` | 8001 | GitHub agent (A2A) |
-| `agent-netutils` | `netutils-agent` | 8015 | Network utilities agent (A2A + MCP) |
-
-Start the minimal environment:
-
-```bash
-docker compose -f docker-compose.dev.yaml --profile github --profile netutils-agent up -d --build
-```
-
-RAG, Slack, weather, and other agents are **not required** for basic smoke tests.
-
-## Test Organization
-
-```text
-tests/                              # Python backend tests
-├── agents/                         # Per-agent unit tests
-│   ├── test_argocd_agent.py
-│   ├── test_aws_agent.py
-│   └── ...
-├── multi_agents/                   # Multi-agent orchestration tests
-│   ├── test_supervisor.py
-│   └── ...
-└── utils/                          # Utility tests
-
-integration/                        # Integration tests
-├── a2a_client_integration_test.py
-├── benchmark_persistence_backends.py
-└── ...
-
-ui/                                 # UI tests
-└── __tests__/                      # Jest test files
-```
+Place tests beside their component. See the [regression matrix](../docs/docs/development/caipe-regression-suite.md)
+for feature-level checks and the [repository instructions](../AGENTS.md)
+for how to report live coverage.
 
 ## CI Pipeline Requirements
 

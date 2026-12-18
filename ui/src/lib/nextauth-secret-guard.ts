@@ -24,8 +24,6 @@
  * The gate can be force-overridden with
  * `ALLOW_NEXTAUTH_DEV_SECRET=true` for a tightly-controlled CI box
  * (mirrors the R1 `ALLOW_KEYCLOAK_ADMIN_PASSWORD_FALLBACK` pattern).
- *
- * assisted-by Claude:claude-opus-4-7
  */
 
 /**

@@ -1,11 +1,6 @@
 // GET /api/admin/users/resolve
 //
-// Exact, first-party user-directory lookup used by bots (the Slack bot, and
-// any future bot) that hold only a service-account token and must resolve a
-// Keycloak user without holding realm-management credentials of their own.
-// Replaces the Slack bot's former direct Keycloak Admin reads (`get_user_by_*`,
-// `get_user_attribute`); see spec
-// docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin.
+// Bots use a service-account token to look up users without realm-management credentials.
 //
 // Pick exactly ONE locator:
 //   ?attribute=<name>&value=<v>  → exact attribute match (whitelisted names)

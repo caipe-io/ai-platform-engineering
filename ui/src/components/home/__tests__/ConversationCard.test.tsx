@@ -65,9 +65,12 @@ describe('ConversationCard', () => {
     updatedAt: new Date().toISOString(),
   }
 
-  it('renders the conversation title', () => {
+  it('shows the title and icons without a count when totalMessages is absent', () => {
     render(<ConversationCard {...baseProps} />)
     expect(screen.getByText('My Test Conversation')).toBeInTheDocument()
+    expect(screen.queryByText(/message/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('icon-clock')).toBeInTheDocument()
+    expect(screen.getByTestId('icon-message-square')).toBeInTheDocument()
   })
 
   it('links to the correct chat URL', () => {
@@ -99,11 +102,6 @@ describe('ConversationCard', () => {
 
   it('hides message count when totalMessages is 0', () => {
     render(<ConversationCard {...baseProps} totalMessages={0} />)
-    expect(screen.queryByText(/message/)).not.toBeInTheDocument()
-  })
-
-  it('hides message count when totalMessages is not provided', () => {
-    render(<ConversationCard {...baseProps} />)
     expect(screen.queryByText(/message/)).not.toBeInTheDocument()
   })
 
@@ -139,16 +137,6 @@ describe('ConversationCard', () => {
   it('hides shared badge when isShared is false', () => {
     render(<ConversationCard {...baseProps} isShared={false} />)
     expect(screen.queryByTestId('icon-users2')).not.toBeInTheDocument()
-  })
-
-  it('renders the clock icon for timestamp', () => {
-    render(<ConversationCard {...baseProps} />)
-    expect(screen.getByTestId('icon-clock')).toBeInTheDocument()
-  })
-
-  it('renders the message square icon', () => {
-    render(<ConversationCard {...baseProps} />)
-    expect(screen.getByTestId('icon-message-square')).toBeInTheDocument()
   })
 })
 

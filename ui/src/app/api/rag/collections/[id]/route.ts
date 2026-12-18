@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-middleware";
 import { reconcileTupleDiff } from "@/lib/authz";
 import { getCollection } from "@/lib/mongodb";
+import { requireExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
 import {
   createPublicationRequest,
   invalidatePublicationRequests,
@@ -23,7 +24,10 @@ import {
 import {
   collectionMembershipTuple,
   collectionRelationshipTuples,
-  searchableDatasourceIdsForCollectionPublishing,
+  requirePersonalRagCollection,
+  requireVisibleRagCollectionMembers,
+  requireSearchableRagCollectionSources,
+  normalizeRagCollectionSourceIds,
   ragCollectionSetFields,
   RAG_COLLECTION_ID_PATTERN,
   RAG_COLLECTIONS_COLLECTION,
@@ -44,17 +48,8 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-const MAX_COLLECTION_SOURCES = 2_000;
 const MAX_COLLECTION_TEAMS = 100;
 const OPENFGA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~@|*+=,/-]{0,191}$/;
-
-function getRagServerUrl(): string {
-  return (
-    process.env.RAG_SERVER_URL ||
-    process.env.NEXT_PUBLIC_RAG_URL ||
-    "http://localhost:9446"
-  );
-}
 
 function normalizeString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -127,86 +122,6 @@ async function requireExistingTeams(
   }
 }
 
-async function requireExistingDatasources(
-  session: { accessToken?: string; org?: string },
-  datasourceIds: readonly string[],
-): Promise<void> {
-  const ids = Array.from(new Set(datasourceIds));
-  if (ids.length === 0) return;
-
-  // A DB-backed source may exist before its first ingestion job completes, so
-  // Mongo is one valid source of existence. Legacy/env sources are discovered
-  // from the RAG registry using the caller's token. The registry list includes
-  // management-only sources but remains RBAC-filtered for non-admin callers.
-  const sourceConfigs = await getCollection<{ source_id: string }>(
-    "rag_ingestion_sources",
-  );
-  const configured = await sourceConfigs
-    .find({ source_id: { $in: ids } } as never)
-    .project({ _id: 0, source_id: 1 })
-    .toArray();
-  const existing = new Set(configured.map((row) => row.source_id));
-  const unresolved = ids.filter((id) => !existing.has(id));
-  if (unresolved.length === 0) return;
-
-  if (!session.accessToken) {
-    throw new ApiError(
-      "A Keycloak access token is required to verify legacy datasources",
-      401,
-      "DATASOURCE_VERIFICATION_TOKEN_REQUIRED",
-    );
-  }
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${session.accessToken}`,
-    "Content-Type": "application/json",
-  };
-  if (session.org) headers["X-Tenant-Id"] = session.org;
-
-  let response: Response;
-  try {
-    response = await fetch(`${getRagServerUrl()}/v1/datasources`, {
-      method: "GET",
-      headers,
-    });
-  } catch {
-    throw new ApiError(
-      "The RAG datasource registry is unavailable",
-      503,
-      "DATASOURCE_REGISTRY_UNAVAILABLE",
-    );
-  }
-  if (!response.ok) {
-    throw new ApiError(
-      `The RAG datasource registry could not be read (${response.status})`,
-      response.status === 401 || response.status === 403
-        ? response.status
-        : 502,
-      "DATASOURCE_REGISTRY_FAILED",
-    );
-  }
-  const payload = (await response.json().catch(() => null)) as {
-    datasources?: Array<{ datasource_id?: unknown }>;
-  } | null;
-  if (!payload || !Array.isArray(payload.datasources)) {
-    throw new ApiError(
-      "The RAG datasource registry returned an invalid response",
-      502,
-      "DATASOURCE_REGISTRY_INVALID",
-    );
-  }
-  for (const row of payload.datasources) {
-    if (typeof row?.datasource_id === "string") existing.add(row.datasource_id);
-  }
-  const missing = ids.filter((id) => !existing.has(id));
-  if (missing.length > 0) {
-    throw new ApiError(
-      `These datasources do not exist or are not visible to you: ${missing.join(", ")}`,
-      404,
-      "DATASOURCE_NOT_FOUND",
-    );
-  }
-}
-
 async function requireManage(
   session: Parameters<typeof requireResourcePermission>[0],
   id: string,
@@ -251,6 +166,8 @@ export const PATCH = withErrorHandler(
     const { session } = await getAuthFromBearerOrSession(request);
     requireHumanCollectionEditor(session);
     const previous = await loadCollection(id);
+    const platformReview = requireExpectedPlatformRevision(request, "rag_collection", previous);
+    if (platformReview) requirePersonalRagCollection(previous);
     const raw = await request.json().catch(() => null);
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new ApiError("Request body must be an object", 400, "INVALID_BODY");
@@ -265,6 +182,9 @@ export const PATCH = withErrorHandler(
       (field) => Object.prototype.hasOwnProperty.call(body, field),
     );
     const hasDelegation = hasOwnerChange || hasSearchChange;
+    if (platformReview && hasDelegation) {
+      throw new ApiError("Change collection visibility in Knowledge Bases", 403, "PLATFORM_COLLECTION_SHARED");
+    }
     const hasMetadata = ["name", "description"].some((field) =>
       Object.prototype.hasOwnProperty.call(body, field),
     );
@@ -341,35 +261,12 @@ export const PATCH = withErrorHandler(
           "COLLECTION_PUBLISH_FORBIDDEN",
         );
       }
-      sourceIds = normalizeStringList(body.source_ids, "source_ids", true);
-      if (sourceIds.length > MAX_COLLECTION_SOURCES) {
-        throw new ApiError(
-          `A knowledge base may contain at most ${MAX_COLLECTION_SOURCES} datasources`,
-          400,
-          "TOO_MANY_COLLECTION_SOURCES",
-        );
-      }
+      sourceIds = normalizeRagCollectionSourceIds(body.source_ids);
       const additions = sourceIds.filter(
         (sourceId) => !(previous.source_ids ?? []).includes(sourceId),
       );
-      // A collection is a saved filter over sources the caller can already
-      // search (see rag-collections.server.ts); adding a source never
-      // extends who can read its content, so search access is sufficient.
-      // These two checks are independent, so run them concurrently.
-      const [, searchableIds] = await Promise.all([
-        requireExistingDatasources(session, additions),
-        searchableDatasourceIdsForCollectionPublishing(session, additions),
-      ]);
-      const denied = additions.filter(
-        (sourceId) => !searchableIds.has(sourceId),
-      );
-      if (denied.length > 0) {
-        throw new ApiError(
-          `You must be able to search a datasource before adding it: ${denied.join(", ")}`,
-          403,
-          "DATASOURCE_PUBLISH_FORBIDDEN",
-        );
-      }
+      if (platformReview) await requireVisibleRagCollectionMembers(session, previous.source_ids ?? []);
+      await requireSearchableRagCollectionSources(session, additions);
     }
 
     const now = new Date().toISOString();
@@ -420,7 +317,7 @@ export const PATCH = withErrorHandler(
           requestedState: ragCollectionPublicationState(requestedNext),
         })
       : null;
-    if (publication) {
+    if (publication && !platformReview) {
       await invalidatePublicationRequests(
         publication.resource,
         publication.actor,
@@ -443,16 +340,44 @@ export const PATCH = withErrorHandler(
       RAG_COLLECTIONS_COLLECTION,
     );
     let lastApplied = baseNext;
+    let wroteMetadata = false;
     await reconcileCollectionRelationships(previous, baseNext);
     try {
-      const metadataUpdate = await collection.updateOne({ _id: id } as never, {
+      const match = platformReview
+        ? {
+            _id: id,
+            updated_at: previous.updated_at,
+            name: previous.name,
+            description: previous.description ?? null,
+            source_ids: previous.source_ids ?? null,
+            owner_subject: previous.owner_subject ?? null,
+            global_read: previous.global_read ?? null,
+            reader_team_slugs: previous.reader_team_slugs ?? null,
+            maintainer_team_slugs: previous.maintainer_team_slugs ?? null,
+          }
+        : { _id: id };
+      const metadataUpdate = await collection.updateOne(match as never, {
         $set: ragCollectionSetFields(baseNext),
+        ...(Object.hasOwn(body, "description") && nextDescription === undefined
+          ? { $unset: { description: "" } }
+          : {}),
       });
       if (metadataUpdate.matchedCount !== 1) {
+        if (platformReview) {
+          throw new ApiError("The knowledge base changed. Create a new proposal.", 409);
+        }
         throw new Error("RAG collection disappeared while updating settings");
       }
+      wroteMetadata = true;
 
       if (!publication) return successResponse(baseNext);
+      if (platformReview) {
+        await invalidatePublicationRequests(
+          publication.resource,
+          publication.actor,
+          "A newer knowledge-base change replaced this publication proposal.",
+        );
+      }
       const updated = await applyRagCollectionPublicationState({
         previous: baseNext,
         nextState: effectiveState,
@@ -510,6 +435,7 @@ export const PATCH = withErrorHandler(
         publicationRequest ? 202 : 200,
       );
     } catch (error) {
+      if (platformReview && !wroteMetadata) throw error;
       // Keep Mongo and OpenFGA on the previous effective state if either the
       // metadata update or membership projection fails. Membership replacement
       // performs its own tuple rollback; this restores the surrounding document

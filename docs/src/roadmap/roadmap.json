@@ -8,23 +8,23 @@
         "issue": 3432,
         "title": "Work with several agents in one chat",
         "status": "In development",
-        "description": "Start a chat directly with an agent connected from another system. Today, registered A2A agents can help a CAIPE agent behind the scenes. The next step is to let you pick one from the catalog and talk to it directly, with follow-up messages staying in the same remote conversation.",
+        "description": "Work with skill-based teammates and registered remote agents from one chat. Current work adds participant controls and a team room where you can follow contributions.",
         "details": [
           "When a task needs several specialists, you’ll be able to add them to the same chat, mention a specific participant, or hand off a task. A primary agent will be able to pull their contributions into a single answer, and you’ll be able to see what each participant did.",
           "The work also covers what happens when you reload, stop a run, or lose your connection. The goal is to recover the right conversation without repeating work or mixing up agents’ replies."
         ],
         "links": [
           {
-            "label": "Direct chat prototype",
+            "label": "Remote participants",
             "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3261"
           },
           {
-            "label": "Participant workspace",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3256"
+            "label": "Skill-based teammates",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3573"
           },
           {
-            "label": "Managed remote-agent access",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/2914"
+            "label": "Team card and room",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3574"
           }
         ]
       },
@@ -54,7 +54,7 @@
         "issue": 2537,
         "title": "Set spending limits for AI agents",
         "status": "In development",
-        "description": "Choose which AI model an agent uses, see how much it spends, and set a budget for that agent. That gives teams room to use more capable models for demanding work while keeping routine work affordable.",
+        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
         "details": [
           "Administrators can already save and test model connections. This release builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
         ],
@@ -64,12 +64,33 @@
             "href": "/releases/release-1-4-0#easier-setup-model-connections-and-skills"
           },
           {
+            "label": "LiteLLM key mode",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3463"
+          },
+          {
             "label": "Per-agent budget tracking",
             "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
           },
           {
             "label": "Model fallback",
             "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
+          }
+        ]
+      },
+      {
+        "id": "autonomous-scheduling",
+        "issue": 2832,
+        "title": "Schedule and manage autonomous work",
+        "status": "In development",
+        "description": "One-off runs and task version restoration have merged. Migration of existing Scheduler jobs is still in review.",
+        "links": [
+          {
+            "label": "One-off runs and task version restoration",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3535"
+          },
+          {
+            "label": "Scheduler job migration",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3509"
           }
         ]
       },

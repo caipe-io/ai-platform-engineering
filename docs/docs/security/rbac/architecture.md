@@ -548,26 +548,37 @@ The collection, env, and naming details are in the BFF library README at
 ### Server-Side Authorization (`api-middleware.ts`)
 
 ```typescript
-// Every protected API route:
+// Example route permission
 const { user, session } = await getAuthFromBearerOrSession(request);
 await requireRbacPermission(session, "rag", "kb.query");
 ```
 
-The middleware keeps the authenticated session, route-handler context, and
-conversation-access MongoDB result explicitly typed. Values that cross those
-boundaries use concrete interfaces or `unknown` plus runtime narrowing rather
-than an unchecked `any`; this is a compile-time safety constraint and does not
-change the authorization decisions described below.
+With RBAC enforcement enabled, `requireRbacPermission()` maps the caller and the
+requested resource and scope to an OpenFGA check. Most checks use an
+organization relation. Some target a specific object, such as the data
+sources admin surface.
 
-Two authorization paths:
-
-1. **Primary PDP:** `requireRbacPermission()` calls Keycloak Authorization Services with the caller's bearer/session access token and the requested `resource#scope`.
-2. **Role-based fallback:** `hasRoleFallback()` checks `realm_access.roles` from the session JWT when the PDP is unavailable or not configured.
-3. **Bootstrap admin path:** `isBootstrapAdmin(email)` still provides a temporary break-glass fallback from `BOOTSTRAP_ADMIN_EMAILS`, but the same email list is also reconciled by the BFF into durable OpenFGA tuples. Prefer the durable tuple state shown in Admin → Security & Policy → Keycloak, and remove the email fallback once group/team-admin relationships are configured. `requireMigrationSuperAdmin` (the guard on privileged ReBAC migration endpoints) gates on `user.role === 'admin'` rather than bootstrap email — AD group admins and super-admins team members both satisfy this check once their login bootstrap has run.
+- For new routes, request the permission that protects the operation.
+  For example, `admin_ui#manage` maps to `can_manage`, while `admin_ui#view`
+  and `admin_ui#audit.view` map to `can_audit`.
+- The deprecated `requireAdmin()` delegates to `admin_ui#manage` and preserves
+  the legacy API error format. `requireAdminView()` checks the session's admin
+  role or `canViewAdmin` flag. It cannot authorize a management action.
+- The middleware's legacy Keycloak and realm-role fallback checks are
+  test-only. An OpenFGA outage does not grant production access based on
+  realm roles. The explicit `BOOTSTRAP_ADMIN_EMAILS` exception is separate.
+  Prefer durable grants and remove bootstrap entries once admins have access.
 
 **`authMethod` distinguishes the literal auth path taken, since `principalType` cannot (2026-09-01 fix).** `getAuthFromBearerOrSession()` now stamps `session.authMethod: 'bearer' | 'session'` at every return point. This exists because `principalType: 'oidc_user'` is set identically for a genuine browser session (NextAuth cookie) and for an OBO-exchanged Bearer token (Slack bot, Webex bot, or any external script relaying a human user) — it cannot be used to tell those apart. `authMethod` reflects which literal header/cookie the server actually saw and cannot be spoofed by the caller. `POST /api/chat/conversations` uses it to force `client_type: 'api'` (overriding a false `client_type: 'webui'` claim) on any Bearer-authenticated request that doesn't self-declare `'slack'`/`'webex'` — Slack/Webex bot's own Bearer calls are still trusted since we control that first-party code, but an arbitrary external caller can no longer successfully impersonate the browser UI.
 
 Routes that have not yet been rewritten inline no longer remain session-only: the deprecated `withAuth()` compatibility wrapper now uses `getAuthFromBearerOrSession()`, resolves the route family to a least-privilege RBAC policy, and calls `requireRbacPermission()` before invoking the handler. The old generic umbrella is now split for basic user surfaces: profile and identity-link routes use `self_profile#read/write`, user search uses `user_directory#read`, chat/model discovery uses `chat#invoke`, settings use `user_settings#read/write`, feedback uses `feedback#submit`, session files use `user_files#read/write`, AI assist uses `ai_assist#invoke`, credentials use `credential_vault#use`, and platform settings reads use `system_config#read`. Unmatched compatibility routes fall back to `admin_ui#view` for `GET` and `admin_ui#manage` for writes instead of a generic baseline-use capability. These user-surface capabilities map to organization-level OpenFGA relations (`can_read_self`, `can_manage_self`, `can_search_directory`, `can_chat`, `can_submit_feedback`, `can_use_files`, `can_use_ai_assist`, `can_use_credentials`) that derive from existing organization membership/admin relationships so upgrades preserve current access automatically.
+
+The shell reads navigation flags and the active seasonal theme through
+`GET /api/platform/features`. This endpoint uses `system_config#read`, backed by
+the organization `can_use` relationship, so members can load the shell policy.
+The full platform settings endpoint also checks `system_config:platform_settings`.
+Admin writes still require both the Admin UI capability and authorization on that
+settings object.
 
 **Skill authoring is a member self-service surface (2026-06-04 fix).** The coarse `withAuth` gate for the Skill Builder CRUD (`/api/skills/configs` POST/PUT/DELETE) and for minting the caller's own read-only catalog API keys (`/api/catalog-api-keys`) maps every `skill` capability — `skill#view`, `skill#invoke`, `skill#configure`, and `skill#delete` — to the member-level organization relation **`can_use`** (`member or admin`), not the admin-only `can_manage`. Per-skill mutation and deletion of an *existing* skill are still constrained per-resource by ownership inside the route handlers via `requireResourcePermission({ type: "skill", action: "write" | "delete" })`; the org gate only asserts "the Skill Builder exists for you at all." Before this fix `skill#configure`/`skill#delete` fell through `organizationRelationFor` to `can_manage`, so generic members hit `403 "You do not have permission to perform this action."` when creating a skill. Sharing a skill with a team in the builder uses the same member-accessible `GET /api/dynamic-agents/teams` "teams available for sharing" endpoint as the RAG KB / MCP / Dynamic-Agent editors; members pick from their own teams (org admins from all teams) and the save writes `team:<slug>#member user skill:<id>` grants.
 
@@ -576,6 +587,28 @@ Routes that have not yet been rewritten inline no longer remain session-only: th
 Credential APIs additionally keep concrete `secret_ref` checks for payload and metadata operations. `credential_vault#use` only opens the credential surface; it does not authorize retrieving or using a specific secret. Slack and Webex runtime access-check APIs likewise require `slack_channel:<workspace>--<channel>#can_read` or `webex_space:<workspace>--<space>#can_read` before they evaluate the requested channel/space grant and target user grant, preventing those endpoints from becoming permission oracles for messaging resources the caller cannot inspect. Platform org admins use the standard resource-authz admin bypass because they already hold global `organization:<org_key>#can_manage`.
 
 For a route-by-route breakdown of which BFF `/api/*` endpoints use resource-scoped PDP, which still rely on the legacy `withAuth` wrapper, and which have a `user.role === 'admin'` bypass, see the [PDP Coverage Audit](./pdp-coverage-audit.md). The audit also documents how to read `audit_event_id` rows and how to add explicit route capabilities.
+
+### Platform MCP authorization
+
+External clients call `/api/mcp` with a verified human OIDC bearer. The token
+must include the endpoint URL as an audience and the `caipe-mcp-dcr` scope.
+The BFF applies the browser sign-in policy to verified bearer claims and
+subject-matched UserInfo, including `OIDC_GROUP_CLAIM`, `OIDC_GROUP_INCLUDELIST`,
+and `OIDC_GROUP_EXCLUDELIST`. It restricts MCP credentials to the MCP endpoint.
+Discovery follows the caller's resource
+visibility. Proposals use the same resource permissions as the editor, and
+approval rechecks authorization before the canonical write.
+
+For web chat, the BFF sends a server-owned admission header with the signed-in
+user's bearer. The helper also requires a single-use turn ticket. Linked Slack
+and Webex chats use a short-lived admission ticket bound to the bearer, user,
+agent, and conversation. Service-account chats receive no management tools.
+Shared-channel admission and decisions require the current agent owner with
+manage and write permissions. Shared prompt reviews contain only the new
+instruction being appended. Prompt replacements and changes to knowledge
+selections require a private chat. Shared status reads omit the stored diff.
+The BFF stores ticket digests to verify admission.
+See [Platform MCP](../../features/platform-mcp.md) for the review flows.
 
 ### Dynamic Agent Execution Gate
 
@@ -1449,7 +1482,7 @@ rather than CEL policy authoring.
 On MCP `tools/call`, when `CAIPE_AGENT_CONTEXT_HMAC_SECRET` is configured, the
 bridge also requires a signed `X-CAIPE-Agent-Context` header so it can enforce
 per-agent tool allowlists (`agent:<id> can_call tool:<server>/<tool>`). See
-[Agent context HMAC](./agent-context-hmac.md).
+[Agent context HMAC](../agent-context-hmac.md).
 
 For observability and compliance, the bridge also writes best-effort
 `openfga_rebac` events to audit-service for terminal authorization results:
@@ -1832,6 +1865,10 @@ The middleware validates signature, expiry, issuer and configured audience
 against Keycloak JWKS. The gateway resolves the session or bearer identity and
 product permissions before forwarding the context.
 
+Dynamic Agents accepts Platform MCP admission only on the chat stream routes
+with a verified human bearer. The unauthenticated `GET /api/v1/builtin-tools`
+endpoint returns static tool definitions and configuration schema.
+
 ### A2A Probe Authorization Through CAS
 
 `POST /api/v1/remote-agents/probe` uses the existing CAS adapter in
@@ -1898,7 +1935,7 @@ user:<sub> can_use agent:<agent_id>
 agent:<agent_id> can_call tool:<server_id>/<tool_name>
 ```
 
-See [Agent context HMAC](./agent-context-hmac.md) for what the secret does, which
+See [Agent context HMAC](../agent-context-hmac.md) for what the secret does, which
 components must share it, and Helm/Compose wiring (including G1/G2 from PR #1967).
 
 The Web UI backend reconciles the second tuple family from each agent's
@@ -2062,7 +2099,7 @@ The grants are seeded for every bot service account by the keycloak chart's
 `KEYCLOAK_ADMIN_*` credentials to reach Keycloak — so realm-management
 privilege lives only in the BFF, never in a bot. This removed the bot's former
 `KEYCLOAK_SLACK_BOT_ADMIN_*` direct-Admin path (spec
-[2026-06-09-slack-bot-remove-direct-keycloak-admin](../../specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
+[2026-06-09-slack-bot-remove-direct-keycloak-admin](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin/plan.md);
 JIT create moved first in #1781).
 
 The `resolve` endpoint whitelists the attribute names a bot may query
@@ -2102,7 +2139,7 @@ In Helm and GitOps installs, `charts/ai-platform-engineering/charts/slack-bot/te
 > client no longer has any `team-*` default scope, and Keycloak no longer
 > participates in team-identity negotiation.
 >
-> See [spec 2026-05-24-derive-team-from-channel](../../specs/2026-05-24-derive-team-from-channel/spec.md)
+> See [spec 2026-05-24-derive-team-from-channel](https://github.com/caipe-io/ai-platform-engineering/blob/main/docs/docs/specs/2026-05-24-derive-team-from-channel/spec.md)
 > for the full demolition rationale. The `active_team` mechanism never
 > shipped to production, so no realm has legacy `team-*` scopes to
 > clean up — Phase 3 is a pure code/Helm/UI deletion.

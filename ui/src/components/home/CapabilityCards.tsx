@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { cn } from "@/lib/utils";
 import { NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { config } from "@/lib/config";
