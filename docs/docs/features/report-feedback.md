@@ -12,7 +12,8 @@ Select **thumbs down** on a completed answer. Choose a reason, write a correctio
 - A reason alone records a rating. Written corrections on eligible saved chats automatically go to the individual agent owner for private review. General feedback records and analytics retain the rating and selected category without the private correction. Avoid sharing sensitive information.
 - If a reply is still saving or a suggestion cannot be queued, keep the form open and retry. Retrying the same correction preserves the original rating.
 - CAIPE drafts a suggested instruction from the screened correction without sending the transcript to the drafting model. If a draft is unavailable, the owner can write one or dismiss the correction. Suggestions expire after 30 days.
-- Owners receive a CAIPE notification by default. Other configured delivery channels are opt-in under notification settings. Open the notice or **Agents → Prompt suggestions** to review.
+- Owners receive a CAIPE notification by default. Open the notice to review. You can opt in to other configured delivery channels under notification settings.
+- To show the optional **Agents → Prompt suggestions** shortcut, set `AGENT_SUGGESTIONS_SHORTCUT_ENABLED=true` in the UI service environment.
 - With [Platform MCP](./platform-mcp.md) enabled, **Propose global change** opens a prompt diff for separate approval. Otherwise the owner can copy the instruction into Agent Builder. A correction alone never changes a prompt.
 
 [Slack channels](../integrations/slack-bot.md#turn-channel-corrections-into-prompt-suggestions) and [Webex spaces](../integrations/webex-bot.md#feedback-on-replies) can also enable suggestions and apply approved guidance only to that channel or space.
