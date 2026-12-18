@@ -5,7 +5,7 @@
     "href": "/releases/release-1-6-4",
     "summary": "Incident history links directly to records in the VictorOps portal. The Agents catalog hides the Prompt suggestions shortcut by default, and owners can still open suggestions from notifications.",
     "version": "1.6.4",
-    "features": ["integrations", "agent-builder"]
+    "features": ["agent-builder"]
   },
   {
     "date": "2026-12-18",
@@ -27,9 +27,9 @@
     "date": "2026-12-17",
     "title": "Open knowledge base passages again",
     "href": "/releases/release-1-6-1",
-    "summary": "Open indexed passages without reindexing. Jira connections can use a saved email address and API token.",
+    "summary": "Open indexed passages without reindexing. Restricted and missing passages return the same response. Jira connections can use a saved email address and API token.",
     "version": "1.6.1",
-    "features": ["knowledge-bases", "integrations"]
+    "features": ["knowledge-bases", "access-and-security"]
   },
   {
     "date": "2026-12-16",
