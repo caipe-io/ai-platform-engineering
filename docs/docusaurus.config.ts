@@ -192,6 +192,14 @@ const config: Config = {
 
   themeConfig: {
     image: 'img/logo.svg',
+    announcementBar: {
+      id: 'holiday-break-2026',
+      content:
+        '🎄 Holiday break: Maintainers are away through January 4, 2027, and will gradually return to full speed. From December 18 through January 4, we are focusing on urgent security patches. ✨ Community meetings on December 21 and 28 are cancelled; meetings resume Monday, January 4, 2027. 📅 Security questions: <a href="mailto:caipe-security@googlegroups.com">caipe-security@googlegroups.com</a> or <a href="https://github.com/caipe-io/ai-platform-engineering/security">submit a private vulnerability report</a>. 🔐',
+      backgroundColor: '#fff3cd',
+      textColor: '#3d2b00',
+      isCloseable: true,
+    },
     colorMode: {
       defaultMode: 'dark',
       disableSwitch: false,
