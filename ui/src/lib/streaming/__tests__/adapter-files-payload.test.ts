@@ -77,9 +77,9 @@ describe.each([
     expect(sentBody()).not.toHaveProperty("files");
   });
 
-  it("forwards the UI turn ID for checkpoint correlation", async () => {
-    await makeAdapter().streamMessage(
-      { ...base, turnId: "turn-1" },
+  it.each(["streamMessage", "resumeStream"] as const)("forwards the UI turn ID for %s", async operation => {
+    await makeAdapter()[operation](
+      { ...base, turnId: "turn-1", resumeData: '{"type":"form_input","dismissed":true}' },
       noopCallbacks(),
     );
     expect(sentBody().turn_id).toBe("turn-1");
