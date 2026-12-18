@@ -1,3 +1,13 @@
+## 1.6.3 (2026-12-18)
+
+### Feat
+
+- **webex**: make the reply feedback hint opt-in (#3665)
+
+### Fix
+
+- **docs**: move the holiday notice to a corner card (#3663)
+
 ## 1.6.2 (2026-12-17)
 
 ### Fix
