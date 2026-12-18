@@ -9,10 +9,12 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    access for labels and update comments. A failed comment API call fails the job.
 3. Only an up-to-date, mergeable, unprepared stable release branch targeting
    main runs preparation. It restores the base revision's composite actions,
-   disables shared uv caching and uploads version files for one day.
+   disables shared uv caching and uploads a single stored ZIP for one day.
+   The upload action does not wrap it in another archive.
 4. Publishing checks out the base revision and reads the PR tree into the Git
-   index. It reads the same run's ZIP without extracting it. Both compressed
-   and expanded sizes are limited to 16 MiB. The archive must contain exactly
+   index. It reads the same run's ZIP without extracting it. The archive and sum of
+   member sizes are each capped at 16 MiB. Before reading any member, the
+   publisher rejects compression and unequal stored and declared sizes. The archive must contain exactly
    the tracked version files and charts. The publisher checks the project
    version, prepares a commit and rechecks the open PR and both revisions
    before minting the App token. The candidate must have the verified PR

@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import struct
 import subprocess
 import sys
 import zipfile
@@ -34,8 +35,9 @@ def test_job_boundaries() -> None:
                 assert f"pull_request.{ref}.sha" in step["with"]["ref"]
     prepare = JOBS["prepare"]["steps"]
     assert any(step.get("with", {}).get("enable-cache") is False for step in prepare)
-    assert 'git restore --source="$BASE_SHA"' in prepare[-3]["run"]
-    assert prepare[-2]["uses"] == "./.github/actions/prepare-release"
+    assert 'git restore --source="$BASE_SHA"' in prepare[-4]["run"]
+    assert prepare[-3]["uses"] == "./.github/actions/prepare-release"
+    assert prepare[-1]["with"]["archive"] is False
     assert JOBS["publish"]["needs"] == ["version-bump", "prepare"]
     assert "if" not in JOBS["publish"]
     assert PUBLISH[2]["with"]["skip-decompress"] is True
@@ -85,7 +87,8 @@ def test_pr_checks(case: str, expected: bool) -> None:
     assert json.loads(output) is expected
 
 
-@pytest.mark.parametrize("case", ["valid", "extra", "missing", "traversal", "link", "large", "version"])
+@pytest.mark.parametrize("case", ["valid", "extra", "missing", "traversal", "link", "large", "version",
+                                  "deflated", "understated", "unequal"])
 def test_publish(tmp_path: Path, case: str) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
@@ -107,25 +110,18 @@ def test_publish(tmp_path: Path, case: str) -> None:
     git("update-ref", "HEAD", head)
     archive = tmp_path / "release"
     archive.mkdir()
-    with zipfile.ZipFile(archive / "files.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
-        for name in files:
-            if case == "missing" and name == "uv.lock":
-                continue
-            if case == "link" and name == "uv.lock":
-                link = zipfile.ZipInfo(name)
-                link.external_attr = (stat.S_IFLNK | 0o777) << 16
-                bundle.writestr(link, "example")
-                continue
-            value = "updated"
-            if name == "pyproject.toml":
-                value = '[project]\nversion = "1.2.3"'
-            if case == "large" and name == "uv.lock":
-                value = "x" * (17 * 1024 * 1024)
-            bundle.writestr(name, value)
-        if case in ("extra", "traversal"):
-            bundle.writestr("../example" if case == "traversal" else "example", "unexpected")
+    path = archive / "files.zip"
+    if case == "valid":
+        (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.2.3"')
+        (tmp_path / "uv.lock").write_text("updated")
+        subprocess.run([sys.executable, "-I", STAGE, "pack", path], cwd=tmp_path, check=True)
+        (tmp_path / "uv.lock").write_text("original")
+    else:
+        write_fixture(path, files, case)
     env = {**os.environ, "HEAD_SHA": head, "RELEASE_VERSION": "1.2.4" if case == "version" else "1.2.3"}
-    result = subprocess.run([sys.executable, "-I", STAGE, archive], cwd=tmp_path, env=env)
+    result = subprocess.run([sys.executable, "-I", STAGE, archive], cwd=tmp_path, env=env, capture_output=True)
+    if case in ("deflated", "understated", "unequal"):
+        assert b"Expected uncompressed release files" in result.stderr
     if case != "valid":
         assert result.returncode != 0
         return
@@ -160,3 +156,35 @@ def test_publish(tmp_path: Path, case: str) -> None:
     rejected = subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env)
     assert rejected.returncode != 0
     assert git("rev-parse", branch) == head
+
+
+
+def write_fixture(path: Path, files: list[str], case: str) -> None:
+    with zipfile.ZipFile(path, "w") as bundle:
+        for name in files:
+            if case == "missing" and name == "uv.lock":
+                continue
+            if case == "link" and name == "uv.lock":
+                link = zipfile.ZipInfo(name)
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                bundle.writestr(link, "example")
+                continue
+            value = "updated"
+            if name == "pyproject.toml":
+                value = '[project]\nversion = "1.2.3"'
+            if case in ("large", "understated") and name == "uv.lock":
+                value = "x" * (17 * 1024 * 1024)
+            if name == "uv.lock" and case in ("deflated", "understated"):
+                bundle.writestr(name, value, compress_type=zipfile.ZIP_DEFLATED)
+            else:
+                bundle.writestr(name, value)
+        if case in ("extra", "traversal"):
+            bundle.writestr("../example" if case == "traversal" else "example", "unexpected")
+    if case in ("understated", "unequal"):
+        # Simulate a central directory claiming only the first byte, with its valid CRC.
+        data = bytearray(path.read_bytes())
+        offset = data.index(b"PK\x01\x02", data.index(b"PK\x01\x02") + 1)
+        prefix = b"x" if case == "understated" else b"u"
+        struct.pack_into("<I", data, offset + 16, zipfile.crc32(prefix))
+        struct.pack_into("<I", data, offset + 24, 1)
+        path.write_bytes(data)

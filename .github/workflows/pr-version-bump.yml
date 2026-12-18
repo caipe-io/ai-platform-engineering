@@ -473,20 +473,17 @@ jobs:
         with:
           version: ${{ needs.version-bump.outputs.version }}
 
+      - name: Package release files without compression
+        run: python3 -I .github/actions/prepare-release/stage.py pack "$RUNNER_TEMP/release-$GITHUB_RUN_ATTEMPT.zip"
+
       - name: Upload release files
         id: files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          archive: false
           retention-days: 1
           if-no-files-found: error
-          path: |
-            pyproject.toml
-            uv.lock
-            CHANGELOG.md
-            docs/docusaurus.config.ts
-            docs/src/pages/index.tsx
-            charts/**/Chart.yaml
+          path: ${{ runner.temp }}/release-${{ github.run_attempt }}.zip
     outputs:
       artifact: ${{ steps.files.outputs.artifact-id }}
 
