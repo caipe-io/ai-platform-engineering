@@ -182,6 +182,14 @@ describe("DynamicAgentEditor — platform default grant preview", () => {
     expect(await screen.findByTestId("platform-default-visibility-note")).toBeInTheDocument();
   });
 
+  it("distinguishes owner-team management from use through sharing", async () => {
+    mockFetch(null);
+    render(<DynamicAgentEditor agent={editAgent} onCancel={jest.fn()} onSave={jest.fn()} />);
+
+    expect(await screen.findByText(/all members of the owner team can use and manage/i)).toBeInTheDocument();
+    expect(screen.getByText(/sharing grants no management rights/i)).toBeInTheDocument();
+  });
+
   it("shows a plain-language global visibility summary (no backend/OpenFGA terms) when visibility is global", async () => {
     mockFetch(null);
     const globalAgent = { ...editAgent, _id: "agent-global", visibility: "global" as const };
@@ -191,6 +199,8 @@ describe("DynamicAgentEditor — platform default grant preview", () => {
     const preview = await screen.findByTestId("global-visibility-grant-preview");
     expect(preview).toHaveTextContent("Everyone can use this agent");
     expect(preview).toHaveTextContent("every signed-in user");
+    expect(preview).toHaveTextContent("Global visibility does not grant management rights");
+    expect(screen.getByText(/an owner team is optional/i)).toBeInTheDocument();
     // Backend implementation details must not leak into the UX.
     expect(preview).not.toHaveTextContent("user:*");
     expect(preview).not.toHaveTextContent("OpenFGA");
