@@ -25,6 +25,7 @@ from ai_platform_engineering.integrations.webex_bot.a2a_client import (
     WebexSSEClient,
 )
 from ai_platform_engineering.integrations.webex_bot.utils.feedback import parse_thread_feedback
+from ai_platform_engineering.integrations.webex_bot.utils.feedback_cards import CardVote
 from ai_platform_engineering.integrations.webex_bot.utils.thread_ownership import ThreadOwnerCache
 from ai_platform_engineering.integrations.webex_bot.webex_responder import (
     WebexResponder,
@@ -1705,3 +1706,68 @@ def test_webex_prompt_decision_signs_the_request_and_resumes_the_original_turn(
         assert proof["agentId"] == "original-agent"
         assert proof["bodyHash"] == hashlib.sha256(request.content).hexdigest()
         assert proof["tokenHash"] == hashlib.sha256(b"fresh-obo").hexdigest()
+
+@pytest.mark.parametrize(("enabled", "signed", "complete", "expect_card"), [
+    ("false", True, True, False), ("true", False, True, False), ("true", True, False, False),
+    ("true", True, True, True),
+])
+@pytest.mark.parametrize("direct", [True, False])
+def test_card_only_follows_saved_completed_answers(
+    monkeypatch: pytest.MonkeyPatch, enabled: str, signed: bool, complete: bool, expect_card: bool, direct: bool,
+) -> None:
+    monkeypatch.setenv("WEBEX_FEEDBACK_CARDS_ENABLED", enabled)
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "example-signing-" * 3 if signed else "")
+    api = FakeWebexApi()
+    sse = FakeSseClient(events=[SSEEvent(SSEEventType.TEXT_MESSAGE_CONTENT, delta="answer " * 1600)])
+    if complete:
+        sse.events.append(SSEEvent(SSEEventType.RUN_FINISHED))
+    dispatch = WebexThreadedStreamDispatcher(webex_api=api, sse_client=sse)
+    asyncio.run(dispatch({
+        "bot_id": "primary", "space_id": "example-space", "webex_room_id": "example-room",
+        "message_id": "example-turn", "thread_parent_id": "example-thread", "text": "question",
+        "agent_id": "example-agent", "obo_token": "example-token", "is_direct": direct,
+    }))
+    cards = [message for message in api.created if "attachments" in message]
+    assert len(cards) == int(expect_card)
+    if expect_card:
+        assert cards[0]["parent_id"] == "example-thread"
+        content = cards[0]["attachments"][0]["content"]
+        assert [button["data"] for button in content["actions"]] == [
+            {"vote": value, "feedbackTurn": "example-turn"} for value in ("thumbs_up", "thumbs_down")
+        ]
+        assert "example-token" not in json.dumps(content)
+
+
+@pytest.mark.parametrize(("value", "kind"), [("thumbs_up", "like"), ("thumbs_down", "dislike")])
+@pytest.mark.parametrize("direct", [False, True])
+def test_card_vote_uses_signed_feedback_without_a_shared_reply(
+    monkeypatch: pytest.MonkeyPatch, value: str, kind: str, direct: bool,
+) -> None:
+    monkeypatch.setenv("WEBEX_FEEDBACK_CARDS_ENABLED", "true")
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "example-signing-" * 3)
+    api = FakeWebexApi()
+    requests: list[httpx.Request] = []
+
+    def save(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"success": True, "feedbackSaved": True})
+
+    with httpx.Client(transport=httpx.MockTransport(save)) as client:
+        dispatch = WebexThreadedStreamDispatcher(
+            webex_api=api, sse_client=WebexSSEClient("https://example.test", http_client=client),
+        )
+        asyncio.run(dispatch({
+            "bot_id": "primary", "space_id": "example-space", "webex_room_id": "example-room",
+            "workspace_id": "example-workspace", "message_id": "action", "thread_parent_id": "root",
+            "text": "Rate this answer", "is_direct": direct, "card_vote": CardVote("original", value, "clear"),
+            "agent_id": "example-agent", "obo_token": "example-token",
+        }))
+    (request,) = requests
+    assert request.url.path == "/api/feedback" and request.headers["x-caipe-webex-signature"]
+    body = json.loads(request.content)
+    assert body["messageId"] == "original" and body["threadTs"] == "root"
+    assert body["feedbackType"] == kind and body["value"] == value and body["category"] == "clear"
+    assert "reason" not in body
+    assert len(api.created) == int(direct)
+    if direct:
+        assert "Your feedback was recorded" in api.created[0]["markdown"]

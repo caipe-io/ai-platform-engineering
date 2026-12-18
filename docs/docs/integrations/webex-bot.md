@@ -297,6 +297,25 @@ The sender needs a linked Webex account. Configure the same
 `WEBEX_LINK_HMAC_SECRET` of at least 32 bytes on the Webex bot and CAIPE UI
 servers so they can authenticate feedback in the originating thread.
 
+### Rate an Answer With a Card
+
+To enable [Webex cards](https://developer.webex.com/messaging/docs/buttons-and-cards),
+set `WEBEX_FEEDBACK_CARDS_ENABLED=true` on the Webex bot and restart it.
+The default is off. Use the matching feedback API and signing configuration above.
+
+The bot posts one card in the thread after saving and delivering an answer.
+Choose an optional reason, then select **👍 Helpful** or **👎 Not helpful**.
+Submit again to change your rating within 30 days. Only direct messages receive
+an acknowledgment. A card vote never requests a change to agent instructions.
+On clients without card support, use a written correction. Clicking a native
+emoji reaction does not submit a card rating.
+
+MongoDB stores one rating per linked user and answer, including the optional
+category. With `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`
+configured on the UI server, the API sends session scores named `all webex`
+and `all` with the saved answer ID. The rating survives an export failure.
+The API reports storage and export separately in `feedbackSaved` and `langfuseEnabled`.
+
 ### Enable Suggestions for a Space
 
 1. Open **Admin > Integrations > Webex > Configure spaces** and select the bot.
