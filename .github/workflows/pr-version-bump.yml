@@ -106,13 +106,20 @@ jobs:
             core.info(`should_run=${shouldRun}: ${reason}`);
 
   version-bump:
-    name: Bump version files on PR
+    name: Validate and label PR
     runs-on: ubuntu-latest
     needs: eligibility
     permissions:
       contents: read
-      issues: write
-      pull-requests: read
+      pull-requests: write
+    outputs:
+      version: ${{ steps.release-check.outputs.version }}
+      prepare: >-
+        ${{ steps.release-check.outputs.is_release_merge == 'true' &&
+            steps.release-check.outputs.needs_prepare == 'true' &&
+            steps.branch-status.outputs.needs_update == 'false' &&
+            steps.mergeability.outputs.mergeable == 'true' &&
+            steps.mergeability.outputs.has_conflicts == 'false' }}
     # Don't run on commits made by the bot (avoid infinite loop)
     if: needs.eligibility.outputs.should_run == 'true' && github.actor != 'github-actions[bot]' && github.actor != 'caipe-ci-release[bot]'
     steps:
@@ -122,7 +129,7 @@ jobs:
           egress-policy: audit
 
       - name: 📥 Checkout PR branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -355,18 +362,8 @@ jobs:
             } catch (error) {
               core.setOutput('result', 'failed');
               core.setOutput('error', error.message);
-              core.warning(`Failed to replace branch update PR comment: ${error.message}`);
+              core.setFailed(`Failed to replace branch update PR comment: ${error.message}`);
             }
-
-      - name: 🐍 Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
-
-      - name: 📦 Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
 
       # ── Detect release/* → main PR ─────────────────────────────────────
       - name: 🔍 Check if release merge PR
@@ -397,51 +394,6 @@ jobs:
           else
             echo "is_release_merge=false" >> $GITHUB_OUTPUT
             echo "needs_prepare=false" >> $GITHUB_OUTPUT
-          fi
-
-      # ── Release merge path: prepare-release action ─────────────────────
-      - name: Load trusted release actions
-        if: ${{ steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git restore --source="$BASE_SHA" --worktree -- .github/actions
-
-      - name: 📦 Prepare release (update files + changelog)
-        if: ${{ steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true' }}
-        uses: ./.github/actions/prepare-release
-        with:
-          version: ${{ steps.release-check.outputs.version }}
-
-      - name: 🔑 Generate GitHub App token
-        if: steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true'
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
-        with:
-          app-id: ${{ secrets.CI_BUILD_APP_ID }}
-          private-key: ${{ secrets.CI_BUILD_APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      # ── Commit release preparation onto release/*→main PR branch ───────
-      - name: 📤 Commit release preparation
-        if: steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true'
-        env:
-          RELEASE_VERSION: ${{ steps.release-check.outputs.version }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          git add pyproject.toml uv.lock CHANGELOG.md docs/docusaurus.config.ts docs/src/pages/index.tsx || true
-          find charts -name "Chart.yaml" -type f -exec git add {} +
-
-          if git diff --cached --quiet; then
-            echo "ℹ️ Already prepared at $RELEASE_VERSION — nothing to commit"
-          else
-            git commit -m "chore: bump version to $RELEASE_VERSION"
-            gh auth setup-git
-            git push origin "HEAD:refs/heads/${HEAD_REF}"
-            echo "✅ Committed version bump to $RELEASE_VERSION"
           fi
 
       # Don't double-gate on staleness: GitHub branch protection's "Require
@@ -481,3 +433,134 @@ jobs:
             echo "git push"
           fi
           exit 1
+
+  prepare:
+    needs: version-bump
+    if: needs.version-bump.outputs.prepare == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 📥 Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: 📦 Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Load trusted release actions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git restore --source="$BASE_SHA" --worktree -- .github/actions
+
+      - name: 📦 Prepare release (update files + changelog)
+        uses: ./.github/actions/prepare-release
+        with:
+          version: ${{ needs.version-bump.outputs.version }}
+
+      - name: Upload release files
+        id: files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            pyproject.toml
+            uv.lock
+            CHANGELOG.md
+            docs/docusaurus.config.ts
+            docs/src/pages/index.tsx
+            charts/**/Chart.yaml
+    outputs:
+      artifact: ${{ steps.files.outputs.artifact-id }}
+
+  publish:
+    needs: [version-bump, prepare]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      RELEASE_VERSION: ${{ needs.version-bump.outputs.version }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 📥 Checkout trusted publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download this run's release archive without extracting it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/release
+          skip-decompress: true
+
+      - name: Validate release files and build commit from the PR tree
+        shell: bash
+        run: |
+          git fetch origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"
+          python3 -I .github/actions/prepare-release/stage.py "$RUNNER_TEMP/release"
+          git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$(git write-tree)" -p "$HEAD_SHA" -m "chore: bump version to $RELEASE_VERSION" > "$RUNNER_TEMP/release-commit"
+
+      - name: Recheck PR before requesting write access
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: context.payload.pull_request.number
+            });
+            const env = process.env;
+            if (pr.state !== 'open' || pr.mergeable !== true ||
+                pr.base.ref !== 'main' || pr.base.sha !== env.BASE_SHA ||
+                pr.head.repo?.full_name !== env.GITHUB_REPOSITORY ||
+                pr.head.ref !== env.HEAD_REF || pr.head.sha !== env.HEAD_SHA ||
+                pr.head.ref !== 'release/' + env.RELEASE_VERSION) {
+              core.setFailed('Release PR changed or is no longer eligible');
+            }
+
+      - name: 🔑 Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.CI_BUILD_APP_ID }}
+          private-key: ${{ secrets.CI_BUILD_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # ── Commit release preparation onto release/*→main PR branch ───────
+      - name: Push release preparation without force
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh auth setup-git
+          git push origin "$(cat "$RUNNER_TEMP/release-commit"):refs/heads/$HEAD_REF"

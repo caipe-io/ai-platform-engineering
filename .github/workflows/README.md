@@ -202,6 +202,6 @@ uv run --no-project --with pytest==9.1.1 pytest -q tests/test_release_blog_links
 See the [scoped policy and administrator rollout](../actions-policies/README.md).
 The policy JSON requires administrator application; merging it does not change repository settings.
 
-## Version preparation security proposal
+## Version preparation security
 
-See the [saved proposal and validation limits](release-security.md).
+See the [release preparation and validation guide](release-security.md).

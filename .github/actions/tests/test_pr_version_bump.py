@@ -1,0 +1,145 @@
+"""Exercise release preparation boundaries without a GitHub token."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/pr-version-bump.yml").read_text())
+JOBS = WORKFLOW["jobs"]
+PUBLISH = JOBS["publish"]["steps"]
+STAGE = ROOT / ".github/actions/prepare-release/stage.py"
+
+
+def test_job_boundaries() -> None:
+    read = {"contents": "read", "pull-requests": "read"}
+    assert WORKFLOW["permissions"] == {}
+    assert {job: spec["permissions"] for job, spec in JOBS.items()} == {
+        "eligibility": read, "version-bump": {**read, "pull-requests": "write"},
+        "prepare": {"contents": "read"}, "publish": read,
+    }
+    for job, spec in JOBS.items():
+        assert ("secrets." in str(spec)) == (job == "publish")
+        for step in spec["steps"]:
+            if step.get("uses", "").startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False
+                ref = "base" if job == "publish" else "head"
+                assert f"pull_request.{ref}.sha" in step["with"]["ref"]
+    prepare = JOBS["prepare"]["steps"]
+    assert any(step.get("with", {}).get("enable-cache") is False for step in prepare)
+    assert 'git restore --source="$BASE_SHA"' in prepare[-3]["run"]
+    assert prepare[-2]["uses"] == "./.github/actions/prepare-release"
+    assert JOBS["publish"]["needs"] == ["version-bump", "prepare"]
+    assert "if" not in JOBS["publish"]
+    assert PUBLISH[2]["with"]["skip-decompress"] is True
+    assert PUBLISH[-2]["uses"].startswith("actions/create-github-app-token@")
+    assert PUBLISH[-2]["with"]["permission-contents"] == "write"
+    assert "app-token.outputs.token" in PUBLISH[-1]["env"]["GH_TOKEN"]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("ordinary", True), ("release", True), ("fork", False),
+    ("dependabot", False), ("docs", False), ("closed", False),
+    ("stale", False), ("base", False), ("conflict", False),
+])
+def test_pr_checks(case: str, expected: bool) -> None:
+    eligible = JOBS["eligibility"]["steps"][0]["with"]["script"]
+    recheck = PUBLISH[-3]["with"]["script"]
+    script = """
+    const scenario = process.argv[1];
+    const pr = {number: 1, state: 'open', mergeable: true,
+      base: {ref: 'main', sha: 'base'},
+      head: {repo: {full_name: 'example/primary'}, ref: 'release/1.2.3', sha: 'head'}};
+    Object.assign(process.env, {GITHUB_REPOSITORY: 'example/primary', HEAD_REF: pr.head.ref,
+      RELEASE_VERSION: '1.2.3', HEAD_SHA: 'head', BASE_SHA: 'base'});
+    const context = {payload: {pull_request: pr}, repo: {owner:'example', repo:'primary'}};
+    if (scenario === 'fork') pr.head.repo.full_name = 'example/secondary';
+    if (scenario === 'dependabot') context.actor = 'dependabot[bot]';
+    if (scenario === 'closed') pr.state = 'closed';
+    if (scenario === 'conflict') pr.mergeable = false;
+    if (scenario === 'stale') pr.head.sha = 'changed';
+    if (scenario === 'base') pr.base.sha = 'changed';
+    if (['ordinary', 'docs'].includes(scenario)) pr.head.ref = 'feature';
+    let run = false;
+    const core = {info(){}, notice(){}, setFailed(){run = false},
+      setOutput(key,value){if(key === 'should_run') run = value === 'true'}};
+    const github = {rest:{pulls:{get:async () => ({data:pr})}},
+      paginate:async () => [{filename:scenario === 'ordinary' ? 'ui/example' : 'docs/example'}]};
+    (async () => {
+    """ + eligible + """
+    })().then(async () => {
+      if (run && scenario !== 'ordinary') {
+    """ + recheck + """
+      }
+      console.log(JSON.stringify(run));
+    });
+    """
+    assert json.loads(subprocess.check_output(["node", "-e", script, case])) is expected
+
+
+@pytest.mark.parametrize("case", ["valid", "extra", "missing", "traversal", "link", "large", "version"])
+def test_publish(tmp_path: Path, case: str) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "test-user")
+    git("config", "user.email", "test-user@example.test")
+    git("config", "core.hooksPath", "/dev/null")
+    files = ["pyproject.toml", "uv.lock", "CHANGELOG.md", "docs/docusaurus.config.ts",
+             "docs/src/pages/index.tsx", "charts/example/Chart.yaml"]
+    for name in files:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text("original")
+    git("add", ".")
+    tree = git("write-tree")
+    head = git("commit-tree", tree, "-m", "initial")
+    git("update-ref", "HEAD", head)
+    archive = tmp_path / "release"
+    archive.mkdir()
+    with zipfile.ZipFile(archive / "files.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
+        for name in files:
+            if case == "missing" and name == "uv.lock":
+                continue
+            if case == "link" and name == "uv.lock":
+                link = zipfile.ZipInfo(name)
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                bundle.writestr(link, "example")
+                continue
+            value = "updated"
+            if name == "pyproject.toml":
+                value = '[project]\nversion = "1.2.3"'
+            if case == "large" and name == "uv.lock":
+                value = "x" * (17 * 1024 * 1024)
+            bundle.writestr(name, value)
+        if case in ("extra", "traversal"):
+            bundle.writestr("../example" if case == "traversal" else "example", "unexpected")
+    env = {**os.environ, "HEAD_SHA": head, "RELEASE_VERSION": "1.2.4" if case == "version" else "1.2.3"}
+    result = subprocess.run([sys.executable, "-I", STAGE, archive], cwd=tmp_path, env=env)
+    if case != "valid":
+        assert result.returncode != 0
+        return
+    assert result.returncode == 0
+    assert git("show", ":uv.lock") == "updated"
+    assert (tmp_path / "uv.lock").read_text() == "original"
+    git("remote", "add", "origin", str(tmp_path))
+    branch = "refs/heads/release/1.2.3"
+    git("update-ref", branch, head)
+    candidate = git("commit-tree", git("write-tree"), "-p", head, "-m", "release")
+    (tmp_path / "release-commit").write_text(candidate)
+    push = PUBLISH[-1]["run"].splitlines()[-1]
+    env.update(RUNNER_TEMP=str(tmp_path), HEAD_REF="release/1.2.3")
+    subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env, check=True)
+    assert git("rev-parse", branch) == candidate
+    other = git("commit-tree", tree, "-p", head, "-m", "concurrent")
+    git("update-ref", branch, other)
+    assert subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env).returncode != 0
+    assert git("rev-parse", branch) == other

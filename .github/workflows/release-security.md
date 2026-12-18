@@ -1,14 +1,33 @@
-# Version preparation proposal
+# Release preparation on pull requests
 
-This is an unaccepted implementation proposal, preserved for independent review.
+The PR version workflow runs each job on a fresh hosted runner. Workflow
+permissions default to empty. Checkouts use event SHAs without saved credentials.
 
-| Path | Code and credentials | Artifact/cache handling |
-|---|---|---|
-| Version preparation | Same-repository non-Dependabot PR; exact head SHA; actions restored from base; push token minted after preparation | No persisted checkout credential; no shared cache; normal non-force push rejects a moved branch |
+1. Eligibility skips forks, Dependabot and unrelated paths. The PR job also
+   skips automation commits to avoid a loop.
+2. PR management checks freshness and conflicts. It uses pull request write
+   access for labels and update comments. A failed comment API call fails the job.
+3. Only an up-to-date, mergeable, unprepared stable release branch targeting
+   main runs preparation. It restores the base revision's composite actions,
+   disables shared uv caching and uploads version files for one day.
+4. Publishing checks out the base revision and reads the PR tree into the Git
+   index. It reads the same run's ZIP without extracting it. Both compressed
+   and expanded sizes are limited to 16 MiB. The archive must contain exactly
+   the tracked version files and charts. The publisher checks the project
+   version, prepares a commit and rechecks the open PR and both revisions
+   before minting the App token. A normal push rejects divergent updates.
 
-Local tests do not prove live GitHub behavior. Review the issue acceptance criteria
-and record controlled live run evidence before claiming completion. Scan enforcement
-is tracked separately in #2631; broader CI restructuring remains under #1906.
+The publisher helper must be on main before testing a release PR. The workflow
+assumes trusted same-repository workflow authors. Review the generated content
+before merging. File checks alone cannot establish that every edit is correct.
 
-Authorized same-repository code and configuration remain trusted inputs; these
-changes do not make arbitrary contributor code safe to execute.
+## Live verification
+
+- On an eligible development PR, confirm label creation and assignment in GitHub,
+  comment replacement on a behind branch and skipped preparation and publishing.
+  Inspect API errors even when the workflow succeeds.
+- In a controlled release repository with the helper on the base, verify a single
+  preparation commit on a stable release PR and no repeat on a prepared branch.
+- Change the head during preparation and verify the stale run cannot update it.
+  Verify permission failures are visible. Never merge a test release to trigger
+  production publication.
