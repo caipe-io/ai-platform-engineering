@@ -1,5 +1,13 @@
 [
   {
+    "date": "2026-12-18",
+    "title": "Shorter Webex replies",
+    "href": "/releases/release-1-6-3",
+    "summary": "Webex replies hide the feedback reminder by default. You can still send a correction in the original thread.",
+    "version": "1.6.3",
+    "features": ["integrations"]
+  },
+  {
     "date": "2026-12-17",
     "title": "Attach files your assistant can read",
     "href": "/releases/release-1-6-2",
