@@ -15,7 +15,11 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    and expanded sizes are limited to 16 MiB. The archive must contain exactly
    the tracked version files and charts. The publisher checks the project
    version, prepares a commit and rechecks the open PR and both revisions
-   before minting the App token. A normal push rejects divergent updates.
+   before minting the App token. The candidate must have the verified PR
+   head as its only parent. An explicit `--force-with-lease=<ref>:<sha>` requires
+   the branch to still point to that head, including after a rewind or deletion.
+   The lease protects the Git ref only. PR state and base changes are checked
+   separately before token creation.
 
 The publisher helper must be on main before testing a release PR. The workflow
 assumes trusted same-repository workflow authors. Review the generated content

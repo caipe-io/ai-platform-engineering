@@ -557,10 +557,14 @@ jobs:
           permission-contents: write
 
       # ── Commit release preparation onto release/*→main PR branch ───────
-      - name: Push release preparation without force
+      - name: Push only if the release branch still matches the reviewed SHA
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          candidate=$(cat "$RUNNER_TEMP/release-commit")
+          # The lease must never authorize a non-fast-forward replacement.
+          test "$(git show -s --format=%P "$candidate")" = "$HEAD_SHA"
+          ref="refs/heads/$HEAD_REF"
           gh auth setup-git
-          git push origin "$(cat "$RUNNER_TEMP/release-commit"):refs/heads/$HEAD_REF"
+          git push --force-with-lease="$ref:$HEAD_SHA" origin "$candidate:$ref"

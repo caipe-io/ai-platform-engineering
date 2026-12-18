@@ -102,7 +102,8 @@ def test_publish(tmp_path: Path, case: str) -> None:
         path.write_text("original")
     git("add", ".")
     tree = git("write-tree")
-    head = git("commit-tree", tree, "-m", "initial")
+    base = git("commit-tree", tree, "-m", "initial")
+    head = git("commit-tree", tree, "-p", base, "-m", "head")
     git("update-ref", "HEAD", head)
     archive = tmp_path / "release"
     archive.mkdir()
@@ -135,13 +136,27 @@ def test_publish(tmp_path: Path, case: str) -> None:
     branch = "refs/heads/release/1.2.3"
     git("update-ref", branch, head)
     candidate = git("commit-tree", git("write-tree"), "-p", head, "-m", "release")
-    (tmp_path / "release-commit").write_text(candidate)
-    push = PUBLISH[-1]["run"].splitlines()[-1]
+    # Exercise the actual push script against a local remote without GitHub credentials.
+    push = PUBLISH[-1]["run"].replace("gh auth setup-git", ":")
     env.update(RUNNER_TEMP=str(tmp_path), HEAD_REF="release/1.2.3")
+    commit_file = tmp_path / "release-commit"
+    commit_file.write_text(candidate)
     subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env, check=True)
     assert git("rev-parse", branch) == candidate
+
     other = git("commit-tree", tree, "-p", head, "-m", "concurrent")
-    git("update-ref", branch, other)
+    for remote in (other, base, None):
+        if remote:
+            git("update-ref", branch, remote)
+        else:
+            git("update-ref", "-d", branch)
+        rejected = subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env)
+        assert rejected.returncode != 0
+        actual = git("for-each-ref", "--format=%(objectname)", branch)
+        assert actual == (remote or "")
+
+    git("update-ref", branch, head)
+    commit_file.write_text(base)
     rejected = subprocess.run(["bash", "-ec", push], cwd=tmp_path, env=env)
     assert rejected.returncode != 0
-    assert git("rev-parse", branch) == other
+    assert git("rev-parse", branch) == head
