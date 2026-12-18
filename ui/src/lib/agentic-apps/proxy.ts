@@ -200,6 +200,7 @@ export async function proxyAgenticAppRequest(
       subject,
       name: auth.user.name,
       email: auth.user.email,
+      isAdmin: auth.user.role === "admin",
       scopes,
       decisionId,
       correlationId,
