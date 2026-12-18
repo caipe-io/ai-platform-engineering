@@ -1,3 +1,13 @@
+## 1.6.4 (2026-12-18)
+
+### Feat
+
+- **victorops**: include portal URLs in incident history (#3669)
+
+### Fix
+
+- **ui**: hide the agent prompt suggestions shortcut by default (#3671)
+
 ## 1.6.3 (2026-12-18)
 
 ### Feat

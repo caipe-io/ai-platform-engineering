@@ -1,5 +1,6 @@
 import React from "react";
 import { fireEvent,render,screen,within } from "@testing-library/react";
+import type { Config } from "@/lib/config";
 
 // assisted-by Codex Codex-sonnet-4-6
 
@@ -7,10 +8,21 @@ let mockIsAdmin = false;
 let mockAdminTabGates = { audit_logs: false, dynamic_agent_conversations: false };
 let mockSearchParams = new URLSearchParams();
 let mockHasUnsavedChanges = false;
+let mockSuggestionsShortcutEnabled = false;
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
 const mockSetUnsaved = jest.fn();
+
+jest.mock("@/lib/config", () => {
+  const config = jest.requireActual<typeof import("@/lib/config")>("@/lib/config");
+  return {
+    ...config,
+    getConfig: (key: keyof Config) => key === "agentSuggestionsShortcutEnabled"
+      ? mockSuggestionsShortcutEnabled
+      : config.getConfig(key),
+  };
+});
 
 jest.mock("@/hooks/use-admin-role", () => ({
   useAdminRole: () => ({ isAdmin: mockIsAdmin, loading: false }),
@@ -147,13 +159,21 @@ describe("DynamicAgentsPage", () => {
     mockAdminTabGates = { audit_logs: false, dynamic_agent_conversations: false };
     mockSearchParams = new URLSearchParams();
     mockHasUnsavedChanges = false;
+    mockSuggestionsShortcutEnabled = false;
     mockPush.mockClear();
     mockReplace.mockClear();
     mockBack.mockClear();
     mockSetUnsaved.mockClear();
   });
 
-  it("links to all prompt suggestions from the agent catalog", () => {
+  it("hides the prompt suggestions shortcut by default", () => {
+    render(<DynamicAgentsPage />);
+
+    expect(screen.queryByRole("link", { name: "Prompt suggestions" })).not.toBeInTheDocument();
+  });
+
+  it("links to all prompt suggestions from the agent catalog when enabled", () => {
+    mockSuggestionsShortcutEnabled = true;
     render(<DynamicAgentsPage />);
 
     expect(screen.getByRole("link", { name: "Prompt suggestions" }))
@@ -161,6 +181,7 @@ describe("DynamicAgentsPage", () => {
   });
 
   it("protects unsaved changes before opening an agent’s prompt suggestions", () => {
+    mockSuggestionsShortcutEnabled = true;
     mockSearchParams = new URLSearchParams("tab=agents&agent=example-agent");
     mockHasUnsavedChanges = true;
     render(<DynamicAgentsPage />);

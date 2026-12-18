@@ -85,6 +85,8 @@ curl -X POST http://localhost:8000/v1/task \
 |----------------------|------------------------------------------|
 | `_ID`   | Agent identifier used in API requests |
 | `_PORT` | Port to run the MCP server (default: 8000) |
+| `VICTOROPS_ORG_SLUG` | Browser portal organization slug for single-org deployments using `VICTOROPS_API_URL`. Set it to include `incidentUrl` in incident history. |
+| `VICTOROPS_ORGS` | JSON map keyed by portal organization slug for multi-org deployments. Incident history uses the slug of the organization that returned each record. |
 
 ---
 
