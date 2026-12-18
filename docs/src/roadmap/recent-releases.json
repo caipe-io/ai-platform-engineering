@@ -1,6 +1,14 @@
 [
   {
     "date": "2026-12-18",
+    "title": "Open VictorOps incidents from their history",
+    "href": "/releases/release-1-6-4",
+    "summary": "Incident history links directly to records in the VictorOps portal. The Agents catalog hides the Prompt suggestions shortcut by default, and owners can still open suggestions from notifications.",
+    "version": "1.6.4",
+    "features": ["integrations", "agent-builder"]
+  },
+  {
+    "date": "2026-12-18",
     "title": "Shorter Webex replies",
     "href": "/releases/release-1-6-3",
     "summary": "Webex replies hide the feedback reminder by default. You can still send a correction in the original thread.",
@@ -19,9 +27,17 @@
     "date": "2026-12-17",
     "title": "Open knowledge base passages again",
     "href": "/releases/release-1-6-1",
-    "summary": "Open indexed passages without reindexing. Restricted and missing passages return the same response.",
+    "summary": "Open indexed passages without reindexing. Jira connections can use a saved email address and API token.",
     "version": "1.6.1",
-    "features": ["knowledge-bases", "access-and-security"]
+    "features": ["knowledge-bases", "integrations"]
+  },
+  {
+    "date": "2026-12-16",
+    "title": "Review agent changes with the CAIPE Helper",
+    "href": "/releases/release-1-6-0",
+    "summary": "Review proposed agent changes in the in-app Helper or connect an external client through optional Platform MCP. Agent owners can review suggestions from chat corrections, and administrators can monitor storage migration for knowledge bases.",
+    "version": "1.6.0",
+    "features": ["agent-builder", "feedback", "knowledge-bases"]
   },
   {
     "date": "2026-12-04",

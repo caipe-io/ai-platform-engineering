@@ -8,7 +8,7 @@
         "issue": 3432,
         "title": "Work with several agents in one chat",
         "status": "In development",
-        "description": "Work with skill-based teammates and registered remote agents from one chat. Current work adds participant controls and a team room where you can follow contributions.",
+        "description": "Agent Teams is in development for 1.7.0. The work covers skill-based teammates, registered remote participants, and a team room where you can follow each agent’s contributions.",
         "details": [
           "When a task needs several specialists, you’ll be able to add them to the same chat, mention a specific participant, or hand off a task. A primary agent will be able to pull their contributions into a single answer, and you’ll be able to see what each participant did.",
           "The work also covers what happens when you reload, stop a run, or lose your connection. The goal is to recover the right conversation without repeating work or mixing up agents’ replies."
@@ -31,9 +31,9 @@
       {
         "id": "platform-mcp-follow-up",
         "issue": 2830,
-        "title": "Follow up on Platform MCP and the Helper",
+        "title": "Extend Platform MCP for administrators",
         "status": "Planned",
-        "description": "The optional Platform MCP endpoint and the in-app Helper shipped in 1.6.0. The Platform Admin MCP epic tracks follow-up work.",
+        "description": "The Platform Admin MCP epic tracks the remaining administrative work for 1.7.0. The optional first-party MCP endpoint and in-app Helper shipped in 1.6.0.",
         "links": [
           {
             "label": "Platform MCP and the Helper in 1.6.0",
@@ -67,9 +67,9 @@
         "issue": 2537,
         "title": "Set spending limits for AI agents",
         "status": "In development",
-        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
+        "description": "The 1.7.0 work targets per-agent spending visibility and enforceable limits, building on the existing ability to choose a model for each agent.",
         "details": [
-          "Administrators can already save and test model connections. The planned work builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
+          "The next step is to finish the adapter and deployment configuration for optional LiteLLM routing."
         ],
         "links": [
           {
@@ -83,10 +83,6 @@
           {
             "label": "Per-agent budget tracking",
             "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
-          },
-          {
-            "label": "Model fallback",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
           }
         ]
       },
@@ -101,8 +97,8 @@
         ],
         "links": [
           {
-            "label": "Retrieval-quality checks",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/685"
+            "label": "Retrieval-quality checks in 1.7.0",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/1089"
           },
           {
             "label": "Evaluation pipeline in progress",
@@ -128,7 +124,17 @@
         "issue": 3601,
         "title": "Try CAIPE in an on-demand lab",
         "status": "Planned",
-        "description": "Pilot a self-service lab with a guided exercise and a temporary CAIPE environment. The pilot depends on approved cloud capacity."
+        "description": "Pilot a self-service lab with a guided exercise and a temporary CAIPE environment, subject to approved CNCF AWS capacity.",
+        "links": [
+          {
+            "label": "Lab provisioning and expiry",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/3602"
+          },
+          {
+            "label": "Self-service launch and first exercise",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/3603"
+          }
+        ]
       }
     ],
     "estimate": "2027-01-01"

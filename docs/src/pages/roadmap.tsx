@@ -91,13 +91,15 @@ export default function RoadmapPage() {
       <main className={`${layout.page} ${styles.roadmap}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE roadmap</Heading>
-          <LastEdited date="2026-12-17" />
+          <LastEdited date="2026-12-18" />
         </header>
 
         <section aria-labelledby="priorities">
           <Heading as="h2" id="priorities">Priorities</Heading>
           <p className={styles.scheduleNote}>
             Release windows are estimates and can change. Progress comes from closed tasks in each GitHub epic.
+            {' '}The <Link href={`${REPO}/milestone/30`}>1.7.0 milestone</Link> also tracks notification delivery in
+            browsers, Slack, and Webex, plus fixes and release verification.
           </p>
           <table className={styles.calendar} aria-labelledby="priorities">
             <thead>
