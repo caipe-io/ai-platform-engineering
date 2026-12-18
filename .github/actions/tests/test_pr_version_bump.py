@@ -49,7 +49,7 @@ def test_job_boundaries() -> None:
 @pytest.mark.parametrize("case,expected", [
     ("ordinary", True), ("release", True), ("fork", False),
     ("dependabot", False), ("docs", False), ("closed", False),
-    ("unknown", False), ("retry", True), ("stale", False), ("base", False), ("conflict", False),
+    ("unknown", False), ("retry", True), ("stale", False), ("base", True), ("retarget", False), ("conflict", False),
 ])
 def test_pr_checks(case: str, expected: bool) -> None:
     eligible = JOBS["eligibility"]["steps"][0]["with"]["script"]
@@ -68,6 +68,7 @@ def test_pr_checks(case: str, expected: bool) -> None:
     if (scenario === 'conflict') pr.mergeable = false;
     if (scenario === 'stale') pr.head.sha = 'changed';
     if (scenario === 'base') pr.base.sha = 'changed';
+    if (scenario === 'retarget') pr.base.ref = 'secondary';
     if (['ordinary', 'docs'].includes(scenario)) pr.head.ref = 'feature';
     let run = false;
     const core = {info(){}, notice(){}, setFailed(){run = false},
@@ -199,13 +200,12 @@ def write_fixture(path: Path, files: list[str], case: str) -> None:
         path.write_bytes(data)
 
 
-@pytest.mark.parametrize("responses,needs,behind,failed", [
-    ([None, None, None], True, False, True),
-    ([None, True], True, False, False),
-    ([None, None, None], False, False, False),
-    ([None, None, None], True, True, False),
+@pytest.mark.parametrize("responses,needs,failed", [
+    ([None, None, None], True, True),
+    ([None, True], True, False),
+    ([None, None, None], False, False),
 ])
-def test_mergeability(responses: list[bool | None], needs: bool, behind: bool, failed: bool) -> None:
+def test_mergeability(responses: list[bool | None], needs: bool, failed: bool) -> None:
     steps = {step.get("id"): step for step in JOBS["version-bump"]["steps"]}
     script = """
     const values = JSON.parse(process.argv[1]);
@@ -222,7 +222,7 @@ def test_mergeability(responses: list[bool | None], needs: bool, behind: bool, f
     output = subprocess.check_output(["node", "-e", script, json.dumps(responses)])
     result = json.loads(output.splitlines()[-1])
     assert result["mergeable"] == json.dumps(responses[-1])
-    env = dict(os.environ, NEEDS_PREPARE=json.dumps(needs), BEHIND=json.dumps(behind),
+    env = dict(os.environ, NEEDS_PREPARE=json.dumps(needs),
                MERGEABLE=result["mergeable"])
     check = subprocess.run(["bash", "-ec", steps["require-mergeability"]["run"]], env=env)
     assert check.returncode == int(failed)
@@ -269,3 +269,18 @@ def test_conflict_guidance(existing: bool, denied: bool) -> None:
         assert "git fetch origin main\ngit checkout feature\ngit merge FETCH_HEAD\ngit push" in result.stdout
     else:
         assert "https://example.test/comment" in result.stdout
+
+
+def test_release_freshness_is_independent_of_main() -> None:
+    management = JOBS["version-bump"]
+    steps = management["steps"]
+    ids = [step.get("id") for step in steps]
+    assert ids.index("release-check") < ids.index("branch-status")
+    freshness = steps[ids.index("branch-status")]
+    assert freshness["if"] == "steps.release-check.outputs.is_release_merge != 'true'"
+    assert "branch-status" not in management["outputs"]["prepare"]
+    assert "has_conflicts == 'false'" in management["outputs"]["prepare"]
+    assert "needs_update == 'true'" in steps[ids.index("branch-update-comment")]["if"]
+    assert "merge-base" not in str(PUBLISH)
+    assert "pull_request.base.sha" in PUBLISH[1]["with"]["ref"]
+    assert "pull_request.base.sha" in JOBS["prepare"]["steps"][-4]["env"]["BASE_SHA"]

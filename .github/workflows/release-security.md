@@ -10,10 +10,11 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    Comment errors fail the job. For known conflicts, the log still provides
    recovery commands unless the run was cancelled.
    Both mergeability checks try up to three times, waiting one and then two
-   seconds. If GitHub still returns an unknown result for a current release
+   seconds. If GitHub still returns an unknown result for a stable release
    needing preparation, the job fails before token creation. Re-run the workflow
-   before merging. Behind branches remain advisory.
-3. Only an up-to-date, mergeable, unprepared stable release branch targeting
+   before merging. Development PRs still get freshness advisories.
+   Stable release PRs skip these advisories and still block on actual conflicts.
+3. Only a mergeable, unprepared stable release branch targeting
    main runs preparation. It restores the base revision's composite actions,
    disables shared uv caching and uploads a single stored ZIP for one day.
    The upload action does not wrap it in another archive.
@@ -22,12 +23,13 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    member sizes are each capped at 16 MiB. Before reading any member, the
    publisher rejects compression and unequal stored and declared sizes. The archive must contain exactly
    the tracked version files and charts. The publisher checks the project
-   version, prepares a commit and rechecks the open PR and both revisions
+   version, prepares a commit and rechecks the open PR, target branch and exact release head
    before minting the App token. The candidate must have the verified PR
    head as its only parent. An explicit `--force-with-lease=<ref>:<sha>` requires
    the branch to still point to that head, including after a rewind or deletion.
-   The lease protects the Git ref only. PR state and base changes are checked
-   separately before token creation.
+   Later commits on main do not invalidate preparation. The event base SHA
+   pins trusted tooling independently of the release head. This workflow
+   does not verify RC provenance or choose the final stable tag.
 
 The publisher helper must be on main before testing a release PR. The workflow
 assumes trusted same-repository workflow authors. Review the generated content
