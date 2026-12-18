@@ -328,33 +328,21 @@ jobs:
                 per_page: 100
               });
 
-              const existing = comments.filter(comment =>
-                comment.user?.type === 'Bot' && (comment.body || '').includes(markerPrefix)
+              const existing = comments.find(comment =>
+                comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(markerPrefix)
               );
-
-              for (const comment of existing) {
-                await github.rest.issues.deleteComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  comment_id: comment.id
-                });
-              }
-
-              const response = await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: prNumber,
-                body
-              });
+              const response = existing
+                ? await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body})
+                : await github.rest.issues.createComment({...context.repo, issue_number: prNumber, body});
               const commentUrl = response.data.html_url || '';
-              const result = existing.length > 0 ? 'recreated' : 'created';
+              const result = existing ? 'updated' : 'created';
               core.setOutput('result', result);
               core.setOutput('comment_url', commentUrl);
               core.notice(`Branch update PR comment ${result}: ${commentUrl}`);
             } catch (error) {
               core.setOutput('result', 'failed');
               core.setOutput('error', error.message);
-              core.setFailed(`Failed to replace branch update PR comment: ${error.message}`);
+              core.setFailed(`Failed to post branch update PR comment: ${error.message}`);
             }
 
       # ── Detect release/* → main PR ─────────────────────────────────────
@@ -412,7 +400,8 @@ jobs:
           echo "::notice::This PR branch is behind ${BASE_REF}. Not failing this check — branch protection enforces up-to-date at merge time."
 
       - name: ❌ Require conflict resolution before merge
-        if: steps.mergeability.outputs.has_conflicts == 'true'
+        if: >-
+          !cancelled() && steps.mergeability.outputs.has_conflicts == 'true'
         env:
           COMMENT_RESULT: ${{ steps.branch-update-comment.outputs.result }}
           COMMENT_URL: ${{ steps.branch-update-comment.outputs.comment_url }}
@@ -422,7 +411,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
         run: |
-          if [[ "$COMMENT_RESULT" == "created" || "$COMMENT_RESULT" == "recreated" ]]; then
+          if [[ "$COMMENT_RESULT" == "created" || "$COMMENT_RESULT" == "updated" ]]; then
             echo "::error::This PR has merge conflicts with $BASE_REF that must be resolved before it can merge. A PR comment with the exact commands is available: $COMMENT_URL"
           else
             echo "::error::This PR has merge conflicts with $BASE_REF that must be resolved before it can merge, but CI could not create a fresh PR comment: ${COMMENT_ERROR:-unknown error}"

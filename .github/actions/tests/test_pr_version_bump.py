@@ -227,3 +227,45 @@ def test_mergeability(responses: list[bool | None], needs: bool, behind: bool, f
     check = subprocess.run(["bash", "-ec", steps["require-mergeability"]["run"]], env=env)
     assert check.returncode == int(failed)
     assert "mergeable == 'true'" in JOBS["version-bump"]["outputs"]["prepare"]
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("denied", [True, False])
+def test_conflict_guidance(existing: bool, denied: bool) -> None:
+    steps = JOBS["version-bump"]["steps"]
+    comment = next(step for step in steps if step.get("id") == "branch-update-comment")
+    fallback = steps[-1]
+    assert "!cancelled() && steps.mergeability.outputs.has_conflicts == 'true'" in fallback["if"]
+    env = dict(os.environ, HEAD_REF="feature", BASE_REF="main", HEAD_SHA="abc",
+               HEAD_REPO="example/primary", BASE_REPO="example/primary", HAS_CONFLICTS="true")
+    script = """
+    const context = {payload:{pull_request:{number:1}}, repo:{owner:'example', repo:'primary'}};
+    const outputs = {};
+    const core = {notice(){}, setOutput(k,v){outputs[k]=v}, setFailed(){outputs.failed=true}};
+    const body = '<!-- pr-version-bump:update-branch sha=old -->';
+    const comments = [{id:1, user:{login:'example-bot'}, body}];
+    if (process.argv[1] === 'True') comments.push({id:2, user:{login:'github-actions[bot]'}, body});
+    const write = async args => {
+      outputs.target = args.comment_id ?? args.issue_number;
+      if (process.argv[2] === 'True') throw Error('HTTP 403');
+      return {data:{html_url:'https://example.test/comment'}};
+    };
+    const github = {paginate:async () => comments, rest:{issues:{createComment:write, updateComment:write}}};
+    (async () => {
+    """ + comment["with"]["script"] + """
+    })().then(() => console.log(JSON.stringify(outputs)));
+    """
+    raw = subprocess.check_output(["node", "-e", script, str(existing), str(denied)], env=env)
+    outputs = json.loads(raw)
+    assert outputs["target"] == (2 if existing else 1)
+    assert outputs.get("failed", False) == denied
+    assert outputs["result"] == ("failed" if denied else "updated" if existing else "created")
+    env.update(COMMENT_RESULT=outputs["result"], COMMENT_URL=outputs.get("comment_url", ""),
+               COMMENT_ERROR=outputs.get("error", ""))
+    result = subprocess.run(["bash", "-ec", fallback["run"]], env=env, text=True, capture_output=True)
+    assert result.returncode == 1
+    if denied:
+        assert "HTTP 403" in result.stdout
+        assert "git fetch origin main\ngit checkout feature\ngit merge FETCH_HEAD\ngit push" in result.stdout
+    else:
+        assert "https://example.test/comment" in result.stdout

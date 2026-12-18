@@ -6,7 +6,9 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
 1. Eligibility skips forks, Dependabot and unrelated paths. The PR job also
    skips automation commits to avoid a loop.
 2. PR management checks freshness and conflicts. It uses pull request write
-   access for labels and update comments. A failed comment API call fails the job.
+   access for labels and update comments. It edits its own guidance in place.
+   Comment errors fail the job. For known conflicts, the log still provides
+   recovery commands unless the run was cancelled.
    Both mergeability checks try up to three times, waiting one and then two
    seconds. If GitHub still returns an unknown result for a current release
    needing preparation, the job fails before token creation. Re-run the workflow
@@ -34,7 +36,7 @@ before merging. File checks alone cannot establish that every edit is correct.
 ## Live verification
 
 - On an eligible development PR, confirm label creation and assignment in GitHub,
-  comment replacement on a behind branch and skipped preparation and publishing.
+  in-place comment updates on a behind branch and skipped preparation and publishing.
   Inspect API errors even when the workflow succeeds.
 - In a controlled release repository with the helper on the base, verify a single
   preparation commit on a stable release PR and no repeat on a prepared branch.
