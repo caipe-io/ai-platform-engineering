@@ -556,10 +556,20 @@ def test_threaded_stream_dispatcher_updates_reply_from_sse_events() -> None:
 
 
 @pytest.mark.parametrize("is_direct", [False, True])
-@pytest.mark.parametrize("signing_enabled", [False, True])
+@pytest.mark.parametrize(("hint_setting", "signing_enabled", "expect_hint"), [
+    (None, True, False),
+    ("false", True, False),
+    ("true", False, False),
+    ("true", True, True),
+])
 def test_dispatcher_uses_distinct_agent_and_catalog_bot_names(
-    monkeypatch: pytest.MonkeyPatch, is_direct: bool, signing_enabled: bool
+    monkeypatch: pytest.MonkeyPatch, is_direct: bool, hint_setting: str | None,
+    signing_enabled: bool, expect_hint: bool,
 ) -> None:
+    if hint_setting is None:
+        monkeypatch.delenv("WEBEX_FEEDBACK_HINT_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("WEBEX_FEEDBACK_HINT_ENABLED", hint_setting)
     monkeypatch.setenv("APP_NAME", "Fallback App")
     monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "example-webex-signing-key-for-test" if signing_enabled else "")
     monkeypatch.setenv(
@@ -609,12 +619,14 @@ def test_dispatcher_uses_distinct_agent_and_catalog_bot_names(
         footer += " • **Mention @Example Bot to continue**"
     mention = " mentioning @Example Bot" if not is_direct else ""
     feedback = f"\n\nFor feedback, reply in this thread{mention} with `correction: …` or `👎 …`."
-    if not signing_enabled:
+    if not expect_hint:
         feedback = ""
     assert api.created[0]["markdown"] == f"Working on it...\n\n{footer}{_BOT_REPLY_MARKER}"
     assert api.updated[-1]["markdown"] == f"hello world\n\n{footer}{feedback}{_BOT_REPLY_MARKER}"
     for reply in [*api.created, *api.updated]:
         assert footer in reply["markdown"]
+        if not expect_hint:
+            assert "For feedback," not in reply["markdown"]
         assert "example-bot@example.com" not in reply["markdown"]
         assert "Fallback App" not in reply["markdown"]
         assert "example-agent" not in reply["markdown"]
@@ -671,6 +683,7 @@ def test_thread_feedback_submits_only_a_signed_feedback_request(
     response: dict[str, bool], acknowledgment: str,
 ) -> None:
     secret = "example-webex-signing-key-for-test"
+    monkeypatch.setenv("WEBEX_FEEDBACK_HINT_ENABLED", "false")
     monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", secret)
     api = FakeWebexApi()
     requests: list[httpx.Request] = []

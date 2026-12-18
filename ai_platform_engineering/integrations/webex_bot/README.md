@@ -5,6 +5,10 @@ on-behalf-of user tokens. Room/DM policy and thread ownership run before dispatc
 
 ## Thread feedback
 
+Set `WEBEX_FEEDBACK_HINT_ENABLED=true` on the bot to show correction instructions
+on direct and group replies. The hint is off by default. Linked users can still
+submit signed corrections when the hint is hidden.
+
 - Reply in the thread containing the bot's answer with `correction: <details>`
   or `👎 <details>`. In a group space, mention the bot before the command.
 - Feedback uses the linked user's identity and requires `WEBEX_LINK_HMAC_SECRET`
