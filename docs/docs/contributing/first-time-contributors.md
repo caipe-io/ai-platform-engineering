@@ -19,6 +19,12 @@ description: How to claim a first issue, join the community, and submit a review
 
 You're also welcome to join a [community meeting](https://caipe.io/community/). Attendance is optional.
 
+## Check your local development environment
+
+After cloning the repository, run `make doctor` from the repository root. It checks your local tools and suggests fixes without installing anything. For a docs-only change, focus on Git, Node.js, and npm.
+
+[See what each check means and how to fix common setup problems](../development/development-environment.md#check-your-local-setup).
+
 ## Use coding agents responsibly
 
 - Give the agent the issue, the relevant repository instructions, and a clear scope. Ask it to find the existing implementation and identify the focused checks before editing.

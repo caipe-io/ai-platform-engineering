@@ -38,6 +38,15 @@ and coding agents, see the [first-time contributor guide](docs/docs/contributing
 
 ## Prerequisites
 
+Run `make doctor` from the repository root to check your local setup. It
+reports all failures in one pass and suggests what to do next. It checks
+Git identity for sign-off, uv and the project's Python version, Node.js and
+npm, Docker connectivity, and Docker Compose. A failed check returns a nonzero
+exit status. For focused work, follow the sections relevant to your change.
+
+Missing `.env` and chart tools are warnings. The command does not install
+software, start services, source `.env`, or print your Git identity.
+
 | Tool | Purpose | Install |
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) | Python package manager | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
