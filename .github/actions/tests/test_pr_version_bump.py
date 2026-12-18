@@ -49,7 +49,7 @@ def test_job_boundaries() -> None:
 @pytest.mark.parametrize("case,expected", [
     ("ordinary", True), ("release", True), ("fork", False),
     ("dependabot", False), ("docs", False), ("closed", False),
-    ("stale", False), ("base", False), ("conflict", False),
+    ("unknown", False), ("retry", True), ("stale", False), ("base", False), ("conflict", False),
 ])
 def test_pr_checks(case: str, expected: bool) -> None:
     eligible = JOBS["eligibility"]["steps"][0]["with"]["script"]
@@ -72,14 +72,23 @@ def test_pr_checks(case: str, expected: bool) -> None:
     let run = false;
     const core = {info(){}, notice(){}, setFailed(){run = false},
       setOutput(key,value){if(key === 'should_run') run = value === 'true'}};
-    const github = {rest:{pulls:{get:async () => ({data:pr})}},
+    const setTimeout = resolve => resolve();
+    let calls = 0;
+    const github = {rest:{pulls:{get:async () => {
+      calls++;
+      const pending = scenario === 'unknown' || (scenario === 'retry' && calls === 1);
+      return {data: {...pr, mergeable: pending ? null : pr.mergeable}};
+    }}},
       paginate:async () => [{filename:scenario === 'ordinary' ? 'ui/example' : 'docs/example'}]};
     (async () => {
     """ + eligible + """
     })().then(async () => {
       if (run && scenario !== 'ordinary') {
+        await (async () => {
     """ + recheck + """
+        })();
       }
+      if (scenario === 'unknown' && calls !== 3) throw Error('expected three attempts');
       console.log(JSON.stringify(run));
     });
     """
@@ -188,3 +197,33 @@ def write_fixture(path: Path, files: list[str], case: str) -> None:
         struct.pack_into("<I", data, offset + 16, zipfile.crc32(prefix))
         struct.pack_into("<I", data, offset + 24, 1)
         path.write_bytes(data)
+
+
+@pytest.mark.parametrize("responses,needs,behind,failed", [
+    ([None, None, None], True, False, True),
+    ([None, True], True, False, False),
+    ([None, None, None], False, False, False),
+    ([None, None, None], True, True, False),
+])
+def test_mergeability(responses: list[bool | None], needs: bool, behind: bool, failed: bool) -> None:
+    steps = {step.get("id"): step for step in JOBS["version-bump"]["steps"]}
+    script = """
+    const values = JSON.parse(process.argv[1]);
+    const context = {payload:{pull_request:{number:1}}};
+    const setTimeout = resolve => resolve();
+    const github = {rest:{pulls:{get:async () => ({data:{mergeable:values.shift()}})}}};
+    const outputs = {};
+    const core = {setOutput(key,value){outputs[key] = value}};
+    (async () => {
+    """ + steps["mergeability"]["with"]["script"] + """
+      console.log(JSON.stringify(outputs));
+    })();
+    """
+    output = subprocess.check_output(["node", "-e", script, json.dumps(responses)])
+    result = json.loads(output.splitlines()[-1])
+    assert result["mergeable"] == json.dumps(responses[-1])
+    env = dict(os.environ, NEEDS_PREPARE=json.dumps(needs), BEHIND=json.dumps(behind),
+               MERGEABLE=result["mergeable"])
+    check = subprocess.run(["bash", "-ec", steps["require-mergeability"]["run"]], env=env)
+    assert check.returncode == int(failed)
+    assert "mergeable == 'true'" in JOBS["version-bump"]["outputs"]["prepare"]

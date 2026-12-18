@@ -165,22 +165,14 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const prNumber = context.payload.pull_request.number;
-
             let pr;
             for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
               const response = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: prNumber
+                ...context.repo, pull_number: context.payload.pull_request.number
               });
               pr = response.data;
-
-              if (pr.mergeable !== null) {
-                break;
-              }
-
-              await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+              if (pr.mergeable !== null) break;
             }
 
             const mergeableState = pr.mergeable_state || '';
@@ -396,6 +388,18 @@ jobs:
             echo "needs_prepare=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Require a definitive release mergeability result
+        id: require-mergeability
+        env:
+          NEEDS_PREPARE: ${{ steps.release-check.outputs.needs_prepare }}
+          BEHIND: ${{ steps.branch-status.outputs.needs_update }}
+          MERGEABLE: ${{ steps.mergeability.outputs.mergeable }}
+        run: |
+          if [[ "$NEEDS_PREPARE" == true && "$BEHIND" == false && "$MERGEABLE" == null ]]; then
+            echo "::error::GitHub still reports unknown mergeability. Re-run before merging."
+            exit 1
+          fi
+
       # Don't double-gate on staleness: GitHub branch protection's "Require
       # branches to be up to date before merging" already enforces freshness at
       # merge time. Failing here too just flips every open PR red whenever main
@@ -533,9 +537,19 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const { data: pr } = await github.rest.pulls.get({
-              ...context.repo, pull_number: context.payload.pull_request.number
-            });
+            let pr;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+              const response = await github.rest.pulls.get({
+                ...context.repo, pull_number: context.payload.pull_request.number
+              });
+              pr = response.data;
+              if (pr.mergeable !== null) break;
+            }
+            if (pr.mergeable === null) {
+              core.setFailed('GitHub still reports unknown mergeability. Re-run before merging.');
+              return;
+            }
             const env = process.env;
             if (pr.state !== 'open' || pr.mergeable !== true ||
                 pr.base.ref !== 'main' || pr.base.sha !== env.BASE_SHA ||

@@ -7,6 +7,10 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    skips automation commits to avoid a loop.
 2. PR management checks freshness and conflicts. It uses pull request write
    access for labels and update comments. A failed comment API call fails the job.
+   Both mergeability checks try up to three times, waiting one and then two
+   seconds. If GitHub still returns an unknown result for a current release
+   needing preparation, the job fails before token creation. Re-run the workflow
+   before merging. Behind branches remain advisory.
 3. Only an up-to-date, mergeable, unprepared stable release branch targeting
    main runs preparation. It restores the base revision's composite actions,
    disables shared uv caching and uploads a single stored ZIP for one day.
