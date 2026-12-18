@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from typing import Any
 
 import pytest
 
+from ai_platform_engineering.integrations.webex_bot.utils.feedback_cards import CardVote, feedback_card
 from ai_platform_engineering.integrations.webex_bot.webex_wdm import (
+    base64_encode_webex_id,
     MAX_WDM_HANDSHAKE_REFRESH_ATTEMPTS,
     WebexWdmRuntime,
     configured_webex_bot_listeners,
@@ -611,3 +614,43 @@ def test_handle_connection_failure_stops_refreshing_connection_closed_ok_after_l
 
     assert session.deleted == []
     assert runtime._handshake_refresh_attempts == MAX_WDM_HANDSHAKE_REFRESH_ATTEMPTS
+
+@pytest.mark.parametrize("invalid", ["", "room", "sender", "target", "old", "disabled", "category", "actor"])
+def test_card_action_verifies_original_message_before_gate(monkeypatch: pytest.MonkeyPatch, invalid: str) -> None:
+    monkeypatch.setenv("WEBEX_FEEDBACK_CARDS_ENABLED", "false" if invalid == "disabled" else "true")
+    monkeypatch.setenv("WEBEX_LINK_HMAC_SECRET", "example-signing-" * 3)
+    runtime = _runtime()
+    runtime._bot_person_id = "bot-person"
+    action_id = base64_encode_webex_id("raw-action", "ATTACHMENT_ACTION")
+    action = {
+        "id": action_id, "type": "submit", "messageId": "card", "roomId": PUBLIC_ROOM_ID,
+        "personId": "bot-person" if invalid == "actor" else "example-person",
+        "inputs": {"feedbackTurn": "other" if invalid == "target" else "turn", "vote": "thumbs_up",
+                   "category": "invalid" if invalid == "category" else "accurate", "personId": "forged"},
+    }
+    created = datetime.now(timezone.utc) - timedelta(days=31 if invalid == "old" else 1)
+    card = {
+        "id": "card", "parentId": "thread", "roomType": "group", "created": created.isoformat(),
+        "personId": "other" if invalid == "sender" else "bot-person",
+        "roomId": "other" if invalid == "room" else PUBLIC_ROOM_ID, "attachments": [feedback_card("turn")],
+    }
+
+    class Session:
+        def get(self, url: str) -> _FakeResponse:
+            if url.endswith(f"/attachment/actions/{action_id}"):
+                return _FakeResponse(200, action)
+            assert url.endswith("/messages/card")
+            return _FakeResponse(200, card)
+
+    frame = json.dumps({"data": {"activity": {"verb": "cardAction", "id": "raw-action"}}})
+    with patch("ai_platform_engineering.integrations.webex_bot.webex_wdm.handle_webex_message") as gate:
+        for _ in range(2):
+            asyncio.run(runtime._handle_websocket_message(Session(), frame))
+        if invalid:
+            gate.assert_not_awaited()
+            return
+        gate.assert_awaited_once()
+        assert gate.await_args.kwargs["card_vote"] == CardVote("turn", "thumbs_up", "accurate")
+        parsed = parse_webex_event(gate.await_args.args[0])
+        assert parsed and parsed.person_id == "example-person" and parsed.thread_parent_id == "thread"
+        assert parsed.was_bot_explicitly_mentioned

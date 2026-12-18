@@ -17,6 +17,7 @@ import httpx
 
 from ai_platform_engineering.integrations.slack_bot.utils.harness_gateway import NativeConversation, stream_gateway
 
+from .utils.feedback_cards import CardVote
 from .utils.native_assistant_context import native_assistant_headers
 
 logger = logging.getLogger("caipe.webex_bot.a2a_client")
@@ -218,23 +219,25 @@ class WebexSSEClient:
         *,
         workspace_id: str,
         reason: str,
+        vote: CardVote | None = None,
         agent_id: str,
         thread_key: str,
         client_context: dict[str, Any],
         bearer_token: str,
     ) -> str:
-        """Send the correction with the authenticated Webex event's scope and identity."""
+        """Send a rating or correction with the authenticated Webex event's scope and identity."""
         url = f"{self.base_url}/api/feedback"
         payload = {
             "source": "webex",
-            "feedbackType": "dislike",
-            "value": "thread_correction",
-            "reason": reason,
+            "feedbackType": "like" if vote and vote.value == "thumbs_up" else "dislike",
+            "value": vote.value if vote else "thread_correction",
+            **({"reason": reason} if not vote else {}),
+            **({"category": vote.category} if vote and vote.category else {}),
             "workspaceId": workspace_id,
             "botId": client_context["webex_bot_id"],
             "channelId": client_context["webex_space_id"],
             "threadTs": client_context["webex_thread_parent_id"],
-            "messageId": client_context["webex_message_id"],
+            "messageId": vote.turn if vote else client_context["webex_message_id"],
             "agentId": agent_id,
         }
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()

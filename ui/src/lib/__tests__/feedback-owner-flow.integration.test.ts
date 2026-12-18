@@ -52,9 +52,9 @@ function post(path: string, body: object) {
   });
 }
 
-function webexRequest(direct: boolean, routedAgentId = "example", signedAgentId = routedAgentId) {
+function webexRequest(direct: boolean, routedAgentId = "example", signedAgentId = routedAgentId, vote?: Record<string, string>) {
   const body = {
-    source: "webex", feedbackType: "dislike", value: "thread_correction", reason: "Always include units.",
+    source: "webex", ...(vote ?? { feedbackType: "dislike", value: "thread_correction", reason: "Always include units." }),
     agentId: routedAgentId, channelId: "space", workspaceId: "primary", botId: "bot", threadTs: "root", messageId: "event",
   };
   const request = post("/api/feedback", body);
@@ -147,6 +147,42 @@ run("Chat suggestion lifecycle with MongoDB", () => {
     expect(await (await submit("propose_global")).json()).toMatchObject({ success: true, data: { changeId: data.changeId } });
     expect(await mockDb.collection("platform_changes").countDocuments()).toBe(1);
     expect((await mockDb.collection("dynamic_agents").findOne({}))?.system_prompt).toBe("Help users.");
+  });
+
+  it.each([true, false])("binds a vote to a saved Webex answer and replaces it (direct=%s)", async direct => {
+    mockSource = "webex";
+    await mockDb.collection<{ _id: string } & Record<string, unknown>>("conversations").insertOne({
+      _id: "chat", client_type: "webex", idempotency_key: "webex:bot:space:root", owner_subject: "user",
+      participants: [{ type: "agent", id: "example" }], metadata: {
+        webex_bot_id: "bot", webex_room_id: "room", webex_space_id: "space", webex_message_id: "root", webex_is_direct: direct,
+      },
+    });
+    if (!direct) await mockDb.collection("webex_space_team_mappings").insertOne({
+      bot_id: "bot", webex_workspace_id: "primary", webex_space_id: "space", team_slug: "primary",
+    });
+    const like = { feedbackType: "like", value: "thumbs_up", category: "accurate" };
+    const send = (vote: Record<string, string>) => feedback(webexRequest(direct, "example", "example", vote));
+    const replies = mockDb.collection("messages");
+    await replies.insertOne({
+      conversation_id: "chat", role: "assistant", message_id: "webex-chat-other-assistant", metadata: {
+        source: "webex", webex_space_id: "space", webex_room_id: "room", webex_thread_parent_id: "root",
+        webex_is_direct: direct, webex_message_id: "other", is_final: true,
+      },
+    });
+    expect((await send(like)).status).toBe(404);
+    await replies.updateOne({}, { $set: { message_id: "webex-chat-event-assistant", "metadata.webex_message_id": "event" } });
+    expect((await send({ ...like, category: "invalid" })).status).toBe(400);
+    expect((await send({ ...like, reason: "private" })).status).toBe(400);
+    expect((await send({ ...like, value: "thumbs_down" })).status).toBe(400);
+    expect((await feedback(webexRequest(direct, "secondary", "secondary", like))).status).toBe(403);
+    for (const vote of [like, like, { feedbackType: "dislike", value: "thumbs_down" }]) {
+      expect(await (await send(vote)).json()).toMatchObject({ success: true, feedbackSaved: true, suggestionQueued: false });
+    }
+    expect(await mockDb.collection("feedback").find().toArray()).toEqual([expect.objectContaining({
+      message_id: "webex-chat-event-assistant", user_id: "user", value: "thumbs_down", category: null,
+    })]);
+    expect(await mockDb.collection("agent_suggestions").countDocuments()).toBe(0);
+    expect(mockAfter).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("requires signed Webex feedback and restricts the owner action (direct=%s)", async direct => {

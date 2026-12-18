@@ -29,6 +29,7 @@ interface Correction {
   conversationId?: string;
   userId?: string;
   reason?: string;
+  category?: string;
   value?: string;
   feedbackType: string;
 }
@@ -113,10 +114,15 @@ export async function resolveWebCorrection(body: Correction, auth: AuthResult): 
 
 export async function resolveWebexFeedback(request: Request, body: Correction, auth: AuthResult) {
   const { agentId: routedAgentId, workspaceId, channelId, threadTs, messageId, reason, botId } = body;
+  const vote = (body.feedbackType === "like" && body.value === "thumbs_up") ||
+    (body.feedbackType === "dislike" && body.value === "thumbs_down");
+  const written = body.feedbackType === "dislike" && body.value === "thread_correction" &&
+    typeof reason === "string" && reason.trim();
   if (!identifier(routedAgentId) || !identifier(workspaceId) || !identifier(channelId) || !identifier(threadTs) ||
-      !identifier(messageId) || !identifier(botId) || !auth.subject || body.feedbackType !== "dislike" ||
-      body.value !== "thread_correction" || typeof reason !== "string" || !reason.trim()) {
-    throw new ApiError("A written Webex thread correction is required", 400);
+      !identifier(messageId) || !identifier(botId) || !auth.subject || (!vote && !written) ||
+      (vote && (reason !== undefined || body.correctionText !== undefined)) ||
+      (body.category !== undefined && (!vote || !["accurate", "clear", "incorrect", "missing_detail"].includes(body.category)))) {
+    throw new ApiError("Invalid Webex feedback", 400);
   }
   const conversation = await (await getCollection<Conversation>("conversations")).findOne({
     idempotency_key: `webex:${botId}:${channelId}:${threadTs}`, client_type: "webex", deleted_at: null,
@@ -133,12 +139,20 @@ export async function resolveWebexFeedback(request: Request, body: Correction, a
       (direct ? conversation.owner_subject !== auth.subject : proof.workspaceId !== workspaceId)) {
     throw new ApiError("Webex feedback does not match this thread", 403);
   }
+  // A card identifies the original turn even after further replies in this thread.
+  const answerId = vote ? `webex-${conversation._id}-${messageId}-assistant` : undefined;
   const reply = await (await getCollection<Message>("messages")).findOne({
+    ...(vote && { message_id: answerId, "metadata.webex_message_id": messageId }),
     conversation_id: conversation._id, role: "assistant", "metadata.source": "webex",
     "metadata.webex_thread_parent_id": threadTs, "metadata.webex_space_id": channelId,
     "metadata.webex_room_id": proof.roomId, "metadata.webex_is_direct": direct, "metadata.is_final": true,
   }, { projection: { _id: 1 } });
   if (!reply) throw new ApiError("No Webex reply to correct", 404);
+  if (vote) {
+    if (routedAgentId !== agentId) throw new ApiError("This Webex agent has changed", 403);
+    return { conversationId: conversation._id, direct, answerId, suggestion: null };
+  }
+  if (typeof reason !== "string") throw new ApiError("A written correction is required", 400);
   const enabled = direct || await resolveWebexSuggestionRoute(workspaceId, channelId, agentId, botId);
   const suggestion = enabled ? await prepareSuggestion(
     { source: "webex", workspaceId, channelId, botId, direct }, agentId, conversation._id, messageId, reason,
