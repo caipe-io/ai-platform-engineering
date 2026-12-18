@@ -1,7 +1,7 @@
 [
   {
-    "release": "1.5.0",
-    "milestone": 25,
+    "release": "1.7.0",
+    "milestone": 30,
     "items": [
       {
         "id": "agent-teams",
@@ -29,6 +29,19 @@
         ]
       },
       {
+        "id": "platform-mcp-follow-up",
+        "issue": 2830,
+        "title": "Follow up on Platform MCP and the Helper",
+        "status": "Planned",
+        "description": "The optional Platform MCP endpoint and the in-app Helper shipped in 1.6.0. The Platform Admin MCP epic tracks follow-up work.",
+        "links": [
+          {
+            "label": "Platform MCP and the Helper in 1.6.0",
+            "href": "/releases/release-1-6-0"
+          }
+        ]
+      },
+      {
         "id": "access-rules",
         "issue": 2487,
         "title": "Use the same access rules across CAIPE",
@@ -46,51 +59,6 @@
           {
             "label": "Access service integration",
             "href": "https://github.com/caipe-io/ai-platform-engineering/pull/2841"
-          }
-        ]
-      },
-      {
-        "id": "model-budgets",
-        "issue": 2537,
-        "title": "Set spending limits for AI agents",
-        "status": "In development",
-        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
-        "details": [
-          "Administrators can already save and test model connections. This release builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
-        ],
-        "links": [
-          {
-            "label": "Saved model connections",
-            "href": "/releases/release-1-4-0#easier-setup-model-connections-and-skills"
-          },
-          {
-            "label": "LiteLLM key mode",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3463"
-          },
-          {
-            "label": "Per-agent budget tracking",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
-          },
-          {
-            "label": "Model fallback",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
-          }
-        ]
-      },
-      {
-        "id": "autonomous-scheduling",
-        "issue": 2832,
-        "title": "Schedule and manage autonomous work",
-        "status": "In development",
-        "description": "One-off runs and task version restoration have merged. Migration of existing Scheduler jobs is still in review.",
-        "links": [
-          {
-            "label": "One-off runs and task version restoration",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3535"
-          },
-          {
-            "label": "Scheduler job migration",
-            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3509"
           }
         ]
       },
@@ -126,6 +94,13 @@
             "href": "/releases/release-1-4-0#hosted-apps-and-team-channels"
           }
         ]
+      },
+      {
+        "id": "on-demand-labs",
+        "issue": 3601,
+        "title": "Try CAIPE in an on-demand lab",
+        "status": "Planned",
+        "description": "Pilot a self-service lab with a guided exercise and a temporary CAIPE environment. The pilot depends on approved cloud capacity."
       }
     ],
     "estimate": "2027-01-01"
@@ -145,7 +120,7 @@
         ],
         "links": [
           {
-            "label": "Per-agent budgets in 1.5.0",
+            "label": "Per-agent budget work",
             "href": "#model-budgets"
           }
         ]
@@ -161,7 +136,7 @@
         ],
         "links": [
           {
-            "label": "The 1.5.0 access migration",
+            "label": "Shared access migration in 1.7.0",
             "href": "#access-rules"
           }
         ]
@@ -177,7 +152,7 @@
         ],
         "links": [
           {
-            "label": "App extensions in 1.5.0",
+            "label": "App extensions in 1.7.0",
             "href": "#app-extensions"
           },
           {
@@ -245,6 +220,51 @@
   {
     "release": "No release target",
     "items": [
+      {
+        "id": "model-budgets",
+        "issue": 2537,
+        "title": "Set spending limits for AI agents",
+        "status": "In development",
+        "description": "Choose a model per agent today. The next phase adds ways to see what each agent spends and enforce a spending limit.",
+        "details": [
+          "Administrators can already save and test model connections. The planned work builds on that with optional routing through LiteLLM, per-agent budgets that can actually be enforced, and fallback behavior when a model is throttled or unavailable."
+        ],
+        "links": [
+          {
+            "label": "Saved model connections",
+            "href": "/releases/release-1-4-0#easier-setup-model-connections-and-skills"
+          },
+          {
+            "label": "LiteLLM key mode",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/3463"
+          },
+          {
+            "label": "Per-agent budget tracking",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/973"
+          },
+          {
+            "label": "Model fallback",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/issues/549"
+          }
+        ]
+      },
+      {
+        "id": "autonomous-scheduling",
+        "issue": 2832,
+        "title": "Schedule and manage autonomous work",
+        "status": "In development",
+        "description": "One-off runs and task version restoration have merged. Migration of existing Scheduler jobs is still in review.",
+        "links": [
+          {
+            "label": "One-off runs and task version restoration",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3535"
+          },
+          {
+            "label": "Scheduler job migration",
+            "href": "https://github.com/caipe-io/ai-platform-engineering/pull/3509"
+          }
+        ]
+      },
       {
         "id": "bedrock-agents",
         "issue": 2109,
