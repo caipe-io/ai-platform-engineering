@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { LLMProvidersTab } from "../LLMProvidersTab";
 
 function response(data: unknown, status = 200) {
+  const body = status < 400 ? { success: true, data } : { error: data };
   return {
     ok: status < 400,
     status,
-    json: async () =>
-      status < 400 ? { success: true, data } : { error: data },
+    text: async () => JSON.stringify(body),
+    json: async () => body,
   } as Response;
 }
 const secrets = [
@@ -149,16 +150,16 @@ it("disables creation when the runtime cannot resolve saved model connections", 
 });
 it("shows a failure diagnostic with details instead of losing the provider explanation", async () => {
   const user = await open();
-  (global.fetch as jest.Mock).mockImplementationOnce(async () => ({
-    ok: true,
-    json: async () => ({
+  (global.fetch as jest.Mock).mockImplementationOnce(async () => {
+    const body = {
       success: false,
       category: "authentication",
       message: "Provider rejected credentials",
       status_code: 401,
       elapsed_ms: 12,
-    }),
-  }));
+    };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  });
   await user.click(screen.getByRole("button", { name: "Test Connection" }));
   expect(await screen.findByText(/Connection failed/)).toBeInTheDocument();
   expect(screen.getByText("Provider rejected credentials")).toBeInTheDocument();
