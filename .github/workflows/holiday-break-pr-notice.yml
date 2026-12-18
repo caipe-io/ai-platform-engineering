@@ -29,6 +29,8 @@ jobs:
               '',
               'Many maintainers are on holiday break through January 4, 2027, and will gradually return to full speed. From December 18, 2026 through January 4, 2027, maintainers will focus on patching urgent security issues. ✨',
               '',
+              'Community meetings on December 21 and December 28 are cancelled. Meetings resume Monday, January 4, 2027. 📅',
+              '',
               'For security questions, email [caipe-security@googlegroups.com](mailto:caipe-security@googlegroups.com) or [submit a private vulnerability report](https://github.com/caipe-io/ai-platform-engineering/security). 🔐',
             ].join('\n');
 
