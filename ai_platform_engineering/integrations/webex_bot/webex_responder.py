@@ -482,7 +482,11 @@ class WebexThreadedStreamDispatcher:
             return
 
         routed_agent_id = agent_id
-        feedback_hint = bool(bot_id) and len(os.environ.get("WEBEX_LINK_HMAC_SECRET", "").strip().encode()) >= 32
+        feedback_hint = (
+            os.environ.get("WEBEX_FEEDBACK_HINT_ENABLED", "false").strip().lower() == "true"
+            and bool(bot_id)
+            and len(os.environ.get("WEBEX_LINK_HMAC_SECRET", "").strip().encode()) >= 32
+        )
         try:
             conversation = self._sse_client.create_conversation(
                 title="Prompt review" if decision else (text[:50].strip() or "Webex Thread"),

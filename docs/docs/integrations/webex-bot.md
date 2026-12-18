@@ -287,6 +287,12 @@ If neither fetch succeeds, the bot sends only the current request.
 
 ## Feedback on Replies
 
+Correction instructions are hidden by default. To show them in direct messages
+and spaces, set `WEBEX_FEEDBACK_HINT_ENABLED=true` on the bot and restart it.
+For Helm, set `webex-bot.config.WEBEX_FEEDBACK_HINT_ENABLED` to `"true"`.
+The hint requires a configured bot ID and signing secret. Hiding it leaves
+written feedback, agent attribution and the group mention reminder unchanged.
+
 Reply in the thread after the bot finishes answering. In a group space, mention
 the receiving bot and write a correction such as `correction: Verify the region
 before answering.` or `👎 Verify the region before answering.` In a direct
@@ -367,6 +373,7 @@ References: [Webex edit limits](https://help.webex.com/article/3bic4j),
 | `APP_NAME` | Deployment name in reply footers and full-response links |
 | `WEBEX_MESSAGE_MAX_EDITS` | Edit budget per message, 1–20; default `10` |
 | `WEBEX_AGENT_ROUTES_MODE` | `db_prefer`, `config`, or `db_only` |
+| `WEBEX_FEEDBACK_HINT_ENABLED` | Show written correction instructions on replies (default `false`) |
 | `WEBEX_THREAD_CONTEXT_ENABLED` | Include bounded thread context |
 | `WEBEX_THREAD_CONTEXT_MAX_MESSAGES` | Maximum earlier Webex thread messages included |
 | `WEBEX_THREAD_CONTEXT_MAX_CHARS` | Maximum characters of Webex thread context included |
