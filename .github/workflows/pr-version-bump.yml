@@ -7,11 +7,7 @@ on:
       - 'release/**'
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: read
-  issues: read
-  pull-requests: read
-  actions: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -110,14 +106,19 @@ jobs:
             core.info(`should_run=${shouldRun}: ${reason}`);
 
   version-bump:
-    name: Bump version files on PR
+    name: Validate and label PR
     runs-on: ubuntu-latest
     needs: eligibility
     permissions:
-      actions: read
-      contents: write
-      issues: write
+      contents: read
       pull-requests: write
+    outputs:
+      version: ${{ steps.release-check.outputs.version }}
+      prepare: >-
+        ${{ steps.release-check.outputs.is_release_merge == 'true' &&
+            steps.release-check.outputs.needs_prepare == 'true' &&
+            steps.mergeability.outputs.mergeable == 'true' &&
+            steps.mergeability.outputs.has_conflicts == 'false' }}
     # Don't run on commits made by the bot (avoid infinite loop)
     if: needs.eligibility.outputs.should_run == 'true' && github.actor != 'github-actions[bot]' && github.actor != 'caipe-ci-release[bot]'
     steps:
@@ -126,23 +127,48 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: 🔑 Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
-        with:
-          app-id: ${{ secrets.CI_BUILD_APP_ID }}
-          private-key: ${{ secrets.CI_BUILD_APP_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: 📥 Checkout PR branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      # ── Detect release/* → main PR ─────────────────────────────────────
+      - name: 🔍 Check if release merge PR
+        id: release-check
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [[ "$BASE_REF" == "main" && "$HEAD_REF" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+-hotfix$ ]]; then
+            echo "is_release_merge=false" >> "$GITHUB_OUTPUT"
+            echo "needs_prepare=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Hotfix merge-back: no release version or changelog preparation. Merge the tested fix, then manually promote a version newer than the latest stable tag. Older-series stable publication is unsupported."
+          elif [[ "$BASE_REF" == "main" && "$HEAD_REF" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            echo "is_release_merge=true" >> $GITHUB_OUTPUT
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+            echo "🚀 Release merge PR detected: $HEAD_REF → main"
+
+            RAW_VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
+            if [[ "$RAW_VERSION" == "$VERSION" ]]; then
+              echo "needs_prepare=false" >> $GITHUB_OUTPUT
+              echo "✅ Release merge PR already prepared at $VERSION"
+            else
+              echo "needs_prepare=true" >> $GITHUB_OUTPUT
+              echo "📦 Release merge PR needs final version bump: $RAW_VERSION → $VERSION"
+            fi
+          else
+            echo "is_release_merge=false" >> $GITHUB_OUTPUT
+            echo "needs_prepare=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: 🔍 Check if PR branch is up to date
         id: branch-status
+        # A stable release branch intentionally excludes later development commits.
+        if: steps.release-check.outputs.is_release_merge != 'true'
         shell: bash
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -171,22 +197,14 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const prNumber = context.payload.pull_request.number;
-
             let pr;
             for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
               const response = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: prNumber
+                ...context.repo, pull_number: context.payload.pull_request.number
               });
               pr = response.data;
-
-              if (pr.mergeable !== null) {
-                break;
-              }
-
-              await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+              if (pr.mergeable !== null) break;
             }
 
             const mergeableState = pr.mergeable_state || '';
@@ -342,99 +360,32 @@ jobs:
                 per_page: 100
               });
 
-              const existing = comments.filter(comment =>
-                comment.user?.type === 'Bot' && (comment.body || '').includes(markerPrefix)
+              const existing = comments.find(comment =>
+                comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(markerPrefix)
               );
-
-              for (const comment of existing) {
-                await github.rest.issues.deleteComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  comment_id: comment.id
-                });
-              }
-
-              const response = await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: prNumber,
-                body
-              });
+              const response = existing
+                ? await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body})
+                : await github.rest.issues.createComment({...context.repo, issue_number: prNumber, body});
               const commentUrl = response.data.html_url || '';
-              const result = existing.length > 0 ? 'recreated' : 'created';
+              const result = existing ? 'updated' : 'created';
               core.setOutput('result', result);
               core.setOutput('comment_url', commentUrl);
               core.notice(`Branch update PR comment ${result}: ${commentUrl}`);
             } catch (error) {
               core.setOutput('result', 'failed');
               core.setOutput('error', error.message);
-              core.warning(`Failed to replace branch update PR comment: ${error.message}`);
+              core.setFailed(`Failed to post branch update PR comment: ${error.message}`);
             }
 
-      - name: 🐍 Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
-
-      - name: 📦 Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      # ── Detect release/* → main PR ─────────────────────────────────────
-      - name: 🔍 Check if release merge PR
-        id: release-check
-        shell: bash
+      - name: Require a definitive release mergeability result
+        id: require-mergeability
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          NEEDS_PREPARE: ${{ steps.release-check.outputs.needs_prepare }}
+          MERGEABLE: ${{ steps.mergeability.outputs.mergeable }}
         run: |
-          if [[ "$BASE_REF" == "main" && "$HEAD_REF" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+-hotfix$ ]]; then
-            echo "is_release_merge=false" >> "$GITHUB_OUTPUT"
-            echo "needs_prepare=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Hotfix merge-back: no release version or changelog preparation. Merge the tested fix, then manually promote a version newer than the latest stable tag. Older-series stable publication is unsupported."
-          elif [[ "$BASE_REF" == "main" && "$HEAD_REF" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            VERSION="${BASH_REMATCH[1]}"
-            echo "is_release_merge=true" >> $GITHUB_OUTPUT
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "🚀 Release merge PR detected: $HEAD_REF → main"
-
-            RAW_VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
-            if [[ "$RAW_VERSION" == "$VERSION" ]]; then
-              echo "needs_prepare=false" >> $GITHUB_OUTPUT
-              echo "✅ Release merge PR already prepared at $VERSION"
-            else
-              echo "needs_prepare=true" >> $GITHUB_OUTPUT
-              echo "📦 Release merge PR needs final version bump: $RAW_VERSION → $VERSION"
-            fi
-          else
-            echo "is_release_merge=false" >> $GITHUB_OUTPUT
-            echo "needs_prepare=false" >> $GITHUB_OUTPUT
-          fi
-
-      # ── Release merge path: prepare-release action ─────────────────────
-      - name: 📦 Prepare release (update files + changelog)
-        if: ${{ steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true' }}
-        uses: ./.github/actions/prepare-release
-        with:
-          version: ${{ steps.release-check.outputs.version }}
-
-      # ── Commit release preparation onto release/*→main PR branch ───────
-      - name: 📤 Commit release preparation
-        if: steps.release-check.outputs.is_release_merge == 'true' && steps.release-check.outputs.needs_prepare == 'true' && steps.branch-status.outputs.needs_update != 'true' && steps.mergeability.outputs.has_conflicts != 'true'
-        env:
-          RELEASE_VERSION: ${{ steps.release-check.outputs.version }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          git add pyproject.toml uv.lock CHANGELOG.md docs/docusaurus.config.ts docs/src/pages/index.tsx || true
-          find charts -name "Chart.yaml" -type f -exec git add {} +
-
-          if git diff --cached --quiet; then
-            echo "ℹ️ Already prepared at $RELEASE_VERSION — nothing to commit"
-          else
-            git commit -m "chore: bump version to $RELEASE_VERSION"
-            git push
-            echo "✅ Committed version bump to $RELEASE_VERSION"
+          if [[ "$NEEDS_PREPARE" == true && "$MERGEABLE" == null ]]; then
+            echo "::error::GitHub still reports unknown mergeability. Re-run before merging."
+            exit 1
           fi
 
       # Don't double-gate on staleness: GitHub branch protection's "Require
@@ -449,7 +400,8 @@ jobs:
           echo "::notice::This PR branch is behind ${BASE_REF}. Not failing this check — branch protection enforces up-to-date at merge time."
 
       - name: ❌ Require conflict resolution before merge
-        if: steps.mergeability.outputs.has_conflicts == 'true'
+        if: >-
+          !cancelled() && steps.mergeability.outputs.has_conflicts == 'true'
         env:
           COMMENT_RESULT: ${{ steps.branch-update-comment.outputs.result }}
           COMMENT_URL: ${{ steps.branch-update-comment.outputs.comment_url }}
@@ -459,7 +411,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
         run: |
-          if [[ "$COMMENT_RESULT" == "created" || "$COMMENT_RESULT" == "recreated" ]]; then
+          if [[ "$COMMENT_RESULT" == "created" || "$COMMENT_RESULT" == "updated" ]]; then
             echo "::error::This PR has merge conflicts with $BASE_REF that must be resolved before it can merge. A PR comment with the exact commands is available: $COMMENT_URL"
           else
             echo "::error::This PR has merge conflicts with $BASE_REF that must be resolved before it can merge, but CI could not create a fresh PR comment: ${COMMENT_ERROR:-unknown error}"
@@ -474,3 +426,143 @@ jobs:
             echo "git push"
           fi
           exit 1
+
+  prepare:
+    needs: version-bump
+    if: needs.version-bump.outputs.prepare == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 📥 Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: 📦 Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Load trusted release actions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git restore --source="$BASE_SHA" --worktree -- .github/actions
+
+      - name: 📦 Prepare release (update files + changelog)
+        uses: ./.github/actions/prepare-release
+        with:
+          version: ${{ needs.version-bump.outputs.version }}
+
+      - name: Package release files without compression
+        run: python3 -I .github/actions/prepare-release/stage.py pack "$RUNNER_TEMP/release-$GITHUB_RUN_ATTEMPT.zip"
+
+      - name: Upload release files
+        id: files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ runner.temp }}/release-${{ github.run_attempt }}.zip
+    outputs:
+      artifact: ${{ steps.files.outputs.artifact-id }}
+
+  publish:
+    needs: [version-bump, prepare]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      RELEASE_VERSION: ${{ needs.version-bump.outputs.version }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: 🔒 Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 📥 Checkout trusted publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download this run's release archive without extracting it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/release
+          skip-decompress: true
+
+      - name: Validate release files and build commit from the PR tree
+        shell: bash
+        run: |
+          git fetch origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 -I .github/actions/prepare-release/stage.py "$RUNNER_TEMP/release"
+          git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$(git write-tree)" -p "$HEAD_SHA" -m "chore: bump version to $RELEASE_VERSION" > "$RUNNER_TEMP/release-commit"
+
+      - name: Recheck PR before requesting write access
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            let pr;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+              const response = await github.rest.pulls.get({
+                ...context.repo, pull_number: context.payload.pull_request.number
+              });
+              pr = response.data;
+              if (pr.mergeable !== null) break;
+            }
+            if (pr.mergeable === null) {
+              core.setFailed('GitHub still reports unknown mergeability. Re-run before merging.');
+              return;
+            }
+            const env = process.env;
+            if (pr.state !== 'open' || pr.mergeable !== true ||
+                pr.base.ref !== 'main' ||
+                pr.head.repo?.full_name !== env.GITHUB_REPOSITORY ||
+                pr.head.ref !== env.HEAD_REF || pr.head.sha !== env.HEAD_SHA ||
+                pr.head.ref !== 'release/' + env.RELEASE_VERSION) {
+              core.setFailed('Release PR changed or is no longer eligible');
+            }
+
+      - name: 🔑 Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.CI_BUILD_APP_ID }}
+          private-key: ${{ secrets.CI_BUILD_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # ── Commit release preparation onto release/*→main PR branch ───────
+      - name: Push only if the release branch still matches the reviewed SHA
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          candidate=$(cat "$RUNNER_TEMP/release-commit")
+          # The lease must never authorize a non-fast-forward replacement.
+          test "$(git show -s --format=%P "$candidate")" = "$HEAD_SHA"
+          ref="refs/heads/$HEAD_REF"
+          gh auth setup-git
+          git push --force-with-lease="$ref:$HEAD_SHA" origin "$candidate:$ref"
