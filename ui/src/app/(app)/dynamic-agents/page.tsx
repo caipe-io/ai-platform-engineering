@@ -50,6 +50,7 @@ function DynamicAgentsPageContent() {
   const activeTab = requestedTab === "remote-agents" ? "agents" : visibleTabs.has(requestedTab) ? requestedTab : "agents";
   const selectedAgentId = searchParams.get("agent");
   const creatingAgent = !selectedAgentId && searchParams.get("create") === "true";
+  const showSuggestionsShortcut = activeTab === "agents" && !creatingAgent && getConfig("agentSuggestionsShortcutEnabled");
   const createdFromCatalog = React.useRef(false);
   React.useEffect(() => { if (!creatingAgent) createdFromCatalog.current = false; }, [creatingAgent]);
   const selectedServerId = searchParams.get("server");
@@ -186,7 +187,7 @@ function DynamicAgentsPageContent() {
       <WorkspaceShell
         header={(
           <WorkspacePageHeader
-            actions={activeTab === "agents" && !creatingAgent ? (
+            actions={showSuggestionsShortcut ? (
               <Button asChild variant="outline" size="sm">
                 <NavigationProgressLink
                   href={suggestionsHref}

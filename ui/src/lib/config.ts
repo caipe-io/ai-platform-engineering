@@ -123,6 +123,8 @@ export interface Config {
    * Enabled by default. Set FEEDBACK_ENABLED=false to disable.
    */
   feedbackEnabled: boolean;
+  /** Whether the Agents page shows the optional shortcut to the prompt suggestions queue. */
+  agentSuggestionsShortcutEnabled: boolean;
   /**
    * Whether built-in (`is_system: true`) skill rows can be edited /
    * deleted by users via the gallery & API.
@@ -277,6 +279,7 @@ const DEFAULT_CONFIG: Config = {
   dynamicAgentsEnabled: false,
   setupWizardEnabled: true,
   feedbackEnabled: true,
+  agentSuggestionsShortcutEnabled: false,
   allowBuiltinSkillMutation: false,
   auditLogsEnabled: false,
   actionAuditEnabled: true,
@@ -485,6 +488,7 @@ export function getServerConfig(): Config {
     dynamicAgentsEnabled,
     setupWizardEnabled,
     feedbackEnabled,
+    agentSuggestionsShortcutEnabled: env('AGENT_SUGGESTIONS_SHORTCUT_ENABLED') === 'true',
     allowBuiltinSkillMutation,
     auditLogsEnabled,
     actionAuditEnabled,

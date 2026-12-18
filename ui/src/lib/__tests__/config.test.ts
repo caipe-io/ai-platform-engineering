@@ -36,6 +36,7 @@ const expectedConfigKeys = ([
   'showPoweredBy', 'supportEmail', 'allowDevAdminWhenSsoDisabled', 'unsafeRbacBypassEnabled',
   'storageMode', 'enabledIntegrationIcons', 'faviconUrl',
   'docsUrl', 'sourceUrl', 'workflowRunnerEnabled', 'workflowsEnabled', 'projectsEnabled', 'dynamicAgentsEnabled', 'setupWizardEnabled', 'feedbackEnabled',
+  'agentSuggestionsShortcutEnabled',
   'allowBuiltinSkillMutation',
   'auditLogsEnabled',
   'actionAuditEnabled',
@@ -102,6 +103,7 @@ describe('getServerConfig', () => {
         'LOGO_STYLE', 'LOGO_THEMED', 'SPINNER_COLOR', 'TAGLINE', 'DESCRIPTION',
         'APP_NAME', 'LOGO_URL', 'GRADIENT_FROM', 'GRADIENT_TO',
         'SUPPORT_EMAIL', 'FEEDBACK_ENABLED', 'AUDIT_LOGS_ENABLED',
+        'AGENT_SUGGESTIONS_SHORTCUT_ENABLED',
         'SETUP_WIZARD_ENABLED',
         'ACTION_AUDIT_ENABLED',
         'CAIPE_UNSAFE_RBAC_BYPASS',
@@ -127,6 +129,7 @@ describe('getServerConfig', () => {
       expect(cfg.ssoEnabled).toBe(false);
       expect(cfg.ragEnabled).toBe(true); // default true
       expect(cfg.feedbackEnabled).toBe(true); // default true
+      expect(cfg.agentSuggestionsShortcutEnabled).toBe(false);
       expect(cfg.mongodbEnabled).toBe(false);
       expect(cfg.credentialsEnabled).toBe(false);
       expect(cfg.tagline).toBe('Multi-Agent Workflow Automation');
@@ -523,6 +526,14 @@ describe('getServerConfig', () => {
       expect(getServerConfig().feedbackEnabled).toBe(true);
     });
   });
+
+  it.each([['true', true], ['false', false], ['invalid', false]])(
+    'sets the prompt suggestions shortcut visibility for AGENT_SUGGESTIONS_SHORTCUT_ENABLED=%s',
+    (value, expected) => {
+      process.env.AGENT_SUGGESTIONS_SHORTCUT_ENABLED = value;
+      expect(getServerConfig().agentSuggestionsShortcutEnabled).toBe(expected);
+    },
+  );
 
   // ---------- auditLogsEnabled ----------
 
