@@ -95,6 +95,7 @@ export class CustomStreamAdapter implements StreamAdapter {
       agent_id: params.agentId,
       ...(params.reasoningEffort && { reasoning_effort: params.reasoningEffort }),
       resume_data: params.resumeData,
+      ...(params.turnId && { turn_id: params.turnId }),
       client_request_id: crypto.randomUUID(),
       protocol: "custom",
       ...(params.forwardedProps && { forwarded_props: params.forwardedProps }),
