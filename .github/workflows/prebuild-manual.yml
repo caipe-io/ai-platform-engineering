@@ -160,6 +160,7 @@ jobs:
               ],
               dynamic_agents: [
                 'ai_platform_engineering/dynamic_agents/**',
+                'ai_platform_engineering/telemetry/**',
               ],
               slack_bot: [
                 'ai_platform_engineering/integrations/slack_bot/**',
