@@ -26,7 +26,7 @@ For chart changes, you can test temporary versions before merging:
 - **Base repo contributors:** Create a branch starting with `prebuild/` for automatic prebuilds
 - **Fork contributors:** Publishing requires a reviewed prebuild branch in the base repository.
 - Temporary charts are published to `ghcr.io/caipe-io/charts` with PR-specific versions
-- Cleanup happens automatically when the PR closes or label is removed
+- Cleanup happens automatically when the PR closes
 
 ## Checklist
 

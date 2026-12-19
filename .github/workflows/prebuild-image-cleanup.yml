@@ -177,7 +177,7 @@ jobs:
             jq -r --arg branch "$CLEAN_BRANCH" '
               def matches_branch:
                 capture("^[0-9]+[.][0-9]+[.][0-9]+-(?<branch>.+)-[0-9]+$").branch == $branch;
-              .[][] | .metadata.container.tags as $tags
+              .[][] | (.metadata.container.tags // []) as $tags
               | select(any($tags[]; matches_branch // false))
               | if all($tags[]; matches_branch // false) and (.id | type == "number")
                 then .id else error("Refusing mixed or invalid chart version") end

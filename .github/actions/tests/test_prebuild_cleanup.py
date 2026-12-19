@@ -108,6 +108,8 @@ def test_images(case: str) -> None:
 @pytest.mark.parametrize("mixed", [False, True])
 def test_chart_pages(tmp_path: Path, mixed: bool) -> None:
     pages = [[version(1, TAG), version(2, "1.2.3-fix-example-2-more-4")],
+              [{"id": 4, "metadata": {"container": {}}},
+               {"id": 5, "metadata": {"container": {"tags": None}}}, version(6)],
              [version(3, TAG, "latest") if mixed else version(3, "latest")]]
     stub = """
     gh() {
@@ -119,12 +121,13 @@ def test_chart_pages(tmp_path: Path, mixed: bool) -> None:
     }
     """
     script = JOBS["cleanup-charts"]["steps"][-1]["run"]
-    result = subprocess.run(["bash", "-ec", stub + script], cwd=tmp_path,
+    result = subprocess.run(["bash", "-ec", stub + script], cwd=tmp_path, capture_output=True, text=True,
                             env=dict(os.environ, PAGES=json.dumps(pages), OWNER="example",
                                      OWNER_TYPE="Organization", BRANCH_NAME=BRANCH))
     deleted = tmp_path / "deleted"
     assert (result.returncode != 0) == mixed
     if mixed:
+        assert "Refusing mixed or invalid chart version" in result.stderr
         assert not deleted.exists()
     else:
         assert deleted.read_text().splitlines() == [
