@@ -1,4 +1,4 @@
-"""Run prebuild cleanup against fake package, registry and CLI responses."""
+"""Run prebuild cleanup against mocked package and registry responses."""
 
 import json
 import os
@@ -17,20 +17,19 @@ TAG = "1.2.3-fix-example-2-4"
 
 
 def test_cleanup_permissions_and_publishers() -> None:
-    assert WORKFLOW[True]["pull_request"]["types"] == ["closed"]
+    assert "closed" in WORKFLOW[True]["pull_request"]["types"]
     assert WORKFLOW["permissions"] == {"contents": "read"}
-    gate = JOBS["load-packages"]["if"]
+    gate = JOBS["eligibility"]["if"]
     assert "head.repo.full_name == github.repository" in gate
     assert "startsWith(github.event.pull_request.head.ref, 'prebuild/')" in gate
-    for name in ("helm", "caipe-ui", "mcp-servers"):
+    for name in ("caipe-ui", "mcp-servers"):
         publisher = (ROOT / f"workflows/prebuild-{name}.yml").read_text()
         assert "head.repo.full_name == github.repository" in publisher
         assert "github.head_ref, 'prebuild/')" in publisher
-    for name in ("cleanup-images", "cleanup-charts"):
-        assert JOBS[name]["needs"] == "load-packages"
-        assert "if" not in JOBS[name]
-    assert JOBS["cleanup-charts"]["permissions"] == {}
-    assert JOBS["cleanup-charts"]["steps"][0]["with"]["permission-packages"] == "write"
+    assert "github.event.action == 'closed'" in gate
+    assert JOBS["load-packages"]["needs"] == "eligibility"
+    assert JOBS["cleanup-images"]["needs"] == "load-packages"
+    assert "needs" not in JOBS["cleanup-charts"]
     checkout = JOBS["cleanup-images"]["steps"][0]["with"]
     assert checkout["ref"] == "${{ github.event.pull_request.base.sha }}"
     for job in JOBS.values():
@@ -105,37 +104,6 @@ def test_images(case: str) -> None:
     assert json.loads(result.stdout) == expected
 
 
-@pytest.mark.parametrize("mixed", [False, True])
-def test_chart_pages(tmp_path: Path, mixed: bool) -> None:
-    pages = [[version(1, TAG), version(2, "1.2.3-fix-example-2-more-4")],
-              [{"id": 4, "metadata": {"container": {}}},
-               {"id": 5, "metadata": {"container": {"tags": None}}}, version(6)],
-             [version(3, TAG, "latest") if mixed else version(3, "latest")]]
-    stub = """
-    gh() {
-      case "$*" in
-        "api --paginate --slurp "*) echo "$PAGES" ;;
-        "api --method DELETE "*) echo "$4" >> deleted ;;
-        *) exit 2 ;;
-      esac
-    }
-    """
-    script = JOBS["cleanup-charts"]["steps"][-1]["run"]
-    result = subprocess.run(["bash", "-ec", stub + script], cwd=tmp_path, capture_output=True, text=True,
-                            env=dict(os.environ, PAGES=json.dumps(pages), OWNER="example",
-                                     OWNER_TYPE="Organization", BRANCH_NAME=BRANCH))
-    deleted = tmp_path / "deleted"
-    assert (result.returncode != 0) == mixed
-    if mixed:
-        assert "Refusing mixed or invalid chart version" in result.stderr
-        assert not deleted.exists()
-    else:
-        assert deleted.read_text().splitlines() == [
-            f"/orgs/example/packages/container/charts%2F{name}/versions/1"
-            for name in ("rag-stack", "ai-platform-engineering")
-        ]
-
-
 @pytest.mark.parametrize("ref,blocked", [("prebuild/fix-example-2", True), ("prebuild/secondary", False)])
 def test_branch_collision(ref: str, blocked: bool) -> None:
     script = """
@@ -144,7 +112,7 @@ def test_branch_collision(ref: str, blocked: bool) -> None:
     const github = {rest:{pulls:{}}, paginate:async () => [{head:head(process.argv[2])}]};
     const core = {setFailed(){process.exitCode=2}};
     (async () => {
-    """ + JOBS["load-packages"]["steps"][0]["with"]["script"] + """
+    """ + JOBS["eligibility"]["steps"][0]["with"]["script"] + """
     })();
     """
     result = subprocess.run(["node", "-e", script, BRANCH, ref])

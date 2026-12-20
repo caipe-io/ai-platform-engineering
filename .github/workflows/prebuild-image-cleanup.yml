@@ -2,7 +2,7 @@ name: "[Prebuild] Artifact Cleanup"
 
 on:
   pull_request:
-    types: [closed]
+    types: [closed, unlabeled]
 
 permissions:
   contents: read
@@ -12,14 +12,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  load-packages:
+  eligibility:
     runs-on: ubuntu-latest
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'closed' && startsWith(github.event.pull_request.head.ref, 'prebuild/')
     permissions:
-      contents: read
       pull-requests: read
-    outputs:
-      packages: ${{ steps.packages.outputs.packages }}
     steps:
       - name: Refuse ambiguous branch tags shared with open PRs
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -36,6 +33,12 @@ jobs:
               core.setFailed('Cannot safely attribute prebuild tags to this closed PR');
             }
 
+  load-packages:
+    needs: eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.packages.outputs.packages }}
+    steps:
       - name: Checkout head package configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,9 +122,21 @@ jobs:
   cleanup-charts:
     name: Cleanup Prebuild Charts
     runs-on: ubuntu-latest
-    needs: load-packages
-    # The chart API uses a scoped App token, never the default token.
-    permissions: {}
+    if: |
+      (
+        github.event.action == 'closed' &&
+        (
+          startsWith(github.event.pull_request.head.ref, 'prebuild/') ||
+          contains(github.event.pull_request.labels.*.name, 'helm-prerelease')
+        )
+      ) ||
+      (
+        github.event.action == 'unlabeled' &&
+        github.event.label.name == 'helm-prerelease'
+      )
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -138,9 +153,13 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           OWNER_TYPE: ${{ github.event.repository.owner.type }}
         run: |
-          set -euo pipefail
-          [[ "$BRANCH_NAME" == prebuild/?* ]] || exit 1
           CLEAN_BRANCH=$(echo "${BRANCH_NAME#prebuild/}" | tr '/' '-' | tr '_' '-' | tr '[:upper:]' '[:lower:]')
+          # Anchored so a branch tag can't collide with a longer sibling branch
+          # name that happens to contain it (e.g. "foo" vs "foo-bar") now that
+          # the tag is <base-semver>-<branch>-<count>, not just <branch>-<count>.
+          ESCAPED_BRANCH=$(printf '%s' "$CLEAN_BRANCH" | sed -e 's/[.[\*^$()+?{|]/\\&/g')
+          BRANCH_TAG_PATTERN="^[0-9]+\\.[0-9]+\\.[0-9]+-${ESCAPED_BRANCH}-[0-9]+\$"
+
           if [ "$OWNER_TYPE" = "User" ]; then
             PACKAGE_OWNER_PATH="users/${OWNER}"
           else
@@ -157,7 +176,7 @@ jobs:
 
             ENCODED_PACKAGE_NAME="${PACKAGE_NAME//\//%2F}"
 
-            if ! gh api --paginate --slurp \
+            if ! gh api \
               "/${PACKAGE_OWNER_PATH}/packages/container/${ENCODED_PACKAGE_NAME}/versions" \
               > "${ALL_VERSIONS_FILE}" 2> "${ERROR_FILE}"; then
               if grep -q "HTTP 404" "${ERROR_FILE}"; then
@@ -172,22 +191,39 @@ jobs:
               return 1
             fi
 
-            # Compare the branch literally. Validate every selected version
-            # across all pages before deleting anything from this package.
-            jq -r --arg branch "$CLEAN_BRANCH" '
-              def matches_branch:
-                capture("^[0-9]+[.][0-9]+[.][0-9]+-(?<branch>.+)-[0-9]+$").branch == $branch;
-              .[][] | (.metadata.container.tags // []) as $tags
-              | select(any($tags[]; matches_branch // false))
-              | if all($tags[]; matches_branch // false) and (.id | type == "number")
-                then .id else error("Refusing mixed or invalid chart version") end
-            ' "${ALL_VERSIONS_FILE}" > "${VERSIONS_FILE}"
+            jq --arg pattern "${BRANCH_TAG_PATTERN}" \
+              '.[]
+              | .metadata.container.tags as $tags
+              | select($tags[]? | test($pattern))
+              | {
+                  id: .id,
+                  tags: $tags,
+                  safe: ([$tags[]? | test($pattern)] | all)
+                }' \
+              "${ALL_VERSIONS_FILE}" > "${VERSIONS_FILE}"
+            rm -f "${ALL_VERSIONS_FILE}" "${ERROR_FILE}"
 
-            while IFS= read -r VERSION_ID; do
-              gh api --method DELETE \
-                "/${PACKAGE_OWNER_PATH}/packages/container/${ENCODED_PACKAGE_NAME}/versions/${VERSION_ID}"
-            done < "${VERSIONS_FILE}"
-            rm -f "${ALL_VERSIONS_FILE}" "${VERSIONS_FILE}"
+            if [ -s "${VERSIONS_FILE}" ]; then
+              if jq -e 'select(.safe == false)' "${VERSIONS_FILE}" >/dev/null; then
+                echo "Refusing to delete ${CHART_NAME} version carrying a non-prebuild tag"
+                cat "${VERSIONS_FILE}"
+                rm -f "${VERSIONS_FILE}"
+                return 1
+              fi
+
+              jq -c '.' "${VERSIONS_FILE}" | while IFS= read -r version; do
+                VERSION_ID=$(echo "$version" | jq -r '.id')
+                TAGS=$(echo "$version" | jq -r '.tags | join(", ")')
+                echo "Deleting ${CHART_NAME} version $VERSION_ID with tags: $TAGS"
+                gh api \
+                  --method DELETE \
+                  "/${PACKAGE_OWNER_PATH}/packages/container/${ENCODED_PACKAGE_NAME}/versions/${VERSION_ID}"
+              done
+            else
+              echo "No ${CHART_NAME} prebuild versions found for branch: $CLEAN_BRANCH"
+            fi
+
+            rm -f "${VERSIONS_FILE}"
           }
 
           cleanup_chart "rag-stack"
