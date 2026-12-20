@@ -38,7 +38,7 @@ def test_cleanup_permissions_and_publishers() -> None:
                 assert step["with"]["persist-credentials"] is False
 
 
-@pytest.mark.parametrize("agent", ["secondary", "../invalid", "bad/name", "bad\nname"])
+@pytest.mark.parametrize("agent", ["secondary", "../invalid", "bad/name", "secondary\n", "bad\nname"])
 def test_inventory(tmp_path: Path, agent: str) -> None:
     for side, name in (("base", "primary"), ("head", agent)):
         path = tmp_path / side / ".github/agents.json"

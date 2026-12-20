@@ -66,7 +66,7 @@ jobs:
           done
           packages=$(jq -esc '
             if length != 2 or any(.[]; (.mcp_agents | type) != "array") or
-               any(.[].mcp_agents[]; test("^[a-z0-9]+(-[a-z0-9]+)*$") | not)
+               any(.[].mcp_agents[]; test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z") | not)
             then error("Invalid MCP package configuration") else
             (
               [
