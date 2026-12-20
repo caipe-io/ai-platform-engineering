@@ -1141,7 +1141,7 @@ When a token exchange fails (scope exceeded, connection revoked, refresh token e
 ## References
 
 - [RFC 8693 - OAuth 2.0 Token Exchange](https://datatracker.ietf.org/doc/html/rfc8693)
-- [Keycloak Token Exchange Documentation](https://www.keycloak.org/docs/latest/securing_apps/#_token-exchange)
+- [Keycloak Token Exchange Documentation](https://www.keycloak.org/securing-apps/overview)
 - [Keycloak Identity Brokering](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker)
 - [AgentGateway Authentication & Identity](https://agentgateway.dev/docs/standalone/main/integrations/auth/)
 - [AgentGateway Keycloak Integration](https://agentgateway.dev/docs/standalone/main/integrations/auth/keycloak/)
