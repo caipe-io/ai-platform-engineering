@@ -117,3 +117,20 @@ def test_branch_collision(ref: str, blocked: bool) -> None:
     """
     result = subprocess.run(["node", "-e", script, BRANCH, ref])
     assert result.returncode == (2 if blocked else 0)
+
+
+@pytest.mark.parametrize("policy", [None, "1", "20", "2"])
+def test_base_compatibility(tmp_path: Path, policy: str | None) -> None:
+    steps = JOBS["load-packages"]["steps"]
+    checkout = next(step["with"] for step in steps if step.get("with", {}).get("path") == "base")
+    assert checkout["ref"] == JOBS["cleanup-images"]["steps"][0]["with"]["ref"]
+    name = ".github/actions/cleanup-prebuild-images/action.yml"
+    assert name in checkout["sparse-checkout"].splitlines()
+    action = tmp_path / "base" / name
+    action.parent.mkdir(parents=True)
+    if policy:
+        current = (ROOT.parent / name).read_text()
+        action.write_text(current.replace("# cleanup-policy: 2", f"# cleanup-policy: {policy}"))
+    check = next(step for step in steps if step.get("id") == "compatibility")
+    result = subprocess.run(["bash", "-ec", check["run"]], cwd=tmp_path)
+    assert (result.returncode == 0) == (policy == "2")

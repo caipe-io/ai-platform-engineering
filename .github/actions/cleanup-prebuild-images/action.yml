@@ -1,3 +1,4 @@
+# cleanup-policy: 2
 name: Clean up prebuild images
 description: Delete branch-tagged prebuild manifests and their untagged architecture manifests.
 

@@ -7,7 +7,10 @@ Forks and label removal skip image cleanup. Helm cleanup runs independently.
   normalized branch name. Package discovery reads MCP names from both revisions
   as data and rejects invalid names and symlinked configuration.
 - The package-write job loads the image cleanup action from the event base SHA.
-  No checkout persists credentials.
+  Before the write job starts, discovery checks the same revision for the
+  `# cleanup-policy: 2` marker. It denotes PR-number UI tags and untagged-only
+  child cleanup. Older bases fail safely. Keep this marker in sync with the
+  action and workflow when changing the contract. No checkout persists credentials.
 - UI tags use the exact PR number and a 12-digit hexadecimal SHA. Other tags
   use a stable version, normalized branch and commit count. A slash or underscore
   becomes a hyphen and letters become lowercase.

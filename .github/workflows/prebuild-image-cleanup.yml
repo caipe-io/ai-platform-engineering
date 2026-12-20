@@ -53,9 +53,21 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-          sparse-checkout: .github/agents.json
+          sparse-checkout: |
+            .github/agents.json
+            .github/actions/cleanup-prebuild-images/action.yml
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      - name: Verify base image cleanup compatibility
+        id: compatibility
+        shell: bash
+        run: |
+          action=base/.github/actions/cleanup-prebuild-images/action.yml
+          if [[ ! -f "$action" || -L "$action" ]] || ! grep -Fxq '# cleanup-policy: 2' "$action"; then
+            echo "::error::Base image cleanup action lacks policy 2. Update the base before cleanup."
+            exit 1
+          fi
 
       - name: Load every Docker prebuild package
         id: packages
