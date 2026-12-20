@@ -64,8 +64,8 @@ jobs:
         shell: bash
         run: |
           action=base/.github/actions/cleanup-prebuild-images/action.yml
-          if [[ ! -f "$action" || -L "$action" ]] || ! grep -Fxq '# cleanup-policy: 2' "$action"; then
-            echo "::error::Base image cleanup action lacks policy 2. Update the base before cleanup."
+          if [[ ! -f "$action" || -L "$action" ]] || ! grep -Fxq '# cleanup-policy: 3' "$action"; then
+            echo "::error::Base image cleanup action lacks policy 3. Update the base before cleanup."
             exit 1
           fi
 
@@ -107,6 +107,7 @@ jobs:
     needs: load-packages
     permissions:
       contents: read
+      pull-requests: read
       packages: write
     strategy:
       fail-fast: false

@@ -1,4 +1,4 @@
-# cleanup-policy: 2
+# cleanup-policy: 3
 name: Clean up prebuild images
 description: Delete branch-tagged prebuild manifests and their untagged architecture manifests.
 
@@ -10,7 +10,7 @@ inputs:
     description: Container package path beneath the organization.
     required: true
   pr_number:
-    description: Closed pull request number for UI prebuild tags.
+    description: Pull request number for live state checks and UI prebuild tags.
     required: true
   head_ref:
     description: Closed prebuild branch ref.
@@ -205,6 +205,24 @@ runs:
             const seen = new Set();
             for (const version of ordered) {
               if (seen.has(version.id)) continue;
+              // A queued close run can outlive a reopen or even another close.
+              // Keep PR lookup errors distinct from missing package versions.
+              const {data: live} = await github.rest.pulls.get({
+                ...context.repo, pull_number: Number(pr),
+              }).catch(error => {
+                throw new Error(`Cannot verify PR #${pr} before cleanup`, {cause: error});
+              });
+              if (live.state === 'open') {
+                core.info(`PR #${pr} reopened. Stopping cleanup.`);
+                return;
+              }
+              if (live.state !== 'closed' || !live.closed_at) {
+                throw new Error(`Cannot confirm closure of PR #${pr}`);
+              }
+              if (live.closed_at !== context.payload.pull_request.closed_at) {
+                core.info(`PR #${pr} closed again. Skipping stale cleanup.`);
+                return;
+              }
               seen.add(version.id);
               try {
                 await github.rest.packages.deletePackageVersionForOrg({

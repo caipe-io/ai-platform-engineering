@@ -8,9 +8,12 @@ Forks and label removal skip image cleanup. Helm cleanup runs independently.
   as data and rejects invalid names and symlinked configuration.
 - The package-write job loads the image cleanup action from the event base SHA.
   Before the write job starts, discovery checks the same revision for the
-  `# cleanup-policy: 2` marker. It denotes PR-number UI tags and untagged-only
-  child cleanup. Older bases fail safely. Keep this marker in sync with the
+  `# cleanup-policy: 3` marker. It denotes PR-number UI tags and untagged-only
+  child cleanup, plus a live PR check before each deletion. Older bases fail safely. Keep this marker in sync with the
   action and workflow when changing the contract. No checkout persists credentials.
+- Stop if the PR reopened or its closure timestamp changed. A failed PR
+  lookup fails the job. GitHub and GHCR cannot make the check and deletion
+  atomic, so a reopen during a single delete request can still race it.
 - UI tags use the exact PR number and a 12-digit hexadecimal SHA. Other tags
   use a stable version, normalized branch and commit count. A slash or underscore
   becomes a hyphen and letters become lowercase.

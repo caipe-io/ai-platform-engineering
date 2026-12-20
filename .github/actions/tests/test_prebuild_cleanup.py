@@ -29,6 +29,7 @@ def test_cleanup_permissions_and_publishers() -> None:
     assert "github.event.action == 'closed'" in gate
     assert JOBS["load-packages"]["needs"] == "eligibility"
     assert JOBS["cleanup-images"]["needs"] == "load-packages"
+    assert JOBS["cleanup-images"]["permissions"]["pull-requests"] == "read"
     assert "needs" not in JOBS["cleanup-charts"]
     checkout = JOBS["cleanup-images"]["steps"][0]["with"]
     assert checkout["ref"] == "${{ github.event.pull_request.base.sha }}"
@@ -60,7 +61,8 @@ def version(number: int, *tags: str) -> dict:
     return {"id": number, "name": f"sha256:{number}", "metadata": {"container": {"tags": tags}}}
 
 
-@pytest.mark.parametrize("case", ["shared", "mixed", "sibling", "ui", "invalid", "orphan"])
+@pytest.mark.parametrize("case", ["shared", "mixed", "sibling", "ui", "invalid", "orphan",
+                                  "reopened", "ui-reopened", "midway", "reclosed", "lookup-error", "unknown"])
 def test_images(case: str) -> None:
     versions = [version(1, TAG), version(2, "latest"), version(3), version(4), version(5, "1.2.3")]
     expected = [1, 4]
@@ -70,7 +72,7 @@ def test_images(case: str) -> None:
     if case == "sibling":
         versions = [version(1, "1.2.3-fix-example-2-more-4")]
         expected = []
-    if case == "ui":
+    if case in ("ui", "ui-reopened"):
         versions = [version(1, "pr-12-abcdef123456"), version(2, "pr-123-abcdef123456")]
         expected = [1]
     if case == "orphan":
@@ -78,7 +80,17 @@ def test_images(case: str) -> None:
         expected = [4]
     script = """
     const deleted = [];
-    const github = {rest:{packages:{deletePackageVersionForOrg: async args =>
+    const context = {repo:{owner:'example',repo:'primary'},payload:{pull_request:{closed_at:'original'}}};
+    const pulls = {get:async ({pull_number, owner, repo}) => {
+      if (pull_number !== 12 || owner !== 'example' || repo !== 'primary') throw Error('wrong PR');
+      const scenario = process.env.SCENARIO;
+      if (scenario === 'lookup-error') throw Object.assign(Error('missing'), {status:404});
+      if (scenario === 'unknown') return {data:{}};
+      if (scenario.endsWith('reopened') || (scenario === 'midway' && deleted.length))
+        return {data:{state:'open',closed_at:null}};
+      return {data:{state:'closed',closed_at:scenario === 'reclosed' ? 'later' : 'original'}};
+    }};
+    const github = {rest:{pulls,packages:{deletePackageVersionForOrg: async args =>
       deleted.push(args.package_version_id)}}, paginate:async () => JSON.parse(process.env.VERSIONS)};
     const core = {info(){}};
     const exec = {getExecOutput:async (_, args) => {
@@ -95,12 +107,17 @@ def test_images(case: str) -> None:
         .finally(() => console.log(JSON.stringify(deleted)));
     """
     env = dict(os.environ, HEAD_REF=BRANCH, PR_NUMBER="12", OWNER="example",
-               PACKAGE_NAME="caipe-ui" if case == "ui" else "example", VERSIONS=json.dumps(versions))
+               PACKAGE_NAME="caipe-ui" if case.startswith("ui") else "example", VERSIONS=json.dumps(versions))
+    env["SCENARIO"] = case
+    if case in ("reopened", "ui-reopened", "reclosed", "lookup-error", "unknown"):
+        expected = []
+    if case == "midway":
+        expected = [1]
     if case == "invalid":
         env["HEAD_REF"] = "primary"
         expected = []
     result = subprocess.run(["node", "-e", script], env=env, text=True, capture_output=True)
-    assert result.returncode == int(case in ("mixed", "invalid")), result.stderr
+    assert result.returncode == int(case in ("mixed", "invalid", "lookup-error", "unknown")), result.stderr
     assert json.loads(result.stdout) == expected
 
 
@@ -119,7 +136,7 @@ def test_branch_collision(ref: str, blocked: bool) -> None:
     assert result.returncode == (2 if blocked else 0)
 
 
-@pytest.mark.parametrize("policy", [None, "1", "20", "2"])
+@pytest.mark.parametrize("policy", [None, "2", "30", "3"])
 def test_base_compatibility(tmp_path: Path, policy: str | None) -> None:
     steps = JOBS["load-packages"]["steps"]
     checkout = next(step["with"] for step in steps if step.get("with", {}).get("path") == "base")
@@ -130,7 +147,7 @@ def test_base_compatibility(tmp_path: Path, policy: str | None) -> None:
     action.parent.mkdir(parents=True)
     if policy:
         current = (ROOT.parent / name).read_text()
-        action.write_text(current.replace("# cleanup-policy: 2", f"# cleanup-policy: {policy}"))
+        action.write_text(current.replace("# cleanup-policy: 3", f"# cleanup-policy: {policy}"))
     check = next(step for step in steps if step.get("id") == "compatibility")
     result = subprocess.run(["bash", "-ec", check["run"]], cwd=tmp_path)
-    assert (result.returncode == 0) == (policy == "2")
+    assert (result.returncode == 0) == (policy == "3")
