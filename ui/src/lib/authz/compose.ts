@@ -1,5 +1,3 @@
-// assisted-by claude code claude-sonnet-4-6
-//
 // compose() wraps a PolicyEngine with product policy that cannot live in
 // OpenFGA tuples (e.g. workflow-scoped delegation, channel visibility).
 // Returns a PolicyEngine — callers see no seam.

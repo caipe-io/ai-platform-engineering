@@ -65,6 +65,13 @@ volumes/**
 **/volumes/
 **/volumes/**
 docs/**
+!docs/docs/architecture/autonomous-agents.md
+!docs/docs/architecture/scheduler.md
+!docs/docs/features/*.md
+!docs/docs/getting-started/first-agent.md
+!docs/docs/getting-started/user-interfaces.md
+!docs/docs/knowledge_bases/*.md
+!docs/docs/security/rbac/feature-guide.md
 
 # Python virtual environment - exclude ALL venv directories
 .venv/

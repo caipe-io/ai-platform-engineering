@@ -4,9 +4,11 @@ import importlib
 import sys
 import types
 
+import pytest
 
-def test_server_registers_internal_comment_tool(monkeypatch):
-    """The MCP server should expose the dedicated JSM internal comment tool."""
+
+def test_server_registration_and_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register the internal comment tool and require a complete TLS configuration."""
     instances = []
 
     class FakeMCP:
@@ -36,3 +38,14 @@ def test_server_registers_internal_comment_tool(monkeypatch):
     assert instances
     assert "add_internal_comment" in instances[-1].registered_tools
     assert instances[-1].run_kwargs == {"transport": "stdio"}
+
+    monkeypatch.setenv("MCP_MODE", "http")
+    monkeypatch.setenv("MCP_TLS_CERT_FILE", "/certs/test.crt")
+    monkeypatch.delenv("MCP_TLS_KEY_FILE", raising=False)
+    with pytest.raises(ValueError, match="MCP_TLS_KEY_FILE"):
+        server.main()
+    monkeypatch.setenv("MCP_TLS_KEY_FILE", "/certs/test.key")
+    server.main()
+    assert instances[-1].run_kwargs["uvicorn_config"] == {
+        "ssl_certfile": "/certs/test.crt", "ssl_keyfile": "/certs/test.key",
+    }

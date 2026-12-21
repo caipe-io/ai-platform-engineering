@@ -8,6 +8,8 @@ withAuth,
 withErrorHandler,
 } from '@/lib/api-middleware';
 import { getCollection } from '@/lib/mongodb';
+import { requireHelperBrowserActor } from '@/lib/platform-helper-history.server';
+import { HELPER_TRASH_KIND, mutateHelperTrash } from '@/lib/platform-helper-lifecycle.server';
 import { requireConversationResourcePermission } from '@/lib/rbac/conversation-implicit-authz';
 import type { Conversation } from '@/types/mongodb';
 import { NextRequest } from 'next/server';
@@ -20,6 +22,12 @@ export const POST = withErrorHandler(async (
   return withAuth(request, async (req, user, session) => {
     const params = await context.params;
     const conversationId = params.id;
+    const kind = request.nextUrl.searchParams.get('kind');
+    if (kind === HELPER_TRASH_KIND) {
+      const { subject } = requireHelperBrowserActor(req, user, session);
+      return successResponse(await mutateHelperTrash(subject, conversationId, 'restore'));
+    }
+    if (kind !== null) throw new ApiError('Invalid conversation kind', 400);
 
     if (!validateConversationId(conversationId)) {
       throw new ApiError('Invalid conversation ID format', 400);

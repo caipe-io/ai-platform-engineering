@@ -48,10 +48,6 @@ import { SkillFileTree } from "@/components/skills/workspace/SkillFileTree";
 import { SkillMdEditor } from "@/components/skills/workspace/SkillMdEditor";
 import { SkillTemplatesMenu } from "@/components/skills/workspace/SkillTemplatesMenu";
 import { parseSkillMd } from "@/lib/skill-md-parser";
-// Variables editor is now hosted inside FilesTab as a collapsible
-// side-panel (toggled from the toolbar) so authors can declare
-// `{{name}}` references without leaving the SKILL.md editor. The
-// stand-alone Variables wizard step was removed in the same change.
 import { VariablesTab } from "@/components/skills/workspace/tabs/VariablesTab";
 import { extractPromptVariables } from "@/types/agent-skill";
 

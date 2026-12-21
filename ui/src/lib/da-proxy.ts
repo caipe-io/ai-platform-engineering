@@ -47,13 +47,15 @@ export interface AuthResult {
    * to ``X-User-Context`` when the server-side token cache is lost.
    */
   bearerToken?: string;
+  /** Server-owned signal for prompt management in an interactive web chat. */
+  platformMcpChat?: boolean;
+  /** Opaque admission for the current agent's prompt tools in a linked bot DM. */
+  platformBotChatTicket?: string;
   /** W3C trace context propagated from the Web UI backend authz span. */
   traceparent?: string;
   /**
-   * Whether the caller authenticated as a Keycloak service account
-   * (client-credentials). Propagated so OpenFGA checks graph the caller as
-   * `service_account:<sub>` rather than `user:<sub>` (spec
-   * 2026-06-05-service-accounts). assisted-by Claude claude-opus-4-8
+   * Client-credentials requests use the OpenFGA subject `service_account:<sub>`
+   * so their access stays separate from user grants.
    */
   isServiceAccount?: boolean;
 }
@@ -228,6 +230,12 @@ export function buildBackendHeaders(
   if (authResult.bearerToken) {
     headers["Authorization"] = `Bearer ${authResult.bearerToken}`;
   }
+  if (authResult.platformMcpChat) {
+    headers["X-Caipe-Platform-Mcp"] = "1";
+  }
+  if (authResult.platformBotChatTicket) {
+    headers["X-Caipe-Platform-Bot-Chat"] = authResult.platformBotChatTicket;
+  }
   if (authResult.traceparent) {
     headers.traceparent = authResult.traceparent;
   }
@@ -262,6 +270,7 @@ export async function proxySSEStream(
   body: string,
   authResult: AuthResult,
   logPrefix: string,
+  options?: Pick<RequestInit, "signal" | "redirect">,
 ): Promise<Response> {
   const backendHeaders = buildBackendHeaders("application/json", authResult);
   backendHeaders["Accept"] = "text/event-stream";
@@ -272,6 +281,7 @@ export async function proxySSEStream(
 
   try {
     const backendResponse = await fetch(backendUrl, {
+      ...options,
       method: "POST",
       headers: backendHeaders,
       body,

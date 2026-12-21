@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
  *
  * Returns the calling user's effective permissions from Keycloak AuthZ.
  * Used by the `useRbacPermissions` hook to drive capability-based UI
- * rendering (US2, FR-004).
+ * rendering.
  *
  * Response: { permissions: { [resource]: [scope, ...] } }
  */

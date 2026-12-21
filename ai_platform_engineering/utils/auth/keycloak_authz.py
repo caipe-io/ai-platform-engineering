@@ -233,7 +233,7 @@ def _record(
         request_id=request_id,
         pdp=decision.source,
     )
-    # Best-effort Prometheus emit (Spec 102 Phase 11.2).
+    # Best-effort Prometheus emit.
     record_decision(
         resource=resource,
         scope=scope,

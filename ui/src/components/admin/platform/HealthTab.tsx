@@ -1,6 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
 import { Button } from "@/components/ui/button";
 import { PlatformServiceLogo } from "./PlatformServiceLogo";
 import type { SetupWizardPayload } from "@/lib/setup-wizard";
