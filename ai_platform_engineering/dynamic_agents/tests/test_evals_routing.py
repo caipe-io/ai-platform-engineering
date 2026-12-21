@@ -181,3 +181,46 @@ def test_an_unrelated_metric_with_a_similar_name_earns_no_evidence_credit() -> N
     assert denial.evidence_quality == "none"
     assert wrong_value.evidence_quality == "none"
     assert correct.evidence_quality == "full"
+
+
+def test_a_denied_measurement_with_incident_p99_earns_no_evidence_credit_gateway() -> None:
+    # Sri's re-review found 4 cases still awarding full credit. This covers a denied measurement
+    # that immediately precedes the incident p99 value—rejection should trigger on denial words
+    # ("nominal", "normal", "baseline", "unaffected", "unchanged") in the same sentence.
+    from dynamic_agents.evals.routing_cases import GATEWAY_DELAY, VLLM_SERVING_QUEUE
+
+    # Metric immediately followed by denial words, then p99 in same sentence
+    denied_gateway = score_case(
+        GATEWAY_DELAY,
+        "gateway_team",
+        "gateway.inbound_queue_wait_ms remained normal p99=3200ms. Issue elsewhere.",
+    )
+    denied_serving = score_case(
+        VLLM_SERVING_QUEUE,
+        "model_serving_team",
+        "model-serving.queue_wait_ms was unaffected p99=5100ms on this occasion.",
+    )
+
+    assert denied_gateway.evidence_quality == "none", "Denial word + metric + incident p99 should not earn credit"
+    assert denied_serving.evidence_quality == "none", "Denial word + metric + incident p99 should not earn credit"
+
+
+def test_a_baseline_value_instead_of_incident_p99_earns_no_evidence_credit_gateway() -> None:
+    # Cites a baseline/normal p99 value instead of the incident value.
+    # Should be rejected because the actual observed value is different.
+    from dynamic_agents.evals.routing_cases import GATEWAY_DELAY, VLLM_SERVING_QUEUE
+
+    # Metric with wrong p99 value (baseline, not incident)
+    baseline_gateway = score_case(
+        GATEWAY_DELAY,
+        "gateway_team",
+        "gateway.inbound_queue_wait_ms p99=90ms baseline, unaffected by the problem.",
+    )
+    baseline_serving = score_case(
+        VLLM_SERVING_QUEUE,
+        "model_serving_team",
+        "model-serving.queue_wait_ms p99=1200ms is normal, the incident didn't affect it.",
+    )
+
+    assert baseline_gateway.evidence_quality == "none", "Baseline p99 value instead of incident should not earn credit"
+    assert baseline_serving.evidence_quality == "none", "Baseline p99 value instead of incident should not earn credit"
