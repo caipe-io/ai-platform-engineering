@@ -5,6 +5,8 @@ export type MintAgenticAppTokenInput = {
   subject: string;
   name?: string;
   email?: string;
+  /** Platform administrator role from authenticated host state. */
+  isAdmin?: boolean;
   scopes: string[];
   decisionId: string;
   correlationId: string;
@@ -45,6 +47,7 @@ export async function mintAgenticAppToken(
     sub: input.subject,
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
     ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+    ...(input.isAdmin === true ? { is_admin: true } : {}),
     app_id: input.appId,
     scp: input.scopes,
     scope: input.scopes.join(" "),
