@@ -14,6 +14,7 @@ class OrgCredentials(NamedTuple):
     api_url: str
     api_key: Optional[str]  # None when using caller-provided bearer token (single-org HTTP mode)
     api_id: str
+    portal_slug: Optional[str] = None
 
 
 def _build_org_registry() -> Dict[str, OrgCredentials]:
@@ -41,6 +42,7 @@ def _build_org_registry() -> Dict[str, OrgCredentials]:
                 api_url=cfg["api_url"],
                 api_key=cfg["api_key"],
                 api_id=cfg["api_id"],
+                portal_slug=slug,
             )
         return registry
 
@@ -56,7 +58,12 @@ def _build_org_registry() -> Dict[str, OrgCredentials]:
     if not api_id:
         raise ValueError("X_VO_API_ID environment variable is not set.")
 
-    registry["default"] = OrgCredentials(api_url=api_url, api_key=api_key, api_id=api_id)
+    registry["default"] = OrgCredentials(
+        api_url=api_url,
+        api_key=api_key,
+        api_id=api_id,
+        portal_slug=os.getenv("VICTOROPS_ORG_SLUG"),
+    )
     return registry
 
 

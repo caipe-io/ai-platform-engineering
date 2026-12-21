@@ -178,7 +178,7 @@ class IngestorInfo(BaseModel):
 
 class DataSourceInfo(OwnedResourceMixin, BaseModel):
   # OwnedResourceMixin adds creator_subject / owner_subject / owner_team_slug /
-  # legacy shared_with_teams fields (spec 2026-06-03, US5). New RAG sources use
+  # legacy shared_with_teams fields. New RAG sources use
   # one management owner plus the independent search_with_teams projection.
   # Config is the recovery source of truth; OpenFGA is the enforcement graph.
   datasource_id: str = Field(

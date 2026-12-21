@@ -249,7 +249,6 @@ class LocalAuditStore:
         probe.unlink(missing_ok=True)
 
     def storage_health(self, *, warning_percent: float = 85.0, critical_percent: float = 95.0) -> dict[str, Any]:
-        # assisted-by Codex Codex-sonnet-4-6
         self.readiness_check()
         usage = shutil.disk_usage(self.root)
         used_percent = round((usage.used / usage.total) * 100, 2) if usage.total else 100.0
@@ -425,7 +424,6 @@ class S3AuditStore:
         self._client.head_bucket(Bucket=self.bucket)
 
     def storage_health(self) -> dict[str, Any]:
-        # assisted-by Codex Codex-sonnet-4-6
         self.readiness_check()
         target = f"s3://{self.bucket}/{self.prefix}".rstrip("/")
         return {
@@ -611,7 +609,6 @@ class S3AuditStore:
         until: datetime,
         resolution: str,
     ) -> Iterable[tuple[str, str | None]]:
-        # assisted-by Codex Codex-sonnet-4-6
         if resolution == "minute":
             for hour in _iter_hours(since, until):
                 yield self._join_prefix(*_hour_parts(hour)), None

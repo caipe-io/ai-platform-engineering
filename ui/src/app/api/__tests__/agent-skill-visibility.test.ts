@@ -277,7 +277,7 @@ describe("POST /api/skills/configs - visibility", () => {
 // GET - OpenFGA candidate loading
 // ─────────────────────────────────────────────────────────────────────────────
 describe("GET /api/skills/configs - OpenFGA candidate loading", () => {
-  it("loads all skill configs as candidates instead of filtering by global visibility in MongoDB", async () => {
+  it("loads all skill candidates without MongoDB visibility or ownership filters", async () => {
     mockGetServerSession.mockResolvedValue(userSession());
 
     const { GET } = await import("../skills/configs/route");
@@ -285,19 +285,7 @@ describe("GET /api/skills/configs - OpenFGA candidate loading", () => {
     await GET(request);
 
     const collection = await mockGetCollection("agent_skills");
-    expect(collection.find).toHaveBeenCalledWith({});
-  });
-
-  it("does not use owner/system visibility clauses as MongoDB authorization prefilters", async () => {
-    mockGetServerSession.mockResolvedValue(userSession());
-
-    const { GET } = await import("../skills/configs/route");
-    const request = makeRequest("/api/skills/configs");
-    await GET(request);
-
-    const collection = await mockGetCollection("agent_skills");
-    const findCall = collection.find.mock.calls[0][0];
-    expect(findCall).toEqual({});
+    expect(collection.find).toHaveBeenNthCalledWith(1, {});
   });
 
   it("does not resolve team membership for legacy team visibility filtering", async () => {
@@ -321,18 +309,6 @@ describe("GET /api/skills/configs - OpenFGA candidate loading", () => {
     const agentCollection = await mockGetCollection("agent_skills");
     expect(agentCollection.find).toHaveBeenCalledWith({});
     expect(teamsCollection.find).not.toHaveBeenCalled();
-  });
-
-  it("keeps team visibility out of the MongoDB query when no teams are present", async () => {
-    mockGetServerSession.mockResolvedValue(userSession());
-
-    const { GET } = await import("../skills/configs/route");
-    const request = makeRequest("/api/skills/configs");
-    await GET(request);
-
-    const collection = await mockGetCollection("agent_skills");
-    const findCall = collection.find.mock.calls[0][0];
-    expect(findCall).toEqual({});
   });
 });
 

@@ -1,13 +1,5 @@
-// Tiny helper that reads `platform_config.default_agent_id` so we can
-// protect the invariant "platform default agent stays usable" — i.e.
-// admins can't quietly delete or demote it outside Settings → Platform settings → Defaults.
-//
-// Intentionally uncached for v1: the only callers are the dynamic-agent
-// PUT/DELETE handlers, which already hit Mongo for the agent doc, so the
-// extra round trip is negligible. If we ever start calling this in a
-// hot path, layer caching here — not at call sites.
-//
-// assisted-by claude code claude-sonnet-4-6
+// Check the current platform default before deleting an agent or changing
+// its visibility. A cached value could allow changes to the active default.
 
 import { getCollection } from "@/lib/mongodb";
 

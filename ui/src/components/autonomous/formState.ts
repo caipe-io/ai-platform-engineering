@@ -110,9 +110,7 @@ export function fromFormState(
 
   if (!name) return { error: "Name is required." };
   if (!prompt) return { error: "Prompt is required." };
-  // `id` is deliberately NOT validated. It is server-generated (spec
-  // 2026-07-29) -- empty on create, and on edit it round-trips the value the
-  // server assigned. Nothing the user types reaches it.
+  // The server assigns the ID, so only user-supplied fields need validation.
 
   let trigger: AutonomousTask["trigger"];
   if (form.triggerType === "cron") {
@@ -207,7 +205,7 @@ export function fromFormState(
     id,
     name,
     description: form.description.trim() || null,
-    // Empty agent => null on the wire (FR-001: agent is optional hint).
+    // Empty agent => null on the wire.
     agent: agent || null,
     // Preserve the dynamic-agents routing target. The standalone form
     // doesn't expose this for direct editing yet (TODO ux-1), so the

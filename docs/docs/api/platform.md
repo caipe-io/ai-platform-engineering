@@ -388,8 +388,9 @@ Lightweight session dump plus selected env vars related to OIDC/SSO.
 **Auth:** Same-origin browser session or an OIDC user bearer token with permission to submit feedback. Slack can use its configured service-account bearer token. · **Service:** UI Backend API
 
 When `FEEDBACK_REQUIRE_SLACK_AUTH` is unset or `false`, existing self-hosted Slack bots can
-submit ratings without a bearer token. Set it to `true` to require the service account
-for Slack ratings.
+submit ratings without a bearer token. These requests can add unverified ratings.
+They cannot update authenticated ratings, supply links in the admin view, or queue
+owner suggestions. Set `FEEDBACK_REQUIRE_SLACK_AUTH=true` after provisioning bot credentials.
 
 Submits thumbs up/down style feedback to Langfuse when `LANGFUSE_SECRET_KEY`, `LANGFUSE_PUBLIC_KEY`, and `LANGFUSE_HOST` are set; otherwise logs and returns success with `langfuseEnabled: false`.
 
@@ -399,7 +400,8 @@ Submits thumbs up/down style feedback to Langfuse when `LANGFUSE_SECRET_KEY`, `L
 |--------|----------|-------------|
 | `feedbackType` | Yes | `"like"` or `"dislike"` |
 | `conversationId` / `traceId` / `messageId` | At least one | Trace grouping for Langfuse scores |
-| `reason`, `additionalFeedback` | No | Combined into Langfuse comment |
+| `reason`, `additionalFeedback` | No | Ordinary comments are screened for secrets. Private corrections are excluded from rating comments and Langfuse. |
+| `correctionText` | No | Private correction for owner review on an eligible saved web conversation. Requires `messageId` and `conversationId`. |
 
 **Response `200`:**
 

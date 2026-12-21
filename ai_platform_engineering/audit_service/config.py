@@ -73,7 +73,6 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        # assisted-by Codex Codex-sonnet-4-6
         disk_warning_percent = _percent_env("AUDIT_SERVICE_LOCAL_DISK_WARNING_PERCENT", 85.0)
         disk_critical_percent = max(
             disk_warning_percent,

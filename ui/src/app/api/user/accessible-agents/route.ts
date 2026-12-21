@@ -3,7 +3,7 @@
  *
  * Returns the list of agents the signed-in user has `can_use` on, in a
  * compact picker-shaped form ({id, name, description}). Used by the DM
- * agent preference picker (spec FR-021).
+ * agent preference picker.
  *
  * Pagination: ?page=1&page_size=25  (page_size capped at 100).
  */

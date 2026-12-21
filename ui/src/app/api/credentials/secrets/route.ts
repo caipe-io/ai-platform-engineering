@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import {
 ApiError,

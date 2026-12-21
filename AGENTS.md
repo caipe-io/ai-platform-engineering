@@ -1,5 +1,7 @@
 # Agent Instructions
 
+<!-- speckit:manual-context -->
+
 ## Project Structure
 
 ```
@@ -82,10 +84,10 @@ Each component has its own environment variables - see `env.example` in `ui/` an
 
 ## Docs & Spec Rules
 
-- Start with maintained product and operations docs for current behavior. Use
-  docs from the relevant release tag for historical behavior and
-  `docs/docs/specs/` for implementation plans and decisions.
-- Reading is as hard as writing.
+- Start with maintained product and operations docs and the owning component.
+  Use release tags for historical behavior.
+- For feature planning, follow `.specify/SPECS.md`. Open only the relevant
+  directory under `docs/docs/specs/`. A proposal can differ from shipped behavior.
 - Optimize for the next reader.
 - Prefer bullets over paragraphs.
 - Prefer diagrams over long explanations.
@@ -166,15 +168,10 @@ Do not add Slack/Webex bots to that default path.
 - Use reserved domains such as `example.com`, `example.org`, and `example.test` for URLs and email addresses.
 - Environment-specific identities belong only in environment-owned deployment configuration, never in reusable source or tests.
 
-## Active Technologies
-- TypeScript (Next.js, React) + Zustand (state management), Next.js App Router (093-fix-audit-chat-active-preserve)
-- MongoDB (server-side via API), Zustand store (client-side) (093-fix-audit-chat-active-preserve)
-- Python + Slack Bolt, Slack SDK, httpx (SSE streaming), Pydantic (config models), requests, loguru, PyYAML — no new dependencies (100-slack-agui-migration)
-- MongoDB (LangGraph checkpointer on dynamic agents side; Slack bot persists complete directory snapshots through the optional platform Redis cache) (100-slack-agui-migration)
-- Service accounts: dynamic Keycloak confidential clients + OpenFGA `service_account` tuples + Mongo `service_accounts` collection; BFF (Next.js) orchestrates create/rotate/revoke/scope; caller-keyed tool authz added to the OpenFGA ext_authz bridge (2026-06-05-service-accounts)
+## Runtime boundaries
+
+- The BFF coordinates service account creation, rotation, revocation, and scope.
+  Keep caller-specific tool authorization in the OpenFGA ext_authz bridge.
 - Python 3.13 Harness Engine supports provider adapters; the optional Python 3.14 Deep Agents integration reuses the Dynamic Agents runtime. Compatibility-service execution remains the default unless explicitly enabled.
 - MongoDB `harness_agents`, `harness_agent_versions`, `harness_sessions`, `harness_runs`, and `harness_events` preserve execution versions, native session bindings and cursor replay. Native checkpoints stay in the application database, with a shared `execution_thread_leases` producer fence.
 - Slack and Webex independently opt into detached Gateway run admission and cursor replay with `SLACK_HARNESS_GATEWAY_ENABLED` and `WEBEX_HARNESS_GATEWAY_ENABLED` (both default off). Their shared HTTP transport is `integrations/slack_bot/utils/harness_gateway.py`; cross-bot contract tests live in `tests/test_bot_harness_gateway.py`.
-
-## Recent Changes
-- 2026-08-17-harness-engine: Added an independent AgentCore Harness Engine with detached runs, replayable sessions, and W3C trace propagation

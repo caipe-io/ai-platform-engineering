@@ -27,6 +27,11 @@ class CredentialExchangeClient:
         self._http_client = http_client
         self._token_provider = token_provider
 
+    @property
+    def uses_https(self) -> bool:
+        """Whether the credential service transport protects secret responses."""
+        return self._base_url.lower().startswith("https://")
+
     def _headers(self) -> dict[str, str]:
         return {
             "Authorization": f"Bearer {self._token_provider()}",

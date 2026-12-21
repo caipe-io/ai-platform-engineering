@@ -91,15 +91,10 @@ describe('InsightsWidget', () => {
   })
 
   describe('loading state', () => {
-    it('shows loading skeleton', () => {
+    it('shows a skeleton without counts while loading', () => {
       mockGetUserStats.mockReturnValue(neverResolves())
       render(<InsightsWidget />)
       expect(screen.getByTestId('insights-widget-loading')).toBeInTheDocument()
-    })
-
-    it('does not render stats while loading', () => {
-      mockGetUserStats.mockReturnValue(neverResolves())
-      render(<InsightsWidget />)
       expect(screen.queryByTestId('total-conversations')).not.toBeInTheDocument()
     })
   })
@@ -114,33 +109,13 @@ describe('InsightsWidget', () => {
   })
 
   describe('with stats', () => {
-    it('renders the widget container', () => {
+    it('shows the total and weekly activity when stats load', async () => {
       mockGetUserStats.mockResolvedValue(makeStats())
       render(<InsightsWidget />)
       expect(screen.getByTestId('insights-widget')).toBeInTheDocument()
-    })
-
-    it('renders total conversations', async () => {
-      mockGetUserStats.mockResolvedValue(makeStats())
-      render(<InsightsWidget />)
       expect(await screen.findByTestId('total-conversations')).toHaveTextContent('42')
-    })
-
-    it('renders conversations this week', async () => {
-      mockGetUserStats.mockResolvedValue(makeStats())
-      render(<InsightsWidget />)
       expect(await screen.findByTestId('conversations-this-week')).toHaveTextContent('7 this week')
-    })
-
-    it('renders messages this week', async () => {
-      mockGetUserStats.mockResolvedValue(makeStats())
-      render(<InsightsWidget />)
       expect(await screen.findByTestId('messages-this-week-value')).toHaveTextContent('35')
-    })
-
-    it('renders the section title', () => {
-      mockGetUserStats.mockResolvedValue(makeStats())
-      render(<InsightsWidget />)
       expect(screen.getByText('Your Insights')).toBeInTheDocument()
     })
 
