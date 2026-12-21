@@ -40,7 +40,7 @@ describe("External Apps deployment config", () => {
         expect(buildPublicAgenticApp(app, true)).toMatchObject({ appId: "example-app", href: "/apps/example-inventory" });
         expect(agenticAppIdForPublicSlug("example-inventory")).toBe("example-app");
         expect(agenticAppIdForPublicSlug("example-app")).toBeNull();
-        expect(agenticAppIdForPublicSlug("other")).toBeNull();
+        expect(agenticAppIdForPublicSlug("other")).toBe("other");
       });
     } finally {
       if (previous === undefined) delete process.env.AGENTIC_APPS_CONFIG_PATH;

@@ -431,10 +431,15 @@ export function getConfiguredAgenticApp(
 }
 
 export function agenticAppIdForPublicSlug(slug: string): string | null {
-  return getAgenticAppRoutingSnapshot().find(({ installation }) =>
-    installation.installed && installation.enabled &&
-    (installation.publicAppSlug ?? installation.appId) === slug,
-  )?.installation.appId ?? null;
+  const apps = getAgenticAppRoutingSnapshot();
+  const match = apps.find(({ installation }) =>
+    installation.installed && installation.enabled && installation.publicAppSlug === slug,
+  );
+  if (match) return match.installation.appId;
+
+  // Keep the shell's usual app lookup and error handling for all other IDs.
+  const original = apps.find(({ installation }) => installation.appId === slug);
+  return original?.installation.publicAppSlug ? null : slug;
 }
 
 function parseManifest(value: unknown, path: string): AgenticAppManifest {
