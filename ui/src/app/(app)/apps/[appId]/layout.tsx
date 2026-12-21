@@ -10,5 +10,6 @@ export default async function AppLayout({ children, params }: {
   const { appId } = await params;
   if (!isAgenticAppsEnabled() || appId === "embed") notFound();
   const runtimeAppId = agenticAppIdForPublicSlug(appId);
+  if (!runtimeAppId) notFound();
   return <AuthGuard>{children}<RoutedAgenticAppShell appId={runtimeAppId} publicAppSlug={appId} /></AuthGuard>;
 }

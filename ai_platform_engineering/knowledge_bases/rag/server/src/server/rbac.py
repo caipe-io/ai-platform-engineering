@@ -710,6 +710,15 @@ async def check_publication_request_apply_access(
   raise HTTPException(status_code=403, detail="A valid publication approval is required")
 
 
+async def is_maintenance_super_admin(user_context: UserContext) -> bool:
+  """Require the reserved team's admin relation in addition to the organization grant."""
+  try:
+    return await _openfga_check_object(user_context, "admin", "team", "super-admins")
+  except Exception as exc:
+    logger.warning("Maintenance team check failed (%s)", type(exc).__name__)
+    raise HTTPException(status_code=503, detail="Authorization service is temporarily unavailable") from exc
+
+
 async def authorize_org_admin(user_context: UserContext, *, allow_unsafe_bypass: bool = True) -> None:
   """Require the OpenFGA organization-management grant.
 
@@ -731,7 +740,7 @@ async def authorize_org_admin(user_context: UserContext, *, allow_unsafe_bypass:
 
 
 # ============================================================================
-# Explicit "search" capability (spec 2026-06-03-explicit-search-capability)
+# Explicit "search" capability
 # ============================================================================
 #
 # Using search (the `/v1/query` retrieval path and the `/v1/mcp/invoke` tool
@@ -744,7 +753,6 @@ async def authorize_org_admin(user_context: UserContext, *, allow_unsafe_bypass:
 # `data_source#can_read` checks: holding `can_call` on a shared tool does NOT,
 # by itself, permit search. The BFF enforces the same capability for the UI
 # path; this server-side check is defense-in-depth for direct/agent callers.
-# assisted-by Cursor claude-opus-4.8
 
 
 async def authorize_search(user_context: UserContext) -> None:
@@ -782,7 +790,7 @@ async def authorize_search(user_context: UserContext) -> None:
 
 
 # ============================================================================
-# Explicit "data source author" capability (spec 2026-06-03-explicit-ingest-capability)
+# Explicit "data source author" capability
 # ============================================================================
 #
 # Authoring a NEW data source is a dedicated organization-level capability
@@ -791,7 +799,6 @@ async def authorize_search(user_context: UserContext) -> None:
 # means "push into KB X"). Creation is authorized iff the caller is a member of
 # an opted-in owning team (or an OpenFGA org admin). On success the server
 # writes source-management ownership independently from any Search audience.
-# assisted-by Cursor claude-opus-4.8
 
 
 async def _openfga_read_tuple_exists(user: str, relation: str, object_ref: str) -> bool:
@@ -869,7 +876,7 @@ async def _openfga_write_tuples(writes: List[Dict[str, str]]) -> None:
 
 
 # ============================================================================
-# Custom MCP tool authorization (spec 2026-06-03-unified-shareable-resource-rbac)
+# Custom MCP tool authorization
 # ============================================================================
 #
 # Custom MCP tool management (POST/PUT/DELETE /v1/mcp/custom-tools) is a
@@ -879,7 +886,6 @@ async def _openfga_write_tuples(writes: List[Dict[str, str]]) -> None:
 # assignment and `rag/README.md`: "tool authorization comes from OpenFGA
 # relationships"). A client-credentials role is never a super-grant; service
 # accounts need the same explicit OpenFGA relationship as other callers.
-# assisted-by Cursor claude-opus-4.8
 
 
 async def authorize_mcp_tool_manage(user_context: UserContext, tool_id: str) -> None:

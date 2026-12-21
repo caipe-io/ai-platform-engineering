@@ -3,8 +3,10 @@ import {
   withAuth,
   withErrorHandler,
 } from "@/lib/api-middleware";
+import { readSeasonalSnowStyle, readSeasonalTheme } from "@/lib/seasonal-theme";
 import { getServerConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
+import { readPlatformHelperEnabled } from "@/lib/platform-mcp/helper-settings.server";
 import {
   normalizeSetupWizardState,
   SETUP_WIZARD_CONFIG_ID,
@@ -30,6 +32,9 @@ export interface PlatformFeatureState {
 interface PlatformFeatureDocument extends Document {
   _id: string;
   setup_wizard?: unknown;
+  seasonal_theme?: unknown;
+  seasonal_theme_default_on?: unknown;
+  seasonal_snow_style?: unknown;
 }
 
 function deploymentFeatures(): Record<PlatformFeatureKey, boolean> {
@@ -60,7 +65,13 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
       normalizeSetupWizardState(document?.setup_wizard).selection?.enabled_features,
     );
 
+    const seasonalTheme = readSeasonalTheme(document?.seasonal_theme);
+
     return successResponse({
+      seasonal_theme: seasonalTheme,
+      seasonal_theme_default_on: seasonalTheme === "holidays" && document?.seasonal_theme_default_on === true,
+      seasonal_snow_style: readSeasonalSnowStyle(document?.seasonal_snow_style),
+      helper_enabled: await readPlatformHelperEnabled().catch(() => undefined),
       features: Object.fromEntries(
         PLATFORM_FEATURE_KEYS.map((key) => [key, {
           deployed: deployed[key],

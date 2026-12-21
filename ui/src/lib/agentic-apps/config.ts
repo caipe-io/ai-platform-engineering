@@ -56,7 +56,7 @@ type RawInstallation = {
   enabled?: unknown;
   visible?: unknown;
   runtime_mount_path?: unknown;
-  public_app_alias?: unknown;
+  public_app_slug?: unknown;
   runtime_origin_override?: unknown;
   access_overrides?: unknown;
   host_route_claims?: unknown;
@@ -211,8 +211,8 @@ export function loadConfiguredAgenticApps(
             ),
           }
         : {}),
-      ...(raw.public_app_alias !== undefined
-        ? { publicAppAlias: requiredAppId(raw.public_app_alias, `${path}.public_app_alias`) }
+      ...(raw.public_app_slug !== undefined
+        ? { publicAppSlug: requiredAppId(raw.public_app_slug, `${path}.public_app_slug`) }
         : {}),
       ...(raw.runtime_origin_override !== undefined
         ? {
@@ -298,8 +298,8 @@ export function loadConfiguredAgenticApps(
       throw new Error(
         `${path}: native package is not compiled into this image`,
       );
-    if (installation.publicAppAlias && (profile?.mode !== "iframe" || installation.hostRouteClaims?.length)) {
-      throw new Error(`${path}: public_app_alias requires an iframe app without host route claims`);
+    if (installation.publicAppSlug && (profile?.mode !== "iframe" || installation.hostRouteClaims?.length)) {
+      throw new Error(`${path}: public_app_slug requires an iframe app without host route claims`);
     }
     for (const claim of installation.hostRouteClaims ?? []) {
       if (!manifest.ui.routes.some(route => route.path === claim) ||
@@ -382,12 +382,12 @@ export function loadConfiguredAgenticApps(
     }
   }
 
-  const aliases = new Set<string>(["embed", ...appIds]);
+  const publicSlugs = new Set<string>(["embed", ...appIds]);
   for (const { installation } of apps) {
-    const alias = installation.publicAppAlias;
-    if (!alias) continue;
-    if (aliases.has(alias)) throw new Error(`Conflicting public_app_alias "${alias}"`);
-    aliases.add(alias);
+    const slug = installation.publicAppSlug;
+    if (!slug) continue;
+    if (publicSlugs.has(slug)) throw new Error(`Conflicting public_app_slug "${slug}"`);
+    publicSlugs.add(slug);
   }
 
   const activeApps = apps.filter(app => app.installation.installed && app.installation.enabled);
@@ -402,7 +402,7 @@ export function loadConfiguredAgenticApps(
     ...app.manifest,
     ui: { ...app.manifest.ui,
       routes: app.manifest.ui.profiles.find(p => p.id === app.installation.selectedUiProfile)?.mode === "iframe"
-        ? [{ id: "home", path: `/apps/${app.manifest.id}` }] : app.manifest.ui.routes,
+        ? [{ id: "home", path: `/apps/${app.installation.publicAppSlug ?? app.manifest.id}` }] : app.manifest.ui.routes,
     },
   })));
 
@@ -430,10 +430,11 @@ export function getConfiguredAgenticApp(
   );
 }
 
-export function agenticAppIdForPublicSlug(slug: string): string {
+export function agenticAppIdForPublicSlug(slug: string): string | null {
   return getAgenticAppRoutingSnapshot().find(({ installation }) =>
-    installation.installed && installation.enabled && installation.publicAppAlias === slug,
-  )?.installation.appId ?? slug;
+    installation.installed && installation.enabled &&
+    (installation.publicAppSlug ?? installation.appId) === slug,
+  )?.installation.appId ?? null;
 }
 
 function parseManifest(value: unknown, path: string): AgenticAppManifest {

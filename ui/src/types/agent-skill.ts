@@ -120,7 +120,7 @@ export interface AgentSkillMetadata {
 }
 
 /**
- * Scan status produced by the skill-scanner service (FR-027).
+ * Scan status produced by the skill-scanner service.
  *
  * The scanner only ever emits one of these three values, and that
  * is also the only value persisted on the doc — the admin override
@@ -227,7 +227,7 @@ export interface AgentSkill {
    * Persisted scan status: the scanner verdict, OR
    * ``"admin_overridden"`` if an admin has explicitly green-lit a
    * previously flagged skill via the per-skill override route.
-   * (FR-027.) The override is read from ``scan_override`` below.
+   * The override is read from ``scan_override`` below.
    */
   scan_status?: PersistedScanStatus;
   /** Optional scanner output / summary text persisted for UI report */
@@ -241,7 +241,7 @@ export interface AgentSkill {
    * ``"passed"`` — at which point the override is no longer needed.
    */
   scan_override?: ScanOverride;
-  /** Ancillary files (scripts, references, assets) keyed by relative path (FR-028) */
+  /** Ancillary files (scripts, references, assets) keyed by relative path */
   ancillary_files?: Record<string, string>;
   /** Compact AI Review verdict from the last save. Drives the grade badge
    *  next to the scanner badge on skill cards. Optional — skills created
@@ -269,9 +269,9 @@ export interface CreateAgentSkillInput {
   visibility?: SkillVisibility;
   /** Teams to share with when visibility is `team` (written to OpenFGA only). */
   shared_with_teams?: string[];
-  /** Scan status from skill-scanner on save (FR-027) */
+  /** Scan status from skill-scanner on save */
   scan_status?: ScanStatus;
-  /** Ancillary files keyed by relative path (FR-028) */
+  /** Ancillary files keyed by relative path */
   ancillary_files?: Record<string, string>;
   /** AI Review verdict from save time. */
   last_review?: import("./ai-review").LastReview;
@@ -297,9 +297,9 @@ export interface UpdateAgentSkillInput {
   visibility?: SkillVisibility;
   /** Teams to share with when visibility is `team` (written to OpenFGA only). */
   shared_with_teams?: string[];
-  /** Scan status from skill-scanner on save (FR-027) */
+  /** Scan status from skill-scanner on save */
   scan_status?: ScanStatus;
-  /** Ancillary files keyed by relative path (FR-028) */
+  /** Ancillary files keyed by relative path */
   ancillary_files?: Record<string, string>;
   /** AI Review verdict from save time. */
   last_review?: import("./ai-review").LastReview;

@@ -23,6 +23,7 @@ if str(_APP_DIR) not in sys.path:
 from .handler_test_utils import load_handler_module  # noqa: E402
 from ..utils.config_models import AgentBinding, ChannelConfig, ExecutionIdentity, UsersConfig  # noqa: E402
 from ..utils.obo_exchange import OboToken  # noqa: E402
+from ..utils.prompt_proposal import PlatformReviewResume, PromptDecision  # noqa: E402
 from ..utils.slack_rebac import SlackChannelRebacDecision, SlackChannelRebacEvaluator  # noqa: E402
 
 class _Client:
@@ -219,6 +220,53 @@ def test_restored_thread_uses_its_owners_eligible_execution_identity(
         mint.assert_awaited_once_with("example-owner-service")
     else:
         mint.assert_not_called()
+
+
+@pytest.mark.parametrize("conversation_channel", ["C123", "C456"], ids=["same-thread", "different-channel"])
+def test_review_mention_uses_linked_sender_on_service_account_route(
+    monkeypatch: pytest.MonkeyPatch, conversation_channel: str,
+) -> None:
+    routing = _load_slack_app(monkeypatch, rbac_enabled=True)
+    route = AgentBinding(agent_id="example-agent", execution_identity=ExecutionIdentity(
+        mode="service_account", service_account_sub="example-service",
+    ))
+    monkeypatch.setattr(routing, "_match_channel_agents", lambda *_args, **_kwargs: [route])
+    routing.sse_client.get_slack_thread_agent.return_value = route.agent_id
+    thread = "1700000000.000100"
+    routing.sse_client.create_conversation.return_value = {
+        "conversation_id": "example-conversation", "created": False,
+        "metadata": {"channel_id": conversation_channel, "thread_ts": thread},
+    }
+    mint = AsyncMock(return_value=OboToken(access_token="example-service-obo", token_type="Bearer", expires_in=300))
+    monkeypatch.setattr(routing, "impersonate_service_account", mint)
+    authorize = MagicMock(return_value=None)
+    monkeypatch.setattr(routing, "_slack_agent_channel_grant_check", authorize)
+    outcome = PromptDecision("Applied", "applied", PlatformReviewResume(route.agent_id, "chg_example"))
+    submit, resume, dispatch = MagicMock(return_value=outcome), MagicMock(), MagicMock()
+    monkeypatch.setattr(routing, "submit_prompt_decision", submit)
+    monkeypatch.setattr(routing, "resume_platform_review", resume)
+    monkeypatch.setattr(routing, "_call_ai", dispatch)
+    context = {"keycloak_user_id": "example-user", "obo_token": "example-user-obo"}
+    event = {**_human_mention_event("<@UOWNBOT> approve 012345abcdef"), "thread_ts": thread}
+
+    routing.handle_mention(event, say=MagicMock(), client=_Client(), context=context)
+
+    mint.assert_not_called()
+    dispatch.assert_not_called()
+    authorize.assert_called_once_with(context, "C123", route.agent_id, route)
+    lookup = routing.sse_client.create_conversation.call_args.kwargs
+    assert lookup["existing_only"] is True
+    assert lookup["bearer_token"] == context["obo_token"] == "example-user-obo"
+    if conversation_channel == "C123":
+        submit.assert_called_once_with(
+            base_url=routing.sse_client.base_url, surface="slack", conversation_id="example-conversation",
+            bearer="example-user-obo", command=("approve", "012345abcdef"),
+        )
+        assert resume.call_args.kwargs["bearer"] == "example-user-obo"
+        assert resume.call_args.kwargs["outcome"] == outcome
+    else:
+        submit.assert_not_called()
+        resume.assert_not_called()
 
 
 def test_bot_mention_channel_grant_denied_silently_drops(monkeypatch: pytest.MonkeyPatch) -> None:

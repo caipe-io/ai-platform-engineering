@@ -195,7 +195,7 @@ function sanitizeVersionLinks(versionDir, tag, isVersionedRoute) {
           path.dirname(relWithinVersion).split(path.sep).join('/')
         );
         if (sanitizeFileLinks(abs, fileDirRepoRel, tag, isVersionedRoute)) count += 1;
-        if (sanitizeLegacyDocLinks(abs)) count += 1;
+        if (sanitizeLegacyDocLinks(abs, relWithinVersion)) count += 1;
         if (sanitizeMdxBreakingPatterns(abs)) count += 1;
       }
     }
@@ -206,9 +206,17 @@ function sanitizeVersionLinks(versionDir, tag, isVersionedRoute) {
 
 // Keep links in frozen snapshots usable when older docs point at anchors or
 // routes that no longer exist in the corresponding snapshot.
-function sanitizeLegacyDocLinks(absFile) {
+function sanitizeLegacyDocLinks(absFile, relWithinVersion) {
   let content = fs.readFileSync(absFile, 'utf8');
   const original = content;
+
+  // Meeting registration follows the live community page across release versions.
+  if (relWithinVersion === path.join('community', 'index.md')) {
+    content = content.replace(
+      /^\* 🔗 \[Webex Meeting\][^\r\n]*/m,
+      '* 🔗 [Register for the weekly CAIPE Community Meeting](/community)',
+    );
+  }
 
   content = content
     .replace(/(\]\(\.\/creating-an-agent)#(?:understanding-the-template|step-1-clone-the-template|step-4-implement-the-agent-logic)(\))/g, '$1$2')

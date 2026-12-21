@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { cn } from "@/lib/utils";
 import type { BuiltinToolDefinition,BuiltinToolsConfig,DynamicAgentConfig } from "@/types/dynamic-agent";
 import {

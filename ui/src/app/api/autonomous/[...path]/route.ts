@@ -1,6 +1,8 @@
 // Copyright CAIPE Contributors (https://caipe.io)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from 'node:util';
+
 import { NextRequest, NextResponse } from 'next/server';
 
 import {
@@ -9,6 +11,8 @@ import {
   ApiError,
   resolveKeycloakSubFromSession,
 } from '@/lib/api-middleware';
+import { schedulableTargets, targetProjection, type AutonomousTarget } from '@/lib/autonomous-target';
+import { getCollection } from '@/lib/mongodb';
 import { getConfig } from '@/lib/config';
 import { authenticateRequest, getDynamicAgentsConfig, proxyRequest } from '@/lib/da-proxy';
 import { checkOpenFgaTuple } from '@/lib/rbac/openfga';
@@ -101,6 +105,22 @@ async function readBody(request: NextRequest): Promise<unknown> {
   }
 }
 
+// A task that lost its model must still be pausable. Never exempt a
+// replacement target or unrelated edits just because the caller sent enabled=false.
+async function isPauseOnly(url: URL, headers: Record<string, string>, body: Record<string, unknown>): Promise<boolean> {
+  if (body.enabled !== false) return false;
+  const response = await fetch(url.toString(), { method: 'GET', headers, cache: 'no-store' });
+  if (!response.ok) return false;
+  const current = await response.json();
+  if (current?.enabled !== true) return false;
+  const definition = (task: Record<string, unknown>) => {
+    const copy = { ...task };
+    for (const key of ['enabled', 'next_run', 'next_run_at', 'active_one_off_count', 'last_ack', 'last_run']) delete copy[key];
+    return copy;
+  };
+  return isDeepStrictEqual(definition(current), definition(body));
+}
+
 type SupportedMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 async function forward(
@@ -175,11 +195,27 @@ async function forward(
     if (body !== undefined) {
       if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
         const agentId = (body as Record<string, unknown>).dynamic_agent_id;
-        if (typeof agentId === 'string') {
+        const replacing = method === 'PUT' && pathSegments.length === 2 && pathSegments[0] === 'tasks';
+        if (replacing && (agentId === null || agentId === undefined)) {
+          // Legacy tasks serialize an absent target as null. Only an exact
+          // enabled-to-paused transition may preserve such a target.
+          if (agentId !== null || !await isPauseOnly(targetUrl, headers, body as Record<string, unknown>)) {
+            throw new ApiError('Invalid target agent', 400);
+          }
+        } else if (agentId !== undefined) {
+          if (typeof agentId !== 'string' || !agentId.trim()) throw new ApiError('Invalid target agent', 400);
           const access = await checkOpenFgaTuple({
             user: openFgaUser, relation: 'can_use', object: `agent:${agentId}`,
           });
           if (!access.allowed) throw new ApiError('You cannot use this agent', 403);
+          // Check access first. A forged target must not reveal agent configuration.
+          const agents = await getCollection<AutonomousTarget & { _id: string }>('dynamic_agents');
+          const target = await agents.findOne({ _id: agentId }, { projection: targetProjection });
+          if (!target || !(await schedulableTargets([target])).length) {
+            const pausing = replacing
+              && await isPauseOnly(targetUrl, headers, body as Record<string, unknown>);
+            if (!pausing) throw new ApiError('Choose an enabled agent with a Dynamic Agents model for this task.', 422);
+          }
         }
       }
       fetchOptions.body = JSON.stringify(body);

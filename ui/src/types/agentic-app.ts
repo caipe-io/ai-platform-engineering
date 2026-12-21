@@ -63,7 +63,7 @@ export interface AgenticAppInstallation {
   };
   runtimeMountPath?: string;
   /** Optional public /apps slug for the existing authenticated runtime. */
-  publicAppAlias?: string;
+  publicAppSlug?: string;
   runtimeOriginOverride?: string;
   /** Explicit operator approval of declared iframe host routes. */
   hostRouteClaims?: string[];

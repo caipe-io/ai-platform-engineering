@@ -64,12 +64,19 @@ jest.mock("@/lib/rbac/slack-channel-grant-store", () => ({
 // ── Route store mock ─────────────────────────────────────────────────────────
 const mockReplaceSlackChannelAgentRoutes = jest.fn();
 const mockListSlackChannelAgentRoutes = jest.fn();
+const mockClearSlackChannelRouteInstructions = jest.fn();
 jest.mock("@/lib/rbac/slack-channel-route-store", () => ({
   replaceSlackChannelAgentRoutes: (...args: unknown[]) =>
     mockReplaceSlackChannelAgentRoutes(...args),
   listSlackChannelAgentRoutes: (...args: unknown[]) =>
     mockListSlackChannelAgentRoutes(...args),
   deleteSlackChannelAgentRoute: jest.fn().mockResolvedValue(true),
+  clearSlackChannelRouteInstructions: (...args: unknown[]) => mockClearSlackChannelRouteInstructions(...args),
+}));
+
+const mockReloadSlackSuggestionRoute = jest.fn();
+jest.mock("@/lib/slack-suggestion-route.server", () => ({
+  reloadSlackSuggestionRoute: (...args: unknown[]) => mockReloadSlackSuggestionRoute(...args),
 }));
 
 // ── rebac helper mocks ───────────────────────────────────────────────────────
@@ -98,7 +105,7 @@ jest.mock("@/lib/service-accounts", () => ({
 }));
 
 import { NextRequest } from "next/server";
-import { PUT } from "../route";
+import { PATCH, PUT } from "../route";
 
 const SESSION = { sub: "admin-sub", user: { email: "admin@example.com" } };
 const WS_ID = "T012WORKSPACE";
@@ -110,15 +117,19 @@ function makeContext() {
   };
 }
 
-function putRequest(body: unknown): NextRequest {
+function routeRequest(method: "PUT" | "PATCH", body: unknown): NextRequest {
   return new NextRequest(
     new URL(`http://localhost/api/admin/slack/channels/${WS_ID}/${CH_ID}/routes`),
     {
-      method: "PUT",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }
   );
+}
+
+function putRequest(body: unknown): NextRequest {
+  return routeRequest("PUT", body);
 }
 
 const SA_TEAM_SLUG = "team-sre";
@@ -419,5 +430,60 @@ describe("PUT /routes — SEC-1 service_account team ownership", () => {
     expect(res.status).toBe(200);
     // getBySub must not have been called for a non-SA route
     expect(mockGetBySub).not.toHaveBeenCalled();
+  });
+});
+
+describe("Slack route feedback configuration", () => {
+  const route = {
+    agent_id: "example-agent",
+    execution_identity: { mode: "service_account", service_account_sub: "example-account" },
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupAuthPass();
+  });
+
+  it("accepts service-account opt-in and excludes instruction edits from ordinary route saves", async () => {
+    const res = await PUT(putRequest({
+      routes: [{ ...route, feedback_suggestions: true, channel_instructions: "Example instruction" }],
+    }), makeContext());
+
+    expect(res.status).toBe(200);
+    const [,, [saved]] = mockReplaceSlackChannelAgentRoutes.mock.calls[0];
+    expect(saved.feedback_suggestions).toBe(true);
+    expect(saved).not.toHaveProperty("channel_instructions");
+    expect(mockReloadSlackSuggestionRoute).toHaveBeenCalledWith(WS_ID, CH_ID);
+  });
+
+  it.each([
+    { routes: [route] },
+    { routes: [] },
+  ])("reloads the route cache after replacement with %j", async (body) => {
+    const res = await PUT(putRequest(body), makeContext());
+
+    expect(res.status).toBe(200);
+    expect(mockReplaceSlackChannelAgentRoutes).toHaveBeenCalledTimes(1);
+    expect(mockReloadSlackSuggestionRoute).toHaveBeenCalledWith(WS_ID, CH_ID);
+  });
+
+  it.each([true, "true"])("rejects invalid feedback opt-in %p before writing", async (optIn) => {
+    const res = await PUT(putRequest({ routes: [{ agent_id: route.agent_id, feedback_suggestions: optIn }] }), makeContext());
+
+    expect(res.status).toBe(400);
+    expect(mockReplaceSlackChannelAgentRoutes).not.toHaveBeenCalled();
+  });
+
+  it("requires the current revision to remove instructions", async () => {
+    mockClearSlackChannelRouteInstructions.mockResolvedValue(false);
+    const res = await PATCH(routeRequest("PATCH", {
+      agent_id: route.agent_id,
+      suggestion_revision: "example-revision",
+      clear_channel_instructions: true,
+    }), makeContext());
+
+    expect(res.status).toBe(409);
+    expect(mockClearSlackChannelRouteInstructions).toHaveBeenCalledWith(WS_ID, CH_ID, route.agent_id, "example-revision", "api");
+    expect(mockReloadSlackSuggestionRoute).not.toHaveBeenCalled();
   });
 });

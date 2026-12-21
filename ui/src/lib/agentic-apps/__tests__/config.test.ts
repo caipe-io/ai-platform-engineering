@@ -31,16 +31,16 @@ describe("External Apps deployment config", () => {
     }); } finally { if (previous === undefined) delete process.env.AGENTIC_APPS_CONFIG_PATH; else process.env.AGENTIC_APPS_CONFIG_PATH = previous; }
   });
 
-  it("routes a configured public alias to the existing app identity", () => {
+  it("replaces the default public route while preserving the runtime app ID", () => {
     const previous = process.env.AGENTIC_APPS_CONFIG_PATH;
     try {
-      withConfig(validConfig().replace("      installed: true", "      public_app_alias: example-inventory\n      installed: true"), (path) => {
+      withConfig(validConfig().replace("      installed: true", "      public_app_slug: example-inventory\n      installed: true"), (path) => {
         process.env.AGENTIC_APPS_CONFIG_PATH = path;
         const [app] = loadConfiguredAgenticApps();
         expect(buildPublicAgenticApp(app, true)).toMatchObject({ appId: "example-app", href: "/apps/example-inventory" });
         expect(agenticAppIdForPublicSlug("example-inventory")).toBe("example-app");
-        expect(agenticAppIdForPublicSlug("example-app")).toBe("example-app");
-        expect(agenticAppIdForPublicSlug("other")).toBe("other");
+        expect(agenticAppIdForPublicSlug("example-app")).toBeNull();
+        expect(agenticAppIdForPublicSlug("other")).toBeNull();
       });
     } finally {
       if (previous === undefined) delete process.env.AGENTIC_APPS_CONFIG_PATH;
@@ -48,9 +48,9 @@ describe("External Apps deployment config", () => {
     }
   });
 
-  it.each(["embed", "example-app", "https://example.test"])("rejects a reserved, occupied, or invalid public alias %s", (alias) => {
-    withConfig(validConfig().replace("      installed: true", `      public_app_alias: ${alias}\n      installed: true`), (path) => {
-      expect(() => loadConfiguredAgenticApps(path)).toThrow(/public_app_alias/);
+  it.each(["embed", "example-app", "https://example.test"])("rejects a reserved, occupied, or invalid public slug %s", (slug) => {
+    withConfig(validConfig().replace("      installed: true", `      public_app_slug: ${slug}\n      installed: true`), (path) => {
+      expect(() => loadConfiguredAgenticApps(path)).toThrow(/public_app_slug/);
     });
   });
 

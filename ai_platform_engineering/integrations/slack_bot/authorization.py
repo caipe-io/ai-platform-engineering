@@ -21,6 +21,8 @@ from utils.obo_exchange import (
   impersonate_service_account,
   impersonate_user,
 )
+from utils.prompt_proposal import slack_review_action
+from utils.scoring import feedback_suggestion_workspace, is_slack_timestamp, parse_thread_correction, regenerate_requested
 from utils.service_account_resolver import get_unlinked_service_account_sub
 from utils.slack_agent_routes import get_slack_agent_route_resolver, slack_workspace_ref
 from utils.slack_channel_auto_assign import get_slack_channel_auto_assigner
@@ -34,6 +36,10 @@ RBAC_ENABLED = False
 _HANDLED_200: Any = None
 _WORKSPACE_ID = ""
 _LINKING_PROMPT_COOLDOWN = 3600.0
+_FEEDBACK_MODAL_ACTIONS = frozenset({
+  "caipe_feedback_more_detail", "caipe_feedback_less_verbose",
+  "caipe_feedback_wrong_answer", "caipe_feedback_other",
+})
 
 
 def configure_authorization(dependencies: AuthorizationDependencies) -> None:
@@ -85,6 +91,35 @@ def _channel_id_from_view_metadata(body: dict) -> str | None:
   """
   private_metadata = body.get("view", {}).get("private_metadata", "")
   return private_metadata.split("|")[0] or None if private_metadata else None
+
+
+def _uses_slack_feedback_identity(body: dict, context: Any) -> bool:
+  """Allow correction-only interactions to rely on Slack identity and route checks."""
+  event = body.get("event", {})
+  if (event.get("type") == "app_mention" and (event.get("channel") or "").startswith(("C", "G")) and
+      parse_thread_correction(event.get("text"), context.get("bot_user_id")) is not None):
+    return True
+
+  actions = body.get("actions", [])
+  action = actions[0] if actions else {}
+  if action.get("action_id") in _FEEDBACK_MODAL_ACTIONS:
+    return True
+  team_id = (body.get("team") or {}).get("id") or context.get("team_id") or _WORKSPACE_ID
+  if action.get("action_id") == "caipe_feedback":
+    parts = action.get("value", "").split("|")
+    channel_id = (body.get("channel") or {}).get("id")
+    return bool(channel_id and len(parts) == 3 and parts[0] == "negative"
+                and feedback_suggestion_workspace(team_id, channel_id, parts[2]))
+
+  view = body.get("view", {})
+  if view.get("callback_id") != "caipe_feedback_modal":
+    return False
+  parts = view.get("private_metadata", "").split("|")
+  values = view.get("state", {}).get("values", {})
+  comment = values.get("correction_input", {}).get("correction_text", {}).get("value")
+  return bool(len(parts) == 5 and is_slack_timestamp(parts[2]) and comment and comment.strip()
+              and not regenerate_requested(values)
+              and feedback_suggestion_workspace(team_id, parts[0], parts[3]))
 
 async def _rbac_enrich_context(
   body: dict[str, Any],
@@ -160,7 +195,7 @@ async def _rbac_enrich_context(
                     )
             if not team_resolution.team_slug:
                 if not require_mapping:
-                    # Slash commands (FR-036) and @mentions in unmapped
+                    # Slash commands and @mentions in unmapped
                     # channels still need to run — they're personal
                     # surfaces (commands return ephemeral replies). We
                     # mark the surface so downstream handlers can
@@ -358,6 +393,14 @@ def _obo_token_from_context(context: Any) -> str | None:
         return None
 
 
+def linked_review_bearer(body: dict[str, Any], user_id: str, context: Any) -> str | None:
+    """Resolve the clicker's linked identity after the action is acknowledged."""
+    if not RBAC_ENABLED:
+        return None
+    result = asyncio.run(_rbac_enrich_context(body, user_id, context, require_mapping=False))
+    return _obo_token_from_context(context) if result == "ok" else None
+
+
 def _bind_obo_for_handler(context: Any) -> None:
     """Bind the per-request OBO token onto the SSE client's ContextVar.
 
@@ -430,6 +473,14 @@ def rbac_global_middleware(
     """
     _log_stage(body.get("event", {}), "middleware_entry")
     if not RBAC_ENABLED:
+        next()
+        return None
+
+    if slack_review_action(body):
+        next()
+        return None
+    if _uses_slack_feedback_identity(body, context):
+        context["slack_feedback_only"] = True
         next()
         return None
 
@@ -520,7 +571,7 @@ def rbac_global_middleware(
     context["slack_user_id"] = slack_user_id
 
     # @mentions work in any channel; Q&A messages require a channel-to-team mapping.
-    # Slash commands (spec 2026-05-24 FR-036) are personal surfaces that ALWAYS
+    # Slash commands are personal surfaces that ALWAYS
     # run regardless of channel mapping — the command itself decides whether
     # its semantics require DM context. So we treat both like mentions for the
     # mapping requirement and the command handlers enforce DM-only semantics

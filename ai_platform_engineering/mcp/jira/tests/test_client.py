@@ -3,6 +3,7 @@
 import importlib
 
 import pytest
+from starlette.datastructures import Headers
 
 
 class FakeResponse:
@@ -140,7 +141,7 @@ async def test_make_api_request_uses_provider_header_as_bearer_without_email(mon
     monkeypatch.delenv("ATLASSIAN_EMAIL", raising=False)
     monkeypatch.delenv("JIRA_EMAIL", raising=False)
     monkeypatch.setenv("ATLASSIAN_API_URL", "https://api.atlassian.com/ex/jira/cloud-1")
-    monkeypatch.setattr(client, "get_provider_header_token", lambda: "provider-oauth-token")
+    monkeypatch.setattr(client, "_request_headers", lambda: Headers({"X-CAIPE-Provider-Token": "provider-oauth-token"}))
 
     calls = []
 
@@ -178,7 +179,7 @@ async def test_oauth_request_rewrites_site_url_to_gateway(monkeypatch):
     monkeypatch.delenv("JIRA_EMAIL", raising=False)
     # Configured as the site URL — the OAuth path must NOT use this directly.
     monkeypatch.setenv("ATLASSIAN_API_URL", "https://my-site.atlassian.net")
-    monkeypatch.setattr(client, "get_provider_header_token", lambda: "provider-oauth-token")
+    monkeypatch.setattr(client, "_request_headers", lambda: Headers({"X-CAIPE-Provider-Token": "provider-oauth-token"}))
 
     async def fake_resolve(token, timeout=10):
         assert token == "provider-oauth-token"
@@ -307,12 +308,7 @@ def test_validate_prerequisites_rejects_gateway_caller_without_provider_token(mo
     importlib.reload(client)
     monkeypatch.setenv("ATLASSIAN_TOKEN", "shared-env-pat")
     monkeypatch.setenv("ATLASSIAN_API_URL", "https://test.atlassian.net")
-    monkeypatch.setattr(client, "get_provider_header_token", lambda: None)
-    monkeypatch.setattr(
-        client,
-        "_request_has_caipe_provider_header",
-        lambda: True,
-    )
+    monkeypatch.setattr(client, "_request_headers", lambda: Headers({"X-CAIPE-Provider-Token": ""}))
 
     ok, payload = client.validate_prerequisites()
 

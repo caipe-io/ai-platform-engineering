@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import type { AgentAccessGap } from "@/app/api/workflow-configs/check-agent-access/route";
 
 const GLOBAL_ACCESS_LABEL = "(all users)";

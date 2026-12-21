@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import type { ItemAgentRoute,RouteListenMode } from "@/components/admin/rebac/connector-admin-adapter";
 
 type SlackRouteDiagnostic = {

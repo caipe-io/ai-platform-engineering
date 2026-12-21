@@ -67,8 +67,8 @@ export function agenticAppEntryHref(app: ConfiguredAgenticApp): string {
     (candidate) => candidate.id === app.installation.selectedUiProfile,
   );
   const hostPaths = agenticAppHostPaths(app);
-  if (app.installation.publicAppAlias)
-    return `/apps/${encodeURIComponent(app.installation.publicAppAlias)}`;
+  if (app.installation.publicAppSlug)
+    return `/apps/${encodeURIComponent(app.installation.publicAppSlug)}`;
   if (profile?.mode !== "native-package" && !hostPaths.length)
     return `/apps/${encodeURIComponent(app.installation.appId)}`;
   const navigation = app.manifest.ui.navigation;

@@ -26,8 +26,6 @@
  *                        intervention (typically removing a policy
  *                        that an operator added by hand).
  *   - none             : informational only.
- *
- * assisted-by Claude Claude-opus-4-7
  */
 import type {
 KeycloakAttachedPolicy,

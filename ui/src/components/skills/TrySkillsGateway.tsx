@@ -487,7 +487,6 @@ export function TrySkillsGateway() {
         </p>
       </div>
 
-      {/* assisted-by Codex Codex-sonnet-4-6 */}
       <Card className="border-primary/40 bg-primary/5">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-xl">

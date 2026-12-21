@@ -9,8 +9,12 @@ const mockGetHeader = jest.fn();
 const mockGetConfig = jest.fn();
 const mockAfter = jest.fn();
 const mockRecordAppVisit = jest.fn();
+const mockReadPlatformHelperEnabled = jest.fn();
 jest.mock("next/server", () => ({ after: (...args: unknown[]) => mockAfter(...args) }));
 jest.mock("@/lib/app-usage", () => ({ recordAppVisit: (...args: unknown[]) => mockRecordAppVisit(...args) }));
+jest.mock("@/lib/platform-mcp/helper-settings.server", () => ({
+  readPlatformHelperEnabled: () => mockReadPlatformHelperEnabled(),
+}));
 
 jest.mock("next/headers", () => ({
   cookies: jest.fn(async () => ({ get: mockGetCookie })),
@@ -39,11 +43,13 @@ jest.mock("../layout-client", () => ({
   AppLayoutClient: ({
     children,
     initialNavigationCollapsed,
+    platformHelperEnabled,
   }: {
     children: React.ReactNode;
     initialNavigationCollapsed: boolean;
+    platformHelperEnabled: boolean;
   }) => (
-    <div data-collapsed={String(initialNavigationCollapsed)}>
+    <div data-collapsed={String(initialNavigationCollapsed)} data-helper-enabled={String(platformHelperEnabled)}>
       {children}
     </div>
   ),
@@ -78,11 +84,23 @@ describe("AppLayout", () => {
     mockGetHeader.mockReturnValue(null);
     process.env.APP_USAGE_ENABLED = "true";
     mockGetConfig.mockReturnValue(true);
+    mockReadPlatformHelperEnabled.mockResolvedValue(false);
     (getServerSession as jest.Mock).mockResolvedValue({
       sub: "keycloak-user-id",
       user: { email: "user@example.com" },
       isAuthorized: true,
     });
+  });
+
+  it("takes the helper launcher state from the platform setting on each layout render", async () => {
+    mockReadPlatformHelperEnabled.mockResolvedValueOnce(true);
+    const { rerender } = render(await AppLayout({ children: <span>Protected page</span> }));
+    expect(screen.getByText("Protected page").parentElement).toHaveAttribute("data-helper-enabled", "true");
+    rerender(await AppLayout({ children: <span>Protected page</span> }));
+    expect(screen.getByText("Protected page").parentElement).toHaveAttribute("data-helper-enabled", "false");
+    mockReadPlatformHelperEnabled.mockRejectedValueOnce(new Error("DB not available"));
+    rerender(await AppLayout({ children: <span>Protected page</span> }));
+    expect(screen.getByText("Protected page").parentElement).toHaveAttribute("data-helper-enabled", "false");
   });
 
   it.each([null, { error: 'SessionExpired' }])('preserves the requested page and query for a missing or expired session', async session => {

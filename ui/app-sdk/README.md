@@ -316,14 +316,16 @@ using installation `host_route_claims`:
 - Same-origin iframe hosting is a trust boundary, not JavaScript isolation.
 
 
-### Alternate Apps URL
+### Public Apps URL
 
-An iframe installation can set `public_app_alias` to a unique slug, for example
-`example-inventory`. The catalog links to `/apps/example-inventory`, while the
-original `/apps/<app-id>` entry and the runtime's app ID, access rules, and token
-audience stay the same. Aliases cannot reuse a registered app ID or the reserved
-`embed` slug. The host passes the selected alias to the iframe as
-`__grid_app_alias`. Treat this query parameter as presentation metadata.
+An iframe installation can set `public_app_slug` to a unique slug such as
+`example-inventory`. The catalog links to `/apps/example-inventory`, which
+replaces the default public page at `/apps/<app-id>`. The runtime mount,
+app ID, access rules, and token audience stay the same.
+
+The host sends the selected slug to the iframe as `__grid_app_alias`.
+Treat this query parameter as presentation metadata. Public slugs cannot
+reuse a registered app ID or the reserved `embed` slug.
 
 ## Shared host assistant
 

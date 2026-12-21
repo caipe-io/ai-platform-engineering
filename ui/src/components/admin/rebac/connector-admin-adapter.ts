@@ -63,6 +63,9 @@ export interface ItemAgentRoute {
   escalation?: RouteEscalationConfig;
   /** Per-route execution identity. Omitted/undefined === { mode: "obo_user" }. */
   execution_identity?: SlackRouteExecutionIdentity;
+  feedback_suggestions?: boolean;
+  channel_instructions?: string;
+  suggestion_revision?: string;
 }
 
 export interface DynamicAgentOption {

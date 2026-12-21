@@ -158,7 +158,7 @@ describe("AgenticAppShell", () => {
     expect(screen.queryByTestId("assistant-overlay")).not.toBeInTheDocument();
   });
 
-  it("uses the original runtime and app identity from its public alias", async () => {
+  it("uses the original runtime and app identity from its public slug", async () => {
     window.history.replaceState(null, "", "/apps/example-inventory?service=example");
     mockSearch = "service=example";
     render(<AgenticAppShell appId="example-app" publicAppSlug="example-inventory" path={[]} />);

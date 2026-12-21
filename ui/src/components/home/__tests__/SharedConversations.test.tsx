@@ -89,25 +89,13 @@ describe('SharedConversations', () => {
     mockGetSharedConversations.mockResolvedValue({ items: [] })
   })
 
-  it('renders the section heading', () => {
+  it('shows only personal and team sharing tabs', () => {
     render(<SharedConversations />)
     expect(screen.getByText('Shared Conversations')).toBeInTheDocument()
-  })
-
-  it('renders data-testid', () => {
-    render(<SharedConversations />)
     expect(screen.getByTestId('shared-conversations')).toBeInTheDocument()
-  })
-
-  it('renders share tabs', () => {
-    render(<SharedConversations />)
     expect(screen.getByTestId('shared-tab-shared-with-me')).toBeInTheDocument()
     expect(screen.getByTestId('shared-tab-team')).toBeInTheDocument()
     expect(screen.queryByTestId('shared-tab-everyone')).not.toBeInTheDocument()
-  })
-
-  it('renders tab labels', () => {
-    render(<SharedConversations />)
     expect(screen.getByText('Shared with me')).toBeInTheDocument()
     expect(screen.getByText('Team')).toBeInTheDocument()
     expect(screen.queryByText('Everyone')).not.toBeInTheDocument()

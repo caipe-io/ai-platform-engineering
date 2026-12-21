@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // POST   /api/authz/v1/grants  — grant a capability to a grantee on a resource
 // DELETE /api/authz/v1/grants  — revoke it
 //

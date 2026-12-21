@@ -2,6 +2,7 @@
 // POST /api/chat/conversations - Create new conversation (or return existing via upsert)
 
 import {
+  ApiError,
   getAuthFromBearerOrSession,
   getPaginationParams,
   getUserTeamIds,
@@ -16,6 +17,7 @@ import {
   reconcileConversationOwnerIdentity,
 } from '@/lib/conversation-owner-identity';
 import { getCollection, isMongoDBConfigured } from '@/lib/mongodb';
+import { authenticatePlatformBot, requireBotAgentOwner } from '@/lib/platform-mcp/bot-chat.server';
 import {
   annotateConversationsWithViewerSharing,
   conversationVisibilityCandidateQuery,
@@ -100,7 +102,6 @@ async function resolveListConversationAccessLevel(
   userEmail: string,
   session?: { role?: unknown; sub?: unknown },
 ): Promise<ConversationAccessLevel> {
-  // assisted-by Codex Codex-sonnet-4-6
   // The list already passed ReBAC filtering; derive display-level access without refetching the row.
   if (isListConversationOwner(conversation, userEmail, session)) return 'owner';
 
@@ -382,7 +383,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
 
   // Dynamic agent conversation — gate on agent-level can_use.
   // Service-account callers are graphed as `service_account:<sub>` (their grants
-  // live under that type); see requireAgentUsePermission (spec 2026-06-05).
+  // live under that type); see requireAgentUsePermission.
   const denial = await requireAgentUsePermission({
     subject: session.sub,
     agentId: body.agent_id,
@@ -394,6 +395,42 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
   }
 
   const conversations = await getCollection<Conversation>('conversations');
+
+  if (body.existing_only === true) {
+    const bearer = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+    if (!bearer || (effectiveClientType !== 'slack' && effectiveClientType !== 'webex') || !body.idempotency_key) {
+      throw new ApiError("A linked bot thread is required.", 403);
+    }
+    const identity = await authenticatePlatformBot(bearer, request.url, effectiveClientType);
+    if (!identity) throw new ApiError("A linked bot thread is required.", 403);
+    const metadata = effectiveClientType === 'slack'
+      ? { 'metadata.channel_id': body.metadata?.channel_id, 'metadata.thread_ts': body.metadata?.thread_ts }
+      : { 'metadata.webex_space_id': body.metadata?.webex_space_id, 'metadata.webex_message_id': body.metadata?.webex_message_id };
+    if (Object.values(metadata).some(value => typeof value !== 'string' || !value)) {
+      throw new ApiError("A linked bot thread is required.", 400);
+    }
+    const existing = await conversations.findOne({
+      idempotency_key: body.idempotency_key, client_type: effectiveClientType, deleted_at: null,
+      source: { $ne: 'autonomous' }, ...metadata,
+    }, { projection: { _id: 1, owner_subject: 1, participants: 1, 'metadata.channel_type': 1, 'metadata.webex_is_direct': 1 } });
+    const direct = effectiveClientType === 'slack'
+      ? existing?.metadata?.channel_type === 'dm' : existing?.metadata?.webex_is_direct === true;
+    const participant = existing?.participants?.find(entry => entry.type === 'agent');
+    if (!existing || !participant || (direct && existing.owner_subject !== identity.session.sub)) {
+      throw new ApiError("No conversation exists for this thread.", 404);
+    }
+    if (!direct) await requireBotAgentOwner(identity.session, participant.id);
+    return successResponse({
+      conversation: {
+        _id: existing._id,
+        participants: [{ type: 'agent', id: participant.id }],
+        metadata: effectiveClientType === 'slack' ? {
+          channel_id: body.metadata?.channel_id, thread_ts: body.metadata?.thread_ts,
+        } : {},
+      },
+      created: false,
+    });
+  }
 
   // ⚠️ RISK: owner_id can be set by any authenticated caller. This trusts the caller
   // (e.g. Slack bot setting owner_id to the Slack user's email). Future mitigation:
@@ -476,6 +513,17 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
            existing.metadata?.channel_id !== body.metadata?.channel_id || slackThreadAgent(existing) !== body.agent_id)) {
         // Reject a stale route before using its execution identity to grant conversation access.
         return NextResponse.json({ success: false, error: 'Slack thread route changed' }, { status: 409 });
+      }
+      // A competing Slack reply can establish a thread after the bot selects a route.
+      // Check the persisted scope before granting that route's service account access.
+      if (saSub && effectiveClientType === "slack" && body.metadata?.channel_type === "channel" && body.metadata.workspace_id) {
+        const participant = existing.participants?.find(entry => entry.type === "agent");
+        if (existing.client_type !== "slack" || existing.deleted_at || existing.metadata?.channel_type === "dm" ||
+            existing.metadata?.channel_id !== body.metadata.channel_id || existing.metadata?.thread_ts !== body.metadata.thread_ts ||
+            (existing.metadata?.workspace_id && existing.metadata.workspace_id !== body.metadata.workspace_id) ||
+            participant?.id !== body.agent_id) {
+          throw new ApiError("The Slack thread is bound to a different route.", 409);
+        }
       }
       // If the returning caller is a service account, ensure the writer grant exists
       // (write-if-missing). This heals conversations created before this fix was deployed.
