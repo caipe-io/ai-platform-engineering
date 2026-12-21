@@ -1,4 +1,4 @@
-"""Tests for Slack channel ReBAC enforcement (channel grant only)."""
+"""Tests for the Slack bot's invocation authorization client."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ from ai_platform_engineering.integrations.slack_bot.utils.slack_rebac import (
 )
 
 
-def test_channel_grant_check_posts_correct_payload(monkeypatch) -> None:
-    """check_channel_grant posts to the right BFF path with the agent resource and OBO token."""
+def test_channel_grant_check_posts_correct_payload() -> None:
     calls: list[tuple[str, dict[str, object], str]] = []
 
     def fake_post(path: str, payload: dict[str, object], token: str) -> SlackChannelRebacDecision:
@@ -25,17 +24,19 @@ def test_channel_grant_check_posts_correct_payload(monkeypatch) -> None:
     decision = evaluator.check_channel_grant(
         workspace_id="T123456789",
         channel_id="C123456789",
-        agent_id="incident-agent",
+        agent_id="example-agent",
         obo_token="obo-token",
     )
 
     assert decision.channel_allowed is True
     assert calls == [
         (
-            "/api/integrations/slack/channels/T123456789/C123456789/access-check",
+            "/api/internal/messaging/authorize-invocation",
             {
-                "resource": {"type": "agent", "id": "incident-agent"},
-                "action": "use",
+                "provider": "slack",
+                "workspace_id": "T123456789",
+                "channel_id": "C123456789",
+                "agent_id": "example-agent",
             },
             "obo-token",
         )

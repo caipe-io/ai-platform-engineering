@@ -10,6 +10,7 @@ const mockPlatformFeedback = jest.fn();
 const mockPlatformCapabilities = jest.fn();
 const mockServiceDesk = jest.fn();
 const mockServiceDeskCapabilities = jest.fn();
+let mockReportingEnabled = true;
 let mockPlatformHandler = "agent";
 let mockMongoConfigured = false;
 jest.mock("@/lib/feedback-github", () => ({
@@ -24,7 +25,7 @@ jest.mock("@/lib/feedback-github", () => ({
 jest.mock("@/lib/da-proxy", () => ({ authenticateRequest: (...args: unknown[]) => mockAuth(...args) }));
 jest.mock("@/lib/agentic-apps/config", () => ({ loadConfiguredAgenticApps: () => mockApps() }));
 jest.mock("@/lib/agentic-apps/proxy", () => ({ proxyAgenticAppRequest: (...args: unknown[]) => mockProxy(...args) }));
-jest.mock("@/lib/config", () => ({ getServerConfig: () => ({ reportProblemEnabled: true, appName: "Platform" }) }));
+jest.mock("@/lib/config", () => ({ getServerConfig: () => ({ reportProblemEnabled: mockReportingEnabled, appName: "Platform" }) }));
 jest.mock("@/lib/mongodb", () => ({ get isMongoDBConfigured() { return mockMongoConfigured; }, getCollection: jest.fn() }));
 jest.mock("@/lib/rbac/conversation-implicit-authz", () => ({ requireConversationResourcePermission: (...args: unknown[]) => mockResourcePermission(...args) }));
 jest.mock("@/lib/api-middleware", () => ({
@@ -54,6 +55,7 @@ const post = (change = {}) => POST(new NextRequest("https://host.example.test/ap
 }));
 beforeEach(() => {
   jest.clearAllMocks();
+  mockReportingEnabled = true;
   mockMongoConfigured = false;
   mockPlatformHandler = "agent";
   mockPlatformCapabilities.mockReset().mockReturnValue({});
@@ -64,6 +66,14 @@ beforeEach(() => {
   mockAuth.mockResolvedValue({ authenticatedUser: caller });
   mockApps.mockReturnValue([app()]);
   mockProxy.mockResolvedValue(Response.json({ success: true, data: { id: "42", provider: "github", url: "" } }));
+});
+
+it("blocks report discovery and submission for disabled installations", async () => {
+  mockReportingEnabled = false;
+  expect((await GET(new NextRequest("https://host.example.test/api/tickets/report"))).status).toBe(503);
+  expect((await post()).status).toBe(503);
+  expect(mockProxy).not.toHaveBeenCalled();
+  expect(mockPlatformFeedback).not.toHaveBeenCalled();
 });
 
 it("uses the configured app path, canonical identity and existing authorized proxy", async () => {

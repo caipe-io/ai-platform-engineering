@@ -20,8 +20,6 @@
  *
  * Contract (PRC-4): the Python slack-bot's service_account_resolver module
  * calls this endpoint with its SA Bearer token to look up the unlinked SA sub.
- *
- * assisted-by Claude:claude-sonnet-4-6
  */
 
 import { NextRequest, NextResponse } from "next/server";

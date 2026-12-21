@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-config";
@@ -30,16 +29,16 @@ import { organizationObjectId } from "@/lib/rbac/organization";
  * caller to be able to MANAGE the SA (owning-team membership) OR be an org
  * admin: check(user:<caller>, can_manage, service_account:<id>).
  *
- * POST  — add a scope (FR-015): non-admin editors must ALSO hold the scope
+ * POST  — add a scope: non-admin editors must ALSO hold the scope
  *         being granted (check(user:<editor>, <rel>, <object>) → 403 if
  *         unheld). Platform admins can add any catalog scope to an SA they can
  *         manage, even if their org-admin authority is not materialized as a
  *         per-tool `can_call` tuple.
- * DELETE — remove a scope (FR-016): can_manage ONLY; the editor need NOT hold
+ * DELETE — remove a scope: can_manage ONLY; the editor need NOT hold
  *         the scope.
  *
- * Neither verb touches the credential (FR-019) — only OpenFGA tuples + the
- * Mongo display snapshot change. Both audit (FR-026).
+ * Neither verb touches the credential — only OpenFGA tuples + the
+ * Mongo display snapshot change. Both audit.
  */
 
 interface RouteContext {
@@ -62,7 +61,7 @@ function unauthorized() {
 /**
  * Shared can_manage/platform-admin gate for both the single-scope and bulk
  * scope-mutation routes: the caller must belong to the owning team OR be an
- * org admin. 404 to neither (don't reveal existence — FR-022).
+ * org admin. 404 to neither (don't reveal existence).
  */
 export async function requireManageServiceAccountAccess(
   id: string,
@@ -236,7 +235,7 @@ export async function POST(request: Request, context: RouteContext) {
   const { actor, scope, bypassHeldScopeCheck } = pre;
 
   try {
-    // FR-015: normal non-admin editors must hold the scope they're granting.
+    // Non-admin editors must hold the scope they're granting.
     // Platform admins are different: org-admin authority is administrative and
     // often is not materialized as per-tool can_call tuples, but the picker now
     // exposes the full platform MCP catalog for them.
@@ -346,7 +345,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     }
   }
 
-  // FR-016: removal requires can_manage ONLY (already checked) — the editor
+  // Removal requires can_manage ONLY (already checked) — the editor
   // need NOT hold the scope. No scope-holding check here, by design.
   try {
     const saSubject = `service_account:${id}`;

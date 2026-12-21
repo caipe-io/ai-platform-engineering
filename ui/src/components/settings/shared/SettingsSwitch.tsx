@@ -8,6 +8,7 @@ interface SettingsSwitchProps {
   label: string;
   onCheckedChange: (checked: boolean) => void;
   testId?: string;
+  "data-tour"?: string;
 }
 
 export function SettingsSwitch({
@@ -16,6 +17,7 @@ export function SettingsSwitch({
   label,
   onCheckedChange,
   testId,
+  "data-tour": tourTarget,
 }: SettingsSwitchProps): React.ReactElement {
   return (
     <button
@@ -23,6 +25,7 @@ export function SettingsSwitch({
       aria-label={label}
       className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
       data-testid={testId}
+      data-tour={tourTarget}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       role="switch"

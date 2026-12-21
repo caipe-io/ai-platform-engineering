@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Any
 
 from loguru import logger
@@ -11,8 +12,10 @@ from loguru import logger
 from handler_dependencies import ConversationDependencies
 from sse_client import SSEClient
 from utils import ai
+from utils.chat_envelope import augment_slack_client_context
 from utils.config_models import Config
 from utils.file_ingest import IngestResult
+from utils.prompt_proposal import PromptDecision
 
 
 config: Config
@@ -29,6 +32,26 @@ def configure_conversation(dependencies: ConversationDependencies) -> None:
   sse_client = dependencies.sse_client
   _WORKSPACE_URL = dependencies.workspace_url.rstrip("/")
   SLACK_WORKSPACE_URL = dependencies.workspace_url
+
+
+def resume_platform_review(
+  *, client: Any, outcome: PromptDecision, bearer: str, conversation_id: str,
+  channel_id: str, thread_ts: str, user_id: str, team_id: str,
+) -> bool:
+  if outcome.resume is None:
+    return True
+  surface = "dm" if channel_id.startswith("D") else "channel"
+  client_context = augment_slack_client_context(
+    {"source": "slack", "channel_type": surface, "interaction_type": "mention"},
+    channel_id=channel_id, workspace_id=team_id, thread_ts=thread_ts, surface_kind=surface,
+  )
+  result = ai.stream_response(
+    sse_client=sse_client, slack_client=client, channel_id=channel_id, thread_ts=thread_ts,
+    message_text="", team_id=team_id, user_id=user_id, agent_id=outcome.resume.agent_id,
+    conversation_id=conversation_id, is_resume=True, resume_form_data=outcome.resume.data(),
+    client_context=client_context, resume_bearer=bearer,
+  )
+  return not (isinstance(result, dict) and result.get("retry_needed"))
 
 
 def _msg_link(channel_id: str, ts: str) -> str:
@@ -212,8 +235,16 @@ def _call_ai(
   client_context: dict[str, Any] | None = None,
   files: list[dict[str, Any]] | None = None,
   reasoning_effort: str | None = None,
+  channel_instructions: str = "",
 ) -> Any:
   """Route to stream_response or invoke_response based on user type."""
+  if channel_instructions and channel_id.startswith(("C", "G")):
+    client_context = {**(client_context or {}), "channel_instructions": channel_instructions}
+    message_text = (
+      "Use the channel guidance set by the agent owner for this Slack request.\n"
+      f"<channel_guidance>{escape(channel_instructions, quote=False)}</channel_guidance>\n\n"
+      f"{message_text}"
+    )
   logger.info(f"[{thread_ts}] _call_ai: conv={conversation_id} agent={agent_id} user={user_id} overthink={overthink_config}")
   can_stream = user_id and user_id[0] in ("U", "W")
 

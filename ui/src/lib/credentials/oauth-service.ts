@@ -858,6 +858,14 @@ export class ProviderConnectionService {
       return reuseStoredToken();
     }
 
+    // A catalog can be cancelled while the provider is exchanging a token.
+    // Never let a late result reconnect a revoked or superseded connection.
+    const active = { id: connectionId, status: connection.status };
+    const requireActive = async () => {
+      if (!await this.providerConnectionsCollection.findOne(active)) {
+        throw new ApiError("Provider connection changed", 401, "CREDENTIAL_REAUTH_REQUIRED");
+      }
+    };
     const clientSecret = connector.pkce ? "" : await this.payloadStore.getSecret(connector.clientSecretRef);
     let token: TokenClientResponse;
     try {
@@ -876,11 +884,13 @@ export class ProviderConnectionService {
       // that do not support refresh). Reuse the still-valid stored access token
       // rather than failing the exchange and forcing a static PAT fallback.
       if (storedAccessToken) {
+        await requireActive();
         return reuseStoredToken();
       }
       throw error;
     }
 
+    await requireActive();
     await this.payloadStore.putSecret({
       secretRefId: connection.accessTokenRef,
       plaintext: nonEmpty(token.access_token, "access_token"),
@@ -891,8 +901,8 @@ export class ProviderConnectionService {
         plaintext: token.refresh_token,
       });
     }
-    await this.providerConnectionsCollection.updateOne?.(
-      { id: connectionId },
+    const result = await this.providerConnectionsCollection.updateOne?.(
+      active,
       {
         $set: {
           status: "connected",
@@ -907,6 +917,9 @@ export class ProviderConnectionService {
       },
     );
 
+    if (result && typeof result === "object" && "matchedCount" in result && result.matchedCount === 0) {
+      throw new ApiError("Provider connection changed", 401, "CREDENTIAL_REAUTH_REQUIRED");
+    }
     return { accessToken: token.access_token, expiresIn: token.expires_in };
   }
 }

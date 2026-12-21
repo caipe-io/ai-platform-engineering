@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
 # Reconcile Keycloak realm state from MongoDB after a Keycloak data loss.
 #
-# Walks every team in MongoDB and, for each one:
-#   1. (REMOVED by Phase 3 of spec 2026-05-24-derive-team-from-channel:
-#      per-team `team-<slug>` Keycloak client scopes no longer exist.)
-#   2. Ensures the `team_member:<slug>` realm role exists (slug-keyed to
-#      match the OpenFGA team tuples).
-#   3. For each member email, looks up the Keycloak user; if found, assigns
-#      the team_member realm role. Members who have not yet logged in via
-#      SSO are listed at the end as "needs SSO login" — they will get their
-#      role automatically the next time you re-run this script after they
-#      log in.
-#
-# Why this exists: Keycloak's embedded H2 DB (the default in dev) wipes on
-# every container recreate. MongoDB still has the team/membership truth, so
-# this script makes Keycloak agree with Mongo. With docker-compose.dev.yaml's
-# new `keycloak-postgres` durable backend this is rarely needed, but is the
-# canonical recovery path after `docker compose down -v` or a manual KC
-# restore.
+# Use MongoDB team slugs to restore realm roles and assign them by email.
+# For users listed under "needs SSO login", rerun after their first login.
 #
 # Usage:
 #   scripts/reconcile-keycloak-from-mongo.sh          # uses defaults below

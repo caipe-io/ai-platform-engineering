@@ -11,7 +11,7 @@ import { NextResponse } from "next/server";
  * GET /api/rbac/ingest-teams
  *
  * Returns the teams the caller may author NEW data sources for — i.e. the
- * "owning team" options for the Ingest form (spec 2026-06-03). A team is
+ * "owning team" options for the Ingest form. A team is
  * eligible iff it holds the explicit org-level author capability
  * (`team:<slug>#member -> ingestor -> organization:<key>`) AND the caller is a
  * member of it.
@@ -19,8 +19,6 @@ import { NextResponse } from "next/server";
  * Org admins receive all teams (they may scope a new source to any team, or
  * create it personally with no owning team). Fails closed (empty list) on any
  * authorization backend error.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 
 interface OutTeam {

@@ -47,6 +47,8 @@ jest.mock("@/lib/rbac/require-openfga", () => ({
 }));
 
 jest.mock("@/lib/rbac/openfga", () => ({
+  mapWithConcurrency: jest.requireActual("@/lib/rbac/openfga").mapWithConcurrency,
+  openFgaReadConcurrency: () => 4,
   checkOpenFgaTuple: (...args: unknown[]) => mockCheckOpenFgaTuple(...args),
   listOpenFgaObjects: (...args: unknown[]) => mockListOpenFgaObjects(...args),
 }));
@@ -296,7 +298,8 @@ describe("GET /api/admin/teams pagination", () => {
     expect(and).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ slug: expect.anything() }),
     ]));
-    expect(mockListOpenFgaObjects).not.toHaveBeenCalled();
+    // Resource decoration still runs, but membership must not narrow an admin preview.
+    expect(mockListOpenFgaObjects).not.toHaveBeenCalledWith(expect.objectContaining({ type: "team" }));
   });
 
   it("keeps Everyone read-only for a scoped team admin", async () => {
@@ -327,5 +330,51 @@ describe("GET /api/admin/teams pagination", () => {
 
     expect(bySlug.get("everyone")).toBe(false);
     expect(bySlug.get("platform")).toBe(true);
+  });
+});
+
+describe("team picker", () => {
+  it("returns only option fields for 101 teams without any count lookups", async () => {
+    const rows = Array.from({ length: 101 }, (_, i) => ({ ...teamRow("team-" + i), description: "Example" }));
+    const { calls } = seedTeamsCollection(rows, rows.length);
+    const { response, body } = await callGet("/api/admin/teams?view=picker");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(body.data.total).toBe(101);
+    expect(body.data.teams[0]).toEqual({ _id: rows[0]._id.toString(), name: "team-0", slug: "team-0", description: "Example" });
+    expect(calls.query).toMatchObject({ $and: [{ status: { $ne: "archived" } }] });
+    expect(mockLoadTeamMemberCounts).not.toHaveBeenCalled();
+    expect(mockLoadTeamIdpSourceTypes).not.toHaveBeenCalled();
+    expect(mockListOpenFgaObjects).not.toHaveBeenCalled();
+  });
+
+  it("retains the caller's visible slugs and fails closed on membership failure", async () => {
+    mockGetServerSession.mockResolvedValue({ ...adminSession(), role: "user", accessToken: accessTokenWithRoles(["chat_user"]) });
+    mockCheckOpenFgaTuple.mockResolvedValue({ allowed: false });
+    mockListOpenFgaObjects.mockImplementation(async ({ relation }) => ({
+      objects: relation === "member" ? ["team:mine"] : [],
+    }));
+    const { calls } = seedTeamsCollection([teamRow("mine")], 1);
+    const { body } = await callGet("/api/admin/teams?view=picker");
+    expect(body.data.teams).toHaveLength(1);
+    expect(calls.query).toMatchObject({ $and: [{ status: { $ne: "archived" } }, { slug: { $in: ["mine"] } }] });
+    expect(mockListOpenFgaObjects).toHaveBeenCalledTimes(2);
+    mockListOpenFgaObjects.mockRejectedValue(new Error("unavailable"));
+    const denied = await callGet("/api/admin/teams?view=picker");
+    expect(denied.body.data).toEqual({ teams: [], total: 0 });
+  });
+
+  it("preserves resource counts when the KB service fails in a full directory", async () => {
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      seedTeamsCollection(Array.from({ length: 101 }, (_, i) => teamRow("team-" + i)), 101);
+      mockListOpenFgaObjects.mockImplementation(async ({ type }) => {
+        if (type === "knowledge_base") throw new Error("unavailable");
+        return { objects: type === "agent" ? ["agent:example"] : [] };
+      });
+      const { body } = await callGet("/api/admin/teams");
+      expect(body.data.teams[0]).toMatchObject({ agent_count: 1, kb_count: 0 });
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("KB counts"), expect.any(Error));
+    } finally { log.mockRestore(); }
   });
 });

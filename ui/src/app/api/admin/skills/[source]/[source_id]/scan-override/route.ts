@@ -44,8 +44,6 @@
  * path with a different ``:source`` segment. Encoding it now means
  * the UI doesn't have to migrate URLs later. The handler explicitly
  * 400s for unsupported sources so the contract is unambiguous.
- *
- * assisted-by Cursor Composer-Sonnet-4.7
  */
 
 import {

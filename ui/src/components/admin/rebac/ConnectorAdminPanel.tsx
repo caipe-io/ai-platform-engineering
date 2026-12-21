@@ -507,7 +507,7 @@ function enrichDiscoveredRows(
     const existing = sources.configuredItemsById.get(row.id);
     const legacyAgent = sources.legacyChannelAgents[row.id];
     const pending = row.pendingApproval;
-    // assisted-by Codex Codex-sonnet-4-6: 1:1 Webex rooms are personal bot DMs, not team-assigned spaces.
+    // Direct messages have no team assignment.
     const teamRequired = row.teamRequired !== false;
     const configured = row.configured === true || Boolean(existing);
     const selectable =

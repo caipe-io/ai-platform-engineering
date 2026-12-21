@@ -27,6 +27,7 @@ def api(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(scheduling, "create_delayed_run", create)
     monkeypatch.setattr(scheduling, "list_delayed_runs", AsyncMock(return_value=[]))
     monkeypatch.setattr(scheduling, "update_task", update)
+    monkeypatch.setattr(scheduling, "validate_restore_target", AsyncMock(return_value=True))
     app = FastAPI()
     app.include_router(scheduling.router)
     return TestClient(app), task, create, update
@@ -98,3 +99,17 @@ def test_conflicting_one_off_request_returns_conflict(api):
     create.side_effect = scheduling.DelayedRunConflictError("request_id was already used")
     response = client.post(f"/tasks/{task.id}/one-off-runs", json={"delay_minutes": 1, "request_id": str(uuid4())}, headers={"X-Authenticated-User-Email": task.owner_id})
     assert response.status_code == 409
+
+@pytest.mark.parametrize("unavailable", [True, False])
+def test_restore_checks_historical_target_as_current_owner_before_any_write(api, unavailable):
+    client, task, _, update = api
+    task.versions[0]["definition"].update(dynamic_agent_id="old-agent", enabled=True, owner_sub="forged")
+    check = scheduling.validate_restore_target
+    check.return_value = False
+    if unavailable:
+        check.side_effect = scheduling.DynamicAgentsClientError("private upstream detail")
+    response = client.post(f"/tasks/{task.id}/restore/1", headers={"X-Authenticated-User-Email": task.owner_id})
+    assert response.status_code == (503 if unavailable else 422)
+    assert "private" not in response.text
+    check.assert_awaited_once_with("old-agent", task.owner_id, task.owner_sub)
+    update.assert_not_awaited()

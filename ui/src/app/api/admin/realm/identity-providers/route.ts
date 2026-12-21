@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 // GET /api/admin/realm/identity-providers
 //
 // First-party realm IdP summary used by the Slack bot. The bot holds only its
