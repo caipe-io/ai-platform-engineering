@@ -138,7 +138,15 @@ def main():
     # Run the MCP server
     mode = MCP_MODE.lower()
     if mode == "http":
-        mcp.run(transport=mode, host=MCP_HOST, port=MCP_PORT, middleware=[Middleware(MCPAuthMiddleware)])
+        cert = os.getenv("MCP_TLS_CERT_FILE")
+        key = os.getenv("MCP_TLS_KEY_FILE")
+        if bool(cert) != bool(key):
+            raise ValueError("Configure both MCP_TLS_CERT_FILE and MCP_TLS_KEY_FILE")
+        tls = {"ssl_certfile": cert, "ssl_keyfile": key} if cert else {}
+        mcp.run(
+            transport=mode, host=MCP_HOST, port=MCP_PORT,
+            middleware=[Middleware(MCPAuthMiddleware)], uvicorn_config=tls,
+        )
     elif mode == "sse":
         mcp.run(transport=mode, host=MCP_HOST, port=MCP_PORT)
     else:

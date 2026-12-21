@@ -1,10 +1,6 @@
 /**
- * API routes for RAG ingestion-source configuration
- * (spec 2026-07-21-rag-source-config-db).
- *
- * `IngestionSourceConfig` is the pre-ingestion source of truth this series
- * introduces — distinct from the RAG server's `DataSourceInfo`. See
- * docs/docs/specs/2026-07-21-rag-source-config-db/data-model.md.
+ * `IngestionSourceConfig` describes what to ingest. The RAG server tracks
+ * the resulting indexed data separately in `DataSourceInfo`.
  *
  * POST creates a UI/API-native record (`config_driven: false`,
  * `visibility: "team"`) — config-driven records are seeded exclusively via
@@ -141,7 +137,7 @@ async function canUseTeamSlug(
 }
 
 /**
- * Explicit "data source author" capability check (spec 2026-06-03), mirroring
+ * Explicit "data source author" capability check, mirroring
  * the RAG server's `_team_holds_ingest_capability_filter` /
  * `authorize_datasource_create` (rbac.py) — team membership on the owner
  * team alone is not enough to create a new source; the team must also hold

@@ -10,7 +10,7 @@ import { getServerSession } from "next-auth";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * Team-scoped RAG tool management (098 Enterprise RBAC — FR-009).
+ * Team-scoped RAG tool management.
  *
  * GET  /api/rag/tools           — list tools for the caller's team(s)
  * POST /api/rag/tools           — create a new team-scoped RAG tool

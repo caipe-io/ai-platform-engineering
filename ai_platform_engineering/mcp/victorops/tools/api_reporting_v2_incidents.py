@@ -7,10 +7,11 @@
 import asyncio
 import json
 import logging
+import re
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
-from api.client import list_orgs, make_api_request
+from api.client import get_org_credentials, list_orgs, make_api_request
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG)
@@ -70,6 +71,22 @@ async def _fetch_one_org(org: str, params: Dict[str, Any]) -> Dict[str, Any]:
     return response
 
 
+def _with_incident_urls(
+    incidents: List[Dict[str, Any]], portal_slug: Optional[str]
+) -> List[Dict[str, Any]]:
+    if not portal_slug or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", portal_slug):
+        return incidents
+
+    linked_incidents = []
+    for incident in incidents:
+        incident_number = str(incident.get("incidentNumber", ""))
+        if re.fullmatch(r"[0-9]+", incident_number):
+            incident_url = f"https://portal.victorops.com/ui/{portal_slug}/incident/{incident_number}/details"
+            incident = {**incident, "incidentUrl": incident_url}
+        linked_incidents.append(incident)
+    return linked_incidents
+
+
 async def get_api_reporting_v2_incidents(
     offset: Optional[int] = None,
     limit: Optional[int] = None,
@@ -95,9 +112,9 @@ async def get_api_reporting_v2_incidents(
     Unless specified otherwise with the parameter currentPhase, the response will only contain resolved incidents.
     Pass currentPhase='triggered,acknowledged,resolved' to include open incidents.
 
-    Output is the upstream payload(s) pretty-printed, plus a top-level
-    total_count_by_phase summary so the agent can surface phase counts
-    without iterating the list itself.
+    Output is the pretty-printed incident history with a total_count_by_phase summary.
+    When an incident includes a number and the portal organization is configured,
+    use its incidentUrl as the clickable link to Splunk On-Call incident details.
 
     Args:
         offset: The offset within the set of matching incidents.
@@ -146,7 +163,7 @@ async def get_api_reporting_v2_incidents(
             err = response.get("error", "Request failed")
             logger.error(f"Request failed: {err}")
             return json.dumps({"error": err}, indent=2)
-        raw_by_org[org_slug or "_default_"] = response
+        raw_by_org[org_slug or list_orgs()[0]] = response
 
     by_org_incidents: Dict[str, List[Dict[str, Any]]] = {}
     all_incidents: List[Dict[str, Any]] = []
@@ -154,6 +171,7 @@ async def get_api_reporting_v2_incidents(
 
     for slug, payload in raw_by_org.items():
         incidents = payload.get("incidents", []) if isinstance(payload, dict) else []
+        incidents = _with_incident_urls(incidents, get_org_credentials(slug).portal_slug)
         by_org_incidents[slug] = incidents
         all_incidents.extend(incidents)
         if isinstance(payload, dict):

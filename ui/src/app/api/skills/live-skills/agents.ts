@@ -32,16 +32,6 @@
  *                         + `./.agents/skills/<name>/SKILL.md`
  *   Other agents         → `~/.agents/skills/<name>/SKILL.md`
  *                         or `./.agents/skills/<name>/SKILL.md`
- *
- * Adding a new agent = one entry in AGENTS.
- *
- * History: this module previously supported a `commands`-vs-`skills`
- * layout toggle and four per-agent file formats (markdown-frontmatter,
- * markdown-plain, gemini-toml, continue-json-fragment). All five target
- * agents have since standardized on the agentskills.io `SKILL.md` format,
- * so the toggle and the per-format renderers were removed. See
- * docs/docs/specs/2026-05-04-skills-only-overhaul/spec.md for the
- * design rationale.
  */
 
 /**
@@ -52,7 +42,6 @@
  */
 export type AgentScope = "user" | "project";
 
-// assisted-by Codex Codex-sonnet-4-6
 export const DEFAULT_LIVE_SKILLS_COMMAND = "caipe-skills";
 export const DEFAULT_UPDATE_SKILLS_COMMAND = "update-caipe-skills";
 
@@ -72,8 +61,6 @@ export function deriveUpdateCommandName(commandName: string): string {
  *
  * The `~/.agents/skills/` tree is the vendor-neutral discovery path, but
  * Claude Code's native `/skills` command looks in `.claude/skills`.
- *
- * assisted-by Codex Codex-sonnet-4-6
  */
 const UNIVERSAL_USER_PATHS: readonly string[] = [
   "~/.agents/skills/{name}/SKILL.md",
@@ -138,7 +125,6 @@ export const AGENTS: Record<string, AgentSpec> = {
     },
     argRef: "$ARGUMENTS",
     docsUrl: "https://docs.claude.com/en/docs/claude-code/skills",
-    // assisted-by Codex Codex-sonnet-4-6
     launchGuide: [
       "Need Claude Code? See the [Claude Code quickstart](https://code.claude.com/docs/en/quickstart).",
       "",

@@ -45,7 +45,7 @@ _hub_cache: list[dict[str, Any]] | None = None
 _hub_cache_time: float = 0.0
 HUB_CACHE_TTL = int(os.getenv("HUB_CACHE_TTL", "3600"))  # seconds (default 1 hour)
 
-# Bumped on each ``invalidate_skills_cache()`` for UI vs backend diff (FR-016).
+# Bumped on each ``invalidate_skills_cache()`` for UI vs backend diff.
 _catalog_cache_generation: int = 0
 
 

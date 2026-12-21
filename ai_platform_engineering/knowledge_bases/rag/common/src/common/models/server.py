@@ -102,6 +102,7 @@ class ScrapySettings(BaseModel):
 
   # URL filtering
   follow_external_links: bool = Field(False, description="Follow links to external domains (recursive mode only)")
+  restrict_to_url_scope: bool = Field(False, description="Limit requests, including redirects, to the start URL's origin and path subtree")
   allowed_url_patterns: Optional[List[str]] = Field(None, description="Regex patterns for URLs to include (whitelist)")
   denied_url_patterns: Optional[List[str]] = Field(None, description="Regex patterns for URLs to exclude (blacklist)")
 
@@ -127,6 +128,12 @@ class ScrapySettings(BaseModel):
   def validate_chunk_overlap(self) -> "ScrapySettings":
     if self.chunk_overlap >= self.chunk_size:
       raise ValueError("chunk_overlap must be smaller than chunk_size")
+    return self
+
+  @model_validator(mode="after")
+  def validate_url_scope(self) -> "ScrapySettings":
+    if self.restrict_to_url_scope and self.render_javascript:
+      raise ValueError("URL-scoped crawls require JavaScript rendering to be disabled")
     return self
 
   @model_validator(mode="after")

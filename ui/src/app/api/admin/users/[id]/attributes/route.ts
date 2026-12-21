@@ -1,14 +1,8 @@
 // PATCH /api/admin/users/[id]/attributes
 //
-// First-party attribute-merge endpoint used by bots that hold only a
-// service-account token. Replaces the Slack bot's former direct Keycloak
-// Admin attribute write (`set_user_attribute`); see spec
-// docs/docs/specs/2026-06-09-slack-bot-remove-direct-keycloak-admin.
-//
-// Body: `{ attributes: Record<string, string[]> }`. Merge semantics (existing
-// attributes preserved) are delegated to the lib `mergeUserAttributes`, which
-// already does the Keycloak-26 user-profile round-trip the Python
-// `set_user_attribute` replicated.
+// Bots merge attributes with a service-account token. `mergeUserAttributes`
+// preserves unrelated attributes when updating the Keycloak user profile.
+// Body shape is `{ attributes: Record<string, string[]> }`.
 //
 // Response: `{ success, data: { ok: true } }`.
 

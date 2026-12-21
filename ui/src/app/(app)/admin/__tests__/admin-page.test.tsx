@@ -54,6 +54,7 @@ jest.mock('@/lib/config', () => ({
     ({
       auditLogsEnabled: true,
       appName: 'Example App',
+      seasonalThemePath: '/',
       feedbackEnabled: true,
       ssoEnabled: false,
     })[key] ?? true,
@@ -822,7 +823,7 @@ describe('Admin Dashboard Page', () => {
           '/api/admin/users?page=1&pageSize=20&simulate_type=user&simulate_id=kc-user'
         );
         expect(fetchMock).toHaveBeenCalledWith(
-          '/api/admin/teams?simulate_type=user&simulate_id=kc-user'
+          '/api/admin/teams?view=picker&simulate_type=user&simulate_id=kc-user'
         );
       });
 
@@ -1163,10 +1164,11 @@ describe('Admin Dashboard Page', () => {
       ).toHaveAttribute("aria-expanded", "true");
     });
 
-    it("exposes connection guidance on the Defaults page", async () => {
+    it("exposes connection guidance and seasonal themes on the Defaults page", async () => {
       currentPathname = "/admin/configuration/defaults";
       render(<AdminPage />);
       expect(await screen.findByText("Connection guidance settings")).toBeInTheDocument();
+      expect(screen.getByLabelText("Featured event")).toBeInTheDocument();
       expect(screen.queryByText("CAIPE Tour controls")).not.toBeInTheDocument();
     });
 
@@ -1723,13 +1725,38 @@ describe('Admin Dashboard Page', () => {
       expect(within(screen.getByRole('listbox', { name: 'Source' })).queryByRole('option', { name: 'Webex' })).not.toBeInTheDocument();
     });
 
-    it('never shows a Webex option in the Feedback source picker, regardless of the Webex flag', async () => {
+    it('filters Feedback by Webex when Webex is enabled', async () => {
       currentPathname = '/admin/insights/feedback';
-      setupFetchMock({
+      const fetchMock = setupFetchMock({
         userPreferences: { success: true, data: { integrations: { webex: true } } },
       });
 
       render(<AdminPage />);
+      await screen.findByText('No Feedback Yet');
+
+      const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
+      fireEvent.click(sourcePicker);
+      const sourceOptions = within(screen.getByRole('listbox', { name: 'Source' }));
+      fireEvent.click(await sourceOptions.findByRole('option', { name: 'Webex' }));
+
+      await waitFor(() => {
+        const requestedWebexFeedback = fetchMock.mock.calls.some(([url]) => {
+          const parsed = new URL(url, 'http://localhost');
+          return parsed.pathname === '/api/admin/feedback' && parsed.searchParams.get('source') === 'webex';
+        });
+        expect(requestedWebexFeedback).toBe(true);
+      });
+      expect(sourcePicker).toHaveTextContent('Webex');
+    });
+
+    it('omits the Webex option from the Feedback source picker when Webex is disabled', async () => {
+      currentPathname = '/admin/insights/feedback';
+      setupFetchMock({
+        userPreferences: { success: true, data: { integrations: { webex: false } } },
+      });
+
+      render(<AdminPage />);
+      await screen.findByText('No Feedback Yet');
 
       const sourcePicker = await screen.findByRole('combobox', { name: 'Source' });
       fireEvent.click(sourcePicker);

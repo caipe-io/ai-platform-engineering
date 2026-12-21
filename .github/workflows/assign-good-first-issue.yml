@@ -1,0 +1,64 @@
+name: "[Community] Assign good first issues"
+
+on:
+  # The command needs issue comments. The job runs pinned code without checking out a ref.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+
+permissions: {}
+
+jobs:
+  assign:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.comment.user.type == 'User' &&
+      github.event.comment.body == '/assign' &&
+      github.event.issue.state == 'open' &&
+      !github.event.issue.locked &&
+      !github.event.issue.assignees[0] &&
+      contains(github.event.issue.labels.*.name, 'good first issue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: assign-good-first-issue-${{ github.event.issue.number }}
+      queue: max
+    steps:
+      - name: Assign the comment author
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { comment } = context.payload;
+            // Actions compares strings case-insensitively. Require the literal command.
+            if (comment.body !== '/assign') return;
+
+            const issues = github.rest.issues;
+            const target = { ...context.repo, issue_number: context.issue.number };
+            const { login, id } = comment.user;
+            let canAssign = false;
+            try {
+              const { status } = await issues.checkUserCanBeAssignedToIssue({ ...target, assignee: login });
+              canAssign = status === 204;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            // Re-read the issue after waiting in the queue. Maintainers can also edit it.
+            const { data: issue } = await issues.get(target);
+            if (issue.state !== 'open' || issue.locked || issue.assignees.length > 0 ||
+                !issue.labels.some(label => label.name === 'good first issue')) return;
+
+            if (canAssign) {
+              try {
+                const { data } = await issues.addAssignees({ ...target, assignees: [login] });
+                if (data.assignees.some(assignee => assignee.id === id)) return;
+              } catch (error) {
+                if (error.status !== 422) throw error;
+              }
+            }
+
+            await issues.createComment({
+              ...target,
+              body: 'GitHub could not assign this issue automatically. A maintainer can assign it from **Assignees**.',
+            });

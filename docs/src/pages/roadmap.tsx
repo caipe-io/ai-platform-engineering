@@ -91,7 +91,7 @@ export default function RoadmapPage() {
       <main className={`${layout.page} ${styles.roadmap}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE roadmap</Heading>
-          <LastEdited date="2026-12-10" />
+          <LastEdited date="2026-12-17" />
         </header>
 
         <section aria-labelledby="priorities">

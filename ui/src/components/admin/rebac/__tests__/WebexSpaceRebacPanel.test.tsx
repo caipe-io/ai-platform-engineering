@@ -780,6 +780,7 @@ it("repairs a configured space with no agent through its existing bot-scoped rou
     expect.objectContaining({ method: "PUT", body: JSON.stringify({ routes: [{
       agent_id: "incident-agent", enabled: true, priority: 100,
       users: { enabled: true, listen: "mention" },
+      feedback_suggestions: false,
     }] }) }),
   );
   expect(fetchMock.mock.calls.some(([url]) => url === "/api/admin/webex/spaces/onboard")).toBe(false);
@@ -1150,8 +1151,7 @@ it("shows an error toast and keeps the confirmation open when deleting a Webex s
   expect(screen.getByText("Platform Alerts")).toBeInTheDocument();
 });
 
-// ── Route editor (agent only — Mercury only ever delivers @mentions, so
-// priority and listen mode are fixed rather than editable) ─────────────────
+// Webex prioritizes one route per bot and space and delivers group mentions.
 
 it("adds an agent to an empty Webex space via the route editor dialog", async () => {
   const baseFetch = fetchMock.getMockImplementation();
@@ -1210,6 +1210,7 @@ it("adds an agent to an empty Webex space via the route editor dialog", async ()
             enabled: true,
             priority: 100,
             users: { enabled: true, listen: "mention" },
+            feedback_suggestions: false,
           }],
         }),
       }),
@@ -1220,7 +1221,7 @@ it("adds an agent to an empty Webex space via the route editor dialog", async ()
   );
 });
 
-it("edits an existing Webex space route's agent, keeping priority and listen mode fixed", async () => {
+it("opts a Webex space route into written feedback suggestions while keeping priority and listen mode fixed", async () => {
   render(<WebexSpaceRebacPanel />);
 
   fireEvent.click(await screen.findByRole("tab", { name: "Configured spaces" }));
@@ -1230,6 +1231,11 @@ it("edits an existing Webex space route's agent, keeping priority and listen mod
   const editor = screen.getByRole("dialog", { name: "Edit agent:incident-agent" });
   expect(within(editor).queryByLabelText("Priority")).not.toBeInTheDocument();
   expect(within(editor).queryByRole("button", { name: "Listen" })).not.toBeInTheDocument();
+  const feedback = within(editor).getByRole("checkbox", { name: "Draft suggestions from written Webex corrections" });
+  expect(feedback).not.toBeChecked();
+  fireEvent.click(feedback);
+  await pickAgent("Dynamic Agent", "incident-agent");
+  expect(feedback).toBeChecked();
 
   fireEvent.click(screen.getByRole("button", { name: "Update Agent" }));
 
@@ -1244,6 +1250,7 @@ it("edits an existing Webex space route's agent, keeping priority and listen mod
             enabled: true,
             priority: 100,
             users: { enabled: true, listen: "mention" },
+            feedback_suggestions: true,
           }],
         }),
       }),
@@ -1252,6 +1259,48 @@ it("edits an existing Webex space route's agent, keeping priority and listen mod
   await waitFor(() =>
     expect(mockToast).toHaveBeenCalledWith("Webex space agent updated.", "success"),
   );
+});
+
+it("shows approved space instructions and clears them with the saved revision after confirmation", async () => {
+  const baseFetch = fetchMock.getMockImplementation();
+  const routeUrl = "/api/admin/webex/spaces/WEBEX-WORKSPACE/space-abc/routes?bot_id=primary";
+  let cleared = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === routeUrl) {
+      if (init?.method === "PATCH") {
+        cleared = true;
+        return response({ data: { cleared: true } });
+      }
+      return response({ data: { routes: [{
+        agent_id: "incident-agent",
+        enabled: true,
+        priority: 100,
+        users: { enabled: true, listen: "mention" },
+        feedback_suggestions: true,
+        ...(!cleared && { channel_instructions: "Use short headings.", suggestion_revision: "example-revision" }),
+      }] } });
+    }
+    return baseFetch?.(url, init) ?? response({});
+  });
+
+  render(<WebexSpaceRebacPanel />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Configured spaces" }));
+  fireEvent.click(await screen.findByText("Platform Alerts"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit agent:incident-agent" }));
+  expect(await screen.findByText("Use short headings.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove space instructions" }));
+  expect(cleared).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+
+  await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Space instructions removed.", "success"));
+  expect(fetchMock).toHaveBeenCalledWith(routeUrl, expect.objectContaining({
+    method: "PATCH",
+    body: JSON.stringify({
+      agent_id: "incident-agent",
+      suggestion_revision: "example-revision",
+      clear_channel_instructions: true,
+    }),
+  }));
 });
 
 it("shows an error toast and keeps the dialog open when saving a Webex space route fails", async () => {

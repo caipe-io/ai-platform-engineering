@@ -1,4 +1,4 @@
-import { enqueueNotification } from "@/lib/notifications/delivery.server";
+import { enqueueNotification } from "@/lib/notifications/jobs.server";
 import { getCollection } from "@/lib/mongodb";
 import {
   notificationEventKey,
@@ -84,6 +84,9 @@ export async function storeNotificationEnvelope(
     severity: definition.severity,
     retentionDays: notificationRetentionDays(),
     correlationKey: envelope.correlation_id,
+    ...(envelope.type === "agent.suggestion_ready" && envelope.resource.type === "agent_suggestion" && {
+      agentSuggestionId: envelope.resource.id,
+    }),
   });
   return "queued";
 }
