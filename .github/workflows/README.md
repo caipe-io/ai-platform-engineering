@@ -6,6 +6,11 @@ This directory contains automated workflows for the AI Platform Engineering proj
 
 See the `.github/workflows/` directory for the full list of CI/CD workflows.
 
+### Good first issue guidance
+
+- **[Community] Post first-time contributor guidance** (`good-first-issue-guidance.yml`) posts a welcome comment on open, unlocked issues labeled `good first issue`. It also covers assigned issues. The comment links to the contributor guide and explains how to claim available work.
+- A change to this workflow on `main` backfills eligible issues and updates existing welcome comments in place when the text changes. Use **Run workflow** on `main` to repeat the backfill, including for issues labeled by automation.
+
 ### MCP registry concurrency
 
 - `ci-mcp-servers.yml` and `prebuild-mcp-servers.yml` each allow at most

@@ -17,9 +17,6 @@ import { ObjectId } from 'mongodb';
 import { NextRequest,NextResponse } from 'next/server';
 
 /**
- * Explicit "data source author" capability grant for a team (spec
- * 2026-06-03-explicit-ingest-capability).
- *
  * Writes/reads the single tuple:
  *   team:<slug>#member -> ingestor -> organization:<key>
  *
@@ -29,8 +26,6 @@ import { NextRequest,NextResponse } from 'next/server';
  * intentionally distinct from per-knowledge_base `ingestor` (which only means
  * "push into KB X"); it is what gates the create/ingest UI and the server-side
  * create endpoints.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 
 function requireMongoDB(): NextResponse | null {

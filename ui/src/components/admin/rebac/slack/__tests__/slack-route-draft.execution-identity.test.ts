@@ -13,6 +13,7 @@ import {
   emptyRouteDraft,
   routeDraftErrorMap,
   routeToDraft,
+  setRouteServiceAccount,
   type RouteDraft,
 } from "../slack-route-draft";
 import type { ItemAgentRoute } from "../../connector-admin-adapter";
@@ -35,7 +36,32 @@ describe("emptyRouteDraft", () => {
     expect(draft.executionMode).toBe("obo_user");
     expect(draft.executionServiceAccountSub).toBe("");
     expect(draft.executionServiceAccountName).toBe("");
+    expect(draft.feedbackSuggestions).toBe(false);
   });
+});
+
+it("round-trips feedback opt-in only with service-account execution", () => {
+  const draft = routeToDraft({
+    ...makeRoute({ mode: "service_account", service_account_sub: "example-account" }),
+    feedback_suggestions: true,
+    channel_instructions: "Example channel instruction",
+  });
+
+  expect(draftToRoute(draft)).toEqual(expect.objectContaining({ feedback_suggestions: true }));
+  expect(draftToRoute(draft)).not.toHaveProperty("channel_instructions");
+  expect(draftToRoute({ ...draft, executionMode: "obo_user" }).feedback_suggestions).toBe(false);
+});
+
+it("requires fresh feedback opt-in when the selected service account changes", () => {
+  const draft = routeToDraft({
+    ...makeRoute({ mode: "service_account", service_account_sub: "example-account" }),
+    feedback_suggestions: true,
+  });
+
+  expect(setRouteServiceAccount(draft, "example-account", "Example").feedbackSuggestions).toBe(true);
+  const rotated = setRouteServiceAccount(draft, "secondary-account", "Secondary");
+  expect(draftToRoute(rotated).feedback_suggestions).toBe(false);
+  expect(draftToRoute({ ...rotated, feedbackSuggestions: true }).feedback_suggestions).toBe(true);
 });
 
 describe("routeToDraft — execution_identity deserialization", () => {

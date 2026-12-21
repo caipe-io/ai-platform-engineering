@@ -138,7 +138,6 @@ async function mcpJsonRpc(
 }
 
 async function listToolsDirect(server: MCPServerConfig & { endpoint: string }): Promise<DirectToolsResult | null> {
-  // assisted-by Codex Codex-sonnet-4-6
   // Direct HTTP MCP tool discovery avoids a runtime round trip when the
   // server exposes the standard tools/list method. Streamable HTTP servers
   // commonly require initialize first, so support both stateless and
@@ -329,9 +328,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
         }
       }
 
-      // Build headers with X-User-Context AND Authorization: Bearer
-      // (Spec 102 Phase 11.4 — DA now requires Bearer; X-User-Context kept
-      // for legacy claim hints but is no longer authoritative).
+      // Forward the bearer token so Dynamic Agents can verify the caller.
       const auth = await authenticateRequest(request);
       if (auth instanceof NextResponse) return auth;
       const headers = buildBackendHeaders("application/json", auth);

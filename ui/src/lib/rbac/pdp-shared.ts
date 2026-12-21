@@ -79,9 +79,8 @@ async function probeTeamGrant(
  *
  * Note: step (1) already evaluates team-mediated grants in the model
  * union; step (2) is for surfacing the matched team slug. We do not need
- * step (2) for a yes/no decision; we run it because the spec (FR-010)
- * requires audit logs include `team_resolution_path` with the matched
- * team's slug when access was team-mediated.
+ * step (2) for a yes/no decision. Auditing needs the matched team slug
+ * in `team_resolution_path` when a team grants access.
  *
  * Callers that don't need the audit path (e.g. `requireAgentUsePermission`
  * today) can still call this helper — they just ignore `matchedTeamSlug`.

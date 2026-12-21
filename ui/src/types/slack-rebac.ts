@@ -27,6 +27,8 @@ export interface SlackChannelResourceGrant {
 
 export type SlackRouteListenMode = "message" | "mention" | "all";
 
+export const SLACK_CHANNEL_INSTRUCTIONS_MAX_LENGTH = 12_000;
+
 // C1 — Per-route execution identity
 // Semantics: omitted/undefined === { mode: "obo_user" }
 export type SlackRouteExecutionMode = "obo_user" | "service_account";
@@ -75,6 +77,9 @@ export interface SlackChannelAgentRoute {
   escalation?: SlackRouteEscalationConfig;
   /** Per-route execution identity. Omitted/undefined === { mode: "obo_user" }. */
   execution_identity?: SlackRouteExecutionIdentity;
+  feedback_suggestions?: boolean;
+  channel_instructions?: string;
+  suggestion_revision?: string;
   source_type: "manual" | "yaml_import" | "bootstrap";
   status: "active" | "disabled" | "revoked";
   created_by?: string;

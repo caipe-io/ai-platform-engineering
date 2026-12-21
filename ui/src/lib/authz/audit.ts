@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // CAS decision audit, written through audit-service and conforming to the
 // UnifiedAuditEvent contract the admin audit tab (`UnifiedAuditTab`) renders,
 // so CAS decisions appear typed and filterable alongside existing

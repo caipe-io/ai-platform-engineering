@@ -6,7 +6,7 @@ import { getServerSession } from "next-auth";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * KB admin/ingest/query proxy with 098 RBAC enforcement (FR-015).
+ * KB admin/ingest/query proxy with RBAC enforcement.
  *
  * Routes under /api/rag/kb/* are proxied to the RAG server after verifying
  * the caller has the appropriate Keycloak AuthZ permission:

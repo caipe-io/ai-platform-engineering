@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 /**
  * ToolsTab — manage the skill's `allowed-tools` list.
  *

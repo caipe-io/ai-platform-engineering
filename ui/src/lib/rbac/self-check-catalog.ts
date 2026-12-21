@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 export type RbacSelfCheckId =
   | "team_memberships"
   | "agent_access"

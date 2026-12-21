@@ -5,9 +5,8 @@
  * the CAIPE Admin UI and Web UI backend API routes.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
-/** Protected components from the 098 permission matrix (FR-008, FR-014) */
+/** Protected components in the permission matrix */
 export type RbacResource =
   | "ai_assist"
   | "admin_ui"
@@ -91,7 +90,7 @@ export type AuditReasonCode =
   | "DENY_UNLINKED"
   | "DENY_PDP_UNAVAILABLE";
 
-/** Structured audit event for authorization decisions (FR-005, data-model.md) */
+/** Structured audit event for authorization decisions */
 export interface AuditEvent {
   audit_event_id?: string;
   ts: string;
@@ -121,7 +120,7 @@ export interface KeycloakAuthzConfig {
   clientSecret?: string;
 }
 
-/** Unified audit event types (FR-037) */
+/** Unified audit event types */
 export type AuditEventType =
   | "auth"
   | "tool_action"
@@ -145,7 +144,7 @@ export type AuditEventSource =
   | "openfga_authz_bridge"
   | "cas";
 
-/** Unified audit event emitted to audit-service (FR-037) */
+/** Unified audit event emitted to audit-service */
 export interface UnifiedAuditEvent {
   audit_event_id?: string;
   ts: string;
@@ -310,7 +309,7 @@ export interface KbTabGatesMap {
   /** Number of `knowledge_base:<id>` objects the user can `can_read`. -1 means "unknown / admin bypass". */
   kb_count: number;
   /**
-   * Explicit "data source author" capability (spec 2026-06-03). True iff the
+   * Explicit "data source author" capability. True iff the
    * user holds `organization#can_ingest` — i.e. they belong to a team an org
    * admin opted in via the ingest-capability toggle, or they are an org admin.
    * Drives whether the create/ingest UI ("Add Data Source") is shown. This is
@@ -319,7 +318,7 @@ export interface KbTabGatesMap {
    */
   can_ingest: boolean;
   /**
-   * Explicit "search" capability (spec 2026-06-03-explicit-search-capability).
+   * Explicit "search" capability.
    * True iff the user holds `organization#can_search` — i.e. they belong to a
    * team an org admin opted in via the search-capability toggle, or they are an
    * org admin. Drives whether the Search tab is usable and whether the data

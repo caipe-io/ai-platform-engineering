@@ -1,3 +1,128 @@
+## 1.6.4 (2026-12-18)
+
+### Feat
+
+- **victorops**: include portal URLs in incident history (#3669)
+
+### Fix
+
+- **ui**: hide the agent prompt suggestions shortcut by default (#3671)
+
+## 1.6.3 (2026-12-18)
+
+### Feat
+
+- **webex**: make the reply feedback hint opt-in (#3665)
+
+### Fix
+
+- **docs**: move the holiday notice to a corner card (#3663)
+
+## 1.6.2 (2026-12-17)
+
+### Fix
+
+- **autonomous**: reject incompatible agent targets before execution (#3657)
+- **chat**: respect app attachment limits and explain rejected uploads (#3654)
+- **platform**: prevent duplicate chat writes and bound directory and catalog lookups (#3652)
+
+## 1.6.1 (2026-12-17)
+
+### Feat
+
+- **jira**: support request-scoped API token and email headers (#3639)
+
+### Fix
+
+- **rag**: hide restricted chunk existence in content lookups (#3650)
+- **rag**: bind chunk IDs separately from metadata filters (#3649)
+
+## 1.6.0 (2026-12-16)
+
+### Feat
+
+- **rag**: drain writers and monitor resumable storage migrations (#3633)
+- **feedback**: turn chat corrections into owner-reviewed agent suggestions (#3606)
+- **platform**: add Platform MCP and in-app Helper (#3588)
+- **victorops**: add routing-key REST alert action (#3631)
+- **ui**: offer Winter Holidays decorations through admin settings (#3621)
+
+### Fix
+
+- **autonomous**: clear run history when access is lost (#3646)
+- **search**: prevent stale resource results after query changes (#3578)
+- **ui**: associate operator profile validation errors with their fields (#3628)
+- **ci**: raise the stale operation limit and exempt tracking issues (#3576)
+- **setup-caipe**: unblock live-stack RBAC Playwright setup (#3525)
+- **autonomous**: preserve run history on background refresh failure (#3571)
+- **rag**: use the configured RAG endpoint for admin requests (#3641)
+- **ui**: include the RAG cutover in the 1.6 migration list (#3640)
+- **auth**: refresh stale Keycloak admin tokens on unauthorized reads (#3634)
+
+### Refactor
+
+- **repo**: explain current behavior in source comments (#3608)
+
+## 1.5.0 (2026-12-15)
+
+### Feat
+
+- **community**: let contributors claim good first issues (#3600)
+- **autonomous**: add missing scheduling capabilities (#3535)
+- **feedback**: support GitHub App authentication (#3513)
+- **ui**: add app-declared message actions to the host assistant (#3408)
+- **autonomous**: add agent task tables and history dialogs (#3503)
+- **ui**: require area details in Request help and name the host in the footer (#3489)
+- **autonomous**: add MCP task management and pause controls (#3492)
+- **app-navigation**: support user-specific sidebar sections (#3479)
+- **roadmap**: show release plans and track merged work (#3490)
+- **cache**: add platform Redis and persistent Slack directories (#2963)
+- **grid**: add WAU and active team stats (#3473)
+- **app-navigation**: open configured app sections by default (#3472)
+- **notifications**: queue registered app notifications (#3161)
+- **notifications**: register app events and queue inbox deliveries (#3158)
+- **webex-bot**: Compact Markdown table formatting for agent replies (#3460)
+- **notifications**: validate event envelopes and channel choices (#3157)
+- **notifications**: persist authenticated event preferences safely (#3156)
+- **ui**: add Request help service desk type to Provide Feedback (#3419)
+
+### Fix
+
+- **community**: link Slack, meetings, and published contributor guide (#3605)
+- **deps**: upgrade docs CSS selector parser (#3604)
+- **docs**: retire repository-only implementation notes (#3583)
+- **docs**: scope search and validate release metadata (#3584)
+- **ui**: compare normalized release notes values for Save state (#3565)
+- **compose**: run Keycloak 26.8.2 with the Admin API scope (#3526)
+- **deps**: upgrade filelock and glob to patched versions (#3534)
+- **feedback**: require authentication for rating submissions (#3516)
+- **agents**: port sub-agent access and policy checks to main
+- **authz**: port conversation file authorization to main
+- **rbac**: port admin-demotion baseline access to main
+- **aws**: port AWS MCP and kubectl restrictions to main
+- **workflows**: restrict prompt rendering to context references
+- **ui**: resolve team labels from active memberships (#3507)
+- **docs**: patch Dependabot dependency alerts (#3515)
+- **roadmap**: track explicit issue links on merge (#3511)
+- **keycloak**: upgrade the bundled image to 26.8.2 (#3504)
+- **auth**: preserve deep links after session expiry (#3474)
+- **notifications**: preserve inbox delivery for registered app publishers (#3501)
+- **security**: remediate Dependabot and CodeQL alerts (#3500)
+- **docs**: credit contributors in release posts (#3495)
+- **insights**: share scoped statistics and feedback caches (#2964)
+- **insights**: stabilize feedback loading and filters (#3484)
+- **skills**: repair shared skill frontmatter (#3481)
+- **tracing**: export only langfuse spans to avoid duplicate llm traces (#3462)
+- **app-navigation**: separate app links from section toggles (#3476)
+- **harness**: wait for session release when cancelling terminal runs (#3469)
+- **dynamic-agents**: refresh cached MCP clients after caller token renewal (#3464)
+- **slack-bot**: treat user-token app posts as human senders (#3399)
+
+### Refactor
+
+- **slack**: route UI Slack access through the bot API (#2962)
+- **rag**: persist runtime state and ingestion commands in MongoDB (#2961)
+
 ## 1.4.0 (2026-11-18)
 
 ### Feat
