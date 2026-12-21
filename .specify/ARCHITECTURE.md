@@ -1,185 +1,24 @@
-# Architecture
+# Architecture for feature planning
 
-## Overview
+Start with the [system diagram](../docs/docs/architecture/index.md) and the
+[repository map](../AGENTS.md). Check the implementation and component
+README for the specific path you intend to change.
 
-AI Platform Engineering (CAIPE) is a multi-agent system for platform engineers, enabling AI-powered automation of DevOps and SRE tasks through specialized agents that integrate with tools like ArgoCD, AWS, Jira, Splunk, PagerDuty, and more.
+| Concern | Where to start |
+| --- | --- |
+| Defining an agent | [Agent Builder](../docs/docs/features/agent-builder.md) stores instructions, model selection, tools, and skills. [Creating an agent](../docs/docs/development/creating-an-agent.md) covers UI and chart configuration. |
+| Executing a run | [Runtime selection](../docs/docs/features/harness-runtimes.md) explains the boundary between Dynamic Agents and Harness Engine. Preserve session bindings across turns. |
+| Streaming | [AG-UI events](../docs/docs/architecture/streaming_architecture.md) carry text, tool progress, interruptions, and completion over SSE. |
+| Adding a tool | Reuse the [MCP server](../docs/docs/development/creating-mcp-server.md) for the integration. Bound result sizes and handle pagination and rate limits there. |
+| Authorization | Use the existing [authorization boundaries](../docs/docs/security/rbac/architecture.md) and [gateway checks](../docs/docs/architecture/gateway.md) for tool access. |
+| Model access | [Provider connections](../docs/docs/features/model-providers.md) describe configuration and credential access. Use the [shared model wrapper](../ai_platform_engineering/llm_wrapper/README.md) for provider calls. |
 
-CAIPE follows the **Spec-Driven Development (SDD)** methodology from [GitHub's spec-kit](https://github.com/github/spec-kit). Specifications are the source of truth; code is the output.
+## Decisions and proposals
 
-## Repository Layout
+Keep new architectural decisions close to the relevant maintained guide.
+Use [Spec Kit](./SPECS.md) for the feature's acceptance criteria, plan, and
+contracts. Verify the implementation against the [quality gates](./TESTING.md).
 
-```text
-.
-├── docs/
-│   └── docs/                        # Docusaurus documentation site
-│       └── specs/                   # ★ ALL specs and ADRs (auto-published)
-│           ├── <###-feature-name>/  # Per-feature spec directory
-│           │   ├── spec.md          # Feature specification (PRD)
-│           │   ├── plan.md          # Implementation plan
-│           │   ├── research.md      # Technical research notes
-│           │   ├── data-model.md    # Data model definitions
-│           │   ├── contracts/       # API and interface contracts
-│           │   ├── quickstart.md    # Validation scenarios
-│           │   └── tasks.md         # Executable task list
-│           └── index.md             # Specs overview page
-│
-├── .specify/                        # Spec-kit source of truth (edit here)
-│   ├── memory/
-│   │   └── constitution.md          # Governing principles
-│   ├── ARCHITECTURE.md              # This file — high-level architecture
-│   ├── TESTING.md                   # Quality gates and test strategy
-│   ├── SKILLS.md                    # Skills inventory and conventions
-│   ├── SPECS.md                     # Specs and plans conventions
-│   ├── CHANGELOG.md                 # Version history
-│   ├── templates/                   # Spec-kit document templates
-│   │   ├── constitution-template.md
-│   │   ├── spec-template.md
-│   │   ├── plan-template.md
-│   │   ├── tasks-template.md
-│   │   ├── checklist-template.md
-│   │   └── commands/                # ★ CANONICAL skill/command templates
-│   │       ├── specify.md
-│   │       ├── plan.md
-│   │       ├── tasks.md
-│   │       ├── implement.md
-│   │       ├── constitution.md
-│   └── specs -> ../docs/docs/specs   # Symlink to published specs
-│
-├── ai_platform_engineering/         # Python backend
-│   ├── agents/                      # Individual domain agents
-│   │   ├── argocd/                  # ArgoCD agent + MCP server
-│   │   ├── aws/                     # AWS agent + MCP server
-│   │   ├── github/                  # GitHub agent + MCP server
-│   │   ├── jira/                    # Jira agent + MCP server
-│   │   ├── splunk/                  # Splunk agent + MCP server
-│   │   └── ...                      # Other domain agents
-│   ├── multi_agents/                # Multi-agent orchestration
-│   │   ├── platform_engineer/       # Platform Engineer supervisor
-│   │   └── supervisor/              # Supervisor base classes
-│   ├── knowledge_bases/             # RAG and knowledge management
-│   │   └── rag/                     # RAG server, ingestors, graphrag, ontology
-│   ├── mcp/                         # MCP integrations
-│   └── utils/                       # Shared utilities
-│
-├── ui/                              # CAIPE UI (Next.js 16 + React 19)
-│   ├── .specify/                    # UI-specific spec kit
-│   ├── src/                         # Source code
-│   └── ...
-│
-├── charts/                          # Helm charts for K8s deployment
-│   └── ai-platform-engineering/
-├── docker-compose/                  # Docker Compose configurations
-├── integration/                     # Integration tests
-└── scripts/                         # Build and utility scripts
-```
-
-> **Rule**: Never manually edit files in the generated agent directories (`.cursor/commands/`). Edit `.specify/templates/commands/*.md` instead.
-
-## Key Architectural Decisions
-
-### 1. Multi-Agent System with Domain Specialization
-
-Each external system (ArgoCD, AWS, Jira, Splunk, PagerDuty) has a dedicated agent that encapsulates domain knowledge, MCP tools, and prompt engineering for that system. The Supervisor agent orchestrates collaboration across agents.
-
-**Implication**: Adding a new integration means creating a new agent package under `ai_platform_engineering/agents/`, not extending an existing agent.
-
-### 2. Specification-First (Spec-Driven Development)
-
-Specifications live in `docs/docs/specs/<###-feature-name>/` and are the source of truth. They are automatically published to the Docusaurus documentation site. Code is the output — not the source. This follows the [Spec-Driven Development](https://github.com/github/spec-kit/blob/main/spec-driven.md) methodology from GitHub's spec-kit.
-
-**Implication**: Before any code is written, a `spec.md` must exist. Before implementation begins, a `plan.md` and `tasks.md` must exist.
-
-### 3. A2A Protocol for Agent Communication
-
-All inter-agent communication uses Google's Agent-to-Agent (A2A) protocol with SSE streaming. Agent Cards describe capabilities and are discovered by the Supervisor at runtime.
-
-**Implication**: Every agent must expose an A2A-compliant HTTP endpoint and publish an Agent Card.
-
-### 4. MCP for Tool Access
-
-Agents access external systems exclusively through MCP (Model Context Protocol) servers. MCP servers handle pagination, rate limiting, and response size constraints.
-
-**Implication**: Direct API calls to external systems from agent logic are prohibited; all access goes through MCP tools.
-
-### 5. LangGraph for Agent Execution
-
-All agents use LangGraph for graph-based execution with support for checkpoints, interrupts, and human-in-the-loop workflows. Redis-backed persistence enables production deployments.
-
-**Implication**: Agent state must be serializable and checkpoint-compatible.
-
-### 6. Institutional Memory in `.specify/`
-
-The `.specify/` directory is the persistent memory of the project. It is maintained by both humans and AI agents. Key properties:
-
-- Always reflects the current state of architecture and decisions
-- Referenced by agent tool configurations to load context on demand
-- Version-controlled alongside code
-
-### 7. Progressive Autonomy
-
-The architecture is designed to scale from Level 1 (Tab Complete) to Level 7 (Background Agents) without restructuring, following [The 8 Levels of Agentic Engineering](https://www.bassimeledath.com/blog/levels-of-agentic-engineering) by Bassim Eledath and [Harness Engineering](https://openai.com/index/harness-engineering/) by OpenAI.
-
-### 8. LLM Routing via a Bring-Your-Own Gateway
-
-Agents reach models through any OpenAI-compatible gateway (LiteLLM, AgentGateway, Kong, AgentRouter, …) using the `openai-compatible` provider in `llm_wrapper`. CAIPE ships no gateway; it fixes the contracts. See `docs/docs/specs/2026-10-10-byo-llm-gateway-budgets-quotas/`.
-
-- **Identity**: `LLM_GATEWAY_AUTH=jwt` (default) uses a short-lived JWT identifying the user, agent and owning team, with verified limits per user, agent and team. `LLM_GATEWAY_AUTH=key` uses a per-agent gateway key bound to the agent and team; user attribution is unverified and per-user limits are best-effort. The agent's owning team pays in both modes.
-- **Authorization**: OpenFGA decides who may use which agent and model; dynamic agents check it once per turn.
-- **State**: limits and usage live in the gateway only. The model catalogue stays in `llm_models`.
-- **Control plane**: a capability-flagged adapter in the UI backend (`litellm` · `agentgateway` · `kong` · `agentrouter` · `none`).
-
-**Implication**: do not add gateway-specific code to agents (budget errors are matched by declarative rules), provider keys to agents, or a CAIPE copy of limits. Gateways are swappable; the global `LLM_GATEWAY_ENABLED` switch is off by default and fails closed when on.
-
-## Data Flow: Spec to Code
-
-```text
-Engineer/PM idea
-      │
-      ▼
-/speckit.specify <description>
-      │ creates
-      ▼
-docs/docs/specs/<###>/spec.md  ←── constitution + skills provide constraints
-      │
-      ▼
-/speckit.plan <tech choices>
-      │ creates
-      ▼
-docs/docs/specs/<###>/plan.md
-docs/docs/specs/<###>/research.md
-docs/docs/specs/<###>/data-model.md
-docs/docs/specs/<###>/contracts/
-      │
-      ▼
-/speckit.tasks
-      │ creates
-      ▼
-docs/docs/specs/<###>/tasks.md  ──► parallelizable task groups marked [P]
-      │
-      ▼
-/speckit.implement
-      │ executes
-      ▼
-Source code + tests  ──► CI quality gates (TESTING.md)
-      │ passes
-      ▼
-Pull Request  ──► Engineer review against spec acceptance criteria
-```
-
-## Quality Gates
-
-See [TESTING.md](./TESTING.md) for the complete quality gate definitions. At minimum:
-
-- `make lint` passes (Ruff for Python)
-- `make test` passes (pytest for all agent and supervisor tests)
-- `make caipe-ui-tests` passes (Jest for UI)
-- No secrets detected in committed code
-
-## Related Documents
-
-- [memory/constitution.md](./memory/constitution.md) — Governing principles
-- [TESTING.md](./TESTING.md) — Quality gates
-- [SKILLS.md](./SKILLS.md) — Skills inventory
-- [SPECS.md](./SPECS.md) — Specs and plans conventions
-- [GitHub Spec Kit](https://github.com/github/spec-kit) — Upstream SDD framework
-- [agentskills.io](https://agentskills.io/specification) — Skills standard
+The [gateway budgets and quotas proposal](../docs/docs/specs/2026-10-10-byo-llm-gateway-budgets-quotas/spec.md)
+describes a draft design for external enforcement of limits. Check provider
+configuration and runtime support before assuming those controls are available.

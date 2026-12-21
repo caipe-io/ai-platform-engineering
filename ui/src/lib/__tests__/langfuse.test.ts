@@ -92,6 +92,24 @@ describe('submitFeedback', () => {
     });
   });
 
+  it('sends a negative correction and returns its queue status', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, message: 'Feedback saved', suggestionQueued: true }),
+    });
+    const feedback: FeedbackRequest = {
+      ...baseFeedback,
+      feedbackType: 'dislike',
+      reason: 'Other',
+      additionalFeedback: 'Use the default region.',
+      correctionText: 'Use the default region.',
+      conversationId: 'conversation-1',
+    };
+
+    await expect(submitFeedback(feedback)).resolves.toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockFetch).toHaveBeenCalledWith('/api/feedback', expect.objectContaining({ body: JSON.stringify(feedback) }));
+  });
+
   it('returns success response', async () => {
     mockFetch.mockResolvedValue({
       ok: true,

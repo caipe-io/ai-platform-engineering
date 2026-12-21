@@ -10,6 +10,10 @@ from common.models.rag import valid_metadata_keys, valid_metadata_keys_with_type
 logger = get_logger(__name__)
 
 
+class InvalidQueryFilter(ValueError):
+  """A caller supplied an unsupported filter key or value."""
+
+
 class VectorDBQueryService:
   def __init__(self, vector_db: Milvus):
     self.vector_db = vector_db
@@ -73,14 +77,14 @@ class VectorDBQueryService:
     for filter_name, filter_value in filters.items():
       if not self._is_valid_filter_key(filter_name, valid_filter_keys):
         logger.warning(f"Invalid filter key: {filter_name}")
-        raise ValueError(f"Invalid filter key: {filter_name}, must be one of {valid_filter_keys} or metadata.<key>")
+        raise InvalidQueryFilter(f"Invalid filter key: {filter_name}, must be one of {valid_filter_keys} or metadata.<key>")
 
       if isinstance(filter_value, list):
         if not all(isinstance(v, str) for v in filter_value):
-          raise ValueError(f"Invalid filter value for {filter_name}: list values must all be strings")
+          raise InvalidQueryFilter(f"Invalid filter value for {filter_name}: list values must all be strings")
       elif not isinstance(filter_value, str) and not isinstance(filter_value, bool):
         logger.warning(f"Invalid filter value for {filter_name}: {filter_value}, must be a string, boolean, or list of strings")
-        raise ValueError(f"Invalid filter value for {filter_name}: {filter_value}, must be a string, boolean, or list of strings")
+        raise InvalidQueryFilter(f"Invalid filter value for {filter_name}: {filter_value}, must be a string, boolean, or list of strings")
 
   @staticmethod
   def _quote_string(value: str) -> str:

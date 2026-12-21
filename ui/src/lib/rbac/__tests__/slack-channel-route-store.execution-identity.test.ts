@@ -31,6 +31,7 @@ jest.mock("@/lib/rbac/slack-channel-grant-store", () => ({
 }));
 
 import {
+  clearSlackChannelRouteInstructions,
   listSlackChannelAgentRoutes,
   replaceSlackChannelAgentRoutes,
 } from "../slack-channel-route-store";
@@ -72,6 +73,7 @@ describe("listSlackChannelAgentRoutes — execution_identity normalization", () 
     const rows = await listSlackChannelAgentRoutes(WS, CH);
     expect(rows).toHaveLength(1);
     expect(rows[0].execution_identity).toEqual({ mode: "obo_user" });
+    expect(rows[0].feedback_suggestions).toBe(false);
   });
 
   it("leaves existing service_account execution_identity intact", async () => {
@@ -146,11 +148,11 @@ describe("replaceSlackChannelAgentRoutes — execution_identity persistence", ()
     );
 
     const setCall = mockUpdateOne.mock.calls[0];
-    const setArg = setCall[1].$set;
-    expect(setArg.execution_identity).toEqual({
+    const setArg = setCall[1][0].$set;
+    expect(setArg.execution_identity).toEqual({ $literal: {
       mode: "service_account",
       service_account_sub: "sa-sub-abc",
-    });
+    } });
   });
 
   it("defaults execution_identity to { mode: obo_user } when absent from input", async () => {
@@ -175,6 +177,7 @@ describe("replaceSlackChannelAgentRoutes — execution_identity persistence", ()
     const setCall = mockUpdateOne.mock.calls[0];
     const setArg = setCall[1].$set;
     expect(setArg.execution_identity).toEqual({ mode: "obo_user" });
+    expect(setCall[1].$unset).toMatchObject({ feedback_suggestions: "", channel_instructions: "" });
   });
 
   it("persists obo_user execution_identity explicitly when provided", async () => {
@@ -225,11 +228,52 @@ describe("replaceSlackChannelAgentRoutes — execution_identity persistence", ()
     );
 
     const setCall = mockUpdateOne.mock.calls[0];
-    const setArg = setCall[1].$set;
-    expect(setArg.execution_identity).toEqual({
+    const setArg = setCall[1][0].$set;
+    expect(setArg.execution_identity).toEqual({ $literal: {
       mode: "service_account",
       service_account_sub: "sa-sub-xyz",
       service_account_name: "sre-bot",
+    } });
+  });
+
+  it.each([undefined, false, true])("retains suggestion settings only when their service account is current, with explicit opt-in %p", async (optIn) => {
+    setupReplaceChain();
+
+    await replaceSlackChannelAgentRoutes(WS, CH, [{
+      workspace_id: WS,
+      channel_id: CH,
+      agent_id: "example-agent",
+      execution_identity: { mode: "service_account", service_account_sub: "example-account" },
+      feedback_suggestions: optIn,
+    }], "example-user");
+
+    const [, [update]] = mockUpdateOne.mock.calls[0];
+    const sameAccount = { $and: [
+      { $eq: ["$status", "active"] },
+      { $eq: ["$execution_identity.mode", "service_account"] },
+      { $eq: ["$execution_identity.service_account_sub", { $literal: "example-account" }] },
+    ] };
+    expect(update.$set).toMatchObject({
+      feedback_suggestions: optIn ?? { $cond: [sameAccount, "$feedback_suggestions", "$$REMOVE"] },
+      channel_instructions: { $cond: [sameAccount, "$channel_instructions", "$$REMOVE"] },
+      suggestion_revision: { $literal: expect.any(String) },
     });
   });
+});
+
+it("clears channel instructions only when the expected revision is current", async () => {
+  mockUpdateOne.mockResolvedValueOnce({ modifiedCount: 1 });
+
+  await expect(clearSlackChannelRouteInstructions(WS, CH, "example-agent", "example-revision", "example-user")).resolves.toBe(true);
+  expect(mockUpdateOne).toHaveBeenCalledWith({
+    workspace_id: WS,
+    channel_id: CH,
+    agent_id: "example-agent",
+    status: "active",
+    "execution_identity.mode": "service_account",
+    suggestion_revision: "example-revision",
+  }, expect.objectContaining({
+    $unset: { channel_instructions: "" },
+    $set: expect.objectContaining({ suggestion_revision: expect.any(String) }),
+  }));
 });

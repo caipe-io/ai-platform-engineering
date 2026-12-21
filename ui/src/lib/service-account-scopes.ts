@@ -4,12 +4,10 @@
  * A "scope" is an agent, tool, RAG datasource, or RAG collection grant. These
  * helpers centralize:
  *  - boundary validation of a scope ref (constitution VII)
- *  - the OpenFGA tuple the EDITOR must hold to grant it (FR-006/008/015)
+ *  - the OpenFGA tuple the EDITOR must hold to grant it
  *  - the BASE OpenFGA tuple reconciled for the service account (the policy
  *    writer rejects materialized `can_*` relations — agent→`user`,
  *    tool→`caller`, datasource→`reader`)
- *
- * Spec: docs/docs/specs/2026-06-05-service-accounts/.
  */
 
 import { readOpenFgaTuples, type OpenFgaTupleKey } from "@/lib/rbac/openfga";
@@ -120,7 +118,7 @@ export function parseScope(raw: unknown): { scope?: ScopeRef; error?: string } {
   };
 }
 
-/** The (relation, object) an EDITOR must hold to grant this scope (FR-006/008/015). */
+/** The (relation, object) an EDITOR must hold to grant this scope. */
 export function scopeCheckTuple(
   scope: ScopeRef,
   editorSubject: string,

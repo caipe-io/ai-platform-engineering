@@ -1,11 +1,6 @@
 /**
- * RAG ingestion source configuration (spec 2026-07-21-rag-source-config-db).
- *
- * `IngestionSourceConfig` is the pre-ingestion source of truth for
- * self-service RAG ingestion — distinct from the RAG server's
- * `DataSourceInfo`, which remains the post-ingestion record. See
- * docs/docs/specs/2026-07-21-rag-source-config-db/data-model.md for the
- * full field-mapping rationale.
+ * `IngestionSourceConfig` describes what to ingest. The RAG server’s
+ * `DataSourceInfo` describes the indexed result.
  */
 
 import type { RagCollectionMembershipLabel } from "@/types/rag-collection";
@@ -170,6 +165,7 @@ export interface WebSourceSettings {
   chunk_overlap?: number;
   user_agent?: string | null;
   allow_non_public_urls?: boolean;
+  restrict_to_url_scope?: boolean;
   auth_headers?: WebAuthHeader[];
 }
 

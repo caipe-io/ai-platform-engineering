@@ -17,9 +17,6 @@ import { ObjectId } from 'mongodb';
 import { NextRequest,NextResponse } from 'next/server';
 
 /**
- * Explicit "search" capability grant for a team (spec
- * 2026-06-03-explicit-search-capability).
- *
  * Writes/reads the single tuple:
  *   team:<slug>#member -> searcher -> organization:<key>
  *
@@ -31,8 +28,6 @@ import { NextRequest,NextResponse } from 'next/server';
  * custom tools. It is layered ABOVE the narrower per-tool `mcp_tool#can_call`
  * and per-datasource `data_source#can_read` checks — holding `can_call` alone
  * does NOT grant search.
- *
- * assisted-by Cursor claude-opus-4.8
  */
 
 function requireMongoDB(): NextResponse | null {

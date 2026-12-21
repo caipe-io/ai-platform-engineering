@@ -1,4 +1,3 @@
-// assisted-by Claude:claude-opus-5
 import { NextResponse } from "next/server";
 import { batchCheckOpenFgaTuples } from "@/lib/rbac/openfga";
 import { reconcileTupleDiff } from "@/lib/authz";
@@ -17,7 +16,7 @@ import {
 
 /**
  * POST /api/admin/service-accounts/[id]/scopes/bulk — add many scopes in one
- * request (FR-015, bulk variant).
+ * request.
  *
  * The single-scope POST at `../route.ts` re-derives the SA's ENTIRE scope set
  * from OpenFGA (`refreshSnapshot`, several paginated reads — for the unlinked
@@ -29,7 +28,7 @@ import {
  *
  * This route batches the SAME underlying primitives instead of looping them:
  *  - `batchCheckOpenFgaTuples` for the "does the editor hold this scope"
- *    check (FR-015), replacing N individual `checkOpenFgaTuple` calls.
+ *    check, replacing N individual `checkOpenFgaTuple` calls.
  *  - ONE `reconcileTupleDiff` call carrying every scope's write tuple (this
  *    is exactly how `unlinked-knowledge-access.ts`'s Everyone reconciler
  *    already applies hundreds of tuples at once) — internally chunked to
@@ -100,7 +99,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   try {
-    // FR-015 (batch): reject the whole request if the editor doesn't hold
+    // Reject the whole request if the editor doesn't hold
     // ANY requested scope — atomic, no partial writes. Platform admins
     // bypass this the same way the single-scope route does.
     if (!bypassHeldScopeCheck) {

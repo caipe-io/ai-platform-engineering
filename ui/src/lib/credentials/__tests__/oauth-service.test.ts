@@ -641,7 +641,7 @@ describe("ProviderConnectionService", () => {
     }
   });
 
-  it("refreshes provider tokens using connector metadata and stores rotated tokens encrypted", async () => {
+  it.each(["connected", "during exchange", "during persistence"])("respects revocation while rotating provider tokens (%s)", async phase => {
     const providerConnections = new MemoryCollection<ProviderConnectionDocument>();
     providerConnections.docs.push({
       id: "conn-1",
@@ -683,6 +683,21 @@ describe("ProviderConnectionService", () => {
       now: () => new Date("2026-05-21T00:00:00.000Z"),
     });
 
+    if (phase !== "connected") {
+      const revoke = () => service.revokeConnection({ connectionId: "conn-1", owner: providerConnections.docs[0].owner });
+      if (phase === "during exchange") {
+        tokenClient.mockImplementationOnce(async () => {
+          await revoke();
+          return { access_token: "late" };
+        });
+      } else {
+        payloadStore.putSecret.mockImplementationOnce(async () => { await revoke(); });
+      }
+      await expect(service.refreshConnection("conn-1")).rejects.toMatchObject({ code: "CREDENTIAL_REAUTH_REQUIRED" });
+      if (phase === "during exchange") expect(payloadStore.putSecret).not.toHaveBeenCalled();
+      expect(providerConnections.docs[0].status).toBe("disabled");
+      return;
+    }
     const token = await service.refreshConnection("conn-1");
 
     expect(token).toEqual({ accessToken: "new-access-token", expiresIn: 3600 });

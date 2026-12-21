@@ -15,8 +15,6 @@
  *  - Zero scopes at creation time — platform admins grant access later.
  *  - Mirrors the normal SA create path in `route.ts` (Keycloak → OpenFGA →
  *    Mongo) but uses a system actor and skips scope grants.
- *
- * assisted-by Claude:claude-sonnet-4-6
  */
 
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";

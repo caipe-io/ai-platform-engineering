@@ -56,7 +56,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 interface ModelOption {
   _id: string;
@@ -961,7 +961,7 @@ export function SetupWizardDialog({
                                   {!deployed && (
                                     <details className="mt-2 text-xs">
                                       <summary className="cursor-pointer text-primary">How to enable</summary>
-                                      <p className="mt-2 leading-relaxed text-muted-foreground">Ask your deployment administrator to enable this feature, then restart or redeploy CAIPE UI. {feature.deployment}</p>
+                                      <p className="mt-2 leading-relaxed text-muted-foreground">Ask your deployment administrator to enable this feature, then restart or redeploy the UI. {feature.deployment}</p>
                                       <a className="mt-2 inline-flex items-center gap-1 text-primary hover:underline" href={feature.docs} target="_blank" rel="noreferrer">Read deployment guide<ExternalLink className="h-3 w-3" /><span className="sr-only"> (opens in a new tab)</span></a>
                                     </details>
                                   )}
@@ -987,7 +987,7 @@ export function SetupWizardDialog({
                     <div className="space-y-4">
                       <div>
                         <h3 className="text-lg font-semibold">Which AI should your agent use?</h3>
-                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">A model is the AI that reads your messages and writes your agent’s replies. This choice applies to the starter agent, not to every agent in CAIPE.</p>
+                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">A model is the AI that reads your messages and writes your agent’s replies. This choice applies to the starter agent, not to every agent in {getConfig("appName")}.</p>
                       </div>
                       {models.length > 0 ? (
                         <div className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-5">
@@ -1227,7 +1227,7 @@ export function SetupWizardDialog({
                           className="mt-1 h-4 w-4 accent-primary"
                         />
                       </label>
-                      {!mcpServers.some((server) => server._id === "knowledge-base") && <p className="rounded-lg bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">Knowledge search is not available yet. Ask your administrator to deploy RAG and register the knowledge-base MCP server. <a href="https://caipe.io/docs/" target="_blank" rel="noreferrer" className="text-primary hover:underline">Open CAIPE documentation</a>, or continue without knowledge search.</p>}
+                      {!mcpServers.some((server) => server._id === "knowledge-base") && <p className="rounded-lg bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">Knowledge search is not available yet. Ask your administrator to deploy RAG and register the knowledge-base MCP server. <a href="https://caipe.io/docs/" target="_blank" rel="noreferrer" className="text-primary hover:underline">Open documentation</a>, or continue without knowledge search.</p>}
                       </div>}
                       {contextSection === "tools" && (
                       <div>
@@ -1413,6 +1413,17 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
   );
 }
 
+const SETUP_CHECKLIST_UPDATED = "caipe:setup-checklist-updated";
+
+async function patchSetupChecklist(action: "hide_checklist" | "reset"): Promise<SetupWizardPayload["state"]> {
+  const response = await jsonRequest<ApiEnvelope<{ state: SetupWizardPayload["state"] }>>("/api/admin/setup-wizard", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  });
+  return response.data.state;
+}
+
 export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }): React.ReactElement {
   const tourPolicy = useCaipeTourStore();
   const [payload, setPayload] = useState<SetupWizardPayload | null>(null);
@@ -1420,6 +1431,8 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
   const [restart, setRestart] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [updatingChecklist, setUpdatingChecklist] = useState(false);
+  const [checklistError, setChecklistError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1435,6 +1448,25 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const updateChecklist = async (action: "hide_checklist" | "reset") => {
+    if (readOnly) return;
+    setUpdatingChecklist(true);
+    setChecklistError(null);
+    try {
+      const state = await patchSetupChecklist(action);
+      setPayload((current) => current && { ...current, state });
+      window.dispatchEvent(new CustomEvent(SETUP_CHECKLIST_UPDATED, { detail: state }));
+      if (action === "reset") {
+        setRestart(false);
+        setOpen(true);
+      }
+    } catch (updateError) {
+      setChecklistError(updateError instanceof Error ? updateError.message : "Could not update setup");
+    } finally {
+      setUpdatingChecklist(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -1463,7 +1495,7 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
                     {payload.state.status === "not_started" ? "Start setup" : payload.state.status === "completed" ? "Run setup again" : "Resume setup"}
                     <ChevronRight className="ml-2 h-4 w-4" />
                   </Button>
-                  {tourPolicy.loaded && tourPolicy.platformEnabled && tourPolicy.enabled && tourPolicy.enabledTours.includes("workspace") && <Button variant="ghost" onClick={() => requestProductTour(true)}><Compass className="mr-2 h-4 w-4" />Take CAIPE Tour</Button>}
+                  {tourPolicy.loaded && tourPolicy.platformEnabled && tourPolicy.enabled && tourPolicy.enabledTours.includes("workspace") && <Button variant="ghost" onClick={() => requestProductTour(true)}><Compass className="mr-2 h-4 w-4" />Take {getConfig("appName")} Tour</Button>}
                 </div>
                 <p className="flex items-center gap-2 text-xs text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-primary" />{setupStatusLabel(payload.state.status)} · Your progress is saved. Leave whenever you like.</p>
               </div>
@@ -1500,7 +1532,18 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
               <SummaryItem label="Last completed" value={payload.state.completed_at ? new Date(payload.state.completed_at).toLocaleString() : "Never"} />
             </dl>
             <p className="text-xs text-muted-foreground">{payload.inventory.models} models · {payload.inventory.agents} agents · {payload.inventory.mcp_servers} MCP servers · {payload.inventory.knowledge_sources} knowledge sources</p>
-            <Button asChild variant="outline" size="sm"><Link href="/admin/operations/health">View platform health<ChevronRight className="ml-2 h-4 w-4" /></Link></Button>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm"><Link href="/admin/operations/health">View platform health<ChevronRight className="ml-2 h-4 w-4" /></Link></Button>
+              {payload.state.status === "in_progress" && (
+                <>
+                  <Button type="button" variant="outline" size="sm" disabled={readOnly || updatingChecklist} onClick={() => void updateChecklist("reset")}>Restart platform setup</Button>
+                  {!payload.state.checklist_hidden && (
+                    <Button type="button" variant="ghost" size="sm" disabled={readOnly || updatingChecklist} onClick={() => void updateChecklist("hide_checklist")}>Hide setup reminder</Button>
+                  )}
+                </>
+              )}
+            </div>
+            {checklistError && <p role="alert" className="text-sm text-destructive">{checklistError}</p>}
           </div>
         </details>
       )}
@@ -1518,10 +1561,12 @@ export function SetupWizardSettings({ readOnly = false }: { readOnly?: boolean }
   );
 }
 
-export function SetupWizardGate(): React.ReactElement | null {
+export function SetupWizardGate({ helperEnabled = false }: { helperEnabled?: boolean }): React.ReactElement | null {
   const { isAdmin, loading } = useAdminRole();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const progressDescriptionId = useId();
+  const checklistId = useId();
   const readOnly = ["simulate_type", "simulate_id", "simulate_relation"].some((key) => Boolean(searchParams?.get(key)));
   const [payload, setPayload] = useState<SetupWizardPayload | null>(null);
   const [open, setOpen] = useState(false);
@@ -1531,6 +1576,8 @@ export function SetupWizardGate(): React.ReactElement | null {
   const [checklistHidden, setChecklistHidden] = useState(false);
   const [hidingChecklist, setHidingChecklist] = useState(false);
   const [resumeAvailable, setResumeAvailable] = useState(false);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const checklistRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const minimized = (event: Event) => {
@@ -1542,10 +1589,20 @@ export function SetupWizardGate(): React.ReactElement | null {
       if (saved) setPayload(saved);
       setResumePulse((current) => current + 1);
       refreshPayload();
-      window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-setup-resume]")?.focus());
+      window.requestAnimationFrame(() => launcherRef.current?.focus());
+    };
+    const checklistUpdated = (event: Event) => {
+      const state = (event as CustomEvent<SetupWizardPayload["state"]>).detail;
+      setPayload((current) => current && { ...current, state });
+      setChecklistHidden(Boolean(state.checklist_hidden));
+      setChecklistOpen(false);
     };
     window.addEventListener("caipe:setup-minimized", minimized);
-    return () => window.removeEventListener("caipe:setup-minimized", minimized);
+    window.addEventListener(SETUP_CHECKLIST_UPDATED, checklistUpdated);
+    return () => {
+      window.removeEventListener("caipe:setup-minimized", minimized);
+      window.removeEventListener(SETUP_CHECKLIST_UPDATED, checklistUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -1553,7 +1610,27 @@ export function SetupWizardGate(): React.ReactElement | null {
     // destination page, including when navigation remounts this gate.
     if (open) setResumePulse((current) => current + 1);
     setOpen(false);
+    setChecklistOpen(false);
   }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!checklistOpen) return;
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!checklistRef.current?.contains(target) && !launcherRef.current?.contains(target)) setChecklistOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setChecklistOpen(false);
+      launcherRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePress);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [checklistOpen]);
 
   useEffect(() => {
     if (readOnly || loading || !isAdmin || !getConfig("setupWizardEnabled")) return;
@@ -1590,11 +1667,7 @@ export function SetupWizardGate(): React.ReactElement | null {
   const restartSetup = async () => {
     if (readOnly) return;
     try {
-      await jsonRequest<ApiEnvelope<{ state: SetupWizardPayload["state"] }>>("/api/admin/setup-wizard", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset" }),
-      });
+      await patchSetupChecklist("reset");
       openWizard(false);
       refreshPayload();
     } catch {
@@ -1606,11 +1679,7 @@ export function SetupWizardGate(): React.ReactElement | null {
     if (readOnly) return;
     setHidingChecklist(true);
     try {
-      await jsonRequest<ApiEnvelope<{ state: SetupWizardPayload["state"] }>>("/api/admin/setup-wizard", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "hide_checklist" }),
-      });
+      await patchSetupChecklist("hide_checklist");
       setChecklistHidden(true);
       setChecklistOpen(false);
     } finally {
@@ -1635,19 +1704,46 @@ export function SetupWizardGate(): React.ReactElement | null {
   ];
   const basicItems = checklistItems.filter((item) => !item.optional);
   const completedChecklistItems = basicItems.filter((item) => item.done).length;
+  const showChecklistLauncher = payload.state.status === "not_started" && !resumeAvailable;
 
   return (
     <>
-      <div className={cn("relative z-[60] shrink-0 border-t bg-card px-4 py-2", open && "hidden")}>
-        {resumePulse > 0 && !checklistOpen && <p role="status" className="mb-2 max-w-64 rounded-xl border bg-card p-3 text-xs text-muted-foreground shadow-lg">Your place is saved. Resume setup here when you’re ready.</p>}
+      <div className={cn("relative z-[60] flex shrink-0 justify-end border-t bg-card px-4 py-1.5", open && "hidden")}>
+        <span id={progressDescriptionId} className="sr-only">{completedChecklistItems} of {basicItems.length} basic tasks ready</span>
+        <Button
+          ref={launcherRef}
+          key={resumePulse}
+          type="button"
+          size="sm"
+          variant="outline"
+          className={cn(
+            "max-w-full rounded-full bg-card/90 shadow-sm",
+            resumePulse > 0 && "animate-setup-bubble-in",
+          )}
+          onClick={() => {
+            if (showChecklistLauncher) setChecklistOpen((current) => !current);
+            else openWizard(false);
+          }}
+          data-setup-resume
+          aria-describedby={progressDescriptionId}
+          aria-expanded={showChecklistLauncher ? checklistOpen : undefined}
+          aria-controls={checklistOpen ? checklistId : undefined}
+        >
+          <ListChecks className="text-primary" aria-hidden />
+          {showChecklistLauncher ? "Setup checklist" : "Resume setup"}
+          <span aria-hidden className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{completedChecklistItems}/{basicItems.length}</span>
+        </Button>
         {checklistOpen && (
-          <div className="absolute bottom-full right-4 mb-2 max-h-[min(36rem,calc(100dvh-6rem))] w-[min(22rem,calc(100vw-2rem))] animate-slide-in overflow-y-auto rounded-2xl border bg-card/95 p-4 shadow-2xl shadow-primary/10 backdrop-blur-xl [scrollbar-width:thin]">
+          <div id={checklistId} ref={checklistRef} className={cn(
+            "absolute bottom-full right-4 w-[min(22rem,calc(100%-2rem))] animate-slide-in overflow-y-auto rounded-2xl border bg-card/95 p-4 shadow-2xl shadow-primary/10 backdrop-blur-xl [scrollbar-width:thin]",
+            helperEnabled ? "mb-16 max-h-[min(36rem,calc(100dvh-9rem))]" : "mb-2 max-h-[min(36rem,calc(100dvh-6rem))]",
+          )}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="flex items-center gap-2 text-sm font-semibold"><ListChecks className="h-4 w-4 text-primary" /> Setup checklist</p>
                 <p className="mt-1 text-xs text-muted-foreground">One model, one agent, one successful conversation. Extras can wait.</p>
               </div>
-              <button type="button" className="text-muted-foreground transition-colors hover:text-foreground" onClick={() => setChecklistOpen(false)} aria-label="Close setup checklist">×</button>
+              <button type="button" className="text-muted-foreground transition-colors hover:text-foreground" onClick={() => { setChecklistOpen(false); launcherRef.current?.focus(); }} aria-label="Close setup checklist">×</button>
             </div>
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
               <div className="h-full rounded-full bg-gradient-to-r from-primary to-violet-500 transition-[width] duration-500" style={{ width: `${(completedChecklistItems / basicItems.length) * 100}%` }} />
@@ -1681,7 +1777,7 @@ export function SetupWizardGate(): React.ReactElement | null {
             </ul>
             <div className="mt-4 grid gap-2">
               <Button size="sm" onClick={() => openWizard(false)}>
-                Resume setup<ChevronRight className="ml-1 h-3.5 w-3.5" />
+                Start setup<ChevronRight className="ml-1 h-3.5 w-3.5" />
               </Button>
               <div className="grid gap-2">
                 <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => void restartSetup()}>
@@ -1696,25 +1792,6 @@ export function SetupWizardGate(): React.ReactElement | null {
             </div>
           </div>
         )}
-        <div className="flex justify-end gap-2">
-        <Button
-          key={resumePulse}
-          type="button"
-          size="sm"
-          variant="outline"
-          className={cn(
-            "ml-auto flex max-w-full items-center gap-2 rounded-full bg-card/90 shadow-lg backdrop-blur-xl",
-            resumePulse > 0 && "animate-setup-bubble-in",
-          )}
-          onClick={() => openWizard(false)}
-          data-setup-resume
-          aria-label="Resume setup"
-        >
-          <ListChecks className="h-4 w-4 text-primary" />
-          Resume setup
-        </Button>
-        <Button size="sm" variant="outline" className="rounded-full bg-card/90 shadow-lg" aria-label="Open setup checklist" aria-expanded={checklistOpen} onClick={() => setChecklistOpen((current) => !current)}><ListChecks className="mr-1 h-4 w-4 text-primary" />{completedChecklistItems}/{basicItems.length}</Button>
-        </div>
       </div>
       <SetupWizardDialog
         open={open}

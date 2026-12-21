@@ -1,5 +1,6 @@
 "use client";
 
+import { SeasonalThemePreference } from "@/components/season/SeasonalTheme";
 import { AutoSaveStatus } from "@/components/settings/shared/AutoSaveStatus";
 import { SettingsCard } from "@/components/settings/shared/SettingsCard";
 import { SettingsSwitch } from "@/components/settings/shared/SettingsSwitch";
@@ -280,6 +281,7 @@ export function AppearanceSettings(): React.ReactElement {
           onRetry={() => autoSave.retry("theme")}
           state={autoSave.stateFor("theme")}
         />
+        <SeasonalThemePreference />
       </SettingsCard>
 
       <SettingsCard

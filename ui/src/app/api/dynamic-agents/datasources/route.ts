@@ -1,7 +1,5 @@
 /**
- * API route for listing the datasources a team can see, for the dynamic
- * agent editor's datasource-binding picker (spec
- * 2026-07-21-rag-source-mgmt-ui, Workstream D).
+ * Data source picker for the dynamic agent editor.
  *
  * GET /api/dynamic-agents/datasources?team_slug=<slug>
  *

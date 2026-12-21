@@ -13,6 +13,7 @@ export interface NotificationDispatch {
   severity: InAppNotificationSeverity;
   retentionDays?: number;
   correlationKey?: string;
+  agentSuggestionId?: string;
   channels?: NotificationChannel[];
 }
 

@@ -62,7 +62,6 @@ async function requireOwnerTeamMembership(session: Parameters<typeof requireReso
     await requireResourcePermission(session, { type: "team", id: ownerTeamSlug, action: "use" });
     return;
   } catch {
-    // assisted-by Codex Codex-sonnet-4-6
     // A team admin/owner can manage the destination team even if older
     // OpenFGA projections did not materialize the can_use edge.
     await requireResourcePermission(session, { type: "team", id: ownerTeamSlug, action: "manage" });
@@ -203,7 +202,6 @@ function normalizeCredentialSourcesForAgentGateway(value: unknown): MCPCredentia
 
       const headerName = typeof source.name === "string" ? source.name.trim() : "";
       if (/^(authorization|x-caipe-token)$/i.test(headerName)) {
-        // assisted-by Codex Codex-sonnet-4-6
         // Dynamic Agents must keep Authorization for the user's Keycloak token
         // to AgentGateway. Provider secrets ride this header and the gateway
         // rewrites it to upstream Authorization for the MCP target.
@@ -220,7 +218,6 @@ async function selfHealAgentGatewayMcpServersForList(
     const discoveredCount = await collection.countDocuments({ source: "agentgateway" } as never);
     if (discoveredCount > 0) return;
 
-    // assisted-by Codex Codex-sonnet-4-6
     // Startup self-heal can miss AgentGateway readiness; list-time recovery
     // keeps built-in routes like knowledge-base visible in MCP pickers.
     const { syncSelectedAgentGatewayMcpServers } = await import("./agentgateway/_lib");

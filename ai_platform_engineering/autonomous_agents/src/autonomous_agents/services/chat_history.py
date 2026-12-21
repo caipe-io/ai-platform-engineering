@@ -57,7 +57,7 @@ logger = logging.getLogger("autonomous_agents")
 _AUTONOMOUS_NS = uuid.UUID("4b2c0d6e-5b71-4f4a-9b4d-7c1e9f0a2b8e")
 
 
-# Spec #099 FR-007 -- enumerated message kinds. Each chat message we
+# Enumerated message kinds. Each chat message we
 # write carries one of these in ``metadata.kind`` so the UI can render
 # a typed affordance (status icon, contextual menu) without re-parsing
 # the body. Kept open ("str") so future kinds can land without a

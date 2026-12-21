@@ -1,12 +1,10 @@
 /**
- * MongoDB-backed display metadata for Service Accounts (FR-001..FR-026).
+ * MongoDB-backed display metadata for Service Accounts.
  *
  * Mirrors the shape of `ui/src/lib/catalog-api-keys.ts` (BFF-owned Mongo
  * wrapper) but holds NO credential material — Keycloak owns the secret and
  * OpenFGA owns access. This collection is a convenience/index layer only;
  * access decisions never read it.
- *
- * Spec: docs/docs/specs/2026-06-05-service-accounts/data-model.md
  */
 
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
@@ -39,11 +37,11 @@ export interface CreateServiceAccountInput {
 }
 
 /**
- * App-layer name-uniqueness check (FR-002a): a name must be unique among
+ * App-layer name-uniqueness check: a name must be unique among
  * **active** SAs within the owning team, compared **case-insensitively**.
  *
  * Enforced here (not via a partial unique index) so the "name freed on revoke"
- * semantics (FR-018a) stay simple and explicit — revoked docs are excluded.
+ * semantics stay simple and explicit — revoked docs are excluded.
  * The original-cased name is stored for display; only the comparison lowercases.
  *
  * @returns true when the name is already taken by an active SA in the team.
@@ -71,7 +69,7 @@ export async function isNameTakenInTeam(
 
 /**
  * Insert a new active SA doc. Stamps `created_at` and `status: "active"`.
- * Callers MUST run {@link isNameTakenInTeam} first (FR-002a) and perform the
+ * Callers MUST run {@link isNameTakenInTeam} first and perform the
  * team-membership + scope-holding checks before reaching here.
  */
 export async function createServiceAccountDoc(
@@ -138,7 +136,7 @@ function buildOwningTeamsFilter(
 }
 
 /**
- * List SAs owned by any of the given teams (FR-014/021 — the caller's teams).
+ * List SAs owned by any of the given teams.
  * Pass `owningTeamIds: null` for the unbounded org-admin view (no team
  * filter); an empty array intentionally matches nothing (caller has no
  * teams). Active only by default; pass `includeRevoked` for audit views.
@@ -186,7 +184,7 @@ export async function getBySub(saSub: string): Promise<ServiceAccount | null> {
 
 /**
  * Update an SA's lifecycle status. When revoking, stamps `revoked_at`
- * (terminal — FR-018a); reactivation is not a supported transition but the
+ * (terminal); reactivation is not a supported transition but the
  * field is cleared if a caller ever sets status back to "active".
  *
  * @returns true when a document was modified.
