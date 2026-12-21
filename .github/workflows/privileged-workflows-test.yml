@@ -25,4 +25,4 @@ jobs:
         with:
           enable-cache: false
       - name: Test privileged workflow boundaries with mocked APIs
-        run: uv run --no-project --with pytest==9.1.1 --with PyYAML==6.0.3 pytest .github/scripts/tests -q
+        run: uv run --no-project --with pytest==9.1.1 --with PyYAML==6.0.3 pytest .github/scripts/tests/test_privileged_workflows.py -q

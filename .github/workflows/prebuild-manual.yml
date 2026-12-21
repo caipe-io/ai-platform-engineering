@@ -40,8 +40,6 @@ jobs:
   resolve-pr:
     name: Resolve and Validate PR
     runs-on: ubuntu-latest
-    # Dispatch only the reviewed workflow on the default branch.
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     outputs:
       pr_number: ${{ steps.pr.outputs.pr_number }}
       target: ${{ steps.pr.outputs.target }}
@@ -69,13 +67,27 @@ jobs:
           TARGET: ${{ inputs.target }}
         with:
           script: |
+            const defaultBranch = context.payload.repository?.default_branch;
+            if (!defaultBranch || context.ref !== `refs/heads/${defaultBranch}`) {
+              core.setFailed('Run manual prebuild from the repository default branch.');
+              return;
+            }
+
             const prNumber = Number(process.env.PR_NUMBER);
-            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+            if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
               core.setFailed(`Invalid PR number: ${process.env.PR_NUMBER}`);
               return;
             }
 
-            const target = process.env.TARGET || 'all';
+            const target = process.env.TARGET;
+            const targets = new Set([
+              'all', 'docker', 'helm', 'mcp-agent', 'caipe-ui', 'audit-service',
+              'scheduler', 'skill-scanner', 'dynamic-agents', 'slack-bot', 'webex-bot', 'rag', 'openfga-bridge',
+            ]);
+            if (!targets.has(target)) {
+              core.setFailed('Unsupported prebuild target.');
+              return;
+            }
             const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
 
             const { data: permission } = await github.rest.repos.getCollaboratorPermissionLevel({
@@ -100,13 +112,18 @@ jobs:
               return;
             }
 
-            if (pr.head.repo.full_name !== repoFullName) {
-              core.setFailed(`PR #${prNumber} is from a fork; prebuild images are only published for branches in ${repoFullName}.`);
+            if (pr.head.repo?.full_name !== repoFullName) {
+              core.setFailed(`PR #${prNumber} has a missing or external head repository; prebuild images are only published for branches in ${repoFullName}.`);
               return;
             }
 
             if (!pr.head.ref.startsWith('prebuild/')) {
               core.setFailed(`PR #${prNumber} head branch must start with prebuild/, got ${pr.head.ref}.`);
+              return;
+            }
+
+            if (![pr.head.sha, pr.base.sha].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
+              core.setFailed('Expected full head and base commit SHAs.');
               return;
             }
 
@@ -217,7 +234,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      pull-requests: write
     uses: ./.github/workflows/prebuild-caipe-ui.yml
     with:
       pr_number: ${{ fromJSON(needs.resolve-pr.outputs.pr_number) }}

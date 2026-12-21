@@ -32,31 +32,115 @@ def run_script(script: str, harness: str, env: dict[str, str]) -> dict:
     return json.loads(next(line[7:] for line in completed.stdout.splitlines() if line.startswith('RESULT:')))
 
 
-@pytest.mark.parametrize('state,repository,permission,accepted', [
-    ('open', 'example/project', 'write', True),
-    ('open', 'example/project', 'maintain', True),
-    ('open', 'example/fork', 'write', False),
-    ('closed', 'example/project', 'admin', False),
-    ('open', 'example/project', 'read', False),
+@pytest.mark.parametrize('overrides,accepted', [
+    ({}, True),
+    ({'ROLE': 'maintain'}, True),
+    ({'ROLE': 'admin'}, True),
+    ({'ROLE': 'read'}, False),
+    ({'ROLE': 'triage'}, False),
+    ({'ROLE': 'none'}, False),
+    ({'STATE': 'closed'}, False),
+    ({'REPO': 'example/fork'}, False),
+    ({'REPO': ''}, False),
+    ({'BRANCH': 'feature/example'}, False),
+    ({'REF': 'refs/heads/other'}, False),
+    ({'REF': 'refs/tags/primary'}, False),
+    ({'PR_NUMBER': '0'}, False),
+    ({'PR_NUMBER': '1.5'}, False),
+    ({'TARGET': 'unknown'}, False),
+    ({'HEAD': ''}, False),
+    ({'BASE': 'abc'}, False),
 ])
-def test_manual_prebuild_authorization(state: str, repository: str, permission: str, accepted: bool) -> None:
+def test_manual_prebuild_authorization(overrides: dict[str, str], accepted: bool) -> None:
     harness = '''
+    const e = process.env;
     const result = {outputs: {}, failed: false};
-    const context = {repo: {owner: 'example', repo: 'project'}, actor: 'test-user'};
+    const context = {repo: {owner: 'example', repo: 'project'}, actor: 'test-user',
+      ref: e.REF, payload: {repository: {default_branch: 'primary'}}};
     const core = {setOutput: (k,v) => result.outputs[k] = v,
       setFailed: () => result.failed = true, info: () => {}};
     const mockRequire = require;
     const github = {rest: {repos: {
-      getCollaboratorPermissionLevel: async () => ({data: {permission: process.env.TEST_PERMISSION}})
+      getCollaboratorPermissionLevel: async ({username}) => {
+        if (username !== context.actor) throw Error('wrong caller');
+        return {data: {permission: e.ROLE}};
+      }
     }, pulls: {
-      get: async () => ({data: {number: 42, state: process.env.TEST_STATE,
-        head: {repo: {full_name: process.env.TEST_REPO}, ref: 'prebuild/example', sha: 'a'.repeat(40)},
-        base: {ref: 'main', sha: 'b'.repeat(40)}}}), listFiles: () => {}
+      get: async ({pull_number}) => ({data: {number: pull_number, state: e.STATE,
+        head: {repo: e.REPO ? {full_name: e.REPO} : null, ref: e.BRANCH, sha: e.HEAD},
+        base: {ref: 'primary', sha: e.BASE}}}), listFiles: () => {}
     }}, paginate: async () => [{filename: 'ui/example.ts'}]};
     '''
     result = run_script(workflow_script('prebuild-manual.yml', 'Resolve PR metadata'), harness, {
-        'PR_NUMBER': '42', 'TARGET': 'caipe-ui', 'TEST_STATE': state,
-        'TEST_REPO': repository, 'TEST_PERMISSION': permission,
+        'PR_NUMBER': '42', 'TARGET': 'caipe-ui', 'STATE': 'open', 'ROLE': 'write',
+        'REF': 'refs/heads/primary', 'REPO': 'example/project', 'BRANCH': 'prebuild/example',
+        'HEAD': 'a' * 40, 'BASE': 'b' * 40, **overrides,
     })
     assert result['failed'] is not accepted
-    assert ('head_sha' in result['outputs']) is accepted
+    if not accepted:
+        assert not result['outputs']
+        return
+    outputs = result['outputs']
+    assert outputs['head_sha'] == 'a' * 40
+    assert outputs['base_sha'] == 'b' * 40
+    assert outputs['head_ref'] == 'prebuild/example'
+    assert outputs['pr_number'] == '42'
+    assert outputs['caipe_ui_changed'] == 'true'
+
+
+def test_manual_calls_use_resolved_commits_without_secrets() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / 'prebuild-manual.yml').read_text())
+    jobs = workflow['jobs']
+    targets = workflow[True]['workflow_dispatch']['inputs']['target']['options']
+    script = workflow_script('prebuild-manual.yml', 'Resolve PR metadata')
+    assert all(f"'{target}'" in script for target in targets)
+    assert len(jobs) == 12
+    for name, job in jobs.items():
+        if name == 'resolve-pr':
+            continue
+        assert job['needs'] == 'resolve-pr'
+        assert 'secrets' not in job
+        for key in ('head_sha', 'base_sha', 'head_ref', 'base_ref'):
+            assert job['with'][key] == '${{ needs.resolve-pr.outputs.' + key + ' }}'
+        callee = yaml.safe_load((WORKFLOWS / Path(job['uses']).name).read_text())
+        for called in callee['jobs'].values():
+            for step in called.get('steps', []):
+                if step.get('uses', '').startswith('actions/checkout@'):
+                    assert step['with']['ref'] == '${{ inputs.head_sha || github.event.pull_request.head.sha }}'
+
+
+@pytest.mark.parametrize('event,ref,repo,number,expected', [
+    ('workflow_dispatch', 'refs/heads/primary', '', 42, True),
+    ('workflow_dispatch', 'refs/heads/other', '', 42, False),
+    ('workflow_dispatch', 'refs/heads/primary', '', 0, False),
+    ('pull_request', 'refs/pull/42/merge', 'example/project', 0, True),
+    ('pull_request', 'refs/pull/42/merge', 'example/fork', 0, False),
+    ('push', 'refs/heads/primary', '', 42, False),
+])
+def test_ui_gate(event: str, ref: str, repo: str, number: int, expected: bool) -> None:
+    jobs = yaml.safe_load((WORKFLOWS / 'prebuild-caipe-ui.yml').read_text())['jobs']
+    # Exercise the boolean subset used here with explicit context values.
+    gate = jobs['determine-changes']['if']
+    harness = '''
+    const result = {}, context = {}, core = result, github = {}, mockRequire = require;
+    '''
+    script = '''
+    const {EVENT, REF, REPO, NUMBER} = process.env;
+    Object.assign(github, {actor: 'test-user', event_name: EVENT, ref: REF,
+      repository: 'example/project', head_ref: 'prebuild/example',
+      event: {repository: {default_branch: 'primary'}, action: 'opened',
+        pull_request: {head: {repo: {full_name: REPO}}}}});
+    const inputs = {pr_number: Number(NUMBER), head_ref: 'prebuild/example', head_sha: 'a'.repeat(40)};
+    const startsWith = (value, prefix) => value.startsWith(prefix);
+    const format = (pattern, value) => pattern.replace('{0}', value);
+    core.allowed = Boolean(''' + gate + ''');'''
+    result = run_script(script, harness, {
+        'EVENT': event, 'REF': ref, 'REPO': repo, 'NUMBER': str(number),
+    })
+    assert result['allowed'] is expected
+    for name in ('build', 'build-and-push'):
+        assert "needs.determine-changes.outputs.should_build == 'true'" in jobs[name]['if']
+        assert 'github.event_name' not in jobs[name]['if']
+        assert 'pull-requests' not in jobs[name]['permissions']
+    publish = next(step for step in jobs['build-and-push']['steps'] if step.get('id') == 'publish')
+    assert publish['if'] == "needs.build.result == 'success'"

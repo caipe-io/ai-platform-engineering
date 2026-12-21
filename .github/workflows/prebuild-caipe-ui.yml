@@ -50,9 +50,14 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       (github.actor != 'github-actions[bot]' && github.actor != 'caipe-ci-release[bot]') &&
-      startsWith(inputs.head_ref || github.head_ref, 'prebuild/') &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-      github.event.action != 'closed'
+      (
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+         inputs.pr_number > 0 && inputs.head_sha != '' && startsWith(inputs.head_ref, 'prebuild/')) ||
+        (github.event_name == 'pull_request' && github.event.action != 'closed' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         startsWith(github.head_ref, 'prebuild/'))
+      )
     outputs:
       should_build: ${{ steps.eligibility.outputs.should_build }}
     steps:
@@ -84,7 +89,7 @@ jobs:
               .github/actions/publish-prebuild-manifest \
               ui \
               scripts/npm \
-              build/Dockerfile.caipe-ui | grep -q .; then
+              build/Dockerfile.caipe-ui | grep . > /dev/null; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_build=false" >> "$GITHUB_OUTPUT"
@@ -94,14 +99,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     needs: determine-changes
     if: |
-      needs.determine-changes.outputs.should_build == 'true' &&
-      startsWith(inputs.head_ref || github.head_ref, 'prebuild/') &&
-      (inputs.pr_number != 0 || github.event.pull_request.head.repo.full_name == github.repository) &&
-      github.event.action != 'closed'
+      needs.determine-changes.outputs.should_build == 'true'
     permissions:
       contents: write
       packages: write
-      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
@@ -249,14 +250,10 @@ jobs:
     if: |
       always() &&
       needs.determine-changes.result == 'success' &&
-      needs.determine-changes.outputs.should_build == 'true' &&
-      startsWith(inputs.head_ref || github.head_ref, 'prebuild/') &&
-      (inputs.pr_number != 0 || github.event.pull_request.head.repo.full_name == github.repository) &&
-      github.event.action != 'closed'
+      needs.determine-changes.outputs.should_build == 'true'
     permissions:
       contents: write
       packages: write
-      pull-requests: write
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -282,6 +279,7 @@ jobs:
           commit_sha: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
 
       - name: Publish multi-architecture image
+        if: needs.build.result == 'success'
         id: publish
         uses: ./.github/actions/publish-prebuild-manifest
         with:
