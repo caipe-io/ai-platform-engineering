@@ -5,9 +5,25 @@ These tests verify spider initialization, URL filtering logic,
 and basic request generation without running actual crawls.
 """
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from OpenSSL.SSL import Error as TLSError
+from scrapy.crawler import Crawler
+from scrapy.settings import Settings
+from scrapy.utils.misc import load_object
+from twisted.internet.protocol import Factory, Protocol
+from twisted.internet.ssl import CertificateOptions, VerificationError
+from twisted.internet.task import Clock
+from twisted.protocols.tls import TLSMemoryBIOFactory
+from twisted.test.iosim import connectedServerAndClient
+
+from ingestors.webloader.loader.scrapy_worker import WorkerSpider, build_spider_settings
+from ingestors.webloader.loader.worker_types import CrawlRequest
 
 
 # ============================================================================
@@ -540,21 +556,175 @@ class TestWorkerSpiderRedirectHandling:
 
     assert result is None
 
-  def test_build_spider_settings_registers_ssrf_middleware(self):
-    """Scrapy settings should install the SSRF middleware for all downloads."""
-    from ingestors.webloader.loader.scrapy_worker import build_spider_settings
-    from ingestors.webloader.loader.worker_types import CrawlRequest
+  @pytest.mark.parametrize(
+    "candidate",
+    [
+      "https://another.example.com/docs/page",
+      "http://docs.example.com/docs/page",
+      "https://docs.example.com:8443/docs/page",
+      "https://docs.example.com/docs-archive/page",
+      "https://docs.example.com/docs/%2e%2e/page",
+      "https://docs.example.com/docs/../page",
+    ],
+  )
+  def test_scoped_crawl_blocks_out_of_scope_redirects(self, candidate):
+    from scrapy import Request
+    from scrapy.exceptions import IgnoreRequest
+    from unittest.mock import patch
+    from ingestors.webloader.loader.scrapy_worker import SSRFProtectionMiddleware
 
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/", follow_external=True)
+    spider.restrict_to_url_scope = True
+    middleware = SSRFProtectionMiddleware()
+
+    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url") as validate_dns:
+      with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
+        middleware.process_request(Request(candidate, meta={"redirect_times": 1}), spider)
+      validate_dns.assert_not_called()
+
+  def test_scoped_crawl_accepts_descendants_and_its_robots_policy(self):
+    from scrapy import Request
+    from scrapy.exceptions import IgnoreRequest
+    from ingestors.webloader.loader.scrapy_worker import SSRFProtectionMiddleware
+
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/", follow_external=True)
+    spider.restrict_to_url_scope = True
+    middleware = SSRFProtectionMiddleware()
+
+    assert middleware.process_request(Request("https://docs.example.com/docs/page"), spider) is None
+    with pytest.raises(IgnoreRequest, match="outside the configured URL scope"):
+      middleware.process_request(Request("https://docs.example.com/robots.txt"), spider)
+    robots_request = Request("https://docs.example.com/robots.txt", meta={"dont_obey_robotstxt": True})
+    assert middleware.process_request(robots_request, spider) is None
+
+  @pytest.mark.parametrize("include_non_public", [False, True])
+  def test_scoped_resolver_passes_validated_connection_addresses(self, include_non_public: bool) -> None:
+    from twisted.internet.address import IPv4Address, IPv6Address
+    from ingestors.webloader.loader.scrapy_worker import PublicCrawlResolver
+
+    answers = [IPv4Address("TCP", "1.1.1.1", 443), IPv6Address("TCP", "2606:4700:4700::1111", 443)]
+    if include_non_public:
+      answers.append(IPv4Address("TCP", "192.0.2.1", 443))
+    receiver = Mock()
+    delegate = Mock()
+    PublicCrawlResolver(delegate).resolveHostName(receiver, "docs.example.test", 443)
+
+    guarded_receiver, host, port, *_ = delegate.resolveHostName.call_args.args
+    assert (host, port) == ("docs.example.test", 443)
+    for address in answers:
+      guarded_receiver.addressResolved(address)
+    receiver.addressResolved.assert_not_called()
+    guarded_receiver.resolutionComplete()
+
+    assert [call.args[0] for call in receiver.addressResolved.call_args_list] == ([] if include_non_public else answers)
+    receiver.resolutionComplete.assert_called_once_with()
+
+  def test_scoped_crawl_limits_scheduled_pages(self):
+    from scrapy.http import HtmlResponse
+    from unittest.mock import patch
+
+    spider = self._make_worker_spider(start_url="https://docs.example.com/docs/")
+    spider.restrict_to_url_scope = True
+    spider.max_pages = 2
+    spider._extract_links = Mock(return_value=[
+      "https://docs.example.com/docs/first",
+      "https://docs.example.com/docs/second",
+    ])
+    response = HtmlResponse(spider.start_url, body=b"<html><p>Example documentation.</p></html>")
+
+    with patch("ingestors.webloader.loader.scrapy_worker.is_publicly_routable_url", return_value=(True, "")):
+      assert [request.url for request in spider.parse_page(response)] == ["https://docs.example.com/docs/first"]
+
+  def test_build_spider_settings_registers_ssrf_middleware(self) -> None:
+    """Scrapy settings should install the SSRF middleware for all downloads."""
     settings = build_spider_settings(
       CrawlRequest(
         job_id="test-job",
         url="https://docs.example.com",
         datasource_id="test-ds",
         crawl_mode="single",
+        restrict_to_url_scope=True,
       )
     )
 
     assert settings["DOWNLOADER_MIDDLEWARES"]["ingestors.webloader.loader.scrapy_worker.SSRFProtectionMiddleware"] == 543
+    assert settings["HTTPPROXY_ENABLED"] is False
+    assert settings["DOWNLOAD_VERIFY_CERTIFICATES"] is True
+
+  def test_scoped_https_handler_rejects_an_invalid_certificate(self) -> None:
+    request = CrawlRequest(
+      job_id="test-job",
+      url="https://docs.example.test",
+      datasource_id="test-ds",
+      crawl_mode="single",
+      restrict_to_url_scope=True,
+    )
+    settings = Settings(build_spider_settings(request))
+    handler_class = load_object(settings.getwithbase("DOWNLOAD_HANDLERS")["https"])
+    handler = handler_class(Crawler(WorkerSpider, settings))
+    client_options = handler._contextFactory.creatorForNetloc(b"docs.example.test", 443)
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "other.example.test")])
+    now = datetime.now(UTC)
+    certificate = (
+      x509.CertificateBuilder()
+      .subject_name(name)
+      .issuer_name(name)
+      .public_key(key.public_key())
+      .serial_number(x509.random_serial_number())
+      .not_valid_before(now - timedelta(minutes=1))
+      .not_valid_after(now + timedelta(minutes=1))
+      .add_extension(x509.SubjectAlternativeName([x509.DNSName("other.example.test")]), critical=False)
+      .sign(key, hashes.SHA256())
+    )
+    server_options = CertificateOptions(privateKey=key, certificate=certificate)
+    protocol_factory = Factory.forProtocol(Protocol)
+    clock = Clock()
+    client_factory = TLSMemoryBIOFactory(client_options, isClient=True, wrappedFactory=protocol_factory, clock=clock)
+    server_factory = TLSMemoryBIOFactory(server_options, isClient=False, wrappedFactory=protocol_factory, clock=clock)
+    client, server, pump = connectedServerAndClient(
+      lambda: server_factory.buildProtocol(None),
+      lambda: client_factory.buildProtocol(None),
+      greet=False,
+      clock=clock,
+    )
+    receiver = client.wrappedProtocol
+    receiver.dataReceived = Mock()
+    receiver.connectionLost = Mock()
+    pump.flush()
+    server.write(b"example response")
+    clock.advance(0)
+    pump.flush()
+
+    receiver.dataReceived.assert_not_called()
+    receiver.connectionLost.assert_called_once()
+    assert receiver.connectionLost.call_args.args[0].check(VerificationError, TLSError)
+
+  def test_scoped_crawl_restores_the_resolver_after_crawler_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    from twisted.internet.defer import Deferred
+    from ingestors.webloader.loader import scrapy_worker
+    from ingestors.webloader.loader.worker_types import CrawlRequest
+
+    previous = scrapy_worker.reactor.nameResolver
+    finished = Deferred()
+    runner = Mock(crawl=Mock(return_value=finished))
+    monkeypatch.setattr(scrapy_worker, "CrawlerRunner", Mock(return_value=runner))
+    request = CrawlRequest(job_id="test-job", url="https://docs.example.test", datasource_id="test-ds",
+                           crawl_mode="single", restrict_to_url_scope=True)
+    try:
+      result = scrapy_worker.run_crawl(request, Mock(), {})
+      resolver = scrapy_worker.reactor.nameResolver
+      assert isinstance(resolver, scrapy_worker.PublicCrawlResolver)
+      assert resolver.resolver is previous
+      failure = RuntimeError("Example crawler error")
+      errors = []
+      result.addErrback(lambda error: errors.append(error.value))
+      finished.errback(failure)
+      assert errors == [failure]
+      assert scrapy_worker.reactor.nameResolver is previous
+    finally:
+      scrapy_worker.reactor.installNameResolver(previous)
 
 
 # ============================================================================

@@ -1,7 +1,3 @@
-// assisted-by Claude Claude-opus-4-7
-//
-// One-shot migration for spec 2026-05-26-canonical-team-membership.
-//
 // Walks `db.teams` and for every team document that still carries the
 // legacy `members[]` embedded array, makes sure each row is represented
 // by an active `team_membership_sources` document, then $unsets the

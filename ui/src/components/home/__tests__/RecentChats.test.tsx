@@ -115,13 +115,9 @@ describe('RecentChats', () => {
     await waitFor(() => expect(mockGetConversations).toHaveBeenCalled())
   })
 
-  it('renders data-testid', () => {
+  it('links to a new chat from Recent Chats', () => {
     render(<RecentChats />)
     expect(screen.getByTestId('recent-chats')).toBeInTheDocument()
-  })
-
-  it('renders the "New Chat" link', () => {
-    render(<RecentChats />)
     expect(screen.getByTestId('new-chat-link')).toBeInTheDocument()
     expect(screen.getByTestId('new-chat-link')).toHaveAttribute('href', '/chat')
   })
@@ -142,14 +138,10 @@ describe('RecentChats', () => {
   })
 
   describe('empty state', () => {
-    it('shows empty state message when no conversations', async () => {
+    it('invites the user to start a chat when no conversations exist', async () => {
       render(<RecentChats />)
       expect(await screen.findByTestId('recent-chats-empty')).toBeInTheDocument()
       expect(screen.getByText('No conversations yet')).toBeInTheDocument()
-    })
-
-    it('has a "Start a new chat" link in empty state', async () => {
-      render(<RecentChats />)
       expect(await screen.findByText('Start a new chat')).toBeInTheDocument()
     })
   })

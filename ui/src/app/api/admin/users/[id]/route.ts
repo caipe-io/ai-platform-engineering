@@ -38,7 +38,6 @@ function slackLinkStatus(attrs: Record<string, string[]>): "linked" | "unlinked"
 }
 
 async function readSubjectTuples(subject: string): Promise<OpenFgaTupleKey[]> {
-  // assisted-by Codex Codex-sonnet-4-6
   // OpenFGA read filters cannot be user-only, so delete cleanup scans pages.
   const tuples: OpenFgaTupleKey[] = [];
   let continuationToken: string | undefined;

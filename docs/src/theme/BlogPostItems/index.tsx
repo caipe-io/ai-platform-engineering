@@ -15,7 +15,7 @@ export default function ReleaseListItems(props: Props) {
       {pathname.replace(/\/$/, '') === releasePath && (
         <header className="margin-bottom--lg">
           <Heading as="h1">Releases</Heading>
-          <LastEdited date="2026-12-10" />
+          <LastEdited date="2026-12-17" />
         </header>
       )}
       <BlogPostItems {...props} />

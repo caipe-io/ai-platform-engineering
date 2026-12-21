@@ -1,10 +1,6 @@
 /**
- * `source_id` formulas for RAG ingestion sources (spec
- * 2026-07-21-rag-source-config-db). Each formula is a TS port of the
- * matching Python ingestor's `datasource_id` derivation, so a source
- * created here lands on the same id the ingestor will compute in PR3 — see
- * docs/docs/specs/2026-07-21-rag-source-config-db/data-model.md for the
- * source-of-truth table.
+ * Keep each `source_id` aligned with the Python ingestor’s `datasource_id`
+ * so status and access grants resolve to the same source.
  *
  * `jira_project` is a deliberate deviation: the real ingestor
  * (`ingestors/src/ingestors/jira/ingestor.py`) slugifies the mutable

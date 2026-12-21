@@ -16,9 +16,8 @@
  *    activated by `make test-rbac-up` (see Makefile E2E_COMPOSE_ENV).
  *  - Port band: caipe-ui MUST stay on host :3000 (Keycloak's caipe-ui
  *    client only allow-lists http://localhost:3000/* as a redirect URI,
- *    see deploy/keycloak/realm-config.json). Mongo and test stubs move
- *    to the 28xxx band (28017, 28000) to avoid collisions with a
- *    host-side Mongo on 27017 and an in-stack service that publishes 8010.
+ *    see deploy/keycloak/realm-config.json). Mongo uses 28017 to avoid
+ *    collisions with a host-side Mongo on 27017.
  *  - Each persona is a Playwright "project" — Playwright runs the same
  *    spec set once per project, mints a real Keycloak token via the
  *    fixture in `tests/rbac/fixtures/keycloak.ts`, and stores it in the
@@ -33,8 +32,8 @@
  *
  *   E2E_UI_URL          default http://localhost:3000   (IdP-pinned; not remapped)
  *   E2E_KC_URL          default http://localhost:7080   (dev publishes this; not remapped)
- *   E2E_KC_REALM        default cnoe
- *   E2E_AUDIT_API       default http://localhost:28000/_test/audit (audit stub)
+ *   E2E_KC_REALM        default caipe
+ *   SLACK_WORKSPACE_ALIAS from the UI container in `make test-rbac-e2e`
  *
  * Artifacts
  * ---------
@@ -59,6 +58,8 @@ const RETRIES = process.env.CI ? 1 : 0;
 export default defineConfig({
   testDir: ".",
   testMatch: /.*\.spec\.ts$/,
+  // Creates the persona users in Keycloak; init-idp.sh no longer seeds them.
+  globalSetup: "./global-setup.ts",
   outputDir: "test-results",
   timeout: TEST_TIMEOUT_MS,
   retries: RETRIES,
@@ -83,6 +84,7 @@ export default defineConfig({
   // One project per persona. The persona fixture
   // (tests/rbac/fixtures/keycloak.ts) is idempotent and cached, so the
   // same token can be reused across the spec set.
+  // Only the admin project provisions shared fixtures and reads the common JUnit reports.
   projects: [
     {
       name: "alice_admin",
@@ -91,21 +93,25 @@ export default defineConfig({
     },
     {
       name: "bob_chat_user",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "bob_chat_user" },
     },
     {
       name: "carol_kb_ingestor",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "carol_kb_ingestor" },
     },
     {
       name: "dave_no_role",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "dave_no_role" },
     },
     {
       name: "eve_dynamic_agent_user",
+      grepInvert: /@admin-only|@once/,
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] } },
       metadata: { persona: "eve_dynamic_agent_user" },
     },

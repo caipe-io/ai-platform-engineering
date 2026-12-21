@@ -1,6 +1,7 @@
 "use client";
 
 import { HelpCircle } from "lucide-react";
+import Link from "next/link";
 import { useEffect,useState } from "react";
 
 import { PromptEditorWorkbench,type PromptSuggestRequest } from "@/components/prompt/PromptEditorWorkbench";
@@ -26,6 +27,7 @@ draftToRoute,
 emptyRouteDraft,
 routeDraftErrorMap,
 routeToDraft,
+setRouteServiceAccount,
 type ListenMode,
 type RouteDraft,
 type RouteEscalationDraft,
@@ -362,11 +364,18 @@ function SlackRouteEditorDialog({
   const { toast } = useToast();
   const [routeDraft, setRouteDraft] = useState<RouteDraft>(emptyRouteDraft());
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [confirmClearInstructions, setConfirmClearInstructions] = useState(false);
+  const [instructionsCleared, setInstructionsCleared] = useState(false);
   const selectedAgent = dynamicAgents.find((agent) => agent._id === routeDraft.agentId);
   const validationErrors = routeDraftErrorMap(routeDraft);
   const visibleErrors = submitAttempted ? validationErrors : {};
   const hasErrors = Object.keys(validationErrors).length > 0;
   const formDisabled = disabled || !selectedCanManage;
+  const savedInstructions = !instructionsCleared && editingRoute?.agent_id === routeDraft.agentId
+    ? editingRoute.channel_instructions
+    : undefined;
+  const changesServiceAccount = routeDraft.executionMode === "obo_user" ||
+    routeDraft.executionServiceAccountSub !== editingRoute?.execution_identity?.service_account_sub;
   // One route per agent per channel (the route store upserts on agent_id), so
   // hide agents that already have a route. The agent being edited stays in the
   // list so it shows as selected and can be swapped for any free agent.
@@ -381,6 +390,8 @@ function SlackRouteEditorDialog({
     if (open) {
       setRouteDraft(editingRoute ? routeToDraft(editingRoute) : emptyRouteDraft());
       setSubmitAttempted(false);
+      setConfirmClearInstructions(false);
+      setInstructionsCleared(false);
     }
   }, [editingRoute, open]);
 
@@ -412,6 +423,36 @@ function SlackRouteEditorDialog({
     }
   };
 
+  const clearInstructions = async () => {
+    if (!selected || !editingRoute?.suggestion_revision || !savedInstructions) return;
+    setLoading(true);
+    try {
+      const res = await fetch(routesFor(selected.workspace_id, selected.item_id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agent_id: editingRoute.agent_id,
+          suggestion_revision: editingRoute.suggestion_revision,
+          clear_channel_instructions: true,
+        }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(payload?.error || "Failed to remove channel instructions");
+      }
+      setInstructionsCleared(true);
+      setConfirmClearInstructions(false);
+      await onSaved(routes.map((route) => route.agent_id === editingRoute.agent_id
+        ? { ...route, channel_instructions: undefined }
+        : route));
+      toast("Channel instructions removed.", "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Failed to remove channel instructions", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="grid h-[85vh] max-h-[720px] max-w-5xl grid-rows-[auto_minmax(0,1fr)] overflow-visible">
@@ -436,7 +477,16 @@ function SlackRouteEditorDialog({
                   id="connector-route-agent-id"
                   ariaLabel="Dynamic Agent"
                   value={routeDraft.agentId}
-                  onChange={(value) => setRouteDraft((prev) => ({ ...prev, agentId: value }))}
+                  onChange={(value) => {
+                    setConfirmClearInstructions(false);
+                    setRouteDraft((prev) => ({
+                      ...prev,
+                      agentId: value,
+                      feedbackSuggestions: value === editingRoute?.agent_id &&
+                        prev.executionServiceAccountSub === editingRoute.execution_identity?.service_account_sub &&
+                        editingRoute.feedback_suggestions === true,
+                    }));
+                  }}
                   disabled={formDisabled || agentOptions.length === 0}
                   placeholder={dynamicAgents.length === 0 ? "No enabled Dynamic Agents found" : agentOptions.length === 0 ? "All Dynamic Agents already added" : "Select Dynamic Agent"}
                   options={agentOptions}
@@ -452,23 +502,53 @@ function SlackRouteEditorDialog({
                   setRouteDraft((prev) => ({
                     ...prev,
                     executionMode: mode,
-                    // Clear SA fields when switching back to user mode
                     ...(mode === "obo_user"
-                      ? { executionServiceAccountSub: "", executionServiceAccountName: "" }
+                      ? { executionServiceAccountSub: "", executionServiceAccountName: "", feedbackSuggestions: false }
                       : {}),
                   }))
                 }
                 onServiceAccountChange={(sub, name) =>
-                  setRouteDraft((prev) => ({
-                    ...prev,
-                    executionServiceAccountSub: sub,
-                    executionServiceAccountName: name,
-                  }))
+                  setRouteDraft((prev) => setRouteServiceAccount(prev, sub, name))
                 }
                 teamSlug={selected?.team_slug}
                 disabled={formDisabled}
                 error={visibleErrors.executionServiceAccountSub}
               />
+              {routeDraft.executionMode === "service_account" && (
+                <div className="space-y-1">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      aria-describedby="slack-feedback-suggestions-description"
+                      checked={routeDraft.feedbackSuggestions}
+                      disabled={formDisabled || loading}
+                      onChange={(event) => setRouteDraft((prev) => ({ ...prev, feedbackSuggestions: event.target.checked }))}
+                    />
+                    Draft suggestions from written Slack corrections
+                  </label>
+                  <p id="slack-feedback-suggestions-description" className="text-xs text-muted-foreground">
+                    Written corrections automatically draft changes and notify the agent&apos;s owners. An owner can approve an instruction for this Slack channel and agent.
+                  </p>
+                </div>
+              )}
+              {savedInstructions && (
+                <div className="space-y-2">
+                  <h4 className="text-sm font-medium">Approved channel instructions</h4>
+                  <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">{savedInstructions}</p>
+                  {changesServiceAccount && (
+                    <p className="text-xs text-muted-foreground">Saving a different execution identity removes these channel instructions.</p>
+                  )}
+                  {confirmClearInstructions ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-muted-foreground">Remove all approved instructions for this route?</p>
+                      <Button type="button" variant="destructive" size="sm" disabled={formDisabled || loading} onClick={() => void clearInstructions()}>Remove all</Button>
+                      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => setConfirmClearInstructions(false)}>Cancel</Button>
+                    </div>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" disabled={formDisabled || loading || !editingRoute?.suggestion_revision} onClick={() => setConfirmClearInstructions(true)}>Remove channel instructions</Button>
+                  )}
+                </div>
+              )}
             </div>
           </section>
           <div className="border-t" />
@@ -645,6 +725,11 @@ export function SlackConfiguredChannelDetail({
                   <div className="mt-1 text-xs text-muted-foreground">Users: {route.users?.listen ?? "mention"}{route.bots ? ` · Bots: ${route.bots.listen ?? "message"}` : ""}{route.escalation ? " · Escalation enabled" : ""}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {route.execution_identity?.mode === "service_account" && (route.feedback_suggestions || route.channel_instructions) && (
+                    <Button asChild variant="ghost" size="sm">
+                      <Link href={`/dynamic-agents/suggestions?agentId=${encodeURIComponent(route.agent_id)}`}>Review suggestions</Link>
+                    </Button>
+                  )}
                   <Button type="button" variant="outline" size="sm" onClick={() => { setEditingRoute(route); setEditorOpen(true); }} disabled={disabled || !selectedCanManage || loading} aria-label={`Edit agent:${route.agent_id}`}>Edit</Button>
                   <Button type="button" variant="destructive" size="sm" onClick={() => setRoutePendingDelete(route)} disabled={disabled || !selectedCanManage || loading} aria-label={`Delete agent:${route.agent_id}`}>Delete</Button>
                 </div>

@@ -22,7 +22,6 @@ export class ServiceReader implements AuditReader {
         : undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     if (controller && opts.timeoutMs) {
-      // assisted-by Codex Codex-sonnet-4-6
       timeout = setTimeout(() => controller.abort(), opts.timeoutMs);
       if (timeout.unref) timeout.unref();
     }

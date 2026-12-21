@@ -19,7 +19,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# assisted-by Codex Codex-sonnet-4-6
 _SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 

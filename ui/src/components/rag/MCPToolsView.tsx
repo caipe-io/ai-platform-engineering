@@ -670,7 +670,7 @@ function ToolFormDialog({ open, onClose, onSave, initial, isEdit }: ToolFormDial
             />
           </div>
 
-          {/* Ownership & sharing (spec 2026-06-03, US6). Owner team is set at
+          {/* Ownership & sharing. Owner team is set at
               create and fixed on edit; sharing grants other teams can_call. */}
           <TeamOwnershipFields
             ownerTeamSlug={ownerTeamSlug}

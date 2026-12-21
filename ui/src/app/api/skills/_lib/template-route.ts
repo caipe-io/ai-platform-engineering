@@ -1,20 +1,7 @@
 /**
- * Shared GET handler factory for skill-template routes.
- *
- * Background: `/api/skills/live-skills` and `/api/skills/update-skills` both
- * serve a per-agent rendered slash-command template. Their shape, query
- * params, response, and validation logic are identical — only the source
- * template file (and its env-var overrides) differ. This module factors
- * out the duplicated 350-line route into a configurable handler.
- *
- * Routes that use it stay tiny: import {@link makeTemplateRouteHandler},
- * pass a {@link TemplateRouteConfig}, and re-export the result as `GET`.
- *
- * History: this handler used to negotiate a `commands`-vs-`skills` layout
- * and four per-agent file formats. After the skills-only overhaul (see
- * docs/docs/specs/2026-05-04-skills-only-overhaul/) every agent receives
- * the same canonical SKILL.md, and the `layout` query param is silently
- * ignored for backward compatibility with copy-pasted one-liners.
+ * Live and update skills share validation and rendering. Only the source
+ * template and environment overrides differ. All agents receive `SKILL.md`.
+ * Ignore the legacy `layout` parameter so existing install commands keep working.
  */
 
 import fs from "fs";
@@ -201,9 +188,6 @@ export function makeTemplateRouteHandler(
     const url = new URL(request.url);
     const { agent, fallback } = selectAgent(url.searchParams.get("agent"));
     const requestedScope = selectScope(url.searchParams.get("scope"));
-    // `layout=` is intentionally accepted (and ignored) for backward
-    // compatibility with copy-pasted one-liners from before the
-    // skills-only overhaul. See spec FR-007.
 
     const commandName = sanitizeCommandName(
       url.searchParams.get("command_name"),

@@ -7,6 +7,7 @@ under the same datasource_id, preserving other datasource settings.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock
 
 import pytest
@@ -76,7 +77,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch):
     ms.get_datasource_info.return_value = _datasource()
     ing = AsyncMock()
     vdb = AsyncMock()
-    storage = AsyncMock()
+    storage = AsyncMock(admit_writer=lambda: nullcontext(True))
     storage.acquire_datasource.return_value = {"_id": "primary-ds", "token": "test-claim"}
     monkeypatch.setattr(restapi, "jobmanager", jm, raising=False)
     monkeypatch.setattr(restapi, "metadata_storage", ms, raising=False)

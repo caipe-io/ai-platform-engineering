@@ -1,17 +1,6 @@
 /**
  * @jest-environment node
  */
-// assisted-by cursor (composer-2-fast)
-//
-// Pins the integration between `userCanModifyAgentSkill` and the
-// built-in mutation lock. The visibility helper is the single
-// authorisation funnel for the file routes (and now for the configs
-// PUT/DELETE handlers via inline checks); it must consult the lock
-// for `is_system: true` rows or the lock leaks through every other
-// surface.
-
-// Mongo isn't exercised by this unit test, but the helper module
-// imports it transitively, so stub it out before requiring.
 jest.mock("@/lib/mongodb", () => ({
   getCollection: jest.fn(),
 }));
@@ -51,13 +40,10 @@ describe("userCanModifyAgentSkill — built-in lock integration", () => {
     }
   });
 
-  it("locks built-ins by default for any user (incl. owner)", async () => {
+  it("locks built-ins by default", async () => {
     delete process.env.ALLOW_BUILTIN_SKILL_MUTATION;
     const { userCanModifyAgentSkill } = await reload();
     const skill = baseSkill({ is_system: true, owner_id: "system" });
-    expect(
-      userCanModifyAgentSkill(skill),
-    ).toBe(false);
     expect(
       userCanModifyAgentSkill(skill),
     ).toBe(false);
@@ -72,24 +58,7 @@ describe("userCanModifyAgentSkill — built-in lock integration", () => {
     ).toBe(true);
   });
 
-  it("never blocks the owner of a non-system row, regardless of env", async () => {
-    delete process.env.ALLOW_BUILTIN_SKILL_MUTATION;
-    const { userCanModifyAgentSkill } = await reload();
-    const skill = baseSkill({ is_system: false, owner_id: "alice@example.com" });
-    expect(
-      userCanModifyAgentSkill(skill),
-    ).toBe(true);
-  });
-
-  // After 098-enterprise-rbac (commit 6cc3e7324) per-user ownership of
-  // non-system rows is enforced by OpenFGA at the route layer
-  // (`requireResourcePermission(... type: 'skill', action: 'write')`),
-  // not by this helper. `userCanModifyAgentSkill` now only guards the
-  // built-in `is_system: true` rows — any other user-owned skill returns
-  // `true` here and the gate decides ownership upstream. This test pins
-  // that new contract so a future drift back to in-helper ownership
-  // doesn't go unnoticed.
-  it("delegates non-system ownership checks to the upstream OpenFGA gate", async () => {
+  it("leaves user skills editable when built-ins are locked", async () => {
     delete process.env.ALLOW_BUILTIN_SKILL_MUTATION;
     const { userCanModifyAgentSkill } = await reload();
     const skill = baseSkill({ is_system: false, owner_id: "alice@example.com" });

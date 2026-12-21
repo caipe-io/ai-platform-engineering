@@ -233,7 +233,7 @@ Native app chat panels may pass `showAgentHeader: false` when their own toolbar 
 
 Native panels can supply `feedbackPrompt` (`message`, `actionLabel`, optional `trailingText`) to replace the default disclaimer with an inline action opening the existing host feedback form. This respects `reportProblemEnabled`; when reporting is disabled, the standard disclaimer remains. The audit logging notice is shown by default; native panels can use `showAuditNotice: false` to omit that footer text without changing audit logging.
 
-Chat feedback offers an unchecked option to attach the latest question and response. It captures a snapshot when the form opens, limits each message to 6,000 characters with a truncation marker, and excludes tools and attachments. The reporter can edit the preview before submission; unchecking omits the excerpt from the request. Consent resets when the form closes.
+The standalone report form offers an unchecked option to attach the latest question and response. It captures a snapshot when the form opens, limits each message to 6,000 characters with a truncation marker, and excludes tools and attachments. The reporter can edit the preview before submission; unchecking omits the excerpt from the request. Consent resets when the form closes.
 
 ### Browser chat authentication
 
@@ -370,19 +370,19 @@ agent flow. A failed app submission is shown to the reporter and never silently
 rerouted to that platform flow. No app SDK or provider dependency is added.
 MCP provider registration and notification integration are tracked in #3151.
 
-Clicking **thumbs down opens Provide Feedback directly** when
-`REPORT_PROBLEM_ENABLED` is enabled, including installations whose app handles
-reports without a global ticket provider. There is no intermediate reason dialog.
-The form requires a short title and reproduction steps (Bug), or a goal
-(Enhancement), and includes a Feature category, expected/actual results and an
-optional related link. Closing it records nothing. Explicit submission records
-the negative response feedback with the selected issue type and report details,
-then creates the report. Closing and reopening a failed report reuses the pending or saved rating. The first successful rating retains its original details; each ticket attempt uses the current report details.
-Requests include `title`, `issueType`, `feature`, labeled `sections` and
-`relatedUrl`, plus a plain-text `description` for existing handlers. App forms
-retain their own feature lists. The page URL retains its query parameters and
-fragment, and chat excerpts remain opt-in. Positive ratings and installations
-with reporting disabled retain the lightweight response-feedback dialog.
+Standalone product reports default to off. Set `REPORT_PROBLEM_ENABLED=true`
+after configuring a platform or app destination. This also enables **Report a
+Problem** in the user menu. To add **Provide Feedback** in the header, also set
+`PROVIDE_FEEDBACK_ENABLED=true`. The report form collects a title, feature and
+reproduction steps or goal. It can include an editable chat excerpt by consent.
+
+**Thumbs down** on an answer always opens one short form. A reason records a
+rating. A written correction on an eligible MongoDB-backed chat automatically
+queues a private suggestion for the agent owner. The feedback endpoint verifies
+the signed-in reader, conversation and persisted assistant message. It takes
+the agent ID from the conversation. Local-only chats support ratings.
+Neither reporting flag affects this flow. See [chat feedback and owner
+review](../docs/docs/features/report-feedback.md#correct-an-answer).
 
 ### Feedback feature categories
 

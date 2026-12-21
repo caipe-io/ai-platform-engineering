@@ -107,6 +107,21 @@ need the concrete OpenFGA `data_source:<id>#can_ingest` or
 `#can_manage` decision for datasource operations such as re-ingest; session
 `role=admin` is not a bypass.
 
+### RAG maintenance
+
+Open **Knowledge Bases → Ingest → Ingestors** on a live MongoDB deployment.
+Users with ordinary ingest access can still view their ingestors. Only super
+administrators see **Pause and drain RAG** and **Resume RAG writes**. Both
+actions require confirmation. A resume applies only to the displayed pause.
+
+The UI route `/api/admin/rag/maintenance` requires a signed-in human OIDC
+session with `role=admin` and `admin_ui#admin` access. It forwards the user's
+access token to `/v1/admin/maintenance`. For both status and actions, RAG
+requires a human identity and checks **both** `organization:<org>#can_manage`
+and `team:super-admins#admin` in OpenFGA. Direct calls enforce the same
+two grants. Service accounts and the local unsafe bypass cannot authorize
+maintenance. If OpenFGA is unavailable, the operation fails closed.
+
 ### Local Dev Auth Provider
 
 For local development without Keycloak/SSO, the Web UI uses a dedicated dev auth
