@@ -18,7 +18,6 @@ import sys
 
 import httpx
 
-# assisted-by Codex Codex-sonnet-4-6
 
 
 def get_token(issuer: str, client_id: str, client_secret: str) -> str:

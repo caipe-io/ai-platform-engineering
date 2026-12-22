@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { setPendingFirstMessage } from "@/lib/pending-first-message";
 import type { StreamCallbacks } from "@/lib/streaming/callbacks";
 import { apiClient, APIClientError } from "@/lib/api-client";
 import type { useChatStore } from "@/store/chat-store";
@@ -22,6 +23,8 @@ const mockChatState = {
   isConversationStreaming: () => mockStreaming,
   streamingConversations: new Map(),
   consumePendingMessage: () => null,
+  truncateConversationFromMessage: jest.fn(() => { mockConversation.messages = []; }),
+  clearConversationInputRequired: jest.fn(),
   addMessage: jest.fn((_conversationId: string, value: Omit<ChatMessage, "id" | "timestamp">, turnId?: string) => {
     const id = `new-message-${mockConversation.messages.length}`;
     mockConversation.messages.push(message(id, value.role as "user" | "assistant", value.content, { ...value, turnId }));
@@ -500,6 +503,7 @@ describe("durable turn admission", () => {
     expect(pending).toMatchObject({ isFinal: true, turnStatus: "cancelled" });
     expect(mockChatState.streamingConversations.get("chat-1")).toBe(newer);
     expect(mockChatState.setConversationStreaming).not.toHaveBeenCalledWith("chat-1", null);
+    expect(mockChatState.saveMessagesToServer).toHaveBeenLastCalledWith("chat-1", { assistantMessageId: pending.id });
   });
 
   it("does not dispatch while its registration is marked stopping", async () => {
@@ -764,6 +768,276 @@ describe("retry is unavailable when it would be unsafe", () => {
     render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
     expectNoRetry();
   });
+});
+
+it("enforces the app policy for picker, paste, drop and file-only submission", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: true, json: async () => url === path ? { maxFiles: 1, formats: [
+      { extensions: ["pdf"], mimeType: "application/pdf", maxBytes: 10 },
+    ] } : { data: [] },
+  } as Response));
+  try {
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    const picker = container.querySelector('input[type="file"]')!;
+    await waitFor(() => expect(picker).toHaveAttribute("accept", ".pdf"));
+    expect(picker).not.toHaveAttribute("multiple");
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.paste(composer, { clipboardData: { files: [new File(["x"], "invalid.png")] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("supported file"), "error", 6000));
+    fireEvent.drop(composer, { dataTransfer: { files: [new File(["12345678901"], "large.pdf")] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("10 B"), "error", 6000));
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [new File(["%PDF-"], "sample.pdf")] } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Summarize the attached file.",
+      files: [{ name: "sample.pdf", mime_type: "application/pdf", data: "JVBERi0=" }] }));
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("shows an attachment rejection as plain text and removes retries from both bubbles", async () => {
+  setConversation([]);
+  const { StreamError } = jest.requireActual("@/lib/streaming/stream-error");
+  mockStreamMessage.mockRejectedValueOnce(new StreamError("Select an unlocked file.", 422, "INVALID_ATTACHMENT"));
+  const { container, rerender } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["%PDF-"], "example.pdf", { type: "application/pdf" })] },
+  });
+  const composer = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(composer, { target: { value: "Summarize" } });
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(mockConversation.messages.at(-1)).toMatchObject({ error: "ATTACHMENT_REJECTED", isFinal: true }));
+  rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Select an unlocked file.");
+  expect(screen.queryByText("Response was interrupted")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry|Regenerate response/ })).toBeNull();
+});
+
+it("leaves text available when attachment discovery fails", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false } as Response);
+  try {
+    render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    expect(await screen.findByText(/File support is unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeDisabled();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Text only" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Text only" }));
+  } finally { fetchMock.mockRestore(); }
+});
+
+it.each([
+  ["slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "", "PK\x03\x04slides"],
+  ["example.json", "application/json", "application/json", '{"value":42}'],
+  ["config.yml", "application/yaml", "application/x-yaml", "enabled: true"],
+])("sends advertised %s through the full chat with its original bytes", async (name, mime, browserType, content) => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const extension = name.split(".").pop()!;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: true, json: async () => url === path ? { maxFiles: 1, formats: [
+      { extensions: [extension], mimeType: mime, maxBytes: 64 },
+    ] } : { data: [] },
+  } as Response));
+  try {
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    const picker = container.querySelector('input[type="file"]')!;
+    await waitFor(() => expect(picker).toHaveAttribute("accept", "." + extension));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Find the marker" } });
+    fireEvent.change(picker, { target: { files: [new File([content], name, { type: "image/png" })] } });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("does not match"), "error", 6000));
+    expect(composer).toHaveValue("Find the marker");
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [new File([content], name, { type: browserType })] } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      message: "Find the marker", files: [{ name, mime_type: mime, data: btoa(content) }],
+    }));
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("retains the Home handoff on discovery failure and rechecks the draft after recovery", async () => {
+  const path = "/api/agentic-apps/runtime/example/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let ready = false;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && ready, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["md"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "", [{ name: "draft.md", data: "YWJj", mime_type: "text/markdown" }]);
+    const { container } = render(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    expect(await screen.findByText("draft.md")).toBeInTheDocument();
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    ready = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry file support" }));
+    await waitFor(() => expect(container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".md"));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      files: [{ name: "draft.md", data: "YWJj", mime_type: "text/plain" }],
+    }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("does not classify ordinary interrupted text as a permanent rejection", () => {
+  setConversation([
+    message("u", "user", "read", { turnId: "t" }),
+    message("a", "assistant", "Attachment rejected. Here is an example.", { turnId: "t", isFinal: true, turnStatus: "interrupted" }),
+  ]);
+  render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+  expect(screen.getByRole("button", { name: "Retry this prompt" })).toBeInTheDocument();
+});
+
+it("holds the Home handoff until the current response has finished", async () => {
+  const path = "/api/agentic-apps/runtime/handoff/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "Home question", [mockAttachment]);
+    mockStreaming = true;
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const view = render(panel);
+    await waitFor(() => expect(view.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    mockStreaming = false;
+    view.rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    await waitFor(() => expect(lastRequest()).toMatchObject({
+      message: "Home question", files: [expect.objectContaining({ data: mockAttachment.data })],
+    }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it.each([503, 403])("only reuses known limits for saved turns during a transient policy outage (%i)", async status => {
+  const path = "/api/agentic-apps/runtime/replay" + status + "/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let outage = false;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && !outage, status: outage ? status : 200, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setConversation([message("u1", "user", "read this", { attachments: [mockAttachment] }), message("a1", "assistant", "answer")]);
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const first = render(panel);
+    await waitFor(() => expect(first.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    first.unmount();
+    outage = true;
+    render(panel);
+    await screen.findByRole("button", { name: "Retry file support" });
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry this prompt" }));
+    if (status === 503) {
+      await waitFor(() => expect(lastRequest()).toMatchObject({ files: [expect.objectContaining({ data: mockAttachment.data })] }));
+    } else {
+      expect(mockToast).toHaveBeenCalledWith(expect.stringContaining("unavailable"), "error");
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+    }
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("restores the edited prompt and file when limits expire during rewind", async () => {
+  const path = "/api/agentic-apps/runtime/rewind/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  let outage = false;
+  const now = Date.now();
+  const clock = jest.spyOn(Date, "now").mockReturnValue(now);
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path && !outage, status: outage ? 503 : 200, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setConversation([message("u1", "user", "original", { attachments: [mockAttachment] }), message("a1", "assistant", "answer")]);
+    const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const first = render(panel);
+    await waitFor(() => expect(first.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    first.unmount();
+    outage = true;
+    mockRewind.mockImplementationOnce(async () => {
+      clock.mockReturnValue(now + 301_000);
+      return {} as never;
+    });
+    render(panel);
+    await screen.findByRole("button", { name: "Retry file support" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), { target: { value: "replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rewind and send" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("replacement"));
+    expect(screen.getByText("example.txt")).toBeInTheDocument();
+    expect(mockRewind).toHaveBeenCalledTimes(1);
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); fetchMock.mockRestore(); }
+});
+
+it("serializes Home and queued turns when discovery finishes during a stream", async () => {
+  const path = "/api/agentic-apps/runtime/serial/api/chat";
+  const agent = { presentation: { attachmentPolicyPath: path } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+    ok: url === path, json: async () => ({ maxFiles: 1, formats: [
+      { extensions: ["txt"], mimeType: "text/plain", maxBytes: 10 },
+    ] }),
+  } as Response));
+  try {
+    setPendingFirstMessage("chat-1", "From Home", [mockAttachment]);
+    mockStreaming = true;
+    const panel = () => <ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />;
+    const view = render(panel());
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Queued later" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    await waitFor(() => expect(view.container.querySelector('input[type="file"]')).toHaveAttribute("accept", ".txt"));
+    mockStreaming = false;
+    view.rerender(panel());
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalled());
+    expect(mockStreamMessage.mock.calls[0][0]).toMatchObject({ message: "From Home" });
+    expect(mockConversation.messages.filter(item => item.role === "user" && item.content === "From Home")).toHaveLength(1);
+    // This mock store does not notify React. Replay the two updates emitted by
+    // the real store when Home registers its stream and the stream completes.
+    mockStreaming = true;
+    view.rerender(panel());
+    mockStreaming = false;
+    view.rerender(panel());
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Queued later" }));
+    expect(mockStreamMessage).toHaveBeenCalledTimes(2);
+  } finally { fetchMock.mockRestore(); }
+});
+
+it("keeps a queued file when policy lookup fails and sends the independent text", async () => {
+  const agent = { presentation: { attachmentPolicyPath: "/api/agentic-apps/runtime/example/api/chat" } } as import("@/types/dynamic-agent").DynamicAgentConfig;
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false } as Response);
+  try {
+    mockStreaming = true;
+    const view = render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["%PDF-"], "queued.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.change(composer, { target: { value: "Read my file" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    fireEvent.change(composer, { target: { value: "Independent question" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(composer).toHaveValue(""));
+    mockStreaming = false;
+    view.rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" agent={agent} />);
+    await waitFor(() => expect(lastRequest()).toMatchObject({ message: "Independent question" }));
+    expect(screen.getByText("Read my file")).toBeInTheDocument();
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  } finally { fetchMock.mockRestore(); }
 });
 
 it("shows a configuration action instead of Retry for a rejected admission", () => {

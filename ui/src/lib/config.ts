@@ -66,6 +66,8 @@ export interface Config {
   logoStyle: 'default' | 'white';
   /** Themed inline SVG logo: true for any built-in logo, false never, null (unset) only for the grid logo */
   logoThemed: boolean | null;
+  /** Route prefix where seasonal decorations appear. Empty disables the feature. */
+  seasonalThemePath: string;
   /** Spinner/loading indicator color (CSS color value) */
   spinnerColor: string | null;
   /** Whether to show "Powered by OSS caipe.io" footer */
@@ -121,6 +123,8 @@ export interface Config {
    * Enabled by default. Set FEEDBACK_ENABLED=false to disable.
    */
   feedbackEnabled: boolean;
+  /** Whether the Agents page shows the optional shortcut to the prompt suggestions queue. */
+  agentSuggestionsShortcutEnabled: boolean;
   /**
    * Whether built-in (`is_system: true`) skill rows can be edited /
    * deleted by users via the gallery & API.
@@ -192,15 +196,13 @@ export interface Config {
    */
   agentProtocol: 'custom' | 'agui';
   /**
-   * Whether the "Report a Problem" button is shown in the header and feedback dialog.
-   * Enabled by default. Set REPORT_PROBLEM_ENABLED=false to disable.
-   * When ticketEnabled is also true, reports are routed to the configured ticket provider.
-   * When ticketEnabled is false, the dialog still opens but cannot create tickets.
+   * Enables standalone product reports for the platform and installed apps.
+   * Response ratings and agent corrections work independently.
    */
   reportProblemEnabled: boolean;
   /**
    * Whether the compact "Provide Feedback" shortcut is shown in the app header.
-   * Disabled by default. Set PROVIDE_FEEDBACK_ENABLED=true to enable it.
+   * Requires both REPORT_PROBLEM_ENABLED and PROVIDE_FEEDBACK_ENABLED.
    */
   provideFeedbackEnabled: boolean;
   /** Derived: true if either Jira or GitHub ticket creation is enabled */
@@ -260,6 +262,7 @@ const DEFAULT_CONFIG: Config = {
   gradientTo: DEFAULT_GRADIENT_TO,
   logoStyle: 'default',
   logoThemed: null,
+  seasonalThemePath: '/',
   spinnerColor: null,
   showPoweredBy: true,
   supportEmail: DEFAULT_SUPPORT_EMAIL,
@@ -276,6 +279,7 @@ const DEFAULT_CONFIG: Config = {
   dynamicAgentsEnabled: false,
   setupWizardEnabled: true,
   feedbackEnabled: true,
+  agentSuggestionsShortcutEnabled: false,
   allowBuiltinSkillMutation: false,
   auditLogsEnabled: false,
   actionAuditEnabled: true,
@@ -292,7 +296,7 @@ const DEFAULT_CONFIG: Config = {
   schedulerAdminOnly: false,
   uiDebugLogging: false,
   agentProtocol: 'agui',
-  reportProblemEnabled: true,
+  reportProblemEnabled: false,
   provideFeedbackEnabled: false,
   jiraTicketEnabled: false,
   jiraTicketProject: null,
@@ -350,7 +354,6 @@ function validated(value: string | undefined, allowed: string[], fallback: strin
 }
 
 /**
- * assisted-by Codex Codex-sonnet-4-6
  * Returns the internal server-side URL for the chat runtime.
  *
  * Use this in API routes that proxy or probe the runtime. It resolves to the
@@ -431,8 +434,8 @@ export function getServerConfig(): Config {
   const agentProtocolEnv = env('AGENT_PROTOCOL');
   const agentProtocol: 'custom' | 'agui' = agentProtocolEnv === 'custom' ? 'custom' : 'agui';
 
-  const reportProblemEnabled = env('REPORT_PROBLEM_ENABLED') !== 'false';
-  const provideFeedbackEnabled = env('PROVIDE_FEEDBACK_ENABLED') === 'true';
+  const reportProblemEnabled = env('REPORT_PROBLEM_ENABLED') === 'true';
+  const provideFeedbackEnabled = reportProblemEnabled && env('PROVIDE_FEEDBACK_ENABLED') === 'true';
   const jiraTicketEnabled = env('JIRA_TICKET_ENABLED') === 'true';
   const jiraTicketProject = env('JIRA_TICKET_PROJECT') || null;
   const jiraTicketLabel = env('JIRA_TICKET_LABEL') || 'caipe-reported';
@@ -468,6 +471,7 @@ export function getServerConfig(): Config {
     gradientTo: env('GRADIENT_TO') || DEFAULT_GRADIENT_TO,
     logoStyle,
     logoThemed,
+    seasonalThemePath: process.env.SEASONAL_THEME_PATH ?? process.env.NEXT_PUBLIC_SEASONAL_THEME_PATH ?? '/',
     spinnerColor: env('SPINNER_COLOR') || null,
     showPoweredBy,
     supportEmail: env('SUPPORT_EMAIL') || DEFAULT_SUPPORT_EMAIL,
@@ -484,6 +488,7 @@ export function getServerConfig(): Config {
     dynamicAgentsEnabled,
     setupWizardEnabled,
     feedbackEnabled,
+    agentSuggestionsShortcutEnabled: env('AGENT_SUGGESTIONS_SHORTCUT_ENABLED') === 'true',
     allowBuiltinSkillMutation,
     auditLogsEnabled,
     actionAuditEnabled,

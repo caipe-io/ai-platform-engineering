@@ -88,7 +88,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: 🔒 Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -96,7 +96,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v5.0.0
 
       - name: Set up Node ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v6.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v6.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -108,7 +108,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v6.7.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v6.7.1
 
       - name: Install Python deps
         run: uv sync --group unittest
@@ -194,11 +194,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      COMPOSE_PROFILES: "rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag,all-agents,slack-bot"
+      COMPOSE_PROFILES: "rbac,caipe-ui,caipe-mongodb,dynamic-agents,rag"
       RBAC_E2E: "1"
     steps:
       - name: 🔒 Harden runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -206,7 +206,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v5.0.0
 
       - name: Set up Node ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v6.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v6.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -218,7 +218,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v6.7.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v6.7.1
 
       - name: Install Python deps
         run: uv sync --group unittest
@@ -250,8 +250,12 @@ jobs:
 
       - name: Initialize and validate the CI Compose environment
         run: |
-          # Services require this file; CI and Makefile environment values supply configuration.
+          # Exercise public issuer discovery and a custom Slack alias in Compose.
+          # The host unit tests use their own environment.
           install -m 600 /dev/null .env
+          printf '%s\n' \
+            'OIDC_ISSUER=http://localhost:7080/realms/caipe' \
+            'SLACK_WORKSPACE_ALIAS=RBACE2E' > .env
           docker compose -f docker-compose.dev.yaml config --quiet
 
       - name: Pull docker images for the stack (warm cache)
@@ -263,13 +267,6 @@ jobs:
         run: |
           RBAC_LINT_STRICT=1 RBAC_E2E=1 \
             make test-rbac
-
-      - name: Collect docker logs on failure
-        if: failure()
-        run: |
-          mkdir -p test-results/docker-logs
-          docker compose -f docker-compose.dev.yaml \
-            logs --no-color > test-results/docker-logs/all.log 2>&1 || true
 
       - name: Upload e2e artifacts
         if: always()

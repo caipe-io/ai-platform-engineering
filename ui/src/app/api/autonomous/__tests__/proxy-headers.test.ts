@@ -46,7 +46,9 @@ jest.mock('@/lib/rbac/organization', () => ({
 // out-of-scope rule for factory references.
 const mockUsersFindOne = jest.fn().mockResolvedValue(null);
 jest.mock('@/lib/mongodb', () => ({
-  getCollection: jest.fn(async () => ({ findOne: mockUsersFindOne })),
+  getCollection: jest.fn(async (name: string) => ({
+    findOne: name === 'dynamic_agents' ? async () => ({ model_id: 'example', model_provider: 'openai' }) : mockUsersFindOne,
+  })),
   isMongoDBConfigured: false,
 }));
 
@@ -169,7 +171,7 @@ describe('Autonomous proxy header injection', () => {
 
   describe.each([
     { name: 'POST', handler: POST, body: { id: 'x', name: 'X' } },
-    { name: 'PUT', handler: PUT, body: { id: 'x', name: 'X' } },
+    { name: 'PUT', handler: PUT, body: { id: 'x', name: 'X', dynamic_agent_id: 'example-agent' } },
     { name: 'PATCH', handler: PATCH, body: { enabled: false } },
     { name: 'DELETE', handler: DELETE, body: undefined },
   ])('$name', ({ name, handler, body }) => {

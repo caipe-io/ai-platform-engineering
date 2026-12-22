@@ -6,6 +6,7 @@ import { authOptions } from "@/lib/auth-config";
 import { AUTH_RETURN_TO_HEADER, buildLoginUrl } from "@/lib/auth/callback-url";
 import { getConfig } from "@/lib/config";
 import { recordAppVisit } from "@/lib/app-usage";
+import { readPlatformHelperEnabled } from "@/lib/platform-mcp/helper-settings.server";
 import { cookies, headers } from "next/headers";
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
@@ -42,10 +43,14 @@ export default async function AppLayout({
   const initialNavigationCollapsed = isWorkspaceRailCollapsed(
     cookieStore.get(APPLICATION_NAVIGATION_COLLAPSED_COOKIE)?.value,
   );
+  const helperEnabled = applicationSession.status === "authenticated" &&
+    await readPlatformHelperEnabled().catch(() => false);
 
   return (
     <AppLayoutClient
       initialNavigationCollapsed={initialNavigationCollapsed}
+      platformHelperEnabled={helperEnabled}
+      platformHelperSubject={applicationSession.status === "authenticated" ? applicationSession.subject : undefined}
     >
       {children}
     </AppLayoutClient>

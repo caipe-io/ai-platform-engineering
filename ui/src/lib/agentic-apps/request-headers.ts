@@ -1,3 +1,6 @@
+export const ASSISTANT_MESSAGE_ID_HEADER = "x-caipe-assistant-message-id";
+export const ASSISTANT_TURN_ID_HEADER = "x-caipe-assistant-turn-id";
+
 export const RUNTIME_NEXT_URL_HEADER = "x-caipe-runtime-next-url";
 
 const HOST_CONTROLLED_REQUEST_HEADERS = new Set([

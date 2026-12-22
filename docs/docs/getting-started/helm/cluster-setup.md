@@ -8,24 +8,10 @@ CAIPE deploys on any Kubernetes 1.28+ cluster. Pick the option that fits your en
 
 ---
 
-## Option 1 — KinD (local, no cloud account needed)
+## Option 1 — KinD
 
-KinD (Kubernetes in Docker) is the fastest way to get a cluster running locally for development or evaluation.
-
-### Prerequisites
-
-- Docker Desktop (or Docker Engine)
-- [`kind`](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)
-- [`kubectl`](https://kubernetes.io/docs/tasks/tools/)
-
-### Create the cluster
-
-```bash
-kind create cluster --name caipe
-kubectl cluster-info --context kind-caipe
-```
-
-Your cluster is ready. Jump to [Deploy with Helm →](./setup.md)
+Use the [KinD setup guide](../kind/setup.md) to create a local cluster and install CAIPE.
+For a manual install, create the cluster using the [KinD quick start](https://kind.sigs.k8s.io/docs/user/quick-start/), then [deploy with Helm](./setup.md).
 
 ---
 

@@ -17,6 +17,7 @@ focused guide for the feature.
 | Chat with an agent | [Getting Started](../getting-started/quick-start.md) | Start a conversation and choose the right client |
 | Build an agent without application code | [Agent Builder](./agent-builder.md) | Define behavior, connect capabilities, test, and share an agent |
 | Pick a runtime or connect a remote agent | [Harness Engine](./harness-runtimes.md) and [Remote agents](./remote-agents.md) | Use durable runs, delegate over A2A, and chat with configured ACP workers |
+| Manage CAIPE from an AI client | [Platform MCP](./platform-mcp.md) | Connect a client and review proposed platform edits |
 | Connect and test a language model | [Model Providers](./model-providers.md) | Register model IDs and use saved credentials |
 | Give an agent trusted organizational context | [Knowledge Bases](../knowledge_bases/index.md) | Add sources, search content, create collections, and control access |
 | Automate a repeatable process | [Workflows](./workflows.md) | Chain agent steps, pass context, handle approvals, and inspect runs |
@@ -54,7 +55,7 @@ checked when people discover, use, or manage resources.
 
 - **For an evaluation:** use [Quick Start](../getting-started/quick-start.md),
   then try the [Agent Builder demo](./agent-builder.md).
-- **For a team rollout:** start with [Helm deployment](../installation/helm.md),
+- **For a team rollout:** start with [Helm deployment](../getting-started/helm/setup.md),
   then configure [Security](../security/index.md) and [Settings and Admin](./admin-settings.md).
 - **For a data-backed assistant:** configure [Knowledge Bases](../knowledge_bases/index.md)
   and attach a collection or source in Agent Builder.

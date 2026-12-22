@@ -29,6 +29,8 @@ Backstage) receive pre-correlated events without duplicating logic.
 import logging
 from typing import Any
 
+from dynamic_agents.services.platform_mcp import PLATFORM_NATIVE_TOOL_NAMES
+
 logger = logging.getLogger(__name__)
 
 # Max chars of tool result content to send to the frontend.
@@ -73,6 +75,16 @@ def normalize_tool_message_content(content: Any) -> str:
                     parts.append(text)
         return "".join(parts)
     return ""
+
+
+def tool_result_was_rejected(message: Any) -> bool:
+    if getattr(message, "additional_kwargs", {}).get("harness_tool_completed"):
+        return False
+    content = normalize_tool_message_content(getattr(message, "content", ""))
+    if getattr(message, "name", None) in PLATFORM_NATIVE_TOOL_NAMES:
+        # A platform validation error or prompt may contain "rejected".
+        return content.startswith("User rejected the tool call for ")
+    return "rejected" in content.lower()
 
 
 class LangGraphStreamHelper:

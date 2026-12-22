@@ -18,7 +18,7 @@ import { crawlGitHubRepo,crawlGitLabRepo } from "@/lib/hub-crawl";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * POST /api/skill-hubs/crawl — preview SKILL.md paths for a repo (FR-017).
+ * POST /api/skill-hubs/crawl — preview SKILL.md paths for a repo.
  *
  * Crawls GitHub and GitLab directly from the Next.js process via
  * `crawlGitHubRepo` / `crawlGitLabRepo`. The Python `skills_middleware`
