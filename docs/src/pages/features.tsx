@@ -3,6 +3,7 @@ import Link from '@docusaurus/Link';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
+import LastEdited from '../components/LastEdited';
 import catalog from '../features/catalog.json';
 import recentReleases from '../roadmap/recent-releases.json';
 import layout from '../css/product-page.module.css';
@@ -54,6 +55,7 @@ export default function FeaturesPage() {
       <main className={`${layout.page} ${styles.page}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE features</Heading>
+          <LastEdited date="2026-12-17" />
         </header>
 
         {sections.map(({id, label, features}) => (
@@ -99,7 +101,7 @@ export default function FeaturesPage() {
 
         <footer className={`${layout.links} ${styles.footer}`}>
           <Link to={docPath('/docs/getting-started/quick-start')}>Get started</Link>
-          <Link to={docPath('/docs/installation/')}>Installation guide</Link>
+          <Link to={docPath('/docs/getting-started/#choose-a-setup-guide')}>Installation guides</Link>
           <Link href="https://github.com/caipe-io/ai-platform-engineering">GitHub</Link>
           <Link href="https://github.com/caipe-io/ai-platform-engineering/issues/new?template=feature_request.yml">
             Request a feature

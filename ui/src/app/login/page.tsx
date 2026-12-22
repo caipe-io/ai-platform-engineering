@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { IntegrationOrbit } from "@/components/gallery/IntegrationOrbit";
 import { LoadingScreen } from "@/components/loading-screen";
 import { Button } from "@/components/ui/button";

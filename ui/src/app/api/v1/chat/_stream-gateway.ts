@@ -18,6 +18,9 @@ import {
   resolveHarnessGatewayTarget,
   streamHarnessGatewayRun,
 } from "@/lib/harness-gateway";
+import { platformMcpOrigin } from "@/lib/platform-mcp/config";
+import { issuePlatformBotChatTicket } from "@/lib/platform-mcp/bot-chat.server";
+import { isImplicitConversationOwner } from "@/lib/rbac/conversation-implicit-authz";
 import type { Conversation } from "@/types/mongodb";
 
 import { resolveConversationRuntimeId } from "./_conversation-authz";
@@ -64,5 +67,18 @@ export async function dispatchChatStream(
   runtimeBody.conversation_id = await getHarnessGatewayNativeThread(String(body.agent_id), auth.subject, canonicalId);
   const url = `${config.dynamicAgentsUrl}/api/v1/chat/stream/${operation}`;
   const proxy = operation === "cancel" ? proxyJSONRequest : proxySSEStream;
-  return proxy(url, JSON.stringify(runtimeBody), auth, `[stream/${operation}]`);
+  const platformMcpChat = (
+    Boolean(platformMcpOrigin()) &&
+    (operation === "start" || operation === "resume") &&
+    auth.authenticatedUser?.session.authMethod === "session" &&
+    Boolean(auth.bearerToken) &&
+    !auth.isServiceAccount &&
+    (conversation.client_type ?? conversation.metadata?.client_type) === "webui" &&
+    isImplicitConversationOwner({ sub: auth.subject }, auth.email ?? "", conversation)
+  );
+  if (!platformMcpChat && platformMcpOrigin() && (operation === "start" || operation === "resume")) {
+    const platformBotChatTicket = await issuePlatformBotChatTicket(request, auth, conversation, body);
+    if (platformBotChatTicket) return proxy(url, JSON.stringify(runtimeBody), { ...auth, platformBotChatTicket }, `[stream/${operation}]`);
+  }
+  return proxy(url, JSON.stringify(runtimeBody), platformMcpChat ? { ...auth, platformMcpChat } : auth, `[stream/${operation}]`);
 }

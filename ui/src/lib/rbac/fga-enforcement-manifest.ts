@@ -1,6 +1,5 @@
 /**
- * Per-type FGA enforcement manifest (spec 2026-06-04-fga-coverage-guarantee,
- * Layer 2).
+ * OpenFGA enforcement by resource type.
  *
  * This is the single artifact an auditor reads to answer "is resource type X
  * gated, and where?". Every type in `UNIVERSAL_REBAC_RESOURCE_TYPES` MUST have an
@@ -18,8 +17,6 @@
  * `surfaces` are repo-relative paths to the authoritative enforcement / reconcile
  * code for the type. For `rebac_enforced` types the guard requires each path to
  * exist on disk (so a refactor that moves the gate updates the manifest).
- *
- * assisted-by Cursor claude-opus-4.8
  */
 
 import type { UniversalRebacResourceType } from "@/types/rbac-universal";

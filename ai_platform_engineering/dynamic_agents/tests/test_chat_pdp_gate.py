@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 from fastapi import HTTPException
 
@@ -168,3 +170,43 @@ async def test_cancel_stream_remains_openfga_ungated(monkeypatch):
     assert result["success"] is True
     assert result["cancelled"] is True
     assert cache.cancel_calls == [("agent-1", "conv-1")]
+
+@pytest.mark.asyncio
+async def test_invalid_saved_autonomous_target_fails_before_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    authz = AsyncMock()
+    monkeypatch.setattr(chat, "_enforce_chat_authz", authz)
+    mongo = Mock()
+    mongo.get_agent.side_effect = lambda _: DynamicAgentConfig.model_validate(
+        {"_id": "agent-1", "name": "example", "system_prompt": "private prompt", "owner_id": "owner"}
+    )
+    request = ChatRequest(agent_id="agent-1", conversation_id="conv", message="hello", autonomous=True)
+    with pytest.raises(HTTPException) as exc:
+        await chat.chat_start_stream(request, user=Mock(sub="owner"), mongo=mongo)
+    authz.assert_awaited_once_with(agent_id="agent-1", user_sub="owner", autonomous=True)
+    assert exc.value.status_code == 422
+    assert exc.value.detail == {"code": "autonomous_target_incompatible"}
+    mongo.get_agent_mcp_servers.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [False, True])
+async def test_restore_checks_resolved_provider_without_starting_runtime(monkeypatch, registered):
+    authz = AsyncMock()
+    monkeypatch.setattr(chat, "_enforce_chat_authz", authz)
+    resolve = AsyncMock(return_value=Mock(provider="openai") if registered else None)
+    monkeypatch.setattr(chat, "resolve_registered_model", resolve)
+    mongo = Mock()
+    agent = _agent()
+    agent.model.provider = "unknown"
+    mongo.get_agent.return_value = agent
+    user = Mock(sub="owner")
+    request = chat.AutonomousTargetCheck(agent_id="agent-1")
+    if registered:
+        assert (await chat.check_autonomous_target(request, user, mongo)).status_code == 204
+    else:
+        with pytest.raises(HTTPException) as exc:
+            await chat.check_autonomous_target(request, user, mongo)
+        assert exc.value.status_code == 422
+    authz.assert_awaited_once_with(agent_id="agent-1", user_sub="owner", autonomous=True)
+    assert resolve.call_args.kwargs == {"metadata_only": True}
+    mongo.get_agent_mcp_servers.assert_not_called()

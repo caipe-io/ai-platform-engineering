@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from tools.jira import issues
+
 
 class _FakeFieldDiscovery:
     async def normalize_field_name_to_id(self, field_name: str) -> str:
@@ -16,8 +18,6 @@ class _FakeFieldDiscovery:
 @pytest.mark.asyncio
 async def test_update_issue_accepts_json_string_fields(monkeypatch):
     """MCP clients may pass object parameters as JSON strings."""
-    from mcp_jira.tools.jira import issues
-
     captured: dict[str, object] = {}
 
     async def mock_make_api_request(path, method="GET", **kwargs):
@@ -42,8 +42,6 @@ async def test_update_issue_accepts_json_string_fields(monkeypatch):
 @pytest.mark.asyncio
 async def test_update_issue_rejects_json_string_array_fields(monkeypatch):
     """A string is accepted only when it decodes to a JSON object."""
-    from mcp_jira.tools.jira import issues
-
     monkeypatch.setattr(issues, "MCP_JIRA_READ_ONLY", False)
 
     result = await issues.update_issue("TW-9", '["summary", "solved"]')

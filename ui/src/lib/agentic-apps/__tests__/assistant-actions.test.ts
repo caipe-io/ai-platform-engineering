@@ -1,10 +1,15 @@
 /** @jest-environment node */
-import { findAgenticAppMessageAction, loadAssistantMessage } from "../assistant-actions";
-import { getAgenticAppRoutingSnapshot } from "../config";
+import type { AuthResult } from "@/lib/da-proxy";
 import type { ConfiguredAgenticApp } from "@/types/agentic-app";
+import type { Conversation } from "@/types/mongodb";
+import { findAgenticAppMessageAction, loadAssistantMessage, runAgenticAppMessageAction } from "../assistant-actions";
+import { getAgenticAppRoutingSnapshot } from "../config";
+import { proxyAgenticAppRequest } from "../proxy";
 
 const mockFindOne = jest.fn();
+const mockHasCompletion = jest.fn();
 jest.mock("../config", () => ({ getAgenticAppRoutingSnapshot: jest.fn() }));
+jest.mock("../assistant-completion", () => ({ hasAppAssistantCompletion: (...args: unknown[]) => mockHasCompletion(...args) }));
 jest.mock("../proxy", () => ({ proxyAgenticAppRequest: jest.fn() }));
 jest.mock("@/lib/mongodb", () => ({ getCollection: async () => ({ findOne: (...args: unknown[]) => mockFindOne(...args) }) }));
 jest.mock("@/lib/audit", () => ({ getAuditBackend: () => ({ write: jest.fn() }) }));
@@ -14,6 +19,7 @@ let app: ConfiguredAgenticApp;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockHasCompletion.mockResolvedValue(true);
   app = { installation: { appId: "example-app", installed: true, enabled: true }, manifest: { ui: { assistant: {
     agentId: "example-agent", label: "Ask", name: "Example", streamPath: "/api/example/chat",
     hostOptions: { version: "1.0", messageActions: [action] } } } } } as unknown as ConfiguredAgenticApp;
@@ -56,27 +62,71 @@ describe("findAgenticAppMessageAction", () => {
 });
 
 describe("loadAssistantMessage", () => {
-  it("returns the stored turn for an assistant message", async () => {
-    mockFindOne.mockResolvedValue({ role: "assistant", metadata: { turn_id: "stored-turn" } });
-    await expect(loadAssistantMessage("example-conversation", "example-message")).resolves.toEqual({ turnId: "stored-turn" });
-    expect(mockFindOne).toHaveBeenCalledWith({ conversation_id: "example-conversation", message_id: "example-message" });
+  const scope = { conversationId: "example-conversation", messageId: "example-message", appId: "example-app", agentId: "example-agent" };
+  const saved = { role: "assistant", content: "Example answer", metadata: { turn_id: "t", is_final: true, turn_status: "done" } };
+  function load() {
+    return loadAssistantMessage(scope.conversationId, scope.messageId, scope.appId, scope.agentId);
+  }
+
+  it("returns the turn only when the saved assistant reply has a matching completion", async () => {
+    mockFindOne.mockResolvedValue(saved);
+    await expect(load()).resolves.toEqual({ turnId: "t" });
+    expect(mockFindOne).toHaveBeenCalledWith({ conversation_id: scope.conversationId, message_id: scope.messageId });
+    expect(mockHasCompletion).toHaveBeenCalledWith({ ...scope, turnId: "t" }, saved.content);
   });
 
-  it("accepts a finished answer", async () => {
-    mockFindOne.mockResolvedValue({ role: "assistant", metadata: { turn_id: "t", is_final: true, turn_status: "done" } });
-    await expect(loadAssistantMessage("example-conversation", "example-message")).resolves.toEqual({ turnId: "t" });
+  it("requires server confirmation even when storage marks the reply done", async () => {
+    mockFindOne.mockResolvedValue(saved);
+    mockHasCompletion.mockResolvedValue(false);
+    await expect(load()).resolves.toBe("not-assistant");
   });
 
   it.each([
     ["a missing message", null, "missing"],
-    ["a user message", { role: "user", metadata: { turn_id: "t" } }, "not-assistant"],
-    ["a system message", { role: "system", metadata: { turn_id: "t" } }, "not-assistant"],
-    ["an assistant message without a turn", { role: "assistant", metadata: {} }, "not-assistant"],
-    ["an answer still streaming", { role: "assistant", metadata: { turn_id: "t", is_final: false } }, "not-assistant"],
-    ["an interrupted answer", { role: "assistant", metadata: { turn_id: "t", turn_status: "interrupted" } }, "not-assistant"],
-    ["a cancelled answer", { role: "assistant", metadata: { turn_id: "t", turn_status: "cancelled" } }, "not-assistant"],
+    ["a user message", { ...saved, role: "user" }, "not-assistant"],
+    ["a system message", { ...saved, role: "system" }, "not-assistant"],
+    ["an assistant message without a turn", { ...saved, metadata: {} }, "not-assistant"],
+    ["an answer still streaming", { ...saved, metadata: { ...saved.metadata, is_final: false } }, "not-assistant"],
+    ["an interrupted answer", { ...saved, metadata: { ...saved.metadata, turn_status: "interrupted" } }, "not-assistant"],
+    ["a cancelled answer", { ...saved, metadata: { ...saved.metadata, turn_status: "cancelled" } }, "not-assistant"],
   ])("reports %s", async (_name, stored, expected) => {
     mockFindOne.mockResolvedValue(stored);
-    await expect(loadAssistantMessage("example-conversation", "example-message")).resolves.toBe(expected);
+    await expect(load()).resolves.toBe(expected);
+    expect(mockHasCompletion).not.toHaveBeenCalled();
   });
+});
+
+it("uses verified gateway dispatch only after confirming the saved reply", async () => {
+  const conversation = {
+    _id: "example-chat", client_type: "webui",
+    participants: [{ type: "agent", id: "example-agent" }],
+  } as Conversation;
+  const auth = {
+    subject: "example-user",
+    authenticatedUser: { user: { role: "user" }, session: { authMethod: "session" } },
+  } as AuthResult;
+  const body = {
+    conversation_id: "example-chat", agent_id: "example-agent",
+    message_id: "example-reply", action_id: "flag-answer",
+  };
+  const run = () => runAgenticAppMessageAction(
+    new Request("https://example.test/assistant-actions", { method: "POST" }),
+    auth, conversation, body,
+  );
+  mockFindOne.mockResolvedValue({
+    role: "assistant", content: "Example answer",
+    metadata: { turn_id: "example-turn", is_final: true, turn_status: "done" },
+  });
+  mockHasCompletion.mockResolvedValueOnce(false);
+  expect((await run()).status).toBe(409);
+  expect(proxyAgenticAppRequest).not.toHaveBeenCalled();
+
+  jest.mocked(proxyAgenticAppRequest).mockResolvedValueOnce(Response.json({}, {
+    headers: { "x-caipe-decision-id": "example-decision" },
+  }));
+  expect((await run()).status).toBe(200);
+  expect(proxyAgenticAppRequest).toHaveBeenCalledWith(
+    expect.any(Request), expect.anything(), auth.authenticatedUser, undefined,
+    { kind: "message-action", actionId: "flag-answer" },
+  );
 });

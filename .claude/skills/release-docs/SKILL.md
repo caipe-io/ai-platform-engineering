@@ -151,16 +151,18 @@ meaningful contribution disappears.
 
 ## Step 4 — Write `docs/releases/YYYY-MM-DD-release-X-Y-Z.md`
 
-Use the UTC publication date from GitHub for a public release. Use the expected
-publication date for a draft post and reconcile it after publication.
+Use the UTC publication date in the filename and the GitHub `publishedAt`
+timestamp through seconds in frontmatter. Leave off the trailing `Z` because
+Docusaurus appends it when parsing date strings. The time orders releases
+published on the same day. Use the expected date for a draft and update the
+filename and frontmatter if needed after publication.
 
 ````markdown
 ---
 slug: release-<to-with-hyphens>
 title: "Release <to>: <short subtitle capturing the biggest change>"
-date: <YYYY-MM-DD>
+date: <YYYY-MM-DDTHH:MM:SS>
 authors: [<verified human contributor keys>]
-tags: [release]
 ---
 
 ## Highlights
@@ -292,6 +294,8 @@ EOF
   `docs/src/roadmap/recent-releases.json`, newest first. Use the UTC publication
   date, a short user-facing title and outcome, and the post’s exact
   `/releases/<slug>` route.
+  Describe what users can do or what changed in one sentence or two short
+  sentences. The release link already displays the version.
   The timeline shows the five newest highlights. Keep older entries for their
   links on the Features page and release posts.
 - Put the IDs for introduced or materially improved features in the entry’s
@@ -300,12 +304,14 @@ EOF
   and plain-language paragraphs when a new feature needs its own entry. Name the
   technologies that matter to users. Leave the array empty when the release has
   no relevant feature change.
+- Add Markdown links for those features in the post’s Highlights, before the
+  excerpt cutoff.
 - Review `docs/src/roadmap/roadmap.json` against the shipped scope and GitHub
   epics. Remove a priority once its full scope has shipped. Keep remaining
   phases visible with updated descriptions and release targets.
-- Run the docs build and check round-trip links between `/roadmap#recently-released`,
-  the release post, and each referenced `/features#<id>`. The publishing workflow
-  generates versioned docs from tags.
+- Run the docs build and check the roadmap’s release link and the links between
+  the release post and each referenced `/features#<id>`. The publishing workflow
+  generates versioned docs from Git tags.
 
 ---
 

@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { publishNotificationEvent } from "@/lib/notifications/consumer.server";
 const mockEnqueue = jest.fn();
-jest.mock("@/lib/notifications/delivery.server", () => ({ enqueueNotification: (...args: unknown[]) => mockEnqueue(...args) }));
+jest.mock("@/lib/notifications/jobs.server", () => ({ enqueueNotification: (...args: unknown[]) => mockEnqueue(...args) }));
 const originalEnv = { ...process.env };
 afterEach(() => { process.env = { ...originalEnv }; jest.restoreAllMocks(); });
 it("does not fall back to direct delivery when configured JetStream cannot publish", async () => {

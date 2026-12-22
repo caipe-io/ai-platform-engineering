@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 
 const mockGetAuthFromBearerOrSession = jest.fn();
 const mockGetCollection = jest.fn();
+const mockFilterResourcesByPermission = jest.fn();
 const mockRequireResourcePermission = jest.fn();
 const mockRemoveRagCollectionFromAgentPins = jest.fn();
 const mockReconcileCollectionRelationships = jest.fn();
@@ -39,6 +40,7 @@ jest.mock("@/lib/mongodb", () => ({
 }));
 
 jest.mock("@/lib/rag-collections.server", () => ({
+  ...jest.requireActual("@/lib/rag-collections.server"),
   RAG_COLLECTION_ID_PATTERN: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/,
   RAG_COLLECTIONS_COLLECTION: "rag_collections",
   collectionRelationshipTuples: jest.fn(() => []),
@@ -50,10 +52,11 @@ jest.mock("@/lib/rag-collections.server", () => ({
 
 jest.mock("@/lib/rbac/openfga", () => ({
   deleteExactOpenFgaTuples: jest.fn(),
+  listOpenFgaObjects: jest.fn().mockResolvedValue({ objects: [] }),
 }));
 
 jest.mock("@/lib/rbac/resource-authz", () => ({
-  filterResourcesByPermission: jest.fn(),
+  filterResourcesByPermission: (...args: unknown[]) => mockFilterResourcesByPermission(...args),
   requireResourcePermission: (...args: unknown[]) =>
     mockRequireResourcePermission(...args),
 }));
@@ -71,6 +74,7 @@ import { POST } from "../route";
 describe("POST /api/rag/collections", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockFilterResourcesByPermission.mockImplementation(async (_session, rows) => rows);
     mockRemoveRagCollectionFromAgentPins.mockResolvedValue(0);
     mockReconcileCollectionRelationships.mockResolvedValue(undefined);
   });
@@ -131,5 +135,67 @@ describe("POST /api/rag/collections", () => {
     expect(
       mockRemoveRagCollectionFromAgentPins.mock.invocationCallOrder[0],
     ).toBeLessThan(insertOne.mock.invocationCallOrder[0]);
+  });
+
+  it("creates a personal collection with independently searchable sources", async () => {
+    const insertOne = jest.fn().mockResolvedValue({ insertedId: "primary" });
+    const insertPublication = jest.fn().mockResolvedValue({ acknowledged: true });
+    const session = { sub: "owner-sub", user: { email: "owner@example.com" } };
+    mockGetAuthFromBearerOrSession.mockResolvedValue({ user: session.user, session });
+    mockRequireResourcePermission.mockResolvedValue(undefined);
+    mockGetCollection.mockImplementation(async (name: string) => {
+      if (name === "publication_requests") return {
+        insertOne: insertPublication, updateMany: jest.fn(), find: () => ({ toArray: async () => [] }),
+      };
+      if (name === "rag_ingestion_sources") {
+        return {
+          find: jest.fn().mockReturnValue({
+            project: jest.fn().mockReturnThis(),
+            toArray: jest.fn().mockResolvedValue([{ source_id: "source/a" }]),
+          }),
+        };
+      }
+      return {
+        countDocuments: jest.fn().mockResolvedValue(0),
+        findOne: jest.fn().mockResolvedValue(null),
+        insertOne,
+      };
+    });
+
+    const response = await POST(new NextRequest("http://localhost/api/rag/collections", {
+      method: "POST",
+      body: JSON.stringify({ name: "Primary", source_ids: ["source/a", "source/a"], global_read: true }),
+    }));
+
+    expect(response.status).toBe(201);
+    const doc = expect.objectContaining({
+      _id: "primary", source_ids: ["source/a"], owner_subject: "owner-sub",
+      global_read: false, reader_team_slugs: [], maintainer_team_slugs: [],
+    });
+    expect(insertOne).toHaveBeenCalledWith(doc);
+    expect(mockReconcileCollectionRelationships).toHaveBeenCalledWith(null, doc);
+    expect(insertPublication).toHaveBeenCalledWith(expect.objectContaining({
+      resource: expect.objectContaining({ kind: "rag_collection", id: "primary" }),
+      status: "approved",
+      requested_state: expect.objectContaining({ source_ids: ["source/a"], global_read: false }),
+    }));
+  });
+
+  it("rejects a source the collection creator cannot search before making any writes", async () => {
+    mockGetAuthFromBearerOrSession.mockResolvedValue({
+      user: { email: "owner@example.com" }, session: { sub: "owner-sub" },
+    });
+    mockRequireResourcePermission.mockResolvedValue(undefined);
+    mockFilterResourcesByPermission.mockResolvedValueOnce([]);
+    const response = await POST(new NextRequest("http://localhost/api/rag/collections", {
+      method: "POST",
+      body: JSON.stringify({ name: "Primary", source_ids: ["source-a"] }),
+    }));
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "DATASOURCE_PUBLISH_FORBIDDEN" });
+    expect(mockGetCollection).not.toHaveBeenCalled();
+    expect(mockRemoveRagCollectionFromAgentPins).not.toHaveBeenCalled();
+    expect(mockReconcileCollectionRelationships).not.toHaveBeenCalled();
   });
 });

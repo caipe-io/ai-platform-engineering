@@ -381,7 +381,9 @@ test.describe("mocked routed Settings browser regression",() => {
     await installSettingsCenterMocks(page,state);
     const settings = await openSettings(page);
 
-    await settings.getByRole("button",{ name: "More about Cross-Thread Memory" }).hover();
+    // Loading the agent pickers above the preferences moves the hover target.
+    await expect(settings.getByRole("combobox", { name: "Web default agent" })).toBeEnabled();
+    await settings.getByRole("button", { name: "More about Cross-Thread Memory" }).hover();
 
     await expect(page.getByRole("tooltip")).toContainText(
       "the assistant extracts and recalls facts about you",

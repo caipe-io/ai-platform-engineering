@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // POST /api/admin/authz/explain — admin permission debugger.
 //
 // "Why can/can't subject S do action A on resource R?" Returns the CAS

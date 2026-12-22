@@ -48,7 +48,7 @@ interface SubagentPickerProps {
 /**
  * Get visibility compatibility status for a subagent.
  *
- * Rules (post `private` retirement, 2026-05-22):
+ * Visibility rules
  * - Team agent → can use team or global subagents
  * - Global agent → can only use global subagents
  *
