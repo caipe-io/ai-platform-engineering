@@ -52,8 +52,8 @@ class ServiceAccountResolver:
     """Resolve service account information via the CAIPE BFF."""
 
     def __init__(self) -> None:
-        # Cache: (sub, timestamp) — None means "confirmed not found"
-        self._unlinked_cache: tuple[Optional[str], float] = (None, 0.0)
+        # An empty cache differs from a lookup that returned None at clock zero.
+        self._unlinked_cache: tuple[Optional[str], float] | None = None
 
     def get_unlinked_service_account_sub(self) -> Optional[str]:
         """Return ``sa_sub`` for the platform unlinked SA, or ``None``.
@@ -69,10 +69,12 @@ class ServiceAccountResolver:
         Never raises; logs a warning on HTTP errors.
         """
         now = time.monotonic()
-        cached_sub, cached_at = self._unlinked_cache
-        ttl = _UNLINKED_SA_TTL if cached_sub is not None else _UNLINKED_SA_NEGATIVE_TTL
-        if now - cached_at < ttl:
-            return cached_sub
+        cached = self._unlinked_cache
+        if cached is not None:
+            cached_sub, cached_at = cached
+            ttl = _UNLINKED_SA_TTL if cached_sub is not None else _UNLINKED_SA_NEGATIVE_TTL
+            if now - cached_at < ttl:
+                return cached_sub
 
         sub = self._fetch_unlinked_sub()
         self._unlinked_cache = (sub, now)
@@ -131,7 +133,7 @@ class ServiceAccountResolver:
 
     def invalidate_unlinked_cache(self) -> None:
         """Force the next call to re-query the BFF."""
-        self._unlinked_cache = (None, 0.0)
+        self._unlinked_cache = None
 
 
 _default_resolver: Optional[ServiceAccountResolver] = None

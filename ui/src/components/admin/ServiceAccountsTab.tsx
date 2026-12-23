@@ -1,14 +1,7 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-// assisted-by Claude:claude-opus-4-8
-//
-// Service Accounts admin tab (spec 2026-06-05-service-accounts, US1).
-//
-// Self-service for ANY team member (gated on team membership, not isAdmin —
-// see research.md R-7). Lets a member create a service account owned by one of
-// their teams, scoped only to agents/tools they themselves hold, and reveals
-// the credential EXACTLY ONCE (FR-005 — never re-fetchable).
+// Team members can delegate access they hold. The credential is available
+// only in the create or rotate response.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -1088,7 +1081,7 @@ function CreateServiceAccountDialog({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Manage dialog: scopes (add/remove) + rotate + revoke (US3 T028 / US4 T032)
+// Manage dialog: scopes (add/remove) + rotate + revoke
 // ─────────────────────────────────────────────────────────────────────────────
 
 function ManageServiceAccountDialog({
@@ -1651,7 +1644,7 @@ function ManageServiceAccountDialog({
                           </code>
                         </span>
                         {isPending ? (
-                          // Delete-confirm (T028): removal can be unrecoverable via the
+                          // Delete-confirm: removal can be unrecoverable via the
                           // UI if the editor no longer holds the scope, so confirm first.
                           <span className="inline-flex items-center gap-1.5">
                             <span className="text-xs text-muted-foreground">
@@ -2075,9 +2068,6 @@ function ManageServiceAccountDialog({
               </div>
             )}
 
-            {/* Credential lifecycle (rotate / revoke). Both are destructive and
-                spec'd "with confirm" (T032) / "delete-confirm" (T028), so each
-                requires an explicit inline confirmation before firing. */}
             <div className="space-y-2 border-t pt-3">
               {/* Rotate — confirm because it invalidates the live secret immediately. */}
               {confirmRotate ? (
@@ -2194,7 +2184,7 @@ function ManageServiceAccountDialog({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// One-time credential reveal (FR-005 — never re-fetchable)
+// One-time credential reveal
 // ─────────────────────────────────────────────────────────────────────────────
 
 function CredentialRevealDialog({

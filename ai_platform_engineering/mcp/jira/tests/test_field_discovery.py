@@ -1,7 +1,15 @@
 """Unit tests for Field Discovery functionality."""
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from utils.field_discovery import FieldDiscovery, get_field_discovery
+
+
+@pytest.fixture(autouse=True)
+def field_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATLASSIAN_TOKEN", "test-token")
+    monkeypatch.setenv("ATLASSIAN_EMAIL", "default@example.test")
 
 
 class TestFieldDiscovery:
@@ -16,38 +24,29 @@ class TestFieldDiscovery:
 
         assert len(fields) == len(mock_jira_fields)
         assert fields[0]["id"] == "summary"
-        assert discovery._fields_cache is not None
+        assert discovery.get_cached_field_count() == len(fields)
 
     @pytest.mark.asyncio
-    async def test_cache_mechanism(self, mock_api_request_fields):
-        """Test that fields are cached."""
+    async def test_cache_mechanism(self) -> None:
         discovery = FieldDiscovery()
-
-        # First fetch
-        fields1 = await discovery._fetch_fields()
-        timestamp1 = discovery._cache_timestamp
-
-        # Second fetch (should use cache)
-        fields2 = await discovery._fetch_fields()
-        timestamp2 = discovery._cache_timestamp
-
-        assert fields1 == fields2
-        assert timestamp1 == timestamp2  # Cache timestamp unchanged
+        fetch = AsyncMock(return_value=(True, [{"id": "field"}]))
+        with patch("utils.field_discovery.make_api_request", fetch):
+            await discovery._fetch_fields()
+            await discovery._fetch_fields()
+            fetch.assert_awaited_once()
+            await discovery.refresh_cache()
+            assert fetch.await_count == 2
 
     @pytest.mark.asyncio
-    async def test_force_refresh(self, mock_api_request_fields):
-        """Test forcing cache refresh."""
+    async def test_expired_entry_is_not_served_on_failure(self) -> None:
         discovery = FieldDiscovery()
-
-        # Initial fetch
-        await discovery._fetch_fields()
-        timestamp1 = discovery._cache_timestamp
-
-        # Force refresh
-        await discovery._fetch_fields(force_refresh=True)
-        timestamp2 = discovery._cache_timestamp
-
-        assert timestamp2 > timestamp1  # New timestamp
+        discovery.CACHE_TTL_SECONDS = 0
+        fetch = AsyncMock(side_effect=[(True, [{"id": "field"}]), (False, {})])
+        with patch("utils.field_discovery.make_api_request", fetch):
+            await discovery._fetch_fields()
+            with pytest.raises(RuntimeError, match="field metadata"):
+                await discovery._fetch_fields()
+            assert discovery.get_cached_field_count() == 0
 
 
 class TestGetEpicLinkField:
@@ -78,9 +77,6 @@ class TestGetEpicLinkField:
 
         # Create fresh discovery instance
         discovery = FieldDiscovery()
-        # Clear any cached data
-        discovery._fields_cache = None
-        discovery._cache_timestamp = None
 
         field_id = await discovery.get_epic_link_field_id()
 

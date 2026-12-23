@@ -18,6 +18,7 @@ Redis / Neo4j connections) is not triggered.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock
 
 import pytest
@@ -99,7 +100,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch):
     restapi.app.dependency_overrides[require_authenticated_user] = lambda: _user(role=Role.INGESTONLY)
     jm = AsyncMock()
     monkeypatch.setattr(restapi, "jobmanager", jm, raising=False)
-    monkeypatch.setattr(restapi, "redis_client", AsyncMock(assert_claim=AsyncMock(return_value=None)), raising=False)
+    monkeypatch.setattr(restapi, "redis_client", AsyncMock(assert_claim=AsyncMock(return_value=None), admit_writer=lambda: nullcontext(True)), raising=False)
     monkeypatch.setattr(restapi, "metadata_storage", AsyncMock(), raising=False)
     yield jm
     restapi.app.dependency_overrides.clear()
@@ -387,3 +388,34 @@ def test_worker_job_create_rejects_claim_for_another_datasource(client, _wire, m
     response = client.post("/v1/job", params={"datasource_id": "primary-ds"}, headers={**INGESTOR_HEADERS, "X-RAG-Datasource-ID": "secondary-ds"})
     assert response.status_code == 409
     _wire.upsert_job.assert_not_awaited()
+
+
+def test_runtime_pause_blocks_new_mutations_but_allows_existing_worker_to_finish(client, _wire, monkeypatch):
+    _configure_trusted_ingestor(monkeypatch)
+    _wire.get_job.return_value = _job()
+    _wire.upsert_job.return_value = True
+    restapi.redis_client.admit_writer = lambda: nullcontext(False)
+    response = client.post("/v1/datasource")
+    assert response.status_code == 503
+    response = client.post("/v1/datasources/cleanup", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.delete("/v1/datasource", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.post("/v1/job/job-1/terminate", headers=INGESTOR_HEADERS)
+    assert response.status_code == 503
+    response = client.patch("/v1/job/job-1", headers=INGESTOR_HEADERS)
+    assert response.status_code == 200
+    restapi.redis_client.assert_claim.assert_awaited_once_with("primary-ds", "example-token")
+    ping = client.post("/v1/ingestor/heartbeat", json={"ingestor_name": "primary", "ingestor_type": "example"})
+    assert ping.status_code == 200
+    restapi.metadata_storage.store_ingestor_info.assert_not_awaited()
+
+
+def test_runtime_pause_preserves_search_validation_and_blocks_mixed_tool_endpoints(client, _wire):
+    restapi.redis_client.admit_writer = lambda: nullcontext(False)
+    for path in ["/v1/query", "/v1/graph/explore/data/entity/neighborhood", "/v1/graph/explore/ontology/entity/neighborhood"]:
+        response = client.post(path, json={})
+        assert response.status_code == 422
+    for path in ["/mcp", "/v1/mcp/invoke"]:
+        response = client.post(path, json={})
+        assert response.status_code == 503

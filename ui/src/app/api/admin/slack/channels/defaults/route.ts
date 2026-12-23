@@ -318,11 +318,7 @@ export async function applySlackChannelOnboarding(
       }
     }
 
-    // Phase 3 (spec 2026-05-24-derive-team-from-channel): the Slack bot
-    // no longer needs a per-team OBO client scope materialized in Keycloak
-    // because team identity is derived from the channel→team mapping at
-    // message time. We still ensure the bot's general OBO permissions are
-    // in place — the rest of the legacy team-scope wiring is gone.
+    // The bot needs token exchange permission. The channel mapping determines the team.
     try {
       await ensureSlackBotOboPermissions();
     } catch (error) {

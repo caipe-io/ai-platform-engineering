@@ -23,6 +23,7 @@ jest.mock('@/lib/api-client', () => ({
   apiClient: {
     addMessage: jest.fn().mockResolvedValue({}),
     getMessages: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    getConversation: jest.fn(),
     getConversations: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, has_more: false }),
     createConversation: jest.fn().mockResolvedValue({ conversation: { _id: 'server-generated-id' }, created: true }),
     deleteConversation: jest.fn().mockResolvedValue({ deleted: true }),
@@ -45,7 +46,8 @@ jest.mock('@/lib/utils', () => ({
 // Imports — after mocks
 // ============================================================================
 
-import { getLastActiveConversationId, resolveChatNavigationPath, useChatStore } from '../chat-store';
+import { ReadableStream } from "node:stream/web";
+import { createEphemeralChatStore, getLastActiveConversationId, resolveChatNavigationPath, useChatStore } from '../chat-store';
 import { apiClient } from '@/lib/api-client';
 import { createStreamEvent } from '@/lib/streaming/types';
 import type { Conversation, ChatMessage } from '@/types/a2a';
@@ -1213,6 +1215,27 @@ describe('chat-store', () => {
         'user-1', 'user-2', 'user-3', 'assistant-1',
       ]);
     });
+
+    it('persists the selected cancelled turn after a newer turn starts', async () => {
+      const conv = makeConversation({
+        id: 'example-chat',
+        messages: [
+          makeMessage({ id: 'first-prompt', role: 'user', turnId: 'first-turn' }),
+          makeMessage({ id: 'first-reply', role: 'assistant', turnId: 'first-turn', isFinal: true, turnStatus: 'cancelled' }),
+          makeMessage({ id: 'second-prompt', role: 'user', turnId: 'second-turn' }),
+          makeMessage({ id: 'second-reply', role: 'assistant', turnId: 'second-turn', isFinal: false }),
+        ],
+      });
+      useChatStore.setState({ conversations: [conv] });
+
+      await useChatStore.getState().saveMessagesToServer(conv.id, { assistantMessageId: 'first-reply' });
+
+      expect(mockApiClient.addMessage.mock.calls.map(([, message]) => message.message_id))
+        .toEqual(['first-prompt', 'first-reply']);
+      expect(mockApiClient.addMessage).toHaveBeenLastCalledWith(conv.id, expect.objectContaining({
+        metadata: expect.objectContaining({ turn_id: 'first-turn', turn_status: 'cancelled' }),
+      }));
+    });
   });
 
   // --------------------------------------------------------------------------
@@ -1700,6 +1723,36 @@ describe('chat-store', () => {
       expect(mockApiClient.addMessage).toHaveBeenCalled();
     });
 
+    it('persists the completed reply and its events when a queued turn starts immediately', async () => {
+      const firstEvent = createStreamEvent('content', { text: 'The first reply' });
+      const conv = makeConversation({
+        messages: [
+          makeMessage({ id: 'first-prompt', turnId: 'first-turn' }),
+          makeMessage({ id: 'first-reply', role: 'assistant', turnId: 'first-turn', content: 'The first reply', isFinal: true }),
+        ],
+        streamEvents: [firstEvent],
+      });
+      useChatStore.setState({ conversations: [conv], activeConversationId: conv.id });
+      const store = useChatStore.getState();
+      store.setConversationStreaming(conv.id, { conversationId: conv.id, messageId: 'first-reply', client: {} });
+      store.setConversationStreaming(conv.id, null);
+      store.clearStreamEvents(conv.id);
+      store.addMessage(conv.id, { role: 'user', content: 'Next question' }, 'next-turn');
+      const nextReplyId = store.addMessage(conv.id, { role: 'assistant', content: '' }, 'next-turn');
+      store.setConversationStreaming(conv.id, { conversationId: conv.id, messageId: nextReplyId, client: {} });
+
+      await jest.advanceTimersByTimeAsync(500);
+
+      expect(mockApiClient.addMessage.mock.calls.map(([, message]) => message.message_id)).toEqual(['first-prompt', 'first-reply']);
+      expect(mockApiClient.addMessage).toHaveBeenLastCalledWith(conv.id, expect.objectContaining({
+        message_id: 'first-reply',
+        role: 'assistant',
+        content: 'The first reply',
+        metadata: expect.objectContaining({ is_final: true, turn_id: 'first-turn' }),
+        stream_events: [expect.objectContaining({ id: firstEvent.id, content: 'The first reply' })],
+      }));
+    });
+
     it('marks conversation unviewed when streaming stops and a different conversation is active', () => {
       const conv1 = makeConversation({ id: 'active-conv' });
       const conv2 = makeConversation({ id: 'background-conv' });
@@ -1927,17 +1980,168 @@ describe('chat-store', () => {
       expect(updated!.messages[0].turnId).toBe('turn-1');
     });
 
-    it('auto-generates title from first user message', () => {
-      const conv = makeConversation({ id: 'auto-title', title: 'New Conversation' });
-      useChatStore.setState({ conversations: [conv] });
+    describe("automatic conversation titles", () => {
+      const fallback = "What is the status of the scheduled tasks?";
+      const generated = "Review scheduled tasks";
+      const titledResponse = (...events: Array<Record<string, string>>) => ({
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const payload = events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("");
+            controller.enqueue(new TextEncoder().encode(payload));
+            controller.close();
+          },
+        }),
+      }) as unknown as Response;
+      const result = () => titledResponse({ type: "content", text: "Review scheduled" },
+        { type: "content", text: " tasks" }, { type: "done" });
+      let fetchTitle: jest.SpiedFunction<typeof fetch>;
 
-      useChatStore.getState().addMessage('auto-title', {
-        role: 'user',
-        content: 'What is the status of my ArgoCD applications?',
+      beforeEach(() => { fetchTitle = jest.spyOn(globalThis, "fetch"); });
+      afterEach(() => fetchTitle.mockRestore());
+
+      function firstMessage(content = fallback, options: Partial<Conversation> = {}) {
+        const convo = makeConversation({ title: "New Conversation", ...options });
+        useChatStore.setState({ conversations: [convo] });
+        useChatStore.getState().addMessage(convo.id, { role: "user", content });
+        return convo;
+      }
+
+      it("shows the fallback immediately and replaces it with the completed result only once", async () => {
+        fetchTitle.mockResolvedValue(result());
+        mockApiClient.updateConversation.mockResolvedValueOnce({ title: fallback } as Awaited<ReturnType<typeof apiClient.updateConversation>>)
+          .mockResolvedValueOnce({ title: generated } as Awaited<ReturnType<typeof apiClient.updateConversation>>);
+        const convo = firstMessage();
+        expect(useChatStore.getState().conversations.find(item => item.id === convo.id)?.title).toBe(fallback);
+        useChatStore.getState().addMessage(convo.id, { role: "user", content: "Second question" });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(fetchTitle).toHaveBeenCalledTimes(1);
+        expect(fetchTitle).toHaveBeenCalledWith("/api/ai/assist", expect.objectContaining({
+          method: "POST", body: JSON.stringify({ task: "conversation-title", context: { current_value: fallback } }),
+        }));
+        expect(mockApiClient.updateConversation.mock.calls).toEqual([
+          [convo.id, { title: fallback, expected_title: "New Conversation" }],
+          [convo.id, { title: generated, expected_title: fallback }],
+        ]);
+        expect(useChatStore.getState().conversations[0].title).toBe(generated);
       });
 
-      const updated = useChatStore.getState().conversations.find(c => c.id === 'auto-title');
-      expect(updated!.title).toBe('What is the status of my ArgoCD applications?');
+      it.each(["New Conversation", fallback])("keeps the generated title when older history returns %s", async (staleTitle) => {
+        let finishHistory!: (value: Awaited<ReturnType<typeof apiClient.getConversations>>) => void;
+        let finishTitle!: (value: Response) => void;
+        mockApiClient.getConversations.mockImplementationOnce(() => new Promise(resolve => { finishHistory = resolve; }));
+        fetchTitle.mockImplementationOnce(() => new Promise(resolve => { finishTitle = resolve; }));
+        mockApiClient.updateConversation.mockResolvedValueOnce({ title: fallback } as Awaited<ReturnType<typeof apiClient.updateConversation>>)
+          .mockResolvedValueOnce({ title: generated } as Awaited<ReturnType<typeof apiClient.updateConversation>>);
+        const convo = firstMessage();
+        const loading = useChatStore.getState().loadConversationsFromServer();
+        await jest.advanceTimersByTimeAsync(0);
+        finishTitle(result());
+        await jest.advanceTimersByTimeAsync(0);
+        expect(useChatStore.getState().conversations[0].title).toBe(generated);
+        finishHistory({
+          items: [{ _id: convo.id, title: staleTitle, created_at: convo.createdAt, updated_at: convo.updatedAt }],
+          total: 1, page: 1, page_size: 30, has_more: false,
+        } as Awaited<ReturnType<typeof apiClient.getConversations>>);
+        await loading;
+        expect(useChatStore.getState().conversations[0].title).toBe(generated);
+      });
+
+      it("keeps the provisional title when a list read races the first save", async () => {
+        let finishSave!: (value: Awaited<ReturnType<typeof apiClient.updateConversation>>) => void;
+        mockApiClient.updateConversation.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }))
+          .mockResolvedValueOnce({ title: generated } as Awaited<ReturnType<typeof apiClient.updateConversation>>);
+        fetchTitle.mockResolvedValue(result());
+        const convo = firstMessage();
+        mockApiClient.getConversations.mockResolvedValueOnce({
+          items: [{ _id: convo.id, title: "New Conversation", created_at: convo.createdAt, updated_at: convo.updatedAt }],
+          total: 1, page: 1, page_size: 30, has_more: false,
+        } as Awaited<ReturnType<typeof apiClient.getConversations>>);
+        await useChatStore.getState().loadConversationsFromServer();
+        expect(useChatStore.getState().conversations[0].title).toBe(fallback);
+        finishSave({ title: fallback } as Awaited<ReturnType<typeof apiClient.updateConversation>>);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(useChatStore.getState().conversations[0].title).toBe(generated);
+      });
+
+      it("titles local chats without a Mongo write and caps the submitted excerpt", async () => {
+        (global as unknown).__mockStorageMode = "localStorage";
+        fetchTitle.mockResolvedValue(result());
+        firstMessage("x".repeat(2500));
+        await jest.advanceTimersByTimeAsync(0);
+        const request = JSON.parse(String(fetchTitle.mock.calls[0][1]?.body));
+        expect(request.context.current_value).toHaveLength(2000);
+        expect(mockApiClient.updateConversation).not.toHaveBeenCalled();
+        expect(useChatStore.getState().conversations[0].title).toBe(generated);
+      });
+
+      it.each([[], [{ type: "error" }]])("keeps the fallback when the generated stream never completes (%j)", async (...events) => {
+        fetchTitle.mockResolvedValue(titledResponse({ type: "content", text: "Partial title" }, ...events));
+        firstMessage();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockApiClient.updateConversation).toHaveBeenCalledTimes(1);
+        expect(useChatStore.getState().conversations[0].title).toBe(fallback);
+      });
+
+      it("keeps a same-text manual rename while a local AI title is in flight", async () => {
+        (global as unknown).__mockStorageMode = "localStorage";
+        let resolveTitle!: (response: Response) => void;
+        fetchTitle.mockImplementation(() => new Promise(resolve => { resolveTitle = resolve; }));
+        const convo = firstMessage();
+        const signal = fetchTitle.mock.calls[0][1]?.signal;
+        await useChatStore.getState().updateConversationTitle(convo.id, fallback);
+        expect(signal?.aborted).toBe(true);
+        resolveTitle(result());
+        await jest.advanceTimersByTimeAsync(0);
+        expect(useChatStore.getState().conversations[0]).toMatchObject({ title: fallback, titleManuallySet: true });
+      });
+
+      it("reconciles a concurrent Mongo rename when the generated update conflicts", async () => {
+        fetchTitle.mockResolvedValue(result());
+        mockApiClient.updateConversation.mockResolvedValueOnce({} as Awaited<ReturnType<typeof apiClient.updateConversation>>)
+          .mockRejectedValueOnce({ status: 409 });
+        mockApiClient.getConversation.mockResolvedValueOnce({ title: "Chosen on another tab", title_manually_set: true } as Awaited<ReturnType<typeof apiClient.getConversation>>);
+        const convo = firstMessage();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockApiClient.getConversation).toHaveBeenCalledWith(convo.id);
+        expect(useChatStore.getState().conversations[0]).toMatchObject({ title: "Chosen on another tab", titleManuallySet: true });
+      });
+
+      it("keeps a manual rename when an older automatic Mongo write responds later", async () => {
+        fetchTitle.mockResolvedValue(result());
+        let completeWrite!: (response: Awaited<ReturnType<typeof apiClient.updateConversation>>) => void;
+        mockApiClient.updateConversation
+          .mockResolvedValueOnce({} as Awaited<ReturnType<typeof apiClient.updateConversation>>)
+          .mockImplementationOnce(() => new Promise(resolve => { completeWrite = resolve; }));
+        const convo = firstMessage();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockApiClient.updateConversation).toHaveBeenCalledTimes(2);
+        await useChatStore.getState().updateConversationTitle(convo.id, "Manual choice");
+        completeWrite({ title: generated } as Awaited<ReturnType<typeof apiClient.updateConversation>>);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(useChatStore.getState().conversations[0]).toMatchObject({ title: "Manual choice", titleManuallySet: true });
+      });
+
+      it.each([
+        { title: "Existing name" }, { titleManuallySet: true }, { accessLevel: "shared" as const },
+        { messages: [makeMessage({ role: "user", content: "" })] }, { source: "api" as const },
+      ])("leaves ineligible conversations alone (%j)", async options => {
+        firstMessage(fallback, options);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(fetchTitle).not.toHaveBeenCalled();
+        expect(mockApiClient.updateConversation).not.toHaveBeenCalled();
+      });
+
+      it("does not generate for an attachment-only first turn or an ephemeral helper chat", async () => {
+        const convo = firstMessage("");
+        useChatStore.getState().addMessage(convo.id, { role: "user", content: "Follow-up text" });
+        const helper = createEphemeralChatStore();
+        const helperId = await helper.getState().createConversation("platform-helper");
+        helper.getState().addMessage(helperId, { role: "user", content: "Open helper settings" });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(fetchTitle).not.toHaveBeenCalled();
+        expect(mockApiClient.updateConversation).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -1969,6 +2173,35 @@ describe('chat-store', () => {
   // --------------------------------------------------------------------------
 
   describe('cancelConversationRequest', () => {
+    it('persists Stop before admission as cancelled without sending a backend cancel', async () => {
+      const conv = makeConversation({ id: 'example-chat', participants: [{ type: 'agent', id: 'example-agent' }] });
+      conv.messages = [
+        makeMessage({ id: 'example-prompt', role: 'user', content: 'Add units.', turnId: 'example-turn' }),
+        makeMessage({ id: 'example-reply', role: 'assistant', content: '', turnId: 'example-turn' }),
+      ];
+      const cancelStream = jest.fn();
+      const abort = jest.fn();
+      useChatStore.setState({
+        conversations: [conv],
+        isStreaming: true,
+        streamingConversations: new Map([[conv.id, {
+          conversationId: conv.id, messageId: 'example-reply', client: { abort }, awaitingAdmission: true,
+          streamAdapter: { canRecoverOnRefresh: true, cancelStream } as unknown as StreamAdapter,
+        }]]),
+      });
+
+      useChatStore.getState().cancelConversationRequest(conv.id);
+      await jest.runAllTimersAsync();
+
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(cancelStream).not.toHaveBeenCalled();
+      expect(useChatStore.getState().isConversationStreaming(conv.id)).toBe(false);
+      expect(mockApiClient.addMessage).toHaveBeenCalledWith(conv.id, expect.objectContaining({
+        message_id: 'example-reply',
+        metadata: expect.objectContaining({ turn_id: 'example-turn', is_final: true, turn_status: 'cancelled' }),
+      }));
+    });
+
     it('retains the Engine subscription and draft until the dispatched work drains', async () => {
       const conv = makeConversation({ id: 'example-stop', participants: [{ type: 'agent', id: 'example-agent' }] });
       conv.messages = [makeMessage({ id: 'example-response', role: 'assistant', content: 'partial', isFinal: false })];
@@ -2688,16 +2921,29 @@ describe('chat-store', () => {
 
 });
 
-it("persists and reloads the configuration block without losing its recovery action", async () => {
-  const conv = makeConversation({ id: "readiness-chat", agent_id: "example" });
-  conv.messages = [makeMessage({ id: "readiness-message", role: "assistant", content: "Nothing was executed.", isFinal: true, turnStatus: "interrupted", error: "HARNESS_AGENT_NOT_READY" })];
+it("recovers a structured rejection after an older API drops execution_error_code", async () => {
+  const conv = makeConversation({ id: "legacy-rejection", agent_id: "example" });
+  conv.messages = [makeMessage({ id: "rejected", role: "assistant", content: "Choose a readable file.", isFinal: true, turnStatus: "interrupted", error: "ATTACHMENT_REJECTED" })];
   useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, streamingConversations: new Map() });
   await useChatStore.getState().saveMessagesToServer(conv.id);
-  expect(mockApiClient.addMessage).toHaveBeenCalledWith(conv.id, expect.objectContaining({ metadata: expect.objectContaining({ execution_error_code: "HARNESS_AGENT_NOT_READY" }) }));
-  mockApiClient.getMessages.mockResolvedValueOnce({ items: [{ _id: "saved", message_id: "readiness-message", conversation_id: conv.id, role: "assistant", content: "Nothing was executed.", created_at: new Date(), metadata: { is_final: true, turn_status: "interrupted", execution_error_code: "HARNESS_AGENT_NOT_READY" } }], total: 1, page: 1, page_size: 100, has_more: false } as never);
+  const artifacts = mockApiClient.addMessage.mock.calls.at(-1)?.[1].artifacts;
+  expect(artifacts).toEqual([{ type: "validation", name: "ATTACHMENT_REJECTED", data: {} }]);
+  mockApiClient.getMessages.mockResolvedValueOnce({ items: [{ _id: "saved", message_id: "rejected", conversation_id: conv.id, role: "assistant", content: "Choose a readable file.", created_at: new Date(), metadata: { is_final: true, turn_status: "interrupted" }, artifacts }], total: 1, page: 1, page_size: 100, has_more: false } as never);
   useChatStore.setState({ conversations: [{ ...conv, messages: [] }], loadingConversations: new Set() } as never);
   await useChatStore.getState().loadMessagesFromServer(conv.id, { force: true });
-  expect(useChatStore.getState().getActiveConversation()?.messages[0].error).toBe("HARNESS_AGENT_NOT_READY");
+  expect(useChatStore.getState().getActiveConversation()?.messages[0].error).toBe("ATTACHMENT_REJECTED");
+});
+
+it.each(["HARNESS_AGENT_NOT_READY", "ATTACHMENT_REJECTED"])("persists and reloads the rejection code %s", async (code) => {
+  const conv = makeConversation({ id: "readiness-chat", agent_id: "example" });
+  conv.messages = [makeMessage({ id: "readiness-message", role: "assistant", content: "Nothing was executed.", isFinal: true, turnStatus: "interrupted", error: code })];
+  useChatStore.setState({ conversations: [conv], activeConversationId: conv.id, streamingConversations: new Map() });
+  await useChatStore.getState().saveMessagesToServer(conv.id);
+  expect(mockApiClient.addMessage).toHaveBeenCalledWith(conv.id, expect.objectContaining({ metadata: expect.objectContaining({ execution_error_code: code }) }));
+  mockApiClient.getMessages.mockResolvedValueOnce({ items: [{ _id: "saved", message_id: "readiness-message", conversation_id: conv.id, role: "assistant", content: "Nothing was executed.", created_at: new Date(), metadata: { is_final: true, turn_status: "interrupted", execution_error_code: code } }], total: 1, page: 1, page_size: 100, has_more: false } as never);
+  useChatStore.setState({ conversations: [{ ...conv, messages: [] }], loadingConversations: new Set() } as never);
+  await useChatStore.getState().loadMessagesFromServer(conv.id, { force: true });
+  expect(useChatStore.getState().getActiveConversation()?.messages[0].error).toBe(code);
 });
 
 

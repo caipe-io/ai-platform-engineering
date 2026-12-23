@@ -1,6 +1,5 @@
 # Copyright 2025 CAIPE Contributors
 # SPDX-License-Identifier: Apache-2.0
-# assisted-by claude code claude-sonnet-4-6
 
 """Per-request bearer token context for propagating auth tokens to downstream services.
 

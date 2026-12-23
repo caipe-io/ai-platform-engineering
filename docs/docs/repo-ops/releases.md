@@ -8,6 +8,9 @@ description: Step-by-step guide for cutting a new ai-platform-engineering releas
 
 # Cutting a Release
 
+For tag meanings, build triggers, and workflow responsibilities, see
+[CI/CD and Release Artifacts](../development/ci-cd-and-releases.md).
+
 ## Overview
 
 Releases follow this sequence:
@@ -46,8 +49,8 @@ Pushing the branch triggers `auto-tag.yml` which creates `x.y.z-rc.1`.
 | Check | How |
 |---|---|
 | All CI green | GitHub Actions on the RC tag |
-| Helm chart installs cleanly | `helm-chart-test.yml` run against the RC image |
-| Smoke test on Kind | `make kind-up && make smoke-test VERSION=x.y.z-rc.1` |
+| Helm chart lint and manifest rendering | Check `helm-chart-test.yml` for the candidate commit |
+| Helm install and smoke test on KinD | Follow the [KinD setup guide](../getting-started/kind/setup.md) with `CAIPE_CHART_VERSION=x.y.z-rc.1`. Check that the workloads are healthy, sign in, and send a chat message. |
 | Feature regression and backward compatibility | Execute the applicable [regression matrix](../development/caipe-regression-suite.md) on the candidate; retain per-runtime, workflow, skill, bot, authorization and cleanup evidence |
 
 Use `$caipe-regression-suite` for "run E2E regression" or "check release readiness".
@@ -81,7 +84,7 @@ manual dispatch is needed, run:
 
 ```bash
 gh workflow run release-manual.yml \
-  --repo caipe-io/ai-platform-engineering \
+  --repo caipe-io/ai-platform-engineering --ref main \
   -f version=x.y.z
 ```
 
@@ -121,10 +124,9 @@ To run manually:
 /release-docs
 ```
 
-The `/release-docs` skill maintains one post per minor series,
-`docs/releases/YYYY-MM-DD-release-x-y-0.md`, with release notes and the upgrade guide
-inline. Each post covers the cumulative diff since the previous minor's `.0`. An `x.y.0`
-tag starts a new post; a patch tag updates the existing one instead of adding a post.
+The `/release-docs` skill produces release notes and an inline upgrade guide.
+Stable publication uses a dedicated post for the exact version when one exists.
+Otherwise, it uses the current minor series' `.0` post.
 
 ---
 

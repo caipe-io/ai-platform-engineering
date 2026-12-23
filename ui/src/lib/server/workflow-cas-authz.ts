@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // Workflow PEP (Policy Enforcement Point) backed by the Centralized
 // Authorization Service. This is the FIRST surface migrated onto CAS — it
 // replaces the workflow-runs route's direct `requireResourcePermission` /

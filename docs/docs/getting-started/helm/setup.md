@@ -100,6 +100,45 @@ kubectl create secret generic caipe-runtime-secret \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
+### Existing Secrets and External Secrets Operator
+
+If you already provision credentials, point the workloads at the existing
+Secrets with `dynamic-agents.llmSecret`, `mcp-<name>.agentSecrets.secretName`,
+and the `existingSecret` values for the UI and Dynamic Agents. For development,
+the chart also offers a [values file example](https://github.com/caipe-io/ai-platform-engineering/blob/main/charts/ai-platform-engineering/values-secrets.yaml.example).
+Keep any populated values file out of Git.
+
+With External Secrets Operator, create a `SecretStore` or `ClusterSecretStore`
+first. Enable `global.externalSecrets.enabled`, set `global.externalSecrets.secretStoreRef`,
+and map the provider keys listed above under `global.llmSecrets.externalSecrets.data`.
+Use the same `global.llmSecrets.secretName` for the generated Secret and the
+workloads that use it.
+
+```yaml
+global:
+  externalSecrets:
+    enabled: true
+    apiVersion: v1
+    secretStoreRef:
+      name: example-store
+      kind: ClusterSecretStore
+  llmSecrets:
+    secretName: llm-secret
+    externalSecrets:
+      data:
+        - secretKey: OPENAI_API_KEY
+          remoteRef:
+            key: example/llm
+            property: api-key
+```
+
+Add the remaining provider keys before installing. Select the API version served
+by your cluster. An explicit `global.externalSecrets.apiVersion` takes precedence
+over `global.llmSecrets.externalSecrets.apiVersion`. With both unset, the chart
+uses `v1beta1` for compatibility. Upgrade existing releases before the old API
+is removed. If Helm can no longer read the previous manifest, follow the
+[Helm API migration guide](https://helm.sh/docs/topics/kubernetes_apis/#updating-api-versions-of-a-release-manifest).
+
 ---
 
 ## Install from OCI
@@ -219,6 +258,10 @@ helm upgrade --install ai-platform-engineering "${CAIPE_CHART}" \
 | Webex bot | `tags.webex-bot=true` | Webex integration |
 
 Available MCP tags: `mcp-argocd`, `mcp-aws`, `mcp-backstage`, `mcp-confluence`, `mcp-github`, `mcp-gitlab`, `mcp-jira`, `mcp-komodor`, `mcp-pagerduty`, `mcp-sharepoint`, `mcp-slack`, `mcp-splunk`, `mcp-victorops`, `mcp-webex`, `mcp-netutils`.
+
+See the [parent chart reference](../../installation/helm-charts/ai-platform-engineering/index.md)
+for the full parameter list, including [persistence](../../installation/persistence.md)
+and ingress. The repository includes an [ingress values example](https://github.com/caipe-io/ai-platform-engineering/blob/main/charts/ai-platform-engineering/values-ingress.yaml.example).
 
 ---
 

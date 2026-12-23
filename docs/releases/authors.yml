@@ -251,3 +251,24 @@ joaescam:
   image_url: https://github.com/joaescam.png
   socials:
     github: joaescam
+
+ttretau:
+  name: "Torben Tretau"
+  url: https://github.com/ttretau
+  image_url: https://github.com/ttretau.png
+  socials:
+    github: ttretau
+
+jnapper7:
+  name: "Jeff Napper"
+  url: https://github.com/jnapper7
+  image_url: https://github.com/jnapper7.png
+  socials:
+    github: jnapper7
+
+keerthikajain:
+  name: "Keerthika Jain"
+  url: https://github.com/keerthikajain
+  image_url: https://github.com/keerthikajain.png
+  socials:
+    github: keerthikajain

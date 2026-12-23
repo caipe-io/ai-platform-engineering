@@ -228,14 +228,14 @@ describe("webex-space stores", () => {
     expect(updateOne).toHaveBeenCalledTimes(1);
     expect(updateOne).toHaveBeenCalledWith(
       { _id: '["primary","CAIPE-WEBEX","space-abc"]' },
-      expect.objectContaining({
+      [{
         $set: expect.objectContaining({
-          bot_id: "primary",
-          workspace_id: "CAIPE-WEBEX",
-          space_id: "space-abc",
-          agent_id: "agent-trimmed",
+          bot_id: { $literal: "primary" },
+          workspace_id: { $literal: "CAIPE-WEBEX" },
+          space_id: { $literal: "space-abc" },
+          agent_id: { $literal: "agent-trimmed" },
         }),
-      }),
+      }],
       { upsert: true }
     );
     expect(deleteMany).toHaveBeenCalledWith({

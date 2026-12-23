@@ -13,7 +13,6 @@ from typing import Any
 
 import httpx
 
-# assisted-by Codex Codex-sonnet-4-6
 
 SUBJECT_SALT = os.getenv("AUDIT_SUBJECT_SALT", "caipe-098-audit")
 

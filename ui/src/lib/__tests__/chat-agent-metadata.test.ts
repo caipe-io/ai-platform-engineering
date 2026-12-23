@@ -59,6 +59,15 @@ describe("fetchAgentInfoForChat", () => {
 });
 
 describe("buildAgentChatTitle", () => {
+  it("adds a conversation title while keeping the agent and application context", () => {
+    expect(buildAgentChatTitle("Primary Agent", "Example Workspace", "Review deployment plan")).toBe(
+      "Review deployment plan · Primary Agent · Chat · Example Workspace",
+    );
+    expect(buildAgentChatTitle("Primary Agent", "Example Workspace", "New Conversation")).toBe(
+      "Primary Agent · Chat · Example Workspace",
+    );
+  });
+
   it("keeps the selected agent visible in the browser tab", () => {
     expect(buildAgentChatTitle("Primary Agent", "CAIPE")).toBe(
       "Primary Agent · Chat · CAIPE",

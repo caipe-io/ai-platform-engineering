@@ -12,7 +12,7 @@
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
-    "postinstall": "node scripts/patch-gray-matter-js-yaml.mjs && node ../scripts/npm/patch-security-dependencies.mjs",
+    "postinstall": "node scripts/patch-gray-matter-js-yaml.mjs && node scripts/patch-lunr-search.mjs && node ../scripts/npm/patch-security-dependencies.mjs",
     "typecheck": "tsc"
   },
   "dependencies": {
@@ -69,6 +69,7 @@
     "tinypool": "2.2.0",
     "katex": "0.18.2",
     "postcss-selector-parser": "7.1.6",
-    "qs": "6.16.1"
+    "qs": "6.16.1",
+    "css-what": "8.1.0"
   }
 }

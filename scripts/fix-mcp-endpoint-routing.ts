@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 /**
  * One-shot repair for the "bare AgentGateway MCP endpoint" class of
  * misconfiguration.

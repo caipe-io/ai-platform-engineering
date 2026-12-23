@@ -319,13 +319,7 @@ export const POST = withErrorHandler(async (
 
     const now = new Date();
 
-    // Commit 6/8 of the canonical-team-membership refactor (spec
-    // 2026-05-26-canonical-team-membership): we no longer $push onto
-    // team.members[]. The team_membership_sources upsert below is the
-    // sole record of "this user is on this team". We still touch the
-    // team document so updated_at/updated_by reflect the mutation —
-    // the Admin UI relies on that timestamp for the "last modified"
-    // chip on the team card.
+    // Touch the team so its last-modified badge reflects membership changes.
     if (!existingMember) {
       await teams.updateOne(
         { _id: teamId },
@@ -338,7 +332,6 @@ export const POST = withErrorHandler(async (
     let keycloakSubject: string | undefined;
     if (teamSlug) {
       keycloakSubject = await resolveKeycloakUserSubject(email, teamSlug);
-      // assisted-by Codex Codex-sonnet-4-6
       // Admin membership also writes inherited member access for runtime checks.
       await writeTeamMembershipTuples(keycloakSubject, teamSlug, mongoRoleToOpenFgaRelations(role), 'assign');
       await upsertTeamMembershipSource(
@@ -449,12 +442,7 @@ export const DELETE = withErrorHandler(async (
       : [];
     const stillGranted = otherActiveSources.some((source) => source.source_type !== 'manual');
 
-    // Commit 6/8 of the canonical-team-membership refactor (spec
-    // 2026-05-26-canonical-team-membership): we no longer $pull from
-    // team.members[]. The membership-source rows above are the single
-    // source of truth — when every non-manual source agrees this user
-    // is gone, the canonical store reflects that and the team document
-    // only needs its mutation timestamps refreshed.
+    // Touch the team so its last-modified badge reflects membership changes.
     if (!stillGranted) {
       await teams.updateOne(
         { _id: teamId },
