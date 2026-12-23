@@ -203,6 +203,8 @@ it("exposes unread status in accessible text on unread rows and clears it when r
     expect(listCalls.length).toBeGreaterThanOrEqual(2);
   });
 
-  const markedReadButton = await screen.findByRole("button", { name: /First alert/ });
-  expect(markedReadButton).not.toHaveTextContent("Unread");
+  await waitFor(() => {
+    const markedReadButton = screen.getByRole("button", { name: /First alert/ });
+    expect(markedReadButton).not.toHaveTextContent("Unread");
+  });
 });
