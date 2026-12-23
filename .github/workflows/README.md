@@ -11,6 +11,12 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 - **[Community] Post first-time contributor guidance** (`good-first-issue-guidance.yml`) posts a welcome comment on open, unlocked issues labeled `good first issue`. It also covers assigned issues. The comment links to the contributor guide and explains how to claim available work.
 - A change to this workflow on `main` backfills eligible issues and updates existing welcome comments in place when the text changes. Use **Run workflow** on `main` to repeat the backfill, including for issues labeled by automation.
 
+### Good first issue assignments
+
+- `assign-good-first-issue.yml` accepts standalone `/assign` and `/unassign` comments from people on open, unlocked good first issues. Only the commenter can be added or removed. Claiming requires an empty assignee list.
+- `good-first-issue-inactivity.yml` checks daily for a single GitHub Actions assignment with no open PR linked to close the issue. It posts a reminder after 14 quiet days. A later comment restarts the inactivity period. Release requires the current assignment's bot reminder to remain the last comment for at least 7 quiet days.
+- The workflows share a queue and never check out contributor code. Run `node --test .github/scripts/good-first-issue.test.cjs` to exercise both scripts with a mock API.
+
 ### MCP registry concurrency
 
 - `ci-mcp-servers.yml` and `prebuild-mcp-servers.yml` each allow at most

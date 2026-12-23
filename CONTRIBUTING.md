@@ -25,6 +25,13 @@ Thank you for considering contributing to this project! We welcome contributions
 
 ## Claim a good first issue
 
+For your first contribution, we recommend introducing yourself in the
+[CAIPE Slack channel](https://cloud-native.slack.com/archives/C08N0AKR52S)
+before claiming an issue. Share your GitHub username, the issue link, and your
+proposed approach. You can claim the issue without waiting for approval.
+Introducing yourself and joining the Slack discussion are required before
+your first PR can merge.
+
 Post a new comment containing only `/assign` on an open, unlocked, unassigned
 issue labeled `good first issue`. The workflow adds you under **Assignees**.
 You can use the command on your first contribution without repository access or
@@ -32,6 +39,15 @@ organization membership.
 
 If automatic assignment fails, comment that you'd like to work on the issue so
 a maintainer can assign you.
+
+To step away, post a new comment containing only `/unassign`. This removes
+only your own assignment. Both commands work on open, unlocked issues labeled
+`good first issue`.
+
+After 14 quiet days, the bot may ask for an update. Reply on the issue within
+7 days to keep working on it, even if you just need help. Otherwise the bot
+releases the assignment. The check skips manual assignments, issues with
+multiple assignees, and issues linked to an open PR that will close them.
 
 For help with your first PR, including community introductions, security review,
 and coding agents, see the [first-time contributor guide](docs/docs/contributing/first-time-contributors.md).
