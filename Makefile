@@ -19,7 +19,7 @@ DOCKER_COMPOSE_BUILD_ENV := DOCKER_BUILDKIT=1 COMPOSE_PARALLEL_LIMIT=$(COMPOSE_P
 
 ## -------------------------------------------------
 .PHONY: \
-	setup-venv start-venv clean-pyc clean-venv clean-build-artifacts clean \
+	doctor setup-venv start-venv clean-pyc clean-venv clean-build-artifacts clean \
 	uv-prep \
 	generate-agent-commands \
 	lint lint-fix test \
@@ -66,6 +66,9 @@ dev-api: ## Call the UI gateway with the cached user JWT: make dev-api DEV_API_A
 	@python3 scripts/dev_auth.py $(DEV_AUTH_ARGS) api $(DEV_API_ARGS)
 
 ## ========== Setup & Clean ==========
+
+doctor:            ## Check contributor tools and local setup without changing anything
+	@bash scripts/doctor.sh
 
 setup-venv:        ## Create the Python virtual environment
 	@echo "Setting up virtual environment..."
