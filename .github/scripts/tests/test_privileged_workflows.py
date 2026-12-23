@@ -109,6 +109,23 @@ def test_manual_calls_use_resolved_commits_without_secrets() -> None:
                     assert step['with']['ref'] == '${{ inputs.head_sha || github.event.pull_request.head.sha }}'
 
 
+def test_ui_concurrency_is_scoped_to_component_and_pr() -> None:
+    ui = yaml.safe_load((WORKFLOWS / 'prebuild-caipe-ui.yml').read_text())
+    # Manual calls share the dispatcher's workflow name and default branch ref.
+    # Both triggers must instead cancel only older UI builds for the same PR.
+    group = ui['concurrency']['group']
+    assert group == 'prebuild-caipe-ui-${{ inputs.pr_number || github.event.pull_request.number }}'
+    assert ui['concurrency']['cancel-in-progress'] is True
+
+    dispatcher = yaml.safe_load((WORKFLOWS / 'prebuild-manual.yml').read_text())
+    calls = {Path(job['uses']).name: job for job in dispatcher['jobs'].values() if 'uses' in job}
+    ui_call = calls.pop('prebuild-caipe-ui.yml')
+    assert ui_call['with']['pr_number'] == '${{ fromJSON(needs.resolve-pr.outputs.pr_number) }}'
+    for filename in calls:
+        sibling = yaml.safe_load((WORKFLOWS / filename).read_text())
+        assert not sibling.get('concurrency', {}).get('group', '').lower().startswith('prebuild-caipe-ui-'), filename
+
+
 @pytest.mark.parametrize('event,ref,repo,number,expected', [
     ('workflow_dispatch', 'refs/heads/primary', '', 42, True),
     ('workflow_dispatch', 'refs/heads/other', '', 42, False),
