@@ -362,6 +362,35 @@ describe('feedback authentication', () => {
     expect(mockQueueSuggestion).not.toHaveBeenCalled();
   });
 
+  it('uses stable per-user Webex score IDs across retries and changes, even after a failed flush', async () => {
+    const caller = { subject: 'linked-user', authenticatedUser: { session: {
+      authMethod: 'bearer', isAuthorized: true, authorizedParty: process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID || 'caipe-webex-bot',
+    } } };
+    mockAuthenticate.mockResolvedValue(caller);
+    mockResolveWebex.mockResolvedValue({ conversationId: 'thread', answerId: 'answer', suggestion: null });
+    const send = (like: boolean) => POST(makePostRequest({
+      messageId: 'event', threadTs: 'root', source: 'webex', feedbackType: like ? 'like' : 'dislike',
+      value: like ? 'thumbs_up' : 'thumbs_down', category: 'clear',
+    }));
+    mockFlushAsync.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await (await send(true)).json()).toMatchObject({ feedbackSaved: true, langfuseEnabled: false });
+    await send(true);
+    await send(false);
+    mockAuthenticate.mockResolvedValue({ ...caller, subject: 'other-user' });
+    await send(false);
+    expect(mockScore).toHaveBeenCalledTimes(8);
+    const scores = mockScore.mock.calls.map(([score]) => score);
+    for (const i of [0, 1]) {
+      expect(scores[i]).toMatchObject({ id: expect.any(String), name: i ? 'all' : 'all webex', sessionId: 'thread',
+        value: 'thumbs_up', metadata: expect.objectContaining({ message_id: 'answer' }) });
+      expect(scores[i + 2].id).toBe(scores[i].id);
+      expect(scores[i + 4]).toMatchObject({ id: scores[i].id, value: 'thumbs_down' });
+      expect(scores[i + 6].id).not.toBe(scores[i].id);
+    }
+    expect(scores[0].id).not.toBe(scores[1].id);
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
   it('keeps legacy unauthenticated Slack feedback out of the owner workflow', async () => {
     mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
     expect((await POST(makePostRequest(correction))).status).toBe(200);

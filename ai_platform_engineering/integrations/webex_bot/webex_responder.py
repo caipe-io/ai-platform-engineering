@@ -32,6 +32,7 @@ from .a2a_client import (
 from .app import WebexMessageResult
 from .utils.chat_envelope import augment_webex_client_context
 from .utils.feedback import parse_thread_feedback
+from .utils.feedback_cards import CardVote, feedback_card, feedback_cards_enabled
 from .utils.message_limits import WEBEX_MESSAGE_MAX_BYTES, bounded_markdown
 from .utils.native_assistant_context import native_assistant_headers
 from .utils.reasoning_effort import get_default_pending_effort_store
@@ -450,6 +451,7 @@ class WebexThreadedStreamDispatcher:
         agent_name = "Assistant"
         last_update_at = float("-inf")
         preview_frozen = False
+        finished = False
 
         client_context = {
             "source": "webex",
@@ -463,6 +465,17 @@ class WebexThreadedStreamDispatcher:
             "webex_thread_parent_id": parent_id,
         }
         thread_key = f"{bot_id}:{space_id}:{parent_id}" if bot_id else f"{space_id}:{parent_id}"
+        vote = payload.get("card_vote")
+        if isinstance(vote, CardVote):
+            if thread_parent_id and feedback_cards_enabled():
+                acknowledgment = self._sse_client.submit_thread_feedback(
+                    workspace_id=str(payload.get("workspace_id") or ""), reason="", vote=vote,
+                    agent_id=agent_id, thread_key=f"webex:{thread_key}", client_context=client_context,
+                    bearer_token=obo_token,
+                )
+                if is_direct:
+                    delivery.publish(f"{acknowledgment}{_BOT_REPLY_MARKER}", final=True)
+            return
         feedback_reason = payload.get("feedback_reason")
         if isinstance(feedback_reason, str):
             if not thread_parent_id:
@@ -645,6 +658,8 @@ class WebexThreadedStreamDispatcher:
                     bearer_token=obo_token, client_context=client_context, reasoning_effort=reasoning_effort,
                 )
             for event in events:
+                if event.type == SSEEventType.RUN_FINISHED:
+                    finished = True
                 if event.native_transport:
                     if event.type == SSEEventType.TOOL_CALL_START:
                         proposal.begin(event.tool_call_name, event.tool_call_id)
@@ -717,7 +732,7 @@ class WebexThreadedStreamDispatcher:
             webex_markdown = "The change is too large to review in Webex. No change was applied."
             oversized = False
         if not oversized:
-            delivery.publish(_bounded_agent_reply(
+            delivered = delivery.publish(_bounded_agent_reply(
                 agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct, feedback_hint=feedback_hint,
             ), final=True)
         # Save the complete turn before advertising a browser link. Delivery and
@@ -741,10 +756,20 @@ class WebexThreadedStreamDispatcher:
                 notice = f"\n\n[View full response in {_app_name()}]({url})"
             else:
                 notice = "\n\n_Response truncated. The full-response link is unavailable._"
-            delivery.publish(_bounded_agent_reply(
+            delivered = delivery.publish(_bounded_agent_reply(
                 agent_name, webex_markdown, bot_name=bot_name, is_direct=is_direct,
                 feedback_hint=feedback_hint, notice=notice,
             ), final=True)
+
+        if (finished and delivered and saved and bot_id and accumulated.strip() and proposal.review is None
+                and feedback_cards_enabled()):
+            try:
+                self._webex_api.create_message(
+                    room_id=room_id, parent_id=parent_id, attachments=[feedback_card(message_id)],
+                    markdown=f"Rate this answer in a Webex client that supports cards.{_BOT_REPLY_MARKER}",
+                )
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("Webex feedback card unavailable (type=%s)", type(exc).__name__)
 
     def _record_message_turns(
         self,

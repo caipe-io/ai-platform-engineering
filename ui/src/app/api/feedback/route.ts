@@ -65,6 +65,7 @@ interface FeedbackRequest {
   /** Granular feedback value. Defaults to thumbs_up/thumbs_down from feedbackType. */
   value?: string;
   reason?: string;
+  category?: string;
   additionalFeedback?: string;
   conversationId?: string;
   /** Private review text stays separate from general rating comments. */
@@ -87,6 +88,7 @@ interface FeedbackResponse {
   success: boolean;
   message: string;
   langfuseEnabled?: boolean;
+  feedbackSaved?: boolean;
   suggestionQueued?: boolean;
   suggestionRetryable?: boolean;
 }
@@ -196,12 +198,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let feedbackSaved = false;
     let feedbackAlreadySaved = false;
     let webexDirect: boolean | undefined;
+    let voteId: string | undefined;
     if (caller?.webex) {
       if (!isMongoDBConfigured) throw new ApiError("Webex feedback requires stored conversations", 503);
       const verified = await resolveWebexFeedback(request, body, caller.auth);
       body.conversationId = verified.conversationId;
       body.userId = caller.auth.subject;
       webexDirect = verified.direct;
+      if (verified.answerId) {
+        body.messageId = verified.answerId;
+        voteId = opaqueSecretDigest(JSON.stringify(["webex", body.conversationId, body.messageId, body.userId]));
+      }
       correction = verified.suggestion;
     } else if (caller && !caller.slack && isMongoDBConfigured && body.correctionText) {
       correction = await resolveWebCorrection(body, caller.auth);
@@ -250,6 +257,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         if (source !== "web" && body.threadTs && body.userId) {
           await feedbackColl.updateOne(
             {
+              ...(voteId && { _id: new ObjectId(voteId.slice(0, 24)) }),
               message_id: body.messageId || body.threadTs,
               user_id: body.userId,
               source,
@@ -268,6 +276,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                 ...(body.conversationId && { conversation_id: body.conversationId }),
                 channel_id: body.channelId || null,
                 ...(source === "webex" && { webex_is_direct: webexDirect }),
+                ...(voteId && { category: body.category ?? null }),
                 channel_name: slack ? body.channelName || null : null,
                 thread_ts: body.threadTs,
                 slack_permalink: caller?.slack ? body.slackPermalink || null : null,
@@ -350,6 +359,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         : source === "webex" ? "all webex" : "all web";
       langfuse.score({
         ...langfuseScoreTarget,
+        ...(voteId && { id: `webex-${voteId}` }),
         name: sourceScopeName,
         value: scoreValue,
         dataType: "CATEGORICAL",
@@ -372,6 +382,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       // Aggregate across all clients.
       langfuse.score({
         ...langfuseScoreTarget,
+        ...(voteId && { id: `all-${voteId}` }),
         name: "all",
         value: scoreValue,
         dataType: "CATEGORICAL",
@@ -402,6 +413,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ...(source === "web" && reviewContext && !suggestionQueued && { suggestionRetryable }),
       message: "Feedback submitted successfully",
       langfuseEnabled,
+      ...(voteId && { feedbackSaved }),
     });
   } catch (error) {
     if (error instanceof ApiError) {

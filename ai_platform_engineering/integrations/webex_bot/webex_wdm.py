@@ -9,12 +9,14 @@ import inspect
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from .utils.feedback_cards import feedback_cards_enabled, verified_vote
 from .utils.webex_command_dispatcher import WebexCommandDispatcher
 from .utils.webex_direct_users import webex_dm_access_mode
 from .utils.webex_ids import canonicalize_webex_space_id, public_webex_room_id_from_uuid
@@ -179,7 +181,7 @@ class WebexWdmRuntime:
     ) -> None:
         self._access_token = access_token
         webex_api = WebexRestApi(access_token=access_token)
-        dispatcher = WebexThreadedStreamDispatcher(webex_api=webex_api)
+        self._dispatcher = WebexThreadedStreamDispatcher(webex_api=webex_api)
         command_handler = (
             WebexCommandDispatcher(webex_api=webex_api)
             if webex_dm_access_mode(bot_id) == "all_users"
@@ -188,7 +190,7 @@ class WebexWdmRuntime:
         self._runtime = runtime or WebexWebSocketRuntime(
             message_handler=lambda event, **kwargs: handle_webex_message(
                 event,
-                dispatcher=dispatcher,
+                dispatcher=self._dispatcher,
                 command_handler=command_handler,
                 **kwargs,
             )
@@ -427,6 +429,10 @@ class WebexWdmRuntime:
             return
 
         activity = payload.get("data", {}).get("activity", {})
+        if activity.get("verb") == "cardAction":
+            if feedback_cards_enabled() and self._bot_person_id:
+                await self._handle_card_action(session, activity, self._bot_person_id)
+            return
         if activity.get("verb") != "post":
             return
 
@@ -469,6 +475,43 @@ class WebexWdmRuntime:
             result.ignored,
             result.reason_code,
         )
+
+    async def _handle_card_action(self, session: Any, activity: dict[str, Any], bot_person_id: str) -> None:
+        # Only the event ID comes from the frame. Resolve both resources with
+        # this installation's credentials before applying normal access checks.
+        raw = activity.get("id")
+        if not isinstance(raw, str) or not re.fullmatch(r"[a-zA-Z0-9_=-]{1,512}", raw):
+            return
+        action_id = base64_encode_webex_id(raw, "ATTACHMENT_ACTION") if "-" in raw else raw
+        if not action_id or action_id in self._seen_message_id_set:
+            return
+        async with session.get(f"{WEBEX_API_BASE_URL}/attachment/actions/{action_id}") as response:
+            if response.status != 200:
+                logger.warning("Webex card action unavailable status=%s", response.status)
+                return
+            action = await response.json()
+        if not isinstance(action, dict) or action.get("type") != "submit" or action.get("id") != action_id:
+            return
+        card_id = action.get("messageId")
+        if not isinstance(card_id, str) or not re.fullmatch(r"[a-zA-Z0-9_=-]{1,512}", card_id):
+            return
+        card = await self._fetch_message_detail(session, card_id)
+        if not isinstance(card, dict):
+            return
+        vote = verified_vote(action, card, bot_person_id)
+        if not vote or self._already_handled(action_id):
+            return
+        event = webex_event_from_wdm_activity(
+            {}, bot_person_id=bot_person_id, bot_id=self._bot_id, bot_name=self._bot_name,
+            message_detail={
+                "id": action_id, "personId": action["personId"], "roomId": card["roomId"],
+                "roomType": card["roomType"], "parentId": card["parentId"],
+                "mentionedPeople": [bot_person_id], "text": "Rate this answer",
+            },
+        )
+        # Card clicks are explicit invocations. Never publish the voter's
+        # identity, rating, or a denial to the shared thread.
+        await handle_webex_message(event, bot_person_id=bot_person_id, card_vote=vote, dispatcher=self._dispatcher)
 
     def _already_handled(self, message_id: str) -> bool:
         """Return True if this message id was handled recently (and record it)."""

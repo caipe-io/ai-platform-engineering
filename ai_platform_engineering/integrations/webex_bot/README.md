@@ -18,6 +18,17 @@ submit signed corrections when the hint is hidden.
   Webex corrections** enabled. Approved instructions apply to later requests on
   the same bot, space, and agent route.
 
+## Feedback cards
+
+Set `WEBEX_FEEDBACK_CARDS_ENABLED=true` on the WDM bot to post a rating card
+after a saved, completed answer. The default is off. Deploy the matching feedback
+API first and configure the signing key described above. In Helm, set
+`webex-bot.config.WEBEX_FEEDBACK_CARDS_ENABLED` to `"true"`.
+
+Linked users can rate a reply for 30 days. A new vote replaces their previous
+rating. The bot acknowledges votes in direct messages and stays silent in spaces.
+Written corrections remain available. Native message reactions are separate.
+
 ## Native app assistants
 
 - Apps must opt into the Webex client in their assistant manifest. Unsupported

@@ -14,6 +14,7 @@ from .utils.audit import log_webex_authz_decision
 from .utils.dm_authz_client import DmAgentAccessDecision, DmAuthzClient
 from .utils.dm_thread_overrides import OverrideKey, get_default_override_store
 from .utils.feedback import parse_thread_feedback
+from .utils.feedback_cards import CardVote
 from .utils.identity_linker import WebexIdentityLinker
 from .utils.obo_exchange import OboExchangeError, OboToken, impersonate_user
 from .utils.space_team_resolver import SpaceTeamResolution, WebexSpaceTeamResolver
@@ -506,6 +507,7 @@ class _WebexAgentRouteResolver:
 async def handle_webex_message(
     event: dict[str, Any],
     *,
+    card_vote: CardVote | None = None,
     identity_linker: IdentityLinkerProtocol | None = None,
     team_resolver: TeamResolverProtocol | None = None,
     obo_exchanger: OboExchangerProtocol | None = None,
@@ -576,8 +578,10 @@ async def handle_webex_message(
     if not parsed.is_direct and bot_config.spaces_access_mode == "disabled":
         return _ignore(REASON_BOT_NOT_ASSIGNED)
 
+    # Verified card actions share the correction gate, including its no-auto-grant policy.
     feedback_reason = parse_thread_feedback(parsed.text, parsed.bot_display_name or bot_config.name)
-    if feedback_reason is not None and not (parsed.is_direct or parsed.was_bot_explicitly_mentioned):
+    is_feedback = card_vote is not None or feedback_reason is not None
+    if is_feedback and not (parsed.is_direct or parsed.was_bot_explicitly_mentioned):
         return _ignore("WEBEX_FEEDBACK_REQUIRES_MENTION")
 
     if not parsed.workspace_id:
@@ -623,7 +627,7 @@ async def handle_webex_message(
         if (
             not team_resolution.team_slug
             and bot_config.spaces_access_mode == "all_spaces"
-            and feedback_reason is None
+            and not is_feedback
         ):
             from .utils.webex_space_auto_assign import get_webex_space_auto_assigner
 
@@ -810,7 +814,7 @@ async def handle_webex_message(
     # ``help`` / ``list`` / ``use``. The handler posts the ephemeral
     # reply itself (Webex has no native ephemeral, so it DMs the user
     # back); we just short-circuit dispatch on the truthy sentinel.
-    if command_handler is not None and feedback_reason is None:
+    if command_handler is not None and not is_feedback:
         try:
             command_outcome = await command_handler.maybe_handle(
                 parsed=parsed,
@@ -930,7 +934,7 @@ async def handle_webex_message(
         if (
             rebac_decision.reason == "missing_space_grant"
             and bot_config.spaces_access_mode == "all_spaces"
-            and feedback_reason is None
+            and not is_feedback
         ):
             from .utils.webex_space_auto_assign import get_webex_space_auto_assigner
 
@@ -1000,6 +1004,7 @@ async def handle_webex_message(
                 "person_email": parsed.person_email,
                 "is_direct": parsed.is_direct,
                 "explicit_invocation": explicit_invocation,
+                **({"card_vote": card_vote} if card_vote else {}),
                 **({"feedback_reason": feedback_reason} if feedback_reason is not None else {}),
                 **({"bot_display_name": parsed.bot_display_name} if parsed.bot_display_name else {}),
                 **({"channel_instructions": route.channel_instructions} if route.channel_instructions and not parsed.is_direct else {}),

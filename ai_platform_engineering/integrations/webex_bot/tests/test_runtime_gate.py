@@ -25,6 +25,7 @@ from ai_platform_engineering.integrations.webex_bot.app import (
     WebexRouteResolution,
     handle_webex_message,
 )
+from ai_platform_engineering.integrations.webex_bot.utils.feedback_cards import CardVote
 from ai_platform_engineering.integrations.webex_bot.utils.obo_exchange import OboToken
 from ai_platform_engineering.integrations.webex_bot.utils.space_team_resolver import (
     SpaceTeamResolution,
@@ -593,3 +594,23 @@ def test_linked_direct_webex_event_is_ignored_silently_when_dm_access_is_disable
     assert result.deny_message is None
     assert route_resolver.calls == []
     assert dispatcher.calls == []
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_card_vote_rechecks_current_grant_for_linked_voter(allowed: bool) -> None:
+    dispatcher = FakeDispatcher()
+    vote = CardVote("turn", "thumbs_up", "")
+    result = asyncio.run(handle_webex_message(
+        {**_event(), "botMentioned": True, "botExplicitlyMentioned": True, "parentId": "thread", "id": "action"},
+        card_vote=vote, identity_linker=FakeIdentityLinker(keycloak_user_id="second-participant"),
+        team_resolver=FakeTeamResolver(), obo_exchanger=FakeOboExchanger(),
+        rebac_checker=FakeRebacChecker(allowed=allowed, reason="allowed" if allowed else "missing_space_grant"),
+        route_resolver=FakeRouteResolver(), dispatcher=dispatcher,
+    ))
+    assert result.dispatched is allowed
+    if allowed:
+        (payload,) = dispatcher.calls
+        assert payload["card_vote"] == vote and payload["keycloak_user_id"] == "second-participant"
+        assert payload["obo_token"] == "obo-access"
+    else:
+        assert not dispatcher.calls
