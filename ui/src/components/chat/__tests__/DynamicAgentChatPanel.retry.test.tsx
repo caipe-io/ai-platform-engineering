@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { setPendingFirstMessage } from "@/lib/pending-first-message";
-import type { StreamCallbacks } from "@/lib/streaming/callbacks";
+import type { StreamCallbacks, StreamParams } from "@/lib/streaming/callbacks";
 import { apiClient, APIClientError } from "@/lib/api-client";
 import type { useChatStore } from "@/store/chat-store";
 import type { ExternalChatActivity } from "@/store/chat-store";
@@ -15,6 +15,7 @@ jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 const mockToast = jest.fn();
 const mockSignIn = jest.fn();
 const mockStreamMessage = jest.fn(async (_params: unknown, callbacks: StreamCallbacks) => { callbacks.onDone?.(); });
+const mockResumeStream = jest.fn(async (_params: StreamParams, callbacks: StreamCallbacks) => { callbacks.onDone?.(); });
 const mockRecoverRun = jest.fn(async (_run: string, callbacks: StreamCallbacks) => { callbacks.onContent?.("Recovered final answer", []); callbacks.onDone?.(); });
 const mockChatState = {
   activeConversationId: "chat-1",
@@ -71,7 +72,7 @@ jest.mock("@/components/autonomous/api", () => ({
 }));
 jest.mock("@/lib/streaming", () => ({
   StreamError: jest.requireActual("@/lib/streaming/stream-error").StreamError,
-  createStreamAdapter: () => ({ streamMessage: mockStreamMessage, recoverRun: mockRecoverRun, abort: jest.fn() }),
+  createStreamAdapter: () => ({ streamMessage: mockStreamMessage, resumeStream: mockResumeStream, recoverRun: mockRecoverRun, abort: jest.fn() }),
 }));
 const mockUseAgentTimeline = jest.fn<{ data: object }, [unknown, boolean, unknown]>(() => ({ data: {} }));
 jest.mock("@/hooks/useDynamicAgentTimeline", () => ({ useAgentTimeline: (...args: [unknown, boolean, unknown]) => mockUseAgentTimeline(...args) }));
@@ -122,6 +123,90 @@ beforeEach(() => {
     message("u2", "user", "second question"),
     message("a2", "assistant", "second answer"),
   ]);
+});
+
+describe("input form continuation", () => {
+  const fields = [{ field_name: "title", field_type: "text" as const, default_value: "Draft" }];
+  const panel = <ChatPanel agentId="example-agent" conversationId="chat-1" />;
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    fetchMock = jest.spyOn(global, "fetch").mockImplementation(async url => ({
+      ok: true,
+      json: async () => String(url).includes("/interrupt-state")
+        ? { has_pending_interrupt: true, interrupt_data: { type: "form_input", interrupt_id: "form-1", prompt: "Enter details", fields } }
+        : {},
+    } as Response));
+  });
+  afterEach(() => fetchMock.mockRestore());
+
+  async function sendFollowUp() {
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Just draft a reply" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await act(async () => {});
+  }
+
+  it.each(["Cancel", "composer"])("tracks dismissal via %s and queues the follow-up until completion", async source => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    mockResumeStream.mockImplementationOnce(async (_params, callbacks) => {
+      callbacks.onContent?.("Request cancelled", []);
+      await promise;
+      callbacks.onDone?.();
+    });
+    const { rerender } = render(panel);
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    if (source === "Cancel") {
+      fireEvent.click(cancel);
+      mockStreaming = mockChatState.streamingConversations.has("chat-1");
+    }
+    await sendFollowUp();
+    expect(mockResumeStream).toHaveBeenCalledTimes(1);
+    const [params] = mockResumeStream.mock.calls[0];
+    expect(JSON.parse(params.resumeData!)).toEqual({ type: "form_input", dismissed: true, interrupt_id: "form-1" });
+    expect(params).toMatchObject({ agentId: "example-agent", conversationId: "chat-1", turnId: expect.any(String), clientContext: { source: "webui" } });
+    expect(mockChatState.streamingConversations.get("chat-1")).toMatchObject({ messageId: params.assistantMessageId });
+    const reply = mockConversation.messages.at(-1);
+    expect(reply).toMatchObject({ content: "Request cancelled", turnId: params.turnId });
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    mockStreaming = true;
+    rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    await act(async () => resolve());
+    expect(reply).toMatchObject({ isFinal: true, turnStatus: "done" });
+    expect(mockChatState.streamingConversations.size).toBe(0);
+    mockStreaming = false;
+    rerender(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    expect(lastRequest()).toMatchObject({ message: "Just draft a reply" });
+  });
+
+  it("keeps queued text behind a new interrupt returned by dismissal", async () => {
+    mockResumeStream.mockImplementationOnce(async (_params, callbacks) => {
+      callbacks.onInputRequired?.("form-2", "Choose another option", fields, "example-agent");
+    });
+    render(panel);
+    await screen.findByText("Enter details");
+    await sendFollowUp();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+    expect(mockConversation.messages.at(-1)).toMatchObject({ content: "Choose another option", turnStatus: "waiting_for_input" });
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(mockResumeStream.mock.calls[1][0].resumeData!)).toEqual({
+      type: "form_input", interrupt_id: "form-2", values: { title: "Draft" },
+    });
+  });
+
+  it("offers the form again and holds queued text if the resume fails", async () => {
+    mockResumeStream.mockImplementationOnce(async (_params, callbacks) => callbacks.onError?.("Resume failed"));
+    render(panel);
+    await screen.findByText("Enter details");
+    await sendFollowUp();
+    expect(mockConversation.messages.at(-1)).toMatchObject({ turnStatus: "interrupted", error: "Resume failed" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    expect(mockChatState.streamingConversations.size).toBe(0);
+  });
 });
 
 describe("Engine run recovery after refresh", () => {
