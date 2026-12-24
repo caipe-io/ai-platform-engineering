@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { getAgenticAppRoutingSnapshot, loadConfiguredAgenticApps } from "../config";
+import { agenticAppIdForPublicSlug, getAgenticAppRoutingSnapshot, loadConfiguredAgenticApps } from "../config";
 import { buildPublicAgenticApp } from "../public-app";
 import example from "../../../../examples/agentic-apps/shared/manifest.json";
 
@@ -29,6 +29,29 @@ describe("External Apps deployment config", () => {
       expect(() => loadConfiguredAgenticApps()).toThrow();
       expect(getAgenticAppRoutingSnapshot()).toEqual(apps);
     }); } finally { if (previous === undefined) delete process.env.AGENTIC_APPS_CONFIG_PATH; else process.env.AGENTIC_APPS_CONFIG_PATH = previous; }
+  });
+
+  it("replaces the default public route while preserving the runtime app ID", () => {
+    const previous = process.env.AGENTIC_APPS_CONFIG_PATH;
+    try {
+      withConfig(validConfig().replace("      installed: true", "      public_app_slug: example-inventory\n      installed: true"), (path) => {
+        process.env.AGENTIC_APPS_CONFIG_PATH = path;
+        const [app] = loadConfiguredAgenticApps();
+        expect(buildPublicAgenticApp(app, true)).toMatchObject({ appId: "example-app", href: "/apps/example-inventory" });
+        expect(agenticAppIdForPublicSlug("example-inventory")).toBe("example-app");
+        expect(agenticAppIdForPublicSlug("example-app")).toBeNull();
+        expect(agenticAppIdForPublicSlug("other")).toBe("other");
+      });
+    } finally {
+      if (previous === undefined) delete process.env.AGENTIC_APPS_CONFIG_PATH;
+      else process.env.AGENTIC_APPS_CONFIG_PATH = previous;
+    }
+  });
+
+  it.each(["embed", "example-app", "https://example.test"])("rejects a reserved, occupied, or invalid public slug %s", (slug) => {
+    withConfig(validConfig().replace("      installed: true", `      public_app_slug: ${slug}\n      installed: true`), (path) => {
+      expect(() => loadConfiguredAgenticApps(path)).toThrow(/public_app_slug/);
+    });
   });
 
   it("publishes configured sidebar sections within the app's claimed routes", () => {
