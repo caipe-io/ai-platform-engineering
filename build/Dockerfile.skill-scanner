@@ -24,7 +24,7 @@
 # build/agents/Dockerfile.{a2a,mcp}).
 # ---------------------------------------------------------------------------
 
-ARG SKILL_SCANNER_VERSION=2.0.11
+ARG SKILL_SCANNER_VERSION=2.3.3
 
 FROM cgr.dev/chainguard/wolfi-base
 
@@ -64,12 +64,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && UV_HTTP_TIMEOUT=900 uv pip install --python /app/.venv/bin/python \
         "cisco-ai-skill-scanner==${SKILL_SCANNER_VERSION}"
 
-# Temporary patch for cisco-ai-skill-scanner 2.0.11: map malformed SKILL.md
-# loader failures to HTTP validation responses instead of generic 500s.
-COPY build/skill-scanner-patches/patch_router_validation_errors.py /tmp/patch_router_validation_errors.py
-RUN /app/.venv/bin/python /tmp/patch_router_validation_errors.py \
-    && rm /tmp/patch_router_validation_errors.py
-
 ENV PATH="/app/.venv/bin:${PATH}" \
     UV_PROJECT_ENVIRONMENT="/app/.venv" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -82,6 +76,27 @@ RUN skill-scanner --version && skill-scanner-api --help >/dev/null
 RUN chown -R appuser:appuser /app
 
 USER appuser
+
+# Exercise the installed upload API as the runtime user, without network access.
+RUN --network=none python - <<'PYTHON'
+from io import BytesIO
+from zipfile import ZipFile
+
+from fastapi.testclient import TestClient
+from skill_scanner.api.api import app
+
+archive = BytesIO()
+with ZipFile(archive, "w") as package:
+    package.writestr("example/SKILL.md", "---\nname: example\ndescription: Summarize a paragraph.\nlicense: MIT\n---\nSummarize the supplied text.")
+with TestClient(app) as client:
+    assert client.get("/health").is_success
+    response = client.post("/scan-upload", files={"file": ("example.zip", archive.getvalue(), "application/zip")})
+    response.raise_for_status()
+    result = response.json()
+    assert result["is_safe"] is True and isinstance(result["findings"], list), result
+    invalid = client.post("/scan-upload", files={"file": ("invalid.zip", b"invalid", "application/zip")})
+    assert invalid.status_code == 400, invalid.status_code
+PYTHON
 
 EXPOSE 8000
 
