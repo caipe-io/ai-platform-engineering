@@ -8,6 +8,9 @@ rules:
       # pinned to github.workflow_sha, never the PR head; only trusted labeling
       # code/configuration runs, using PR file metadata from the GitHub API.
       - pr-size-label.yml
+      # Fork PRs need a base-repository write token to receive the Slack
+      # introduction reminder. No checkout; reads only the event payload.
+      - first-time-contributor-pr-notice.yml
       # Completion never executes upstream code/artifacts. The RC publisher is
       # checked out at github.workflow_sha with credentials persistence disabled. It
       # accepts same-repository pushes only after matching a semver tag's SHA.
