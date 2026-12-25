@@ -67,13 +67,27 @@ jobs:
           TARGET: ${{ inputs.target }}
         with:
           script: |
+            const defaultBranch = context.payload.repository?.default_branch;
+            if (!defaultBranch || context.ref !== `refs/heads/${defaultBranch}`) {
+              core.setFailed('Run manual prebuild from the repository default branch.');
+              return;
+            }
+
             const prNumber = Number(process.env.PR_NUMBER);
-            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+            if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
               core.setFailed(`Invalid PR number: ${process.env.PR_NUMBER}`);
               return;
             }
 
-            const target = process.env.TARGET || 'all';
+            const target = process.env.TARGET;
+            const targets = new Set([
+              'all', 'docker', 'helm', 'mcp-agent', 'caipe-ui', 'audit-service',
+              'scheduler', 'skill-scanner', 'dynamic-agents', 'slack-bot', 'webex-bot', 'rag', 'openfga-bridge',
+            ]);
+            if (!targets.has(target)) {
+              core.setFailed('Unsupported prebuild target.');
+              return;
+            }
             const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
 
             const { data: permission } = await github.rest.repos.getCollaboratorPermissionLevel({
@@ -98,13 +112,18 @@ jobs:
               return;
             }
 
-            if (pr.head.repo.full_name !== repoFullName) {
-              core.setFailed(`PR #${prNumber} is from a fork; prebuild images are only published for branches in ${repoFullName}.`);
+            if (pr.head.repo?.full_name !== repoFullName) {
+              core.setFailed(`PR #${prNumber} has a missing or external head repository; prebuild images are only published for branches in ${repoFullName}.`);
               return;
             }
 
             if (!pr.head.ref.startsWith('prebuild/')) {
               core.setFailed(`PR #${prNumber} head branch must start with prebuild/, got ${pr.head.ref}.`);
+              return;
+            }
+
+            if (![pr.head.sha, pr.base.sha].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
+              core.setFailed('Expected full head and base commit SHAs.');
               return;
             }
 
@@ -207,7 +226,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-caipe-ui:
     name: CAIPE UI Image
@@ -216,7 +234,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      pull-requests: write
     uses: ./.github/workflows/prebuild-caipe-ui.yml
     with:
       pr_number: ${{ fromJSON(needs.resolve-pr.outputs.pr_number) }}
@@ -224,7 +241,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-skill-scanner:
     name: Skill Scanner Image
@@ -241,7 +257,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-audit-service:
     name: Audit Service Image
@@ -258,7 +273,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-scheduler:
     name: Scheduler Images
@@ -275,7 +289,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-dynamic-agents:
     name: Dynamic Agents Image
@@ -292,7 +305,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-slack-bot:
     name: Slack Bot Image
@@ -309,7 +321,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-webex-bot:
     name: Webex Bot Image
@@ -326,7 +337,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-rag:
     name: RAG Images
@@ -343,7 +353,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-openfga-bridge:
     name: OpenFGA Authz Bridge Image
@@ -360,7 +369,6 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
 
   prebuild-helm:
     name: Helm Charts
@@ -378,4 +386,3 @@ jobs:
       head_sha: ${{ needs.resolve-pr.outputs.head_sha }}
       base_ref: ${{ needs.resolve-pr.outputs.base_ref }}
       base_sha: ${{ needs.resolve-pr.outputs.base_sha }}
-    secrets: inherit
