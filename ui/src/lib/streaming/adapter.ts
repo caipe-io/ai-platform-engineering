@@ -33,8 +33,20 @@ export interface StreamAdapter {
   /** Recover an existing Engine run without submitting another command. */
   recoverRun(runId: string, callbacks: StreamCallbacks, conversationId?: string): Promise<void>;
 
-  /** Cancel the stream on the backend */
-  cancelStream(conversationId: string, agentId: string): Promise<boolean>;
+  /** Cancel the stream on the backend. Pass the run id when it is known so a
+   * late cancel targets the run this turn was admitted as, not a newer one. */
+  cancelStream(conversationId: string, agentId: string, runId?: string): Promise<boolean>;
+
+  /**
+   * Fence a Stop that arrived before the server acknowledged the run. The
+   * adapter keeps the request and cancels the admitted producer as soon as the
+   * server answers with a durable run id.
+   *
+   * Returns true when the fence is armed and the caller has to wait for
+   * onDeferredStopResult. Returns false when the stream was never admitted and
+   * the adapter closed it here, so there is nothing left to wait for.
+   */
+  requestCancelOnAdmission?(scope: { conversationId: string; agentId: string }): boolean;
 
   /** Abort the client-side HTTP connection */
   abort(): void;
