@@ -74,30 +74,52 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   const { hasUnsavedChanges, requestNavigation, requestDeferredAction } = useUnsavedChangesStore();
   const [open, setOpen] = React.useState(false);
   const [page, setPage] = React.useState(1);
+  // Tracks the most recently requested page, which can differ from the page
+  // shown while its request is pending. Each load gets its own object so
+  // responses from earlier loads can be told apart and ignored.
+  const requestedPage = React.useRef({ page: 1 });
+  // Every load gets an increasing number. Polls can share a request, so a
+  // response is only applied if no newer load has been applied already.
+  const loadSeq = React.useRef(0);
+  const lastAppliedSeq = React.useRef(0);
   const [data, setData] = React.useState<InAppNotificationPage>(EMPTY_PAGE);
   const [loading, setLoading] = React.useState(false);
   const [tab, setTab] = React.useState<"inbox" | "subscriptions">("inbox");
+  const [markingAll, setMarkingAll] = React.useState(false);
+  const [markAllError, setMarkAllError] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async (targetPage: number) => {
+  // A background load refreshes the latest request instead of replacing it,
+  // so a slow poll never discards a pending load and any load started
+  // meanwhile still wins. It leaves `loading` alone unless its data lands.
+  const load = React.useCallback(async (targetPage: number, background = false) => {
+    const request = background ? requestedPage.current : { page: targetPage };
+    if (!background) requestedPage.current = request;
+    const seq = ++loadSeq.current;
     if (!enabled) {
       setData(EMPTY_PAGE);
       return;
     }
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const response = await fetch(
-        `/api/notifications?page=${targetPage}&page_size=10`,
+        `/api/notifications?page=${request.page}&page_size=10`,
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error(`Notifications returned ${response.status}`);
       const next = unwrapPage(await response.json());
+      if (requestedPage.current !== request || seq <= lastAppliedSeq.current) return;
+      lastAppliedSeq.current = seq;
+      // The server clamps out-of-range pages, so later polls must follow the
+      // page it returned. Mutate in place to keep the request identity.
+      request.page = next.pagination.page;
       setData(next);
       setPage(next.pagination.page);
+      setLoading(false);
     } catch {
       // Header notifications should never make the rest of the header noisy.
       // A later poll retries automatically.
     } finally {
-      setLoading(false);
+      if (!background && requestedPage.current === request) setLoading(false);
     }
   }, [enabled]);
 
@@ -107,7 +129,11 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
       return;
     }
     void load(1);
-    const interval = window.setInterval(() => void load(1), 30_000);
+    // Polls refresh the page the user last requested in the background.
+    const interval = window.setInterval(
+      () => void load(requestedPage.current.page, true),
+      30_000,
+    );
     const refresh = () => void load(1);
     window.addEventListener("in-app-notifications:refresh", refresh);
     return () => {
@@ -148,15 +174,33 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
   };
 
   const markAllRead = async () => {
+    const previous = data;
+    // The snapshot belongs to the page shown when the request started.
+    const previousPage = previous.pagination.page;
+    setMarkAllError(null);
+    setMarkingAll(true);
     setData((current) => ({
       ...current,
       unread_count: 0,
       notifications: current.notifications.map((item) => ({ ...item, read: true })),
     }));
-    await fetch("/api/notifications/read-all", {
-      method: "POST",
-      keepalive: true,
-    }).catch(() => undefined);
+    try {
+      const response = await fetch("/api/notifications/read-all", {
+        method: "POST",
+        keepalive: true,
+      });
+      if (!response.ok) throw new Error(`Mark all read returned ${response.status}`);
+    } catch {
+      // Undo the optimistic update while the shown data still belongs to the
+      // snapshot's page, then reconcile with the page the user last
+      // requested, even if its request is still pending.
+      setData((current) => current.pagination.page === previousPage ? previous : current);
+      const currentPage = requestedPage.current.page;
+      setMarkAllError("Could not mark all notifications as read. Try again.");
+      await load(currentPage);
+    } finally {
+      setMarkingAll(false);
+    }
   };
 
   if (!enabled) return null;
@@ -204,12 +248,17 @@ export function NotificationBell({ enabled }: { enabled: boolean }) {
             </p>
           </div>
           {data.unread_count > 0 && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => void markAllRead()}>
+            <Button type="button" variant="ghost" size="sm" disabled={markingAll} onClick={() => void markAllRead()}>
               <CheckCheck className="h-4 w-4" />
               Mark all read
             </Button>
           )}
         </div>
+        {markAllError && (
+          <p role="alert" className="border-b px-4 py-2 text-xs text-destructive">
+            {markAllError}
+          </p>
+        )}
 
         <div className="flex gap-2 border-b px-3 py-2" aria-label="Notification views">
           <Button size="sm" variant={tab === "inbox" ? "secondary" : "ghost"} onClick={() => setTab("inbox")}>Inbox</Button>
