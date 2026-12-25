@@ -41,6 +41,7 @@ export function RemoteAgentDiscovery({ onChoose, disabled, showHeader = true }: 
     return () => controller.abort();
   }, [configRetry]);
   const candidates = [...new Set(urls.split(/\r?\n/).map((url) => url.trim()).filter(Boolean))];
+  const tooManyUrls = candidates.length > 8;
   const discover = async () => {
     setLoading(true); setError(null); setItems([]); setSearched(false);
     try {
@@ -62,8 +63,13 @@ export function RemoteAgentDiscovery({ onChoose, disabled, showHeader = true }: 
         <option value="urls">Public URLs</option><option value="kubernetes">Kubernetes Services</option>
       </Select></div>
     {source === "urls" ? <div className="space-y-1"><Label htmlFor="a2a-discovery-urls">Agent URLs or Agent Card URLs</Label>
-      <Textarea id="a2a-discovery-urls" value={urls} disabled={disabled || loading} onChange={(event) => setUrls(event.target.value)} placeholder="https://agent.example.com" />
-      <p className="text-xs text-muted-foreground">One URL per line, up to 8. Public discovery sends no caller credentials.</p></div>
+      <Textarea id="a2a-discovery-urls" value={urls} disabled={disabled || loading} onChange={(event) => setUrls(event.target.value)} placeholder="https://agent.example.com"
+        aria-invalid={tooManyUrls || undefined} aria-describedby={tooManyUrls ? "a2a-discovery-url-limit" : undefined} />
+      <p className="text-xs text-muted-foreground">One URL per line, up to 8. Public discovery sends no caller credentials.</p>
+      {tooManyUrls && <p id="a2a-discovery-url-limit" role="alert" className="text-xs text-destructive">
+        Remove URLs until 8 or fewer unique URLs remain to enable Discover.
+      </p>}
+    </div>
       : <div className="max-w-sm space-y-1"><Label htmlFor="a2a-discovery-namespace">Namespace</Label>
         <SearchablePicker id="a2a-discovery-namespace" ariaLabel="Discovery namespace" options={namespaces} selected={namespace}
           onSelect={setNamespace} getOptionKey={(value) => value} getOptionLabel={(value) => value}
@@ -71,7 +77,7 @@ export function RemoteAgentDiscovery({ onChoose, disabled, showHeader = true }: 
         {configError ? <p role="alert" className="text-sm text-destructive">{configError} <Button type="button" variant="link" onClick={() => setConfigRetry((value) => value + 1)}>Retry</Button></p>
           : !namespaces.length && <p className="text-xs text-muted-foreground">Kubernetes discovery is not configured for this deployment.</p>}
       </div>}
-    <Button type="button" variant="outline" disabled={disabled || loading || (source === "urls" ? !candidates.length || candidates.length > 8 : !namespace)} onClick={() => void discover()}>{loading ? "Discovering…" : "Discover"}</Button>
+    <Button type="button" variant="outline" disabled={disabled || loading || (source === "urls" ? !candidates.length || tooManyUrls : !namespace)} onClick={() => void discover()}>{loading ? "Discovering…" : "Discover"}</Button>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {searched && !items.length && <p role="status" className="text-sm text-muted-foreground">No discoverable agents found.</p>}
     {items.map((item) => <div key={item.endpoint} className="flex min-w-0 flex-col items-start justify-between gap-3 rounded-md border bg-background p-3 sm:flex-row">
