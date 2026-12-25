@@ -341,3 +341,44 @@ def test_resolver_contract() -> None:
     assert binding['name'] == 'Authorized prebuild PR ${{ steps.pr.outputs.pr_number }} at ${{ steps.pr.outputs.head_sha }}'
     assert index['with']['name'] == 'prebuild-target-pr-${{ steps.pr.outputs.pr_number }}-sha-${{ steps.pr.outputs.head_sha }}'
     assert index['with']['retention-days'] == 7
+
+
+@pytest.mark.parametrize('existing', [False, True])
+@pytest.mark.parametrize('move', ['before', 'during', 'edited', 'foreign', 'restored'])
+def test_publication_race(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch, existing: bool, move: str) -> None:
+    head = {'ref': 'primary'}
+    state = [head]
+    body = reconciler.MARKER + '\ncurrent'
+    target = {'id': 42, 'user': {'login': reconciler.COMMENT_AUTHOR}, 'body': reconciler.MARKER + '\nold'}
+    writes = []
+
+    def api(method: str, path: str, payload: dict | None = None) -> dict | list:
+        if '/comments?' in path:
+            if move == 'before':
+                state[0] = None
+            return [target] if existing else []
+        if method == 'GET':
+            assert path.endswith('/comments/42')
+            if move == 'restored':
+                state[0] = head
+            if move == 'foreign':
+                return {**target, 'user': {'login': 'other'}}
+            return {**target, 'body': 'edited' if move == 'edited' else body}
+        writes.append((method, path, payload['body']))
+        state[0] = None
+        return {'id': 42}
+
+    monkeypatch.setattr(reconciler, 'api', api)
+    monkeypatch.setattr(reconciler, 'current_pr', lambda: state[0])
+    monkeypatch.setattr(reconciler, 'load_rows', lambda: [{}])
+    monkeypatch.setattr(reconciler, 'render_comment', lambda _: body)
+    reconciler.main()
+    if move == 'before':
+        assert not writes
+        return
+    assert writes[0][0] == ('PATCH' if existing else 'POST')
+    assert writes[0][2] == body
+    if move == 'during':
+        assert writes[1:] == [('PATCH', '/repos/example/project/issues/comments/42', reconciler.archived_body(body))]
+    else:
+        assert len(writes) == 1
