@@ -43,5 +43,15 @@ report producer claims, not independent proof of registry contents.
 Run the mocked regression suite with
 `uv run --no-project --with pytest==9.1.1 --with PyYAML==6.0.3 pytest .github/scripts/tests -q`.
 
-Only automatic PR runs are accepted. Manual fanout requires an independent
-binding to the authorized PR and head before its results can be included.
+## Manual fanout
+
+The default-branch resolver indexes each authorized PR and SHA with a seven-day
+artifact. Index upload is best effort so a reporting outage does not block builds.
+Its name locates candidate runs only. Before reading statuses, require
+the expected workflow, repository, branch and event, then verify the exact PR
+and SHA in a successful step of the successful resolver job. The resolver runs
+before fanout and never checks out PR code. Keep the job and step names in sync
+with the reconciler. Runs predating this index need a new build.
+
+To verify on GitHub, publish two components manually at the same head, then
+trigger an automatic build. Confirm one comment retains all three rows.

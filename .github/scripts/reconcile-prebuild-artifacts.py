@@ -71,6 +71,7 @@ def env(name: str) -> str:
 
 
 REPO = env("GITHUB_REPOSITORY")
+DEFAULT_BRANCH = env("DEFAULT_BRANCH")
 COMMENT_AUTHOR = env("COMMENT_APP_SLUG") + "[bot]"
 TOKEN = env("GITHUB_TOKEN")
 PR_NUMBER = env("PR_NUMBER")
@@ -210,9 +211,41 @@ def list_artifacts_for_run(run_id: Any) -> list[dict[str, Any]]:
         page += 1
 
 
+def manual_runs() -> list[dict[str, Any]]:
+    """An exact-name index narrows discovery but cannot authorize a target."""
+    name = f"prebuild-target-pr-{PR_NUMBER}-sha-{HEAD_SHA}"
+    ids: set[int] = set()
+    seen = 0
+    for page in range(1, 11):
+        data = api("GET", f"/repos/{REPO}/actions/artifacts?name={name}&per_page=100&page={page}")
+        batch = data["artifacts"]
+        for artifact in batch:
+            if artifact.get("name") == name and not artifact.get("expired"):
+                ids.add(int(artifact["workflow_run"]["id"]))
+        seen += len(batch)
+        if seen == data["total_count"]:
+            break
+    else:
+        raise ValueError("Incomplete manual target index")
+    return [api("GET", f"/repos/{REPO}/actions/runs/{run_id}") for run_id in sorted(ids)]
+
+
+def authorized_target(run_id: int) -> bool:
+    # Step names come from the default-branch workflow. The resolver never checks out PR code.
+    expected = f"Authorized prebuild PR {PR_NUMBER} at {HEAD_SHA}"
+    for page in range(1, 11):
+        data = api("GET", f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}")
+        for job in data["jobs"]:
+            if job["name"] == "Resolve and Validate PR" and job["conclusion"] == "success":
+                return any(step["name"] == expected and step["conclusion"] == "success" for step in job["steps"])
+        if page * 100 >= data["total_count"]:
+            return False
+    raise ValueError("Incomplete manual job listing")
+
+
 def list_artifacts() -> list[dict[str, Any]]:
     artifacts: list[dict[str, Any]] = []
-    runs = list_workflow_runs_for_head()
+    runs = list_workflow_runs_for_head() + manual_runs()
     for workflow_run in {run["id"]: run for run in runs}.values():
         if not trusted_producer(workflow_run):
             continue
@@ -225,6 +258,9 @@ def trusted_producer(run: dict[str, Any]) -> bool:
     """Only consume status data from the supported same-repository producers."""
     if (run.get("head_repository") or {}).get("full_name") != REPO:
         return False
+    if run.get("path") == ".github/workflows/prebuild-manual.yml":
+        return (run.get("event") == "workflow_dispatch" and run.get("head_branch") == DEFAULT_BRANCH
+                and authorized_target(run["id"]))
     if run.get("path") not in PRODUCER_WORKFLOWS:
         return False
     return run.get("event") == "pull_request" and run.get("head_sha") == HEAD_SHA
@@ -299,7 +335,7 @@ def validate_row(row: dict[str, Any], artifact: dict[str, Any]) -> bool:
     path = f".github/workflows/prebuild-{workflow}.yml"
     if path not in PRODUCER_WORKFLOWS:
         return False
-    if path != run["path"]:
+    if run["event"] == "pull_request" and path != run["path"]:
         return False
     if not artifact["name"].startswith(f"prebuild-status-pr-{PR_NUMBER}-sha-{HEAD_SHA}-{source}-{name}-"):
         return False

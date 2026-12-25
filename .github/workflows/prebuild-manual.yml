@@ -192,6 +192,20 @@ jobs:
             core.info(`PR #${pr.number}: ${pr.head.ref}@${pr.head.sha} -> ${pr.base.ref}@${pr.base.sha}`);
             core.info(`Changed files: ${changedFiles.length}`);
 
+      # The index locates candidates. The successful resolver step binds the target.
+      - name: Authorized prebuild PR ${{ steps.pr.outputs.pr_number }} at ${{ steps.pr.outputs.head_sha }}
+        run: echo "Resolved manual prebuild target" > "$RUNNER_TEMP/prebuild-target"
+
+      - name: Index manual prebuild target
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: prebuild-target-pr-${{ steps.pr.outputs.pr_number }}-sha-${{ steps.pr.outputs.head_sha }}
+          path: ${{ runner.temp }}/prebuild-target
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
   prebuild-mcp-agent:
     name: MCP Agent Images
     needs: resolve-pr

@@ -9,13 +9,14 @@ from unittest.mock import MagicMock
 import zipfile
 
 import pytest
+import yaml
 
 
 @pytest.fixture
 def reconciler(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     for key, value in {
         'GITHUB_REPOSITORY': 'example/project', 'GITHUB_TOKEN': 'test-token',
-        'COMMENT_APP_SLUG': 'example', 'PR_NUMBER': '42', 'HEAD_SHA': 'a' * 40,
+        'DEFAULT_BRANCH': 'primary', 'COMMENT_APP_SLUG': 'example', 'PR_NUMBER': '42', 'HEAD_SHA': 'a' * 40,
     }.items():
         monkeypatch.setenv(key, value)
     spec = importlib.util.spec_from_file_location(
@@ -55,12 +56,21 @@ def test_run_search_limit(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatc
         reconciler.list_workflow_runs_for_head()
 
 
+def test_manual_index_limit(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = {'artifacts': [{'expired': True}] * 100, 'total_count': 1000}
+    monkeypatch.setattr(reconciler, 'api', lambda *_: page)
+    assert reconciler.manual_runs() == []
+    page['total_count'] = 1001
+    with pytest.raises(ValueError, match='Incomplete manual target index'):
+        reconciler.manual_runs()
+
+
 @pytest.mark.parametrize('event,path,repo,sha,expected', [
     ('pull_request', 'prebuild-helm', 'example/project', 'a', True),
     ('pull_request', 'prebuild-helm', 'example/fork', 'a', False),
     ('pull_request', 'tests-unit-tests', 'example/project', 'a', False),
     ('pull_request', 'prebuild-helm', 'example/project', 'b', False),
-    ('workflow_dispatch', 'prebuild-manual', 'example/project', 'b', False),
+    ('workflow_dispatch', 'prebuild-manual', 'example/fork', 'b', False),
     ('workflow_dispatch', 'prebuild-helm', 'example/project', 'a', False),
     ('push', 'prebuild-helm', 'example/project', 'a', False),
 ])
@@ -235,3 +245,99 @@ def test_bounded_member_read(reconciler: ModuleType, monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(zipfile.ZipExtFile, 'read', read)
     assert reconciler.download_status({'id': 1}) is None
+
+
+def test_consecutive_manual_and_automatic_comments(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = []
+    comments = []
+    names = {1: 'primary', 2: 'secondary', 3: 'example'}
+    sha = reconciler.HEAD_SHA
+
+    def api(method: str, path: str, payload: dict | None = None) -> dict | list:
+        if path.endswith('/pulls/42'):
+            return {'state': 'open', 'head': {'sha': sha, 'repo': {'full_name': reconciler.REPO}}}
+        if 'head_sha=' in path:
+            return {'workflow_runs': runs[2:], 'total_count': len(runs[2:])}
+        if '/actions/artifacts?name=' in path:
+            name = f'prebuild-target-pr-42-sha-{sha}'
+            assert f'name={name}&' in path
+            items = [{'name': name, 'workflow_run': r} for r in runs[:2]]
+            return {'artifacts': items, 'total_count': len(items)}
+        if '/jobs?' in path:
+            step = {'name': f'Authorized prebuild PR 42 at {sha}', 'conclusion': 'success'}
+            return {'jobs': [{'name': 'Resolve and Validate PR', 'conclusion': 'success', 'steps': [step]}]}
+        if '/artifacts?' in path:
+            i = int(path.split('/')[-2])
+            return {'artifacts': [{'id': i, 'name': f'prebuild-status-pr-42-sha-{sha}-scheduler-{names[i]}-final',
+                                   'created_at': '2026-01-01T00:00:00Z'}]}
+        if '/actions/runs/' in path:
+            return runs[int(path.split('/')[-1]) - 1]
+        if '/comments?' in path:
+            return comments
+        assert method == ('PATCH' if comments else 'POST')
+        comments[:] = [{'id': 42, 'user': {'type': 'Bot', 'login': 'example[bot]'}, **payload}]
+        return comments[0]
+
+    def archive(i: int) -> bytes:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as zipped:
+            zipped.writestr('status.json', json.dumps({
+                'pr_number': 42, 'head_sha': sha, 'run_id': str(i), 'type': 'docker', 'name': names[i],
+                'repository': f'ghcr.io/example/{names[i]}', 'tag': 'test', 'status': 'published',
+                'source': 'scheduler', 'ref': f'ghcr.io/example/{names[i]}:test',
+            }))
+        return stream.getvalue()
+
+    monkeypatch.setattr(reconciler, 'api', api)
+    monkeypatch.setattr(reconciler, 'download_artifact_archive', archive)
+    for i in names:
+        manual = i < 3
+        runs.append({'id': i, 'event': 'workflow_dispatch' if manual else 'pull_request',
+                     'path': f".github/workflows/prebuild-{'manual' if manual else 'scheduler'}.yml",
+                     'head_repository': {'full_name': reconciler.REPO}, 'head_branch': 'primary',
+                     'head_sha': 'b' * 40 if manual else sha})
+        reconciler.main()
+        for previous in range(1, i + 1):
+            assert f'docker pull ghcr.io/example/{names[previous]}:test' in comments[0]['body']
+
+
+@pytest.mark.parametrize('pr,sha,conclusion', [(43, 'a', 'success'), (42, 'b', 'success'), (42, 'a', 'failure')])
+def test_untrusted_manual_index(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch,
+                                pr: int, sha: str, conclusion: str) -> None:
+    run = {'id': 42, 'head_repository': {'full_name': reconciler.REPO}, 'event': 'workflow_dispatch',
+           'head_branch': 'primary', 'path': '.github/workflows/prebuild-manual.yml'}
+    step = {'name': f'Authorized prebuild PR {pr} at {sha * 40}', 'conclusion': conclusion}
+    job = {'name': 'Resolve and Validate PR', 'conclusion': 'success', 'steps': [step]}
+    monkeypatch.setattr(reconciler, 'api', lambda *_: {'jobs': [job], 'total_count': 1})
+    monkeypatch.setattr(reconciler, 'manual_runs', lambda: [run])
+    monkeypatch.setattr(reconciler, 'list_workflow_runs_for_head', lambda: [])
+    monkeypatch.setattr(reconciler, 'list_artifacts_for_run', lambda _: pytest.fail('unauthorized read'))
+    assert reconciler.list_artifacts() == []
+
+
+def test_manual_index_pagination(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = []
+    name = f'prebuild-target-pr-42-sha-{reconciler.HEAD_SHA}'
+
+    def api(method: str, path: str) -> dict:
+        if path.endswith('/runs/42'):
+            return {'id': 42}
+        pages.append(path)
+        items = [{'name': name, 'expired': True}] * 100 if len(pages) == 1 else [
+            {'name': name, 'workflow_run': {'id': 42}}, {'name': 'unrelated'}]
+        return {'total_count': 102, 'artifacts': items}
+
+    monkeypatch.setattr(reconciler, 'api', api)
+    assert reconciler.manual_runs() == [{'id': 42}]
+    assert pages[-1].endswith('page=2')
+
+
+def test_resolver_contract() -> None:
+    workflow = yaml.safe_load((Path(__file__).parents[2] / 'workflows/prebuild-manual.yml').read_text())
+    resolver = workflow['jobs']['resolve-pr']
+    assert resolver['name'] == 'Resolve and Validate PR'
+    assert all('checkout@' not in step.get('uses', '') for step in resolver['steps'])
+    binding, index = resolver['steps'][-2:]
+    assert binding['name'] == 'Authorized prebuild PR ${{ steps.pr.outputs.pr_number }} at ${{ steps.pr.outputs.head_sha }}'
+    assert index['with']['name'] == 'prebuild-target-pr-${{ steps.pr.outputs.pr_number }}-sha-${{ steps.pr.outputs.head_sha }}'
+    assert index['with']['retention-days'] == 7

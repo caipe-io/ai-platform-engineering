@@ -38,6 +38,7 @@ jobs:
       - name: Reconcile prebuild artifact comment
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMMENT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           PR_NUMBER: ${{ github.event.client_payload.pr_number }}
           HEAD_SHA: ${{ github.event.client_payload.head_sha }}
