@@ -568,8 +568,11 @@ def artifact_comments_for_head(comments: list[dict[str, Any]]) -> list[dict[str,
     return sorted(managed, key=lambda comment: comment.get("id", 0))
 
 
-def reconcile_comment(body: str) -> None:
+def reconcile_comment(body: str, retry: bool = True) -> int | None:
     managed = artifact_comments_for_head(list_issue_comments())
+
+    if not current_pr():
+        return None
 
     if managed:
         target = managed[0]
@@ -584,20 +587,21 @@ def reconcile_comment(body: str) -> None:
             else:
                 print(f"Managed prebuild comment {target['id']} is already current.")
         except ApiError as error:
-            if error.status != 404:
+            if error.status != 404 or not retry:
                 raise
             print(f"Managed prebuild comment {target['id']} disappeared; retrying.")
-            reconcile_comment(body)
-            return
+            return reconcile_comment(body, retry=False)
 
         for duplicate in managed[1:]:
+            if not current_pr():
+                break
             try:
                 api("DELETE", f"/repos/{REPO}/issues/comments/{duplicate['id']}")
                 print(f"Deleted duplicate managed prebuild comment {duplicate['id']}.")
             except ApiError as error:
                 if error.status != 404:
                     raise
-        return
+        return target["id"] if target.get("body") != body else None
 
     created = api(
         "POST",
@@ -605,6 +609,7 @@ def reconcile_comment(body: str) -> None:
         {"body": body},
     )
     print(f"Created managed prebuild comment {created['id']}.")
+    return created["id"]
 
 
 def current_pr() -> dict[str, Any] | None:
@@ -638,6 +643,22 @@ def archived_body(body: str) -> str | None:
     )
 
 
+def archive_stale_write(comment_id: int, written_body: str) -> None:
+    path = f"/repos/{REPO}/issues/comments/{comment_id}"
+    try:
+        comment = api("GET", path)
+        if comment.get("body") != written_body or not artifact_comments_for_head([comment]):
+            return
+        archived = archived_body(written_body)
+        if archived and not current_pr():
+            api("PATCH", path, {"body": archived})
+            print(f"Archived stale prebuild comment {comment_id}.")
+    except ApiError as error:
+        if error.status != 404:
+            raise
+        print(f"Stale comment {comment_id} already disappeared.")
+
+
 def archive_older_comments() -> None:
     for comment in list_issue_comments():
         body = comment.get("body") or ""
@@ -650,6 +671,8 @@ def archive_older_comments() -> None:
         if not body:
             continue
 
+        if not current_pr():
+            return
         api(
             "PATCH",
             f"/repos/{REPO}/issues/comments/{comment['id']}",
@@ -672,12 +695,13 @@ def main() -> None:
 
         for row in rows:
             row["head_ref"] = head.get("ref", "").replace("`", "")
-        reconcile_comment(render_comment(rows))
+        body = render_comment(rows)
+        written = reconcile_comment(body)
 
         if current_pr():
             archive_older_comments()
-        else:
-            print("PR head moved since this dispatch; leaving older comments unchanged.")
+        elif written is not None:
+            archive_stale_write(written, body)
     except (ApiError, ValueError) as error:
         raise SystemExit(str(error)) from error
 

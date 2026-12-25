@@ -55,3 +55,12 @@ with the reconciler. Runs predating this index need a new build.
 
 To verify on GitHub, publish two components manually at the same head, then
 trigger an automatic build. Confirm one comment retains all three rows.
+
+## Head changes during publication
+
+Recheck the head after listing comments and before writing. If the PR becomes
+ineligible during publication, archive only the comment this run just created
+or changed. Re-read its ID and verify the owner, marker and exact body before
+archiving. Skip cleanup if the head has returned or the comment has changed.
+These checks reduce the race window. GitHub does not atomically update a
+comment and compare the PR head, so a later refresh may still be necessary.
