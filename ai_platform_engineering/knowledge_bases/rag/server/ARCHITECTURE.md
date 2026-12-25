@@ -303,7 +303,7 @@ Multiple filters can be combined with AND logic.
 
 The Model Context Protocol (MCP) tools enable AI agents to interact with the knowledge base efficiently using a **search + fetch pattern**:
 
-**Search Phase:** Returns truncated results (500 chars) with full metadata - fast and token-efficient for scanning multiple results.
+**Search Phase:** Returns query-aware snippets with full metadata. The default formatting budget is 500 characters. A result with a document ID includes a fetch hint when its source text is more than twice as long as the excerpt and the excerpt omits the end.
 
 **Fetch Phase:** Retrieves full content of specific documents identified in search - provides complete information for detailed analysis.
 

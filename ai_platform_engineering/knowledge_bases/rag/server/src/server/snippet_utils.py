@@ -119,6 +119,17 @@ def extract_snippets_by_match_length(
   Returns:
       List of snippet strings, sorted by document position
   """
+  ranges = _select_snippet_ranges(text, positions, max_snippets, window_size, max_total_chars)
+  return [text[start:end].strip() for start, end in ranges]
+
+
+def _select_snippet_ranges(
+  text: str,
+  positions: list[tuple[int, int, str]],
+  max_snippets: int = MAX_SNIPPETS,
+  window_size: int = DEFAULT_CONTEXT_WINDOW,
+  max_total_chars: int = DEFAULT_SNIPPET_LENGTH,
+) -> list[tuple[int, int]]:
   if not positions:
     return []
 
@@ -142,12 +153,11 @@ def extract_snippets_by_match_length(
   # Sort by match length descending (longest matches first)
   windows.sort(key=lambda x: x[3], reverse=True)
 
-  selected = []
   used_ranges = []
   chars_used = 0
 
   for win_start, win_end, phrase, match_len in windows:
-    if len(selected) >= max_snippets:
+    if len(used_ranges) >= max_snippets:
       break
 
     snippet_len = win_end - win_start
@@ -156,14 +166,11 @@ def extract_snippets_by_match_length(
     overlaps = any(not (win_end <= r[0] or win_start >= r[1]) for r in used_ranges)
 
     if not overlaps and chars_used + snippet_len <= max_total_chars:
-      snippet = text[win_start:win_end].strip()
-      selected.append((win_start, snippet))
       used_ranges.append((win_start, win_end))
       chars_used += snippet_len
 
   # Sort by document position for readable output
-  selected.sort(key=lambda x: x[0])
-  return [s[1] for s in selected]
+  return sorted(used_ranges)
 
 
 def highlight_terms_in_snippet(snippet: str, phrases: list[str]) -> str:
@@ -257,19 +264,24 @@ def format_search_result(
 
   # Extract phrases and find matches
   phrases = extract_query_phrases(query)
+  snippet_length = 0
+  snippet_end = 0
 
   if phrases and available_for_snippet > 50:
     positions = find_match_positions(page_content, phrases)
 
     if positions:
-      snippets = extract_snippets_by_match_length(
+      ranges = _select_snippet_ranges(
         page_content,
         positions,
         max_snippets=MAX_SNIPPETS,
         max_total_chars=available_for_snippet,
       )
 
-      if snippets:
+      if ranges:
+        snippets = [page_content[start:end].strip() for start, end in ranges]
+        snippet_length = sum(len(snippet) for snippet in snippets)
+        snippet_end = ranges[-1][1]
         highlighted = [highlight_terms_in_snippet(s, phrases) for s in snippets]
         snippet_text = "\n[...]\n".join(f"...{s}..." for s in highlighted)
         parts.append(f"**Snippet:** {snippet_text}")
@@ -279,11 +291,19 @@ def format_search_result(
     fallback_len = min(available_for_snippet, 300)
     if fallback_len > 0:
       fallback = page_content[:fallback_len].strip()
+      snippet_length = len(fallback)
+      snippet_end = fallback_len
       if len(page_content) > fallback_len:
         fallback += "..."
       parts.append(f"**Snippet:** {fallback}")
 
   if source:
     parts.append(f"**Source:** {source}")
+
+  content_length = len(page_content.rstrip())
+  doc_id = metadata.get("document_id")
+  if doc_id and content_length > 2 * snippet_length and snippet_end < content_length:
+    # Dynamic Agents exposes the tool under the built-in knowledge-base server ID.
+    parts.append(f"[Content truncated. Use knowledge-base_fetch_document with document_id='{doc_id}' to get full content if needed.]")
 
   return "\n\n".join(parts)
