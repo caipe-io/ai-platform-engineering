@@ -1,5 +1,4 @@
 name: "[Prebuild] Artifact Cleanup"
-description: "Delete temporary Docker images and Helm charts when prebuild testing ends"
 
 on:
   pull_request:
@@ -13,33 +12,74 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  load-packages:
+  eligibility:
     runs-on: ubuntu-latest
-    if: github.event.action == 'closed' && startsWith(github.event.pull_request.head.ref, 'prebuild/')
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'closed' && startsWith(github.event.pull_request.head.ref, 'prebuild/')
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Refuse ambiguous branch tags shared with open PRs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const closed = context.payload.pull_request;
+            const normalize = ref => ref.slice('prebuild/'.length).replace(/[/_]/g, '-').toLowerCase();
+            const open = await github.paginate(github.rest.pulls.list, {
+              ...context.repo, state: 'open', per_page: 100
+            });
+            if (!closed.head.ref.startsWith('prebuild/') || !normalize(closed.head.ref) ||
+                open.some(({head}) => head.repo?.full_name === closed.head.repo.full_name &&
+                  head.ref.startsWith('prebuild/') && normalize(head.ref) === normalize(closed.head.ref))) {
+              core.setFailed('Cannot safely attribute prebuild tags to this closed PR');
+            }
+
+  load-packages:
+    needs: eligibility
+    runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.packages.outputs.packages }}
     steps:
       - name: Checkout head package configuration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
           sparse-checkout: .github/agents.json
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Checkout base package configuration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-          sparse-checkout: .github/agents.json
+          sparse-checkout: |
+            .github/agents.json
+            .github/actions/cleanup-prebuild-images/action.yml
           sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify base image cleanup compatibility
+        id: compatibility
+        shell: bash
+        run: |
+          action=base/.github/actions/cleanup-prebuild-images/action.yml
+          if [[ ! -f "$action" || -L "$action" ]] || ! grep -Fxq '# cleanup-policy: 3' "$action"; then
+            echo "::error::Base image cleanup action lacks policy 3. Update the base before cleanup."
+            exit 1
+          fi
 
       - name: Load every Docker prebuild package
         id: packages
         shell: bash
         run: |
-          packages=$(jq -sc '
+          for file in head/.github/agents.json base/.github/agents.json; do
+            test -f "$file" && test ! -L "$file" || exit 1
+          done
+          packages=$(jq -esc '
+            if length != 2 or any(.[]; (.mcp_agents | type) != "array") or
+               any(.[].mcp_agents[]; test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z") | not)
+            then error("Invalid MCP package configuration") else
             (
               [
                 "caipe-audit-service",
@@ -58,6 +98,7 @@ jobs:
               ] + ([.[].mcp_agents[]] | unique | map("mcp-\(.)"))
               | unique
             )
+            end
           ' head/.github/agents.json base/.github/agents.json)
           echo "packages=${packages}" >> "$GITHUB_OUTPUT"
 
@@ -66,6 +107,7 @@ jobs:
     needs: load-packages
     permissions:
       contents: read
+      pull-requests: read
       packages: write
     strategy:
       fail-fast: false
@@ -73,16 +115,19 @@ jobs:
       matrix:
         package: ${{ fromJson(needs.load-packages.outputs.packages) }}
     steps:
+      # Execute cleanup from the trusted base, never the PR head.
       - name: Checkout cleanup action
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Delete prebuild images for branch
         uses: ./.github/actions/cleanup-prebuild-images
         with:
           owner: ${{ github.repository_owner }}
           package_name: ${{ matrix.package }}
+          pr_number: ${{ github.event.pull_request.number }}
           head_ref: ${{ github.event.pull_request.head.ref }}
           registry_username: ${{ github.actor }}
           registry_token: ${{ github.token }}

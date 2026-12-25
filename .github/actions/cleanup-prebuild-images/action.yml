@@ -1,3 +1,4 @@
+# cleanup-policy: 3
 name: Clean up prebuild images
 description: Delete branch-tagged prebuild manifests and their untagged architecture manifests.
 
@@ -7,6 +8,9 @@ inputs:
     required: true
   package_name:
     description: Container package path beneath the organization.
+    required: true
+  pr_number:
+    description: Pull request number for live state checks and UI prebuild tags.
     required: true
   head_ref:
     description: Closed prebuild branch ref.
@@ -36,6 +40,7 @@ runs:
       env:
         OWNER: ${{ inputs.owner }}
         PACKAGE_NAME: ${{ inputs.package_name }}
+        PR_NUMBER: ${{ inputs.pr_number }}
         HEAD_REF: ${{ inputs.head_ref }}
       with:
         github-token: ${{ inputs.registry_token }}
@@ -43,18 +48,19 @@ runs:
           const owner = process.env.OWNER;
           const packageName = process.env.PACKAGE_NAME;
           const rawBranch = process.env.HEAD_REF || '';
-          const branchNoPrefix = rawBranch.startsWith('prebuild/')
-            ? rawBranch.substring('prebuild/'.length)
-            : rawBranch;
-          const branchSanitized = branchNoPrefix.replace(/\//g, '-');
-          const branchPattern = branchSanitized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          // Tag shape: <base-semver>-<branch>-<commit-count>, e.g. 1.1.0-fix-foo-4.
-          const branchTagRe = new RegExp(`^\\d+\\.\\d+\\.\\d+-${branchPattern}-\\d+$`);
+          const pr = process.env.PR_NUMBER;
+          if (!/^prebuild\/.+/.test(rawBranch) || !/^[1-9]\d*$/.test(pr)) {
+            throw new Error('Expected a prebuild branch and PR number');
+          }
+          // Match the publisher's prebuild-version action, including its UI override.
+          const branchSanitized = rawBranch.slice('prebuild/'.length).replace(/[/_]/g, '-').toLowerCase();
           const packageType = 'container';
-          const isBranchTag = tag => branchTagRe.test(tag);
+          const isBranchTag = tag => packageName === 'caipe-ui'
+            ? /^pr-(\d+)-[0-9a-f]{12}$/.exec(tag)?.[1] === pr
+            : /^\d+\.\d+\.\d+-(.+)-\d+$/.exec(tag)?.[1] === branchSanitized;
 
-          const inspectChildren = async (tag) => {
-            const imageRef = `ghcr.io/${owner}/${packageName}:${tag}`;
+          const inspectChildren = async (digest) => {
+            const imageRef = `ghcr.io/${owner}/${packageName}@${digest}`;
             let lastError = '';
             for (let attempt = 1; attempt <= 3; attempt += 1) {
               const result = await exec.getExecOutput(
@@ -129,7 +135,11 @@ runs:
                 per_page: 100,
               },
             );
-            const tagsFor = version => version.metadata?.container?.tags || [];
+            const tagsFor = version => {
+              const tags = version.metadata?.container?.tags;
+              if (!Array.isArray(tags)) throw new Error('Missing container tag metadata');
+              return tags;
+            };
             const targetParents = versions.filter(version =>
               tagsFor(version).some(isBranchTag)
             );
@@ -152,8 +162,7 @@ runs:
 
             const targetChildren = new Set();
             for (const version of targetParents) {
-              const tag = tagsFor(version).find(isBranchTag);
-              for (const digest of await inspectChildren(tag)) {
+              for (const digest of await inspectChildren(version.name)) {
                 targetChildren.add(digest);
               }
             }
@@ -165,7 +174,7 @@ runs:
               !targetParents.some(target => target.id === version.id) && tagsFor(version).length > 0
             );
             for (const version of retainedParents) {
-              for (const digest of await inspectChildren(tagsFor(version)[0])) {
+              for (const digest of await inspectChildren(version.name)) {
                 retainedChildren.add(digest);
               }
             }
@@ -177,19 +186,43 @@ runs:
             const untaggedVersions = versions.filter(version => tagsFor(version).length === 0);
             for (const version of untaggedVersions) {
               const orphan = await inspectOrphan(version.name);
-              if (orphan.branch !== branchSanitized) continue;
+              // A retained untagged index may also share architecture digests.
+              if (orphan.branch !== branchSanitized) {
+                for (const digest of orphan.children) retainedChildren.add(digest);
+                continue;
+              }
               orphanDigests.add(version.name);
               for (const digest of orphan.children) orphanDigests.add(digest);
             }
 
             const deletableDigests = new Set([...targetChildren, ...orphanDigests]);
-            const childVersions = versions.filter(version =>
+            const childVersions = untaggedVersions.filter(version =>
               deletableDigests.has(version.name) && !retainedChildren.has(version.name)
             );
-            const ordered = [...targetParents, ...childVersions];
+            const ordered = [...targetParents, ...childVersions].filter(
+              version => !retainedChildren.has(version.name)
+            );
             const seen = new Set();
             for (const version of ordered) {
               if (seen.has(version.id)) continue;
+              // A queued close run can outlive a reopen or even another close.
+              // Keep PR lookup errors distinct from missing package versions.
+              const {data: live} = await github.rest.pulls.get({
+                ...context.repo, pull_number: Number(pr),
+              }).catch(error => {
+                throw new Error(`Cannot verify PR #${pr} before cleanup`, {cause: error});
+              });
+              if (live.state === 'open') {
+                core.info(`PR #${pr} reopened. Stopping cleanup.`);
+                return;
+              }
+              if (live.state !== 'closed' || !live.closed_at) {
+                throw new Error(`Cannot confirm closure of PR #${pr}`);
+              }
+              if (live.closed_at !== context.payload.pull_request.closed_at) {
+                core.info(`PR #${pr} closed again. Skipping stale cleanup.`);
+                return;
+              }
               seen.add(version.id);
               try {
                 await github.rest.packages.deletePackageVersionForOrg({
@@ -204,8 +237,8 @@ runs:
               }
             }
             core.info(
-              `Deleted ${targetParents.length} tagged and ${childVersions.length} ` +
-              `untagged version(s) for ${packageName} matching branch ${branchSanitized}`
+              `Processed ${seen.size} ` +
+              `version(s) for ${packageName} matching branch ${branchSanitized}`
             );
           } catch (error) {
             if (error.status === 404) {
