@@ -214,7 +214,7 @@ export async function computeConnectorDiagnostics(
   try {
     openfgaAgentIds = await adapter.listOpenFgaAgentIds(workspaceId, itemId);
   } catch (error) {
-    openfgaError = error instanceof Error ? error.message : "OpenFGA tuple read failed";
+    openfgaError = (error instanceof Error && error.message) || "OpenFGA tuple read failed";
     warnings.push(openFgaReadFailureMessage(adapter.botLabel, openfgaError));
   }
 

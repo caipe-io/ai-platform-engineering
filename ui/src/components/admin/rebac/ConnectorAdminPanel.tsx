@@ -245,12 +245,12 @@ function SyncPreviewBreakdown({ channels }: { channels: SyncPreviewChannel[] }) 
   );
 }
 
-function diagnosticsHasIssues(diagnostics: ItemDiagnostics | null): boolean {
+function diagnosticsHasIssues(diagnostics: ItemDiagnostics | null, historicalReadError: boolean): boolean {
   if (!diagnostics) return false;
   return (
     diagnostics.warnings.length > 0 ||
     diagnostics.openfga.reachable === false ||
-    Boolean(diagnostics.last_runtime_error?.message) ||
+    (!historicalReadError && Boolean(diagnostics.last_runtime_error?.message)) ||
     diagnostics.routes.length === 0 ||
     diagnostics.routes.some((route) => route.warnings.length > 0 || !route.openfga_tuple)
   );
@@ -283,10 +283,14 @@ function DiagnosticsPanel({
   loading: boolean;
   selectedCanManage: boolean;
 }) {
-  const hasIssues = diagnosticsHasIssues(diagnostics);
+  const historicalReadError = adapter.connectorName === "Slack" &&
+    diagnostics?.openfga.reachable === true &&
+    diagnostics.last_runtime_error?.reason_code === "OPENFGA_READ_FAILED";
+  const hasIssues = diagnosticsHasIssues(diagnostics, historicalReadError);
+  const defaultOpen = hasIssues || historicalReadError;
   const diagnosticsKey = `${selected.workspace_id}/${selected.item_id}/${diagnostics ? "loaded" : "loading"}/${hasIssues ? "issues" : "ok"}`;
-  const [openState, setOpenState] = useState({ key: diagnosticsKey, open: hasIssues });
-  const open = openState.key === diagnosticsKey ? openState.open : hasIssues;
+  const [openState, setOpenState] = useState({ key: diagnosticsKey, open: defaultOpen });
+  const open = openState.key === diagnosticsKey ? openState.open : defaultOpen;
 
   const summary = !diagnostics
     ? "Loading diagnostics..."
@@ -318,7 +322,7 @@ function DiagnosticsPanel({
             <>
               <div className="grid gap-2 text-sm md:grid-cols-3">
                 <div className="rounded-md border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Authorization</div>
+                  <div className="text-xs text-muted-foreground">{adapter.connectorName === "Slack" ? "Admin authorization check" : "Authorization"}</div>
                   <div className="font-medium">{diagnostics.openfga.reachable ? "reachable" : "unreachable"}</div>
                   <div className="text-xs text-muted-foreground">{diagnostics.openfga.tuple_count} authorized agent{diagnostics.openfga.tuple_count === 1 ? "" : "s"}</div>
                 </div>
@@ -328,7 +332,7 @@ function DiagnosticsPanel({
                   <div className="text-xs text-muted-foreground">Agents eligible to respond</div>
                 </div>
                 <div className="rounded-md border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Last error</div>
+                  <div className="text-xs text-muted-foreground">{historicalReadError ? "Last bot error (history)" : "Last error"}</div>
                   <div className="font-medium">{diagnostics.last_runtime_error?.reason_code ?? "none"}</div>
                   <div className="text-xs text-muted-foreground">{diagnostics.last_runtime_error?.ts ?? "No recent runtime error"}</div>
                 </div>
@@ -371,7 +375,10 @@ function DiagnosticsPanel({
                 </div>
               )}
               {diagnostics.last_runtime_error?.message && (
-                <div className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
+                <div className={historicalReadError
+                  ? "rounded-md border p-3 text-sm text-muted-foreground"
+                  : "rounded-md border border-destructive/40 p-3 text-sm text-destructive"}>
+                  {historicalReadError && <div>Last bot read failure. The admin check does not verify bot connectivity.</div>}
                   {diagnostics.last_runtime_error.message}
                 </div>
               )}
