@@ -52,7 +52,7 @@ function RatingReasons({
   onSelect: (reason: string) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label="Feedback reason" className="flex flex-wrap gap-1.5">
       {reasons.map((reason) => (
         <button
           type="button"
