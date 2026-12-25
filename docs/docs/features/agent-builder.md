@@ -167,6 +167,10 @@ Agent Builder guides you through six steps:
 | **Skills** | Reusable instructions and packaged capabilities |
 | **Advanced** | Subagents (CAIPE, configured ACP, and registered A2A agents), human approval rules, middleware, and workflow access |
 
+Under **Advanced → Human Approval**, use **Retry** if tool discovery fails for
+an MCP server. The current tool selection and allowed decisions stay in the rule
+while the picker refreshes the tool list.
+
 After you save an agent, you can test it in chat without redeploying the runtime.
 You can also clone it, enable or disable it, and export it as YAML.
 
