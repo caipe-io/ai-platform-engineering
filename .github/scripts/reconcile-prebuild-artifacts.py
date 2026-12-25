@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +28,16 @@ DOWNLOAD_RETRY_SECONDS = 2
 LOAD_ATTEMPTS = 3
 LOAD_RETRY_SECONDS = 2
 USER_AGENT = "prebuild-artifact-comment-reconciler"
+MAX_STATUS_BYTES = 64 * 1024
+MAX_ARCHIVE_BYTES = 1024 * 1024
+PRODUCER_WORKFLOWS = {
+    f".github/workflows/prebuild-{name}.yml"
+    for name in (
+        "mcp-servers", "caipe-ui", "audit-service", "scheduler",
+        "skill-scanner", "dynamic-agents", "slack-bot", "webex-bot", "rag",
+        "openfga-authz-bridge", "autonomous-agents", "helm",
+    )
+}
 
 
 class ApiError(RuntimeError):
@@ -59,9 +70,12 @@ def env(name: str) -> str:
 
 
 REPO = env("GITHUB_REPOSITORY")
+COMMENT_AUTHOR = env("COMMENT_APP_SLUG") + "[bot]"
 TOKEN = env("GITHUB_TOKEN")
 PR_NUMBER = env("PR_NUMBER")
 HEAD_SHA = env("HEAD_SHA")
+if not re.fullmatch(r"[1-9][0-9]*", PR_NUMBER) or not re.fullmatch(r"[0-9a-f]{40}", HEAD_SHA):
+    raise SystemExit("Invalid PR number or head SHA")
 MARKER = f"<!-- prebuild-artifacts pr={PR_NUMBER} sha={HEAD_SHA} -->"
 MARKER_PREFIX = f"<!-- prebuild-artifacts pr={PR_NUMBER} sha="
 
@@ -116,7 +130,7 @@ def download_artifact_archive(artifact_id: Any) -> bytes:
 
     try:
         with opener.open(request) as response:
-            return response.read()
+            return read_archive(response)
     except urllib.error.HTTPError as error:
         if error.code not in {301, 302, 303, 307, 308}:
             details = error.read().decode("utf-8", errors="replace")
@@ -135,12 +149,19 @@ def download_artifact_archive(artifact_id: Any) -> bytes:
     )
     try:
         with urllib.request.urlopen(blob_request) as response:
-            return response.read()
+            return read_archive(response)
     except urllib.error.HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
         raise ApiError("GET", location, error.code, details) from error
     except urllib.error.URLError as error:
         raise ApiError("GET", location, 0, str(error.reason)) from error
+
+
+def read_archive(response: Any) -> bytes:
+    archive = response.read(MAX_ARCHIVE_BYTES + 1)
+    if len(archive) > MAX_ARCHIVE_BYTES:
+        raise ValueError("Status archive exceeds size limit")
+    return archive
 
 
 def parse_time(value: str | None) -> datetime:
@@ -152,19 +173,20 @@ def parse_time(value: str | None) -> datetime:
         return datetime.min.replace(tzinfo=timezone.utc)
 
 
-def list_workflow_runs_for_head() -> list[dict[str, Any]]:
+def list_runs(query: str) -> list[dict[str, Any]]:
+    """Fail closed if a filtered GitHub search would truncate the run history."""
     runs: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        data = api(
-            "GET",
-            f"/repos/{REPO}/actions/runs?head_sha={HEAD_SHA}&per_page=100&page={page}",
-        )
-        page_runs = data.get("workflow_runs", [])
-        runs.extend(page_runs)
-        if len(page_runs) < 100:
+    for page in range(1, 11):
+        data = api("GET", f"/repos/{REPO}/actions/{query}&per_page=100&page={page}")
+        batch = data["workflow_runs"]
+        runs.extend(batch)
+        if len(batch) < 100 and len(runs) >= data.get("total_count", 0):
             return runs
-        page += 1
+    raise ValueError("Incomplete run history, leaving the comment unchanged")
+
+
+def list_workflow_runs_for_head() -> list[dict[str, Any]]:
+    return list_runs(f"runs?head_sha={HEAD_SHA}")
 
 
 def list_artifacts_for_run(run_id: Any) -> list[dict[str, Any]]:
@@ -175,115 +197,154 @@ def list_artifacts_for_run(run_id: Any) -> list[dict[str, Any]]:
             "GET",
             f"/repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100&page={page}",
         )
-        page_artifacts = data.get("artifacts", [])
+        page_artifacts = data["artifacts"]
         artifacts.extend(page_artifacts)
         if len(page_artifacts) < 100:
+            if len(artifacts) < data.get("total_count", 0):
+                raise ValueError("Incomplete artifact listing")
             return artifacts
         page += 1
 
 
 def list_artifacts() -> list[dict[str, Any]]:
     artifacts: list[dict[str, Any]] = []
-    for workflow_run in list_workflow_runs_for_head():
-        artifacts.extend(list_artifacts_for_run(workflow_run["id"]))
+    runs = list_workflow_runs_for_head()
+    for workflow_run in {run["id"]: run for run in runs}.values():
+        if not trusted_producer(workflow_run):
+            continue
+        for artifact in list_artifacts_for_run(workflow_run["id"]):
+            artifacts.append({**artifact, "producer": workflow_run})
     return artifacts
+
+
+def trusted_producer(run: dict[str, Any]) -> bool:
+    """Only consume status data from the supported same-repository producers."""
+    if (run.get("head_repository") or {}).get("full_name") != REPO:
+        return False
+    if run.get("path") not in PRODUCER_WORKFLOWS:
+        return False
+    return run.get("event") == "pull_request" and run.get("head_sha") == HEAD_SHA
 
 
 def newest_matching_artifacts() -> list[dict[str, Any]]:
     prefix = f"prebuild-status-pr-{PR_NUMBER}-sha-{HEAD_SHA}-"
-    by_name: dict[str, dict[str, Any]] = {}
+    candidates = [a for a in list_artifacts() if not a.get("expired") and a.get("name", "").startswith(prefix)]
+    if len({a["name"] for a in candidates}) > 256:
+        raise ValueError("Too many status archives to safely reconcile")
+    return sorted(candidates, key=lambda a: (parse_time(a["created_at"]), a["id"]), reverse=True)
 
-    for artifact in list_artifacts():
-        name = artifact.get("name", "")
-        if artifact.get("expired") or not name.startswith(prefix):
-            continue
 
-        existing = by_name.get(name)
-        if existing is None:
-            by_name[name] = artifact
-            continue
-
-        artifact_time = parse_time(artifact.get("created_at") or artifact.get("updated_at"))
-        existing_time = parse_time(existing.get("created_at") or existing.get("updated_at"))
-        if artifact_time > existing_time:
-            by_name[name] = artifact
-
-    return list(by_name.values())
+def log_rejection(artifact: dict[str, Any], reason: str) -> None:
+    # Only log GitHub metadata and fixed reasons. Download URLs may contain credentials.
+    run_id = artifact.get("producer", {}).get("id", "unknown")
+    print(f"Skipping artifact {artifact['id']} from run {run_id}: {reason}", file=sys.stderr)
 
 
 def download_status(artifact: dict[str, Any]) -> dict[str, Any] | None:
     artifact_id = artifact["id"]
-    name = artifact.get("name")
 
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         try:
             archive = download_artifact_archive(artifact_id)
 
             with zipfile.ZipFile(io.BytesIO(archive)) as zip_file:
-                status_names = [path for path in zip_file.namelist() if path.endswith("status.json")]
-                if not status_names:
-                    print(f"Skipping artifact {name}: no status.json", file=sys.stderr)
+                entries = zip_file.infolist()
+                if len(entries) != 1 or entries[0].filename != "status.json" or entries[0].file_size > MAX_STATUS_BYTES:
+                    log_rejection(artifact, "invalid archive layout or member size")
                     return None
 
-                with zip_file.open(status_names[0]) as status_file:
-                    status = json.load(status_file)
+                if entries[0].flag_bits & 1 or entries[0].compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    log_rejection(artifact, "encrypted or unsupported archive")
+                    return None
+                with zip_file.open(entries[0]) as status_file:
+                    payload = status_file.read(MAX_STATUS_BYTES + 1)
+                if len(payload) > MAX_STATUS_BYTES:
+                    log_rejection(artifact, "status exceeds size limit")
+                    return None
+                status = json.loads(payload)
             break
-        except (ApiError, json.JSONDecodeError, zipfile.BadZipFile) as error:
-            if attempt == DOWNLOAD_ATTEMPTS:
-                print(f"Skipping artifact {name}: could not read status.json: {error}", file=sys.stderr)
+        except (ValueError, zipfile.BadZipFile, zlib.error, EOFError, RecursionError, NotImplementedError):
+            log_rejection(artifact, "invalid archive or JSON")
+            return None
+        except ApiError as error:
+            if error.status == 410:
+                log_rejection(artifact, "expired (410)")
                 return None
-            print(
-                f"Artifact {name} was not readable yet; retrying in {DOWNLOAD_RETRY_SECONDS}s",
-                file=sys.stderr,
-            )
+            transient = error.status in (0, 404, 408, 429) or 500 <= error.status < 600
+            if not transient or attempt == DOWNLOAD_ATTEMPTS:
+                raise ValueError(f"Artifact {artifact_id} download failed (status {error.status})") from None
+            print(f"Retrying artifact {artifact_id} download (status {error.status})", file=sys.stderr)
             time.sleep(DOWNLOAD_RETRY_SECONDS)
 
-    if str(status.get("pr_number")) != str(PR_NUMBER) or status.get("head_sha") != HEAD_SHA:
-        print(f"Skipping artifact {name}: PR/SHA mismatch", file=sys.stderr)
+    if not isinstance(status, dict) or str(status.get("pr_number")) != str(PR_NUMBER) or status.get("head_sha") != HEAD_SHA:
+        log_rejection(artifact, "invalid record or PR/SHA mismatch")
         return None
 
-    status["_artifact_name"] = name or ""
-    status["_artifact_created_at"] = artifact.get("created_at", "")
     return status
 
 
-def load_rows() -> tuple[list[dict[str, Any]], int, int]:
+def validate_row(row: dict[str, Any], artifact: dict[str, Any]) -> bool:
+    """Bind the status to its producer and rebuild commands from safe fields."""
+    run = artifact["producer"]
+    if str(row.get("run_id")) != str(run["id"]) or row.get("status") not in ("building", "failed", "published"):
+        return False
+    source, name = row.get("source"), row.get("name")
+    if not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", v) for v in (source, name)):
+        return False
+    workflow = "mcp-servers" if source == "mcp-agent" else source
+    path = f".github/workflows/prebuild-{workflow}.yml"
+    if path not in PRODUCER_WORKFLOWS:
+        return False
+    if path != run["path"]:
+        return False
+    if not artifact["name"].startswith(f"prebuild-status-pr-{PR_NUMBER}-sha-{HEAD_SHA}-{source}-{name}-"):
+        return False
+    helm = source == "helm"
+    if row.get("type") != ("helm" if helm else "docker"):
+        return False
+    registry = f"ghcr.io/{REPO.split('/')[0]}"
+    repository = f"{registry}/charts" if helm else f"{registry}/{name}"
+    if row.get("repository") != repository:
+        return False
+    if row["status"] == "published":
+        version = row.get("version" if helm else "tag")
+        if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,255}", version):
+            return False
+        row["ref"] = f"oci://{repository}/{name}" if helm else f"{repository}:{version}"
+    row.pop("releaseName", None)
+    row.pop("release_name", None)
+    row["run_url"] = f"https://github.com/{REPO}/actions/runs/{run['id']}"
+    return True
+
+
+def load_rows() -> list[dict[str, Any]]:
     rows_by_key: dict[tuple[str, str], dict[str, Any]] = {}
-    artifacts = newest_matching_artifacts()
-    skipped = 0
+    for attempt in range(1, LOAD_ATTEMPTS + 1):
+        artifacts = newest_matching_artifacts()
+        if artifacts or attempt == LOAD_ATTEMPTS:
+            break
+        print("No matching artifacts visible yet, retrying discovery", file=sys.stderr)
+        time.sleep(LOAD_RETRY_SECONDS)
 
+    # Try older copies only when a newer copy failed permanent validation.
+    accepted: set[str] = set()
+    downloads = 0
     for artifact in artifacts:
+        if artifact["name"] in accepted:
+            continue
+        downloads += 1
+        if downloads > 256:
+            raise ValueError("Too many status archives to safely reconcile")
         status = download_status(artifact)
-        if not status:
-            skipped += 1
+        if status is None:
             continue
-
-        row_type = normalize_type(status.get("type"))
-        name = clean(status.get("name"))
-        if not row_type or not name:
-            print(f"Skipping artifact {artifact.get('name')}: missing type or name", file=sys.stderr)
-            skipped += 1
+        if not validate_row(status, artifact):
+            log_rejection(artifact, "invalid producer binding or status fields")
             continue
+        accepted.add(artifact["name"])
+        rows_by_key.setdefault((status["type"], status["name"]), status)
 
-        status["type"] = row_type
-        status["name"] = name
-        status["status"] = normalize_status(status.get("status"))
-        status["_sort_time"] = parse_time(
-            status.get("created_at") or status.get("_artifact_created_at")
-        )
-        key = (row_type, name.lower())
-        current = rows_by_key.get(key)
-        if current is None or status["_sort_time"] >= current["_sort_time"]:
-            rows_by_key[key] = status
-
-    return (
-        sorted(
-            rows_by_key.values(),
-            key=lambda row: (0 if row.get("type") == "docker" else 1, row.get("name", "")),
-        ),
-        skipped,
-        len(artifacts),
-    )
+    return sorted(rows_by_key.values(), key=lambda row: (row["type"], row["name"]))
 
 
 def clean(value: Any) -> str:
@@ -302,24 +363,6 @@ def table_row(cells: list[str]) -> str:
 def ci_link(row: dict[str, Any]) -> str:
     run_url = clean(row.get("run_url"))
     return f"[CI]({run_url})" if run_url else "-"
-
-
-def normalize_type(value: Any) -> str:
-    artifact_type = clean(value).lower()
-    if artifact_type in {"docker", "image"}:
-        return "docker"
-    if artifact_type in {"helm", "helm-chart"}:
-        return "helm"
-    return artifact_type
-
-
-def normalize_status(value: Any) -> str:
-    status = clean(value).lower()
-    if status in {"building", "in_progress", "pending", "queued"}:
-        return "building"
-    if status in {"failed", "failure", "cancelled", "canceled", "timed_out"}:
-        return "failed"
-    return "published"
 
 
 def status_label(row: dict[str, Any]) -> str:
@@ -480,7 +523,7 @@ def artifact_comments_for_head(comments: list[dict[str, Any]]) -> list[dict[str,
     managed = [
         comment
         for comment in comments
-        if comment.get("user", {}).get("type") == "Bot" and MARKER in (comment.get("body") or "")
+        if comment.get("user", {}).get("login") == COMMENT_AUTHOR and (comment.get("body") or "").startswith(MARKER)
     ]
     return sorted(managed, key=lambda comment: comment.get("id", 0))
 
@@ -524,9 +567,13 @@ def reconcile_comment(body: str) -> None:
     print(f"Created managed prebuild comment {created['id']}.")
 
 
-def current_pr_head_sha() -> str:
+def current_pr() -> dict[str, Any] | None:
     pull = api("GET", f"/repos/{REPO}/pulls/{PR_NUMBER}")
-    return str(pull.get("head", {}).get("sha", ""))
+    head = pull.get("head") or {}
+    if (pull.get("state") != "open" or head.get("sha") != HEAD_SHA
+            or (head.get("repo") or {}).get("full_name") != REPO):
+        return None
+    return head
 
 
 def archived_body(body: str) -> str | None:
@@ -554,9 +601,9 @@ def archived_body(body: str) -> str | None:
 def archive_older_comments() -> None:
     for comment in list_issue_comments():
         body = comment.get("body") or ""
-        if comment.get("user", {}).get("type") != "Bot":
+        if comment.get("user", {}).get("login") != COMMENT_AUTHOR:
             continue
-        if MARKER_PREFIX not in body or MARKER in body:
+        if not body.startswith(MARKER_PREFIX) or body.startswith(MARKER):
             continue
 
         body = archived_body(body)
@@ -571,37 +618,27 @@ def archive_older_comments() -> None:
         print(f"Archived older prebuild artifact comment {comment['id']}.")
 
 
-def load_rows_with_retries() -> tuple[list[dict[str, Any]], int, int]:
-    result: tuple[list[dict[str, Any]], int, int] = ([], 0, 0)
-    for attempt in range(1, LOAD_ATTEMPTS + 1):
-        result = load_rows()
-        _, skipped, matching = result
-        if not matching or not skipped:
-            return result
-        if attempt < LOAD_ATTEMPTS:
-            print(
-                f"{skipped} matching artifact(s) were not readable yet; retrying in {LOAD_RETRY_SECONDS}s",
-                file=sys.stderr,
-            )
-            time.sleep(LOAD_RETRY_SECONDS)
-    return result
-
-
 def main() -> None:
     try:
-        rows, skipped, matching = load_rows_with_retries()
+        if not current_pr():
+            print("Skipping closed, stale, or fork PR dispatch.")
+            return
+        rows = load_rows()
         print(f"Reconciling {len(rows)} prebuild artifact row(s).")
-        if matching and skipped == matching and not rows:
-            print("No readable matching artifacts yet; leaving the PR comment unchanged.")
+        head = current_pr()
+        if not rows or not head:
+            print("No valid results or stale PR; leaving the PR comment unchanged.")
             return
 
+        for row in rows:
+            row["head_ref"] = head.get("ref", "").replace("`", "")
         reconcile_comment(render_comment(rows))
 
-        if current_pr_head_sha() == HEAD_SHA:
+        if current_pr():
             archive_older_comments()
         else:
             print("PR head moved since this dispatch; leaving older comments unchanged.")
-    except ApiError as error:
+    except (ApiError, ValueError) as error:
         raise SystemExit(str(error)) from error
 
 
