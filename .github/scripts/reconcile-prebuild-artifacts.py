@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -158,7 +159,10 @@ def download_artifact_archive(artifact_id: Any) -> bytes:
 
 
 def read_archive(response: Any) -> bytes:
-    archive = response.read(MAX_ARCHIVE_BYTES + 1)
+    try:
+        archive = response.read(MAX_ARCHIVE_BYTES + 1)
+    except (OSError, http.client.IncompleteRead) as error:
+        raise ApiError("GET", "artifact archive", 0, "Interrupted download") from error
     if len(archive) > MAX_ARCHIVE_BYTES:
         raise ValueError("Status archive exceeds size limit")
     return archive
@@ -180,7 +184,7 @@ def list_runs(query: str) -> list[dict[str, Any]]:
         data = api("GET", f"/repos/{REPO}/actions/{query}&per_page=100&page={page}")
         batch = data["workflow_runs"]
         runs.extend(batch)
-        if len(batch) < 100 and len(runs) >= data.get("total_count", 0):
+        if len(runs) == data["total_count"]:
             return runs
     raise ValueError("Incomplete run history, leaving the comment unchanged")
 

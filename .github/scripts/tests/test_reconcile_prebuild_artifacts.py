@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import MagicMock
 import zipfile
 
 import pytest
@@ -23,6 +24,35 @@ def reconciler(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_archive_read_retries(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    stream = io.BytesIO()
+    record = {'pr_number': 42, 'head_sha': reconciler.HEAD_SHA}
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('status.json', json.dumps(record))
+    opener = MagicMock()
+    read = opener.open.return_value.__enter__.return_value.read
+    read.side_effect = [ConnectionResetError(), stream.getvalue()]
+    monkeypatch.setattr(reconciler.urllib.request, 'build_opener', lambda *_: opener)
+    monkeypatch.setattr(reconciler.time, 'sleep', lambda _: None)
+    assert reconciler.download_status({'id': 1}) == record
+    assert opener.open.call_count == 2
+
+    opener.reset_mock()
+    read.side_effect = TimeoutError()
+    with pytest.raises(ValueError, match='download failed .*status 0'):
+        reconciler.download_status({'id': 1})
+    assert opener.open.call_count == reconciler.DOWNLOAD_ATTEMPTS
+
+
+def test_run_search_limit(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = {'workflow_runs': [{}] * 100, 'total_count': 1000}
+    monkeypatch.setattr(reconciler, 'api', lambda *_: page)
+    assert len(reconciler.list_workflow_runs_for_head()) == 1000
+    page['total_count'] = 1001
+    with pytest.raises(ValueError, match='Incomplete run history'):
+        reconciler.list_workflow_runs_for_head()
 
 
 @pytest.mark.parametrize('event,path,repo,sha,expected', [
