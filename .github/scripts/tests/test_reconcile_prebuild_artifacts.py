@@ -56,6 +56,15 @@ def test_run_search_limit(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatc
         reconciler.list_workflow_runs_for_head()
 
 
+def test_manual_index_limit(reconciler: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = {'artifacts': [{'expired': True}] * 100, 'total_count': 1000}
+    monkeypatch.setattr(reconciler, 'api', lambda *_: page)
+    assert reconciler.manual_runs() == []
+    page['total_count'] = 1001
+    with pytest.raises(ValueError, match='Incomplete manual target index'):
+        reconciler.manual_runs()
+
+
 @pytest.mark.parametrize('event,path,repo,sha,expected', [
     ('pull_request', 'prebuild-helm', 'example/project', 'a', True),
     ('pull_request', 'prebuild-helm', 'example/fork', 'a', False),
@@ -248,7 +257,7 @@ def test_consecutive_manual_and_automatic_comments(reconciler: ModuleType, monke
         if path.endswith('/pulls/42'):
             return {'state': 'open', 'head': {'sha': sha, 'repo': {'full_name': reconciler.REPO}}}
         if 'head_sha=' in path:
-            return {'workflow_runs': runs[2:]}
+            return {'workflow_runs': runs[2:], 'total_count': len(runs[2:])}
         if '/actions/artifacts?name=' in path:
             name = f'prebuild-target-pr-42-sha-{sha}'
             assert f'name={name}&' in path

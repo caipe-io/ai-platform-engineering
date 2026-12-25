@@ -223,7 +223,7 @@ def manual_runs() -> list[dict[str, Any]]:
             if artifact.get("name") == name and not artifact.get("expired"):
                 ids.add(int(artifact["workflow_run"]["id"]))
         seen += len(batch)
-        if len(batch) < 100 and seen >= data["total_count"]:
+        if seen == data["total_count"]:
             break
     else:
         raise ValueError("Incomplete manual target index")
