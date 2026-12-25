@@ -23,6 +23,11 @@ const versionsConfig: VersionsConfig | null = fs.existsSync(versionsConfigPath)
 const currentDocsPrefix = versionsConfig?.versions.current.path
   ? `/docs/${versionsConfig.versions.current.path}`
   : '/docs';
+const analyticsMeasurementId = process.env.CAIPE_DOCS_GA_MEASUREMENT_ID || '';
+
+if (analyticsMeasurementId && !/^G-[A-Z0-9]+$/.test(analyticsMeasurementId)) {
+  throw new Error('CAIPE_DOCS_GA_MEASUREMENT_ID must be a GA4 measurement ID');
+}
 
 const docsPrefixes = ['/docs', ...Object.values(versionsConfig?.versions ?? {})
   .map(({path}) => path).filter(Boolean).map((version) => `/docs/${version}`)];
@@ -85,6 +90,7 @@ const config: Config = {
   baseUrl: '/',
   customFields: {
     currentDocsPrefix,
+    analyticsMeasurementId,
   },
 
   // GitHub pages deployment config.
@@ -304,6 +310,13 @@ const config: Config = {
               label: 'Meeting Recordings',
               href: 'https://www.youtube.com/@caipe-io',
             },
+          ],
+        },
+        {
+          title: 'Privacy',
+          items: [
+            {label: 'Privacy Policy', href: 'https://lfprojects.org/policies/privacy-policy/'},
+            {label: 'Cookie Policy', href: 'https://lfprojects.org/cookie-policy/'},
           ],
         },
       ],
