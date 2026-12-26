@@ -255,6 +255,37 @@ async function writeTuples(page: Page, body: { writes?: TupleKey[]; deletes?: Tu
   expect(result.status, JSON.stringify(result.body)).toBe(200);
 }
 
+// Team KB grants are managed from datasource settings, which need a real RAG
+// datasource. These fixtures use synthetic ids, so they write the same team
+// grant tuple directly to exercise the authorization graph. data_source
+// inheritance (parent_kb) is only written for real datasources, so these
+// fixtures assert knowledge_base decisions only.
+function teamKbGrantTuple(teamSlug: string, datasourceId: string, permission: "read" | "ingest"): TupleKey {
+  return {
+    user: `team:${teamSlug}#member`,
+    relation: permission === "ingest" ? "ingestor" : "reader",
+    object: `knowledge_base:${datasourceId}`,
+  };
+}
+
+async function grantTeamKb(
+  page: Page,
+  teamSlug: string,
+  datasourceId: string,
+  permission: "read" | "ingest",
+): Promise<void> {
+  await writeTuples(page, { writes: [teamKbGrantTuple(teamSlug, datasourceId, permission)] });
+}
+
+async function revokeTeamKb(
+  page: Page,
+  teamSlug: string,
+  datasourceId: string,
+  permission: "read" | "ingest",
+): Promise<void> {
+  await writeTuples(page, { deletes: [teamKbGrantTuple(teamSlug, datasourceId, permission)] });
+}
+
 async function readTuple(page: Page, tuple: TupleKey): Promise<ApiResult<TupleBody>> {
   const params = new URLSearchParams({ ...tuple, limit: "25" });
   return fetchJson<TupleBody>(page, `/api/admin/openfga/tuples?${params.toString()}`);
@@ -529,12 +560,13 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         resourceId: agentId,
         action: "use",
       }, "ALLOW");
+      // Owner-team members manage their team's agents (team#member manager).
       await expectDecisionEventually(page, {
         subjectId: teamMemberSubject,
         resourceType: "agent",
         resourceId: agentId,
         action: "write",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecision(page, {
         subjectId: outsiderSubject,
         resourceType: "agent",
@@ -570,9 +602,9 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         role: "user",
       });
       const teamMemberAgentEdit = await putJson(page, `/api/dynamic-agents?id=${encodeURIComponent(agentId)}`, {
-        description: "Updated by shared team member in RBAC matrix",
+        description: "Updated by owner team member in RBAC matrix",
       });
-      expect(teamMemberAgentEdit.status, JSON.stringify(teamMemberAgentEdit.body)).toBe(403);
+      expect(teamMemberAgentEdit.status, JSON.stringify(teamMemberAgentEdit.body)).toBe(200);
 
       await installSession(page, env, {
         email: delegatedManagerEmail,
@@ -683,22 +715,12 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
       expect(delegatedModelEdit.status, JSON.stringify(delegatedModelEdit.body)).toBe(200);
 
       await installSession(page, env, { email: env.user.email, subject: adminSubject, role: "admin" });
-      const kbAssign = await putJson(page, `/api/admin/teams/${encodeURIComponent(teamId)}/kb-assignments`, {
-        kb_ids: [datasourceId],
-        kb_permissions: { [datasourceId]: "ingest" },
-      });
-      expect(kbAssign.status, JSON.stringify(kbAssign.body)).toBe(200);
+      await grantTeamKb(page, teamSlug, datasourceId, "ingest");
       await expectDecisionEventually(page, {
         subjectId: teamMemberSubject,
         resourceType: "knowledge_base",
         resourceId: datasourceId,
         action: "ingest",
-      }, "ALLOW");
-      await expectDecisionEventually(page, {
-        subjectId: teamMemberSubject,
-        resourceType: "data_source",
-        resourceId: datasourceId,
-        action: "read",
       }, "ALLOW");
       await expectDecision(page, {
         subjectId: outsiderSubject,
@@ -712,13 +734,6 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
           actor: { type: "user", id: teamMemberSubject },
           resource: { type: "knowledge_base", id: datasourceId },
           action: "ingest",
-          expect: "ALLOW",
-        },
-        {
-          id: "team-member-can-read-data-source",
-          actor: { type: "user", id: teamMemberSubject },
-          resource: { type: "data_source", id: datasourceId },
-          action: "read",
           expect: "ALLOW",
         },
         {
@@ -760,11 +775,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         expect(ragCreate.status, JSON.stringify(ragCreate.body)).toBeLessThan(300);
       }
 
-      const kbRemove = await deleteJson(
-        page,
-        `/api/admin/teams/${encodeURIComponent(teamId)}/kb-assignments?datasource_id=${encodeURIComponent(datasourceId)}`,
-      );
-      expect(kbRemove.status, JSON.stringify(kbRemove.body)).toBe(200);
+      await revokeTeamKb(page, teamSlug, datasourceId, "ingest");
       await expectDecisionEventually(page, {
         subjectId: teamMemberSubject,
         resourceType: "knowledge_base",
@@ -982,18 +993,19 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         await deleteJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`);
       });
       cleanups.push(cleanupAdminAgent);
+      // Owner-team members manage agents their team owns, whoever created them.
       await expectDecisionEventually(page, {
         subjectId: ownerMemberSubject,
         resourceType: "agent",
         resourceId: adminAgentId,
         action: "write",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecisionEventually(page, {
         subjectId: ownerMemberSubject,
         resourceType: "agent",
         resourceId: adminAgentId,
         action: "delete",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecision(page, {
         subjectId: sharedMemberSubject,
         resourceType: "agent",
@@ -1013,11 +1025,9 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         role: "user",
       });
       const ownerMemberEdit = await putJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`, {
-        description: "Owner-team member update should stay denied without manage rights",
+        description: "Owner-team member update is allowed through team manage rights",
       });
-      expect(ownerMemberEdit.status, JSON.stringify(ownerMemberEdit.body)).toBe(403);
-      const ownerMemberDelete = await deleteJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`);
-      expect(ownerMemberDelete.status, JSON.stringify(ownerMemberDelete.body)).toBe(403);
+      expect(ownerMemberEdit.status, JSON.stringify(ownerMemberEdit.body)).toBe(200);
 
       await installSession(page, env, {
         email: outsiderEmail,
@@ -1228,11 +1238,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
       await addTeamMemberTuple(page, cleanups, env, adminSubject, teamOneSlug, teamOneMemberSubject, "member");
       await addTeamMemberTuple(page, cleanups, env, adminSubject, teamTwoSlug, teamTwoMemberSubject, "member");
 
-      const teamOneAssign = await putJson(page, `/api/admin/teams/${encodeURIComponent(teamOneId)}/kb-assignments`, {
-        kb_ids: [datasourceId],
-        kb_permissions: { [datasourceId]: "ingest" },
-      });
-      expect(teamOneAssign.status, JSON.stringify(teamOneAssign.body)).toBe(200);
+      await grantTeamKb(page, teamOneSlug, datasourceId, "ingest");
       await expectDecisionEventually(page, {
         subjectId: teamOneMemberSubject,
         resourceType: "knowledge_base",
@@ -1252,11 +1258,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         action: "ingest",
       }, "DENY");
 
-      const teamTwoAssign = await putJson(page, `/api/admin/teams/${encodeURIComponent(teamTwoId)}/kb-assignments`, {
-        kb_ids: [datasourceId],
-        kb_permissions: { [datasourceId]: "read" },
-      });
-      expect(teamTwoAssign.status, JSON.stringify(teamTwoAssign.body)).toBe(200);
+      await grantTeamKb(page, teamTwoSlug, datasourceId, "read");
       await expectDecisionEventually(page, {
         subjectId: teamTwoMemberSubject,
         resourceType: "knowledge_base",
@@ -1270,11 +1272,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         action: "ingest",
       }, "DENY");
 
-      const teamOneRemove = await deleteJson(
-        page,
-        `/api/admin/teams/${encodeURIComponent(teamOneId)}/kb-assignments?datasource_id=${encodeURIComponent(datasourceId)}`,
-      );
-      expect(teamOneRemove.status, JSON.stringify(teamOneRemove.body)).toBe(200);
+      await revokeTeamKb(page, teamOneSlug, datasourceId, "ingest");
       await expectDecisionEventually(page, {
         subjectId: teamOneMemberSubject,
         resourceType: "knowledge_base",
@@ -1288,11 +1286,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         action: "read",
       }, "ALLOW");
 
-      const teamTwoRemove = await deleteJson(
-        page,
-        `/api/admin/teams/${encodeURIComponent(teamTwoId)}/kb-assignments?datasource_id=${encodeURIComponent(datasourceId)}`,
-      );
-      expect(teamTwoRemove.status, JSON.stringify(teamTwoRemove.body)).toBe(200);
+      await revokeTeamKb(page, teamTwoSlug, datasourceId, "read");
       await expectDecisionEventually(page, {
         subjectId: teamTwoMemberSubject,
         resourceType: "knowledge_base",
@@ -1509,11 +1503,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
       });
     }));
 
-    const kbAssign = await putJson(page, `/api/admin/teams/${encodeURIComponent(teamId)}/kb-assignments`, {
-      kb_ids: [datasourceId],
-      kb_permissions: { [datasourceId]: "ingest" },
-    });
-    expect(kbAssign.status, JSON.stringify(kbAssign.body)).toBe(200);
+    await grantTeamKb(page, teamSlug, datasourceId, "ingest");
     await expectDecision(page, {
       subjectId: teamMemberSubject,
       resourceType: "knowledge_base",
@@ -1608,11 +1598,7 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
       });
     }
 
-    const kbRemove = await deleteJson(
-      page,
-      `/api/admin/teams/${encodeURIComponent(teamId)}/kb-assignments?datasource_id=${encodeURIComponent(datasourceId)}`,
-    );
-    expect(kbRemove.status, JSON.stringify(kbRemove.body)).toBe(200);
+    await revokeTeamKb(page, teamSlug, datasourceId, "ingest");
     await expectDecision(page, {
       subjectId: teamMemberSubject,
       resourceType: "knowledge_base",
