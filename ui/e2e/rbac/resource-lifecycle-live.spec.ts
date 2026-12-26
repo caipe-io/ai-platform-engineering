@@ -529,12 +529,13 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         resourceId: agentId,
         action: "use",
       }, "ALLOW");
+      // Owner-team members manage their team's agents (team#member manager).
       await expectDecisionEventually(page, {
         subjectId: teamMemberSubject,
         resourceType: "agent",
         resourceId: agentId,
         action: "write",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecision(page, {
         subjectId: outsiderSubject,
         resourceType: "agent",
@@ -570,9 +571,9 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         role: "user",
       });
       const teamMemberAgentEdit = await putJson(page, `/api/dynamic-agents?id=${encodeURIComponent(agentId)}`, {
-        description: "Updated by shared team member in RBAC matrix",
+        description: "Updated by owner team member in RBAC matrix",
       });
-      expect(teamMemberAgentEdit.status, JSON.stringify(teamMemberAgentEdit.body)).toBe(403);
+      expect(teamMemberAgentEdit.status, JSON.stringify(teamMemberAgentEdit.body)).toBe(200);
 
       await installSession(page, env, {
         email: delegatedManagerEmail,
@@ -982,18 +983,19 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         await deleteJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`);
       });
       cleanups.push(cleanupAdminAgent);
+      // Owner-team members manage agents their team owns, whoever created them.
       await expectDecisionEventually(page, {
         subjectId: ownerMemberSubject,
         resourceType: "agent",
         resourceId: adminAgentId,
         action: "write",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecisionEventually(page, {
         subjectId: ownerMemberSubject,
         resourceType: "agent",
         resourceId: adminAgentId,
         action: "delete",
-      }, "DENY");
+      }, "ALLOW");
       await expectDecision(page, {
         subjectId: sharedMemberSubject,
         resourceType: "agent",
@@ -1013,11 +1015,9 @@ test.describe("RBAC live e2e — resource lifecycle matrix", () => {
         role: "user",
       });
       const ownerMemberEdit = await putJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`, {
-        description: "Owner-team member update should stay denied without manage rights",
+        description: "Owner-team member update is allowed through team manage rights",
       });
-      expect(ownerMemberEdit.status, JSON.stringify(ownerMemberEdit.body)).toBe(403);
-      const ownerMemberDelete = await deleteJson(page, `/api/dynamic-agents?id=${encodeURIComponent(adminAgentId)}`);
-      expect(ownerMemberDelete.status, JSON.stringify(ownerMemberDelete.body)).toBe(403);
+      expect(ownerMemberEdit.status, JSON.stringify(ownerMemberEdit.body)).toBe(200);
 
       await installSession(page, env, {
         email: outsiderEmail,
