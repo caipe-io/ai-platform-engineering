@@ -1,0 +1,62 @@
+name: "[Community] Ask first-time PR authors to introduce themselves"
+
+# Maintainers merge a first pull request only after its author has introduced
+# themselves in the CAIPE Slack channel (docs/docs/contributing/first-time-contributors.md).
+# GitHub reports FIRST_TIME_CONTRIBUTOR until the author has a commit on the
+# default branch, and FIRST_TIMER when they have never contributed on GitHub.
+#
+# pull_request_target so fork pull requests can be commented on: under
+# pull_request their token is read-only. The job never checks out, builds, or
+# runs pull request code; it reads only the event payload and the comment list.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      contains(fromJSON('["FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"]'),
+        github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # Post the introduction reminder on the pull request.
+    steps:
+      - name: Post the Slack introduction reminder
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const marker = '<!-- first-time-contributor-pr-notice -->';
+            const pr = context.payload.pull_request;
+            const target = { ...context.repo, issue_number: pr.number };
+
+            for await (const { data } of github.paginate.iterator(github.rest.issues.listComments, { ...target, per_page: 100 })) {
+              if (data.some(comment => comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker))) {
+                core.info(`PR #${pr.number} already has the introduction reminder.`);
+                return;
+              }
+            }
+
+            const body = [
+              marker,
+              `👋 Welcome, @${pr.user.login}, and thanks for your first pull request to CAIPE!`,
+              '',
+              '**Before we can merge your first PR, please introduce yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S).** This helps maintainers know the people behind each contribution and builds trust in the community. [Get a CNCF Slack invite](https://inviter.co/cncf) if you need one.',
+              '',
+              '- Say hello, share a link to this PR, and tell us what you are working on and why.',
+              '- Ask for feedback on your approach or answer questions about your change there.',
+              '',
+              'You are also welcome to join a [community meeting](https://caipe.io/community/). Attendance is optional.',
+              '',
+              '[First-time contributor guide](https://caipe.io/docs/next/contributing/first-time-contributors/)',
+            ].join('\n');
+
+            await github.rest.issues.createComment({ ...target, body });

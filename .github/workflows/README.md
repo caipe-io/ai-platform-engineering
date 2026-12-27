@@ -11,6 +11,12 @@ See the `.github/workflows/` directory for the full list of CI/CD workflows.
 - **[Community] Post first-time contributor guidance** (`good-first-issue-guidance.yml`) posts a welcome comment on open, unlocked issues labeled `good first issue`. It also covers assigned issues. The comment links to the contributor guide and explains how to claim available work.
 - A change to this workflow on `main` backfills eligible issues and updates existing welcome comments in place when the text changes. Use **Run workflow** on `main` to repeat the backfill, including for issues labeled by automation.
 
+### First-time contributor PR notice
+
+- **[Community] Ask first-time PR authors to introduce themselves** (`first-time-contributor-pr-notice.yml`) comments once on PRs whose author GitHub marks `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER`. Bot accounts are skipped.
+- The comment asks the author to introduce themselves in the CAIPE Slack channel, which maintainers require before merging a first PR.
+- Runs on `pull_request_target` so fork PRs can be commented on. It never checks out PR code.
+
 ### MCP registry concurrency
 
 - `ci-mcp-servers.yml` and `prebuild-mcp-servers.yml` each allow at most
