@@ -296,9 +296,8 @@ jobs:
 
             core.info(`Applied PR flow label: ${label.name}`);
 
-      - name: 💬 Comment if branch needs update
+      - name: 💬 Manage branch update advisories
         id: branch-update-comment
-        if: steps.branch-status.outputs.needs_update == 'true' || steps.mergeability.outputs.has_conflicts == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -306,6 +305,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HAS_CONFLICTS: ${{ steps.mergeability.outputs.has_conflicts }}
+          MERGEABLE: ${{ steps.mergeability.outputs.mergeable }}
+          NEEDS_UPDATE: ${{ steps.branch-status.outputs.needs_update }}
+          STABLE_RELEASE: ${{ steps.release-check.outputs.is_release_merge }}
         with:
           script: |
             const prNumber = context.payload.pull_request.number;
@@ -319,6 +321,11 @@ jobs:
             const isFork = headRepo !== repo;
             const isPrebuild = headRef.startsWith('prebuild/');
             const hasConflicts = process.env.HAS_CONFLICTS === 'true';
+            const stable = process.env.STABLE_RELEASE === 'true';
+            const behind = !stable && process.env.NEEDS_UPDATE === 'true';
+            // An inconclusive check cannot retire a warning.
+            if (!hasConflicts && (process.env.MERGEABLE !== 'true' ||
+                (!stable && !['true', 'false'].includes(process.env.NEEDS_UPDATE)))) return;
 
             const commands = isFork
               ? [
@@ -360,9 +367,31 @@ jobs:
                 per_page: 100
               });
 
-              const existing = comments.find(comment =>
+              const active = comments.filter(comment =>
                 comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(markerPrefix)
               );
+              let existing;
+              for (const comment of active) {
+                const wasConflict = comment.body.includes('## ❗ Merge conflicts with');
+                if (hasConflicts || (behind && !wasConflict)) {
+                  existing = comment;
+                  continue;
+                }
+                const reason = wasConflict ? 'Merge conflicts resolved.'
+                  : stable ? 'Branch freshness is not required for stable release preparation.'
+                  : `Branch is up to date with \`${baseRef}\`.`;
+                // A distinct marker keeps archived discussions out of future updates.
+                const archived = [
+                  '<!-- pr-version-bump:outdated -->',
+                  `**Outdated — ${reason}**`,
+                  `\nVerified at commit \`${headSha.slice(0, 8)}\`.\n`,
+                  '<details><summary>View original advisory</summary>\n',
+                  comment.body,
+                  '\n</details>'
+                ].join('\n');
+                await github.rest.issues.updateComment({...context.repo, comment_id: comment.id, body: archived});
+              }
+              if (!hasConflicts && !behind) return;
               const response = existing
                 ? await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body})
                 : await github.rest.issues.createComment({...context.repo, issue_number: prNumber, body});
@@ -374,7 +403,7 @@ jobs:
             } catch (error) {
               core.setOutput('result', 'failed');
               core.setOutput('error', error.message);
-              core.setFailed(`Failed to post branch update PR comment: ${error.message}`);
+              core.setFailed(`Failed to manage branch update PR comment: ${error.message}`);
             }
 
       - name: Require a definitive release mergeability result

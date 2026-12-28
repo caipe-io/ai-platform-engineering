@@ -271,6 +271,64 @@ def test_conflict_guidance(existing: bool, denied: bool) -> None:
         assert "https://example.test/comment" in result.stdout
 
 
+@pytest.mark.parametrize(("stable", "conflict", "reason"), [
+    (False, False, "Branch is up to date"),
+    (True, False, "stable release preparation"),
+    (False, True, "Merge conflicts resolved"),
+])
+def test_advisory_lifecycle(stable: bool, conflict: bool, reason: str) -> None:
+    step = next(s for s in JOBS["version-bump"]["steps"] if s.get("id") == "branch-update-comment")
+    script = """
+    const context = {payload:{pull_request:{number:1}}, repo:{owner:'example', repo:'primary'}};
+    const core = {notice(){}, setOutput(){}, setFailed(message){throw Error(message)}};
+    const bot = {login:'github-actions[bot]'};
+    const comments = [
+      {id:1, user:{login:'example-user'}, body:'<!-- pr-version-bump:update-branch sha=old -->'},
+      {id:2, user:bot, body:'Unrelated'}
+    ];
+    const writes = [];
+    const github = {paginate:async () => comments, rest:{issues:{
+      async createComment({body}) {
+        comments.push({id:comments.length+1, user:bot, body});
+        writes.push(comments.length);
+        return {data:{}};
+      },
+      async updateComment({comment_id, body}) {
+        comments[comment_id-1].body = body;
+        writes.push(comment_id);
+        return {data:{}};
+      }
+    }}};
+    async function run() {
+    """ + step["with"]["script"] + """
+    }
+    (async () => {
+      await run();
+      await run();
+      const original = comments[2].body;
+      Object.assign(process.env, {HAS_CONFLICTS:'false', MERGEABLE:'null', HEAD_SHA:'123456789',
+        STABLE_RELEASE:process.argv[1], NEEDS_UPDATE:process.argv[1] === 'true' ? '' : 'false'});
+      await run();
+      const pending = comments[2].body;
+      process.env.MERGEABLE = 'true';
+      await run();
+      await run();
+      Object.assign(process.env, {STABLE_RELEASE:'false', NEEDS_UPDATE:'true'});
+      await run();
+      console.log(JSON.stringify({writes, original, pending, archive:comments[2].body}));
+    })();
+    """
+    env = dict(os.environ, HEAD_REF="feature", BASE_REF="main", HEAD_SHA="old",
+               HEAD_REPO="example/primary", HAS_CONFLICTS=str(conflict).lower(),
+               MERGEABLE=str(not conflict).lower(), STABLE_RELEASE="false", NEEDS_UPDATE="true")
+    result = json.loads(subprocess.check_output(["node", "-e", script, str(stable).lower()], env=env))
+    assert result["writes"] == [3, 3, 3, 4]
+    assert result["pending"] == result["original"]
+    archive = result["archive"]
+    assert reason in archive and "12345678" in archive
+    assert "<details>" in archive and result["original"] in archive and "</details>" in archive
+
+
 def test_release_freshness_is_independent_of_main() -> None:
     management = JOBS["version-bump"]
     steps = management["steps"]
@@ -280,7 +338,10 @@ def test_release_freshness_is_independent_of_main() -> None:
     assert freshness["if"] == "steps.release-check.outputs.is_release_merge != 'true'"
     assert "branch-status" not in management["outputs"]["prepare"]
     assert "has_conflicts == 'false'" in management["outputs"]["prepare"]
-    assert "needs_update == 'true'" in steps[ids.index("branch-update-comment")]["if"]
+    comment = steps[ids.index("branch-update-comment")]
+    assert "if" not in comment
+    assert "branch-status.outputs.needs_update" in comment["env"]["NEEDS_UPDATE"]
+    assert "release-check.outputs.is_release_merge" in comment["env"]["STABLE_RELEASE"]
     assert "merge-base" not in str(PUBLISH)
     assert "pull_request.base.sha" in PUBLISH[1]["with"]["ref"]
     assert "pull_request.base.sha" in JOBS["prepare"]["steps"][-4]["env"]["BASE_SHA"]
