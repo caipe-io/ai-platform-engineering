@@ -485,10 +485,12 @@ jobs:
         with:
           enable-cache: false
 
-      - name: Load trusted release actions
+      - name: Load trusted release actions and validate release paths
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git restore --source="$BASE_SHA" --worktree -- .github/actions
+        run: |
+          git restore --source="$BASE_SHA" --worktree -- .github/actions
+          python3 -I .github/actions/prepare-release/stage.py validate
 
       - name: 📦 Prepare release (update files + changelog)
         uses: ./.github/actions/prepare-release

@@ -19,14 +19,30 @@ def git(*args: str, data: bytes | None = None) -> bytes:
 
 def release_files(head: str) -> set[str]:
     expected = set()
+    violations = []
     for entry in git("ls-tree", "-rz", head).split(b"\0"):
         if not entry:
             continue
-        metadata, name = entry.decode().split("\t", 1)
-        if name in FILES or re.fullmatch(r"charts/(?:[\w.-]+/)*Chart\.yaml", name):
+        metadata, name = os.fsdecode(entry).split("\t", 1)
+        is_chart = name.startswith("charts/") and name.endswith("/Chart.yaml")
+        if is_chart:
+            invalid = sorted(set(re.findall(r"[^\w./-]", name)))
+            if invalid:
+                # Keep untrusted paths on one log line and escape workflow commands.
+                detail = f"  {name!a} — unsupported characters: {invalid!a}"
+                violations.append(detail.replace("::", r"\x3a\x3a").replace("##[", r"\x23\x23["))
+                continue
+        if name in FILES or is_chart:
             if not metadata.startswith("100644 "):
                 raise ValueError("Release targets must be regular files")
             expected.add(name)
+    if violations:
+        raise SystemExit(
+            "Unsupported Helm chart directory names:\n"
+            + "\n".join(violations)
+            + "\nAllowed characters: letters, digits, underscores, hyphens and dots."
+            "\nRename the affected directories and re-run the workflow."
+        )
     if not FILES < expected:
         raise ValueError("Missing version files or charts in PR")
 
@@ -34,8 +50,9 @@ def release_files(head: str) -> set[str]:
 
 
 def pack(archive: Path) -> None:
+    files = release_files("HEAD")
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
-        for name in sorted(release_files("HEAD")):
+        for name in sorted(files):
             path = Path(name)
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(Path.cwd()):
                 raise ValueError("Invalid generated file")
@@ -77,7 +94,9 @@ def stage(directory: Path, head: str, version: str) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "pack":
+    if sys.argv[1] == "validate":
+        release_files("HEAD")
+    elif sys.argv[1] == "pack":
         pack(Path(sys.argv[2]))
     else:
         stage(Path(sys.argv[1]), os.environ["HEAD_SHA"], os.environ["RELEASE_VERSION"])

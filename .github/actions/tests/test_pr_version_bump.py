@@ -36,6 +36,7 @@ def test_job_boundaries() -> None:
     prepare = JOBS["prepare"]["steps"]
     assert any(step.get("with", {}).get("enable-cache") is False for step in prepare)
     assert 'git restore --source="$BASE_SHA"' in prepare[-4]["run"]
+    assert prepare[-4]["run"].strip().endswith("python3 -I .github/actions/prepare-release/stage.py validate")
     assert prepare[-3]["uses"] == "./.github/actions/prepare-release"
     assert prepare[-1]["with"]["archive"] is False
     assert JOBS["publish"]["needs"] == ["version-bump", "prepare"]
@@ -98,7 +99,7 @@ def test_pr_checks(case: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize("case", ["valid", "extra", "missing", "traversal", "link", "large", "version",
-                                  "deflated", "understated", "unequal"])
+                                  "deflated", "understated", "unequal", "invalid-charts"])
 def test_publish(tmp_path: Path, case: str) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
@@ -109,6 +110,11 @@ def test_publish(tmp_path: Path, case: str) -> None:
     git("config", "core.hooksPath", "/dev/null")
     files = ["pyproject.toml", "uv.lock", "CHANGELOG.md", "docs/docusaurus.config.ts",
              "docs/src/pages/index.tsx", "charts/example/Chart.yaml"]
+    if case == "valid":
+        files.append("charts/primary-agent/charts/secondary_v2.0/Chart.yaml")
+    if case == "invalid-charts":
+        files.extend(["charts/primary+agent/Chart.yaml", "charts/example/secondary @/Chart.yaml",
+                      "charts/example\n::warning::test/Chart.yaml"])
     for name in files:
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True, parents=True)
@@ -121,10 +127,25 @@ def test_publish(tmp_path: Path, case: str) -> None:
     archive = tmp_path / "release"
     archive.mkdir()
     path = archive / "files.zip"
+    if case == "invalid-charts":
+        env = {**os.environ, "HEAD_SHA": head, "RELEASE_VERSION": "1.2.3"}
+        for args in (["validate"], ["pack", str(path)], [str(archive)]):
+            check = subprocess.run([sys.executable, "-I", STAGE, *args], cwd=tmp_path, env=env,
+                                   capture_output=True, text=True)
+            assert check.returncode != 0
+            assert "charts/primary+agent/Chart.yaml' — unsupported characters: ['+']" in check.stderr
+            assert "charts/example/secondary @/Chart.yaml' — unsupported characters: [' ', '@']" in check.stderr
+            assert r"example\n" in check.stderr and "::warning::" not in check.stderr
+            assert "Rename the affected directories" in check.stderr
+            assert not path.exists()
+        return
     if case == "valid":
+        subprocess.run([sys.executable, "-I", STAGE, "validate"], cwd=tmp_path, check=True)
         (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.2.3"')
         (tmp_path / "uv.lock").write_text("updated")
         subprocess.run([sys.executable, "-I", STAGE, "pack", path], cwd=tmp_path, check=True)
+        with zipfile.ZipFile(path) as bundle:
+            assert set(bundle.namelist()) == set(files)
         (tmp_path / "uv.lock").write_text("original")
     else:
         write_fixture(path, files, case)

@@ -223,7 +223,12 @@ permissions default to empty. Checkouts use event SHAs without saved credentials
    Stable release PRs skip these advisories and still block on actual conflicts.
 3. Only a mergeable, unprepared stable release branch targeting
    main runs preparation. It restores the base revision's composite actions,
-   disables shared uv caching and uploads a single stored ZIP for one day.
+   validates tracked chart paths before updating versions, disables shared
+   uv caching and uploads a single stored ZIP for one day.
+   Directory names under `charts/` containing a `Chart.yaml` may use letters,
+   digits, underscores, hyphens and dots. If validation lists unsupported
+   characters, rename the affected directories and rerun the workflow.
+   Packaging and publishing each repeat the path check.
    The upload action does not wrap it in another archive.
 4. Publishing checks out the base revision and reads the PR tree into the Git
    index. It reads the same run's ZIP without extracting it. The archive and sum of
