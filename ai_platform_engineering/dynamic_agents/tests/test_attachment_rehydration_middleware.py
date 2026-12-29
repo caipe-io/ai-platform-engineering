@@ -162,9 +162,6 @@ def test_plain_text_messages_pass_through_unchanged(tmp_path):
 
 # --- Rehydration: text docs shaped per client (the Bedrock 400 fix) ----------
 
-_ANTHROPIC_MODEL = "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
-_CONVERSE_MODEL = "us.amazon.nova-pro-v1:0"
-
 
 def test_rehydrate_text_doc_becomes_text_source_on_anthropic(tmp_path):
     # The dev failure path: S3 store on, Anthropic client. A text/plain doc must
@@ -172,10 +169,10 @@ def test_rehydrate_text_doc_becomes_text_source_on_anthropic(tmp_path):
     # Bedrock rejects: "Input should be 'application/pdf'").
     store = LocalAttachmentStore(str(tmp_path))
     key = store.put(b"plain body", content_type="text/plain")
-    mw = AttachmentRehydrationMiddleware(store, model_id=_ANTHROPIC_MODEL)
+    mw = AttachmentRehydrationMiddleware(store)
 
     msg = _ref_message(key, block_type="file", mime="text/plain")
-    rebuilt, changed = mw._rehydrate_messages([msg])
+    rebuilt, changed = mw._rehydrate_messages([msg], "source")
 
     assert changed
     block = rebuilt[0].content[1]
@@ -192,10 +189,10 @@ def test_rehydrate_text_doc_becomes_text_source_on_anthropic(tmp_path):
 def test_rehydrate_xml_becomes_text_source_on_anthropic(tmp_path):
     store = LocalAttachmentStore(str(tmp_path))
     key = store.put(b"<root>x</root>", content_type="text/xml")
-    mw = AttachmentRehydrationMiddleware(store, model_id=_ANTHROPIC_MODEL)
+    mw = AttachmentRehydrationMiddleware(store)
 
     msg = _ref_message(key, block_type="file", mime="text/xml")
-    rebuilt, _ = mw._rehydrate_messages([msg])
+    rebuilt, _ = mw._rehydrate_messages([msg], "source")
 
     block = rebuilt[0].content[1]
     assert block["type"] == "text-plain"
@@ -208,10 +205,10 @@ def test_rehydrate_pdf_stays_base64_on_anthropic(tmp_path):
     store = LocalAttachmentStore(str(tmp_path))
     raw = b"%PDF-1.4 body"
     key = store.put(raw, content_type="application/pdf")
-    mw = AttachmentRehydrationMiddleware(store, model_id=_ANTHROPIC_MODEL)
+    mw = AttachmentRehydrationMiddleware(store)
 
     msg = _ref_message(key, block_type="file", mime="application/pdf")
-    rebuilt, _ = mw._rehydrate_messages([msg])
+    rebuilt, _ = mw._rehydrate_messages([msg], "source")
 
     block = rebuilt[0].content[1]
     assert base64.b64decode(block["base64"]) == raw
@@ -224,10 +221,10 @@ def test_rehydrate_text_doc_stays_base64_on_converse(tmp_path):
     store = LocalAttachmentStore(str(tmp_path))
     raw = b"plain body"
     key = store.put(raw, content_type="text/plain")
-    mw = AttachmentRehydrationMiddleware(store, model_id=_CONVERSE_MODEL)
+    mw = AttachmentRehydrationMiddleware(store)
 
     msg = _ref_message(key, block_type="file", mime="text/plain")
-    rebuilt, _ = mw._rehydrate_messages([msg])
+    rebuilt, _ = mw._rehydrate_messages([msg], "base64")
 
     block = rebuilt[0].content[1]
     assert base64.b64decode(block["base64"]) == raw
@@ -243,7 +240,7 @@ def test_write_then_rehydrate_roundtrip_text_doc_on_anthropic(tmp_path):
         InputFile(mime_type="text/xml", data=base64.b64encode(raw).decode(), name="win.xml"),
     ]
     content, skipped = _build_user_content(
-        "read", files, model_id=_ANTHROPIC_MODEL, store=store
+        "read", files, text_format="source", store=store
     )
     # Write path: reference only, no bytes in the checkpoint.
     ref_block = content[1]
@@ -251,9 +248,9 @@ def test_write_then_rehydrate_roundtrip_text_doc_on_anthropic(tmp_path):
     assert "base64" not in ref_block and "text" not in ref_block
     assert skipped == []
 
-    mw = AttachmentRehydrationMiddleware(store, model_id=_ANTHROPIC_MODEL)
+    mw = AttachmentRehydrationMiddleware(store)
     msg = HumanMessage(content=content)
-    rebuilt, changed = mw._rehydrate_messages([msg])
+    rebuilt, changed = mw._rehydrate_messages([msg], "source")
 
     assert changed
     block = rebuilt[0].content[1]
@@ -339,6 +336,8 @@ def test_prompt_cache_middleware_added_for_converse_bedrock(tmp_path):
 
 
 class _FakeRequest:
+    model = None
+
     def __init__(self, messages: list[Any]) -> None:
         self.messages = messages
         self.overridden_with: list[Any] | None = None

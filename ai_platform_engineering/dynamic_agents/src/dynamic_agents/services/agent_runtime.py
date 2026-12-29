@@ -36,7 +36,6 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.config import get_stream_writer
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
-from llm_wrapper.bedrock_family import resolve_bedrock_client
 from pymongo import MongoClient
 
 from dynamic_agents.auth.authz import require_agent_use_permission
@@ -89,9 +88,12 @@ from dynamic_agents.services.mcp_client import (
 )
 from dynamic_agents.services.middleware import (
     TEXT_DOCUMENT_MIME_TYPES,
+    XML_MIME_TYPES,
+    TextDocumentFormat,
     ToolResultInvariantMiddleware,
     anthropic_text_document_block,
     build_middleware,
+    text_document_format,
 )
 from dynamic_agents.services.model_capabilities import (
     ModelCapabilities,
@@ -332,12 +334,6 @@ _SUPPORTED_DOC_MIME_TYPES = frozenset(
         "text/markdown",
     }
 )
-# Document types only the Anthropic Messages API client can ingest. Bedrock
-# Converse has no document format for XML (``_mime_type_to_format`` raises), but
-# the Anthropic client accepts it as a *text* document source. So these are kept
-# only when the resolved client is ``anthropic`` (see ``_build_user_content``);
-# on Converse/legacy they're skipped as unsupported rather than breaking the turn.
-_ANTHROPIC_ONLY_DOC_MIME_TYPES = frozenset({"text/xml", "application/xml"})
 
 
 # Reasons a file was dropped from the user turn, in machine-readable form so
@@ -488,7 +484,7 @@ def _build_user_content(
     files: "list[InputFile] | None",
     capabilities: "ModelCapabilities | None" = None,
     *,
-    model_id: str | None = None,
+    text_format: TextDocumentFormat = "base64",
     max_files: int = 0,
     max_file_bytes: int = 0,
     max_turn_bytes: int = 0,
@@ -525,16 +521,15 @@ def _build_user_content(
     rehydration middleware re-inflates the bytes into the model request at
     inference time. When ``store`` is None (legacy path / no store configured),
     blocks keep inline base64 exactly as before.
+
+    ``text_format`` is how the agent's client takes text documents (see
+    ``text_document_format``). The rehydration middleware shapes them again for
+    the client that sends each request.
     """
     if not files:
         return message, []
 
     caps = capabilities or ModelCapabilities()  # permissive default
-    # The Anthropic Messages API client needs text-family docs as text sources
-    # (base64 doc sources there are PDF-only) and is the only client that can
-    # take XML at all. Resolve once; None model_id (unit tests) means "not
-    # anthropic", preserving the legacy inline-base64 shape.
-    is_anthropic = bool(model_id) and resolve_bedrock_client(model_id) == "anthropic"
     blocks: list[dict[str, Any]] = [{"type": "text", "text": message}]
     skipped: list[SkippedFile] = []
     kept_files = 0
@@ -567,9 +562,9 @@ def _build_user_content(
             block_type = "image"
         elif f.mime_type in _SUPPORTED_DOC_MIME_TYPES:
             block_type = "file"
-        elif is_anthropic and f.mime_type in _ANTHROPIC_ONLY_DOC_MIME_TYPES:
-            # XML: no Bedrock Converse document format exists, but the Anthropic
-            # client reads it as a text document source.
+        elif text_format != "base64" and f.mime_type in XML_MIME_TYPES:
+            # XML: no Bedrock Converse document format exists, but clients that
+            # take documents as text can read it.
             block_type = "file"
         else:
             logger.warning(
@@ -597,7 +592,7 @@ def _build_user_content(
         # rehydration (bytes stay out of the checkpoint); here we handle the
         # inline paths (no store, or a store put that fell back to inline).
         needs_text_source = (
-            is_anthropic and block_type == "file" and f.mime_type in TEXT_DOCUMENT_MIME_TYPES
+            text_format == "source" and block_type == "file" and f.mime_type in TEXT_DOCUMENT_MIME_TYPES
         )
         if require_file_store and (store is None or not f.data):
             skipped.append(SkippedFile(f.name, f.mime_type, SKIP_STORAGE_UNAVAILABLE))
@@ -649,6 +644,7 @@ class AgentRuntime:
     # the per-instance values; these are the fall-through.
     _attachment_store: "AttachmentStore | None" = None
     _attachment_store_built: bool = False
+    _text_document_format: TextDocumentFormat = "base64"
 
     def __init__(
         self,
@@ -1137,6 +1133,7 @@ class AgentRuntime:
             **({"provider_options": model_plan.parameters} if model_plan else {}),
         )
         self._resolved_model_id = model_plan.model_id if model_plan else self.config.model.id
+        self._text_document_format = text_document_format(llm)
         if model_plan:
             self._connection_models.append(llm)
         logger.info(f"[llm] LLM instantiated for agent '{self.config.name}': type={type(llm).__name__}")
@@ -2343,7 +2340,7 @@ class AgentRuntime:
             message,
             files,
             get_model_capabilities(model_id),
-            model_id=model_id,
+            text_format=self._text_document_format,
             max_files=self.settings.max_input_files,
             max_file_bytes=max_file_bytes,
             max_turn_bytes=max_turn_bytes,
