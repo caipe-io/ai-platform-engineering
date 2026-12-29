@@ -2,10 +2,9 @@
 
 import logging
 import json
-import os
 from pydantic import Field
 from typing_extensions import Annotated
-from api.client import make_api_request
+from api.client import browse_base_url, make_api_request
 from models.jira.link import JiraIssueLinkType
 from tools.jira.constants import check_read_only
 from utils.field_discovery import get_field_discovery
@@ -186,9 +185,10 @@ async def get_epic_issues(
     Returns:
         JSON string with list of issues in the epic
     """
-    base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+    base_url = browse_base_url()
     results = []
     methods_tried = []
+    errors = []
 
     # Method 1: Try JQL with "Epic Link" = epic_key (classic projects)
     logger.info(f"Searching for issues in epic {epic_key} using 'Epic Link' JQL")
@@ -204,6 +204,8 @@ async def get_epic_issues(
         }
     )
 
+    if not success:
+        errors.append(response["error"])
     if success and response.get("issues"):
         issues = response.get("issues", [])
         logger.info(f"Found {len(issues)} issues using 'Epic Link' JQL")
@@ -228,6 +230,8 @@ async def get_epic_issues(
             }
         )
 
+        if not success:
+            errors.append(response["error"])
         if success and response.get("issues"):
             issues = response.get("issues", [])
             logger.info(f"Found {len(issues)} issues using 'parent' JQL")
@@ -245,6 +249,8 @@ async def get_epic_issues(
             params={"maxResults": max_results}
         )
 
+        if not success:
+            errors.append(response["error"])
         if success and response.get("issues"):
             issues = response.get("issues", [])
             logger.info(f"Found {len(issues)} issues using Agile API")
@@ -252,6 +258,11 @@ async def get_epic_issues(
             methods_tried.append({"method": "Agile API", "count": len(issues)})
         else:
             methods_tried.append({"method": "Agile API", "count": 0})
+
+    # A project may not support every lookup, so one failure is expected. If they all
+    # failed, nothing shows that the epic is empty.
+    if len(errors) == len(methods_tried):
+        return json.dumps({"success": False, "error": "; ".join(dict.fromkeys(errors))}, indent=2)
 
     # Format the response
     formatted_issues = []

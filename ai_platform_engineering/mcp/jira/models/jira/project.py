@@ -5,8 +5,9 @@ This module provides Pydantic models for Jira projects.
 """
 
 import logging
-import os
 from typing import Any
+
+from api.client import browse_base_url
 
 from ..base import ApiModel
 from ..constants import (
@@ -101,10 +102,8 @@ class JiraProject(ApiModel):
         }
 
         # Add browse URL for the project
-        base_url = os.getenv("ATLASSIAN_API_URL", "")
+        base_url = browse_base_url()
         if base_url and self.key:
-            # Remove trailing slash if present
-            base_url = base_url.rstrip("/")
             result["url"] = f"{base_url}/browse/{self.key}"
 
         if self.description:
