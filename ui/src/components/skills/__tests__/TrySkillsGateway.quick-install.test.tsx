@@ -163,8 +163,11 @@ const FAKE_MINT_KEY = "FAKE-TEST-KEY-DO-NOT-USE";
 let mintedKeyValue = FAKE_MINT_KEY;
 let mintCallCount = 0;
 const mintPostMock = jest.fn();
+// Per-test override for `/api/skills/live-skills`; null means success.
+let liveSkillsResponder: ((url: string) => Promise<Response>) | null = null;
 
 beforeEach(() => {
+  liveSkillsResponder = null;
   mintCallCount = 0;
   mintPostMock.mockReset();
   mintedKeyValue = FAKE_MINT_KEY;
@@ -192,6 +195,7 @@ beforeEach(() => {
 
     // Live-skills (per-agent rendered template).
     if (url.startsWith("/api/skills/live-skills")) {
+      if (liveSkillsResponder) return liveSkillsResponder(url);
       return jsonResponse({ ok: true, body: LIVE_SKILLS_BODY });
     }
 
@@ -928,5 +932,223 @@ describe("TrySkillsGateway → Quick install modal", () => {
     await mintQuickInstallKey(user);
     const snippet = getBootstrapSnippetText(dialog);
     expect(snippet).not.toContain("bash -s --");
+  });
+});
+
+describe("TrySkillsGateway → live-skills template load failures", () => {
+  const LOADING_PLACEHOLDER = "# Loading live-skills skill template…";
+
+  function liveSkillsUrls(): string[] {
+    return (global.fetch as jest.Mock).mock.calls
+      .map(([input]) => (typeof input === "string" ? input : input.toString()))
+      .filter((url: string) => url.startsWith("/api/skills/live-skills"));
+  }
+
+  function previewPre(): HTMLElement | undefined {
+    const summary = screen.getByText(/Preview generated skill \(md\)/i);
+    return summary.parentElement?.querySelector("pre") ?? undefined;
+  }
+
+  async function renderGateway() {
+    const { TrySkillsGateway } = await import("../TrySkillsGateway");
+    const user = userEvent.setup();
+    render(<TrySkillsGateway />);
+    await user.click(screen.getByText(/Advanced install options/i));
+    return user;
+  }
+
+  it("shows an error with the server message instead of the loading placeholder on a non-OK response", async () => {
+    liveSkillsResponder = () =>
+      jsonResponse({
+        ok: false,
+        status: 500,
+        body: { message: "template store offline" },
+      });
+    await renderGateway();
+
+    const alert = await screen.findByTestId("live-skills-error");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent("template store offline");
+    expect(
+      within(alert).getByRole("button", { name: /^retry$/i }),
+    ).toBeEnabled();
+    expect(previewPre()).toBeUndefined();
+    expect(document.body).not.toHaveTextContent(LOADING_PLACEHOLDER);
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+  });
+
+  it("shows an error when the request fails at the network layer", async () => {
+    liveSkillsResponder = () => Promise.reject(new TypeError("Failed to fetch"));
+    await renderGateway();
+
+    const alert = await screen.findByTestId("live-skills-error");
+    expect(alert).toHaveTextContent("Failed to fetch");
+    expect(document.body).not.toHaveTextContent(LOADING_PLACEHOLDER);
+  });
+
+  it("Retry refetches with the current scope and skill fields, keeps inputs, and shows the template", async () => {
+    let failing = true;
+    liveSkillsResponder = () =>
+      failing
+        ? jsonResponse({ ok: false, status: 503, body: {} })
+        : jsonResponse({ ok: true, body: LIVE_SKILLS_BODY });
+    const user = await renderGateway();
+
+    await screen.findByTestId("live-skills-error");
+
+    const projectRadio = screen.getByRole("radio", {
+      name: /project-local \(committed with this repo\)/i,
+    });
+    await user.click(projectRadio);
+    const nameInput = screen.getByDisplayValue("caipe-skills");
+    await user.clear(nameInput);
+    await user.type(nameInput, "team-skills");
+    const descInput = screen.getByPlaceholderText(
+      /Browse and install skills from the CAIPE skill catalog/i,
+    );
+    await user.clear(descInput);
+    await user.type(descInput, "Example description");
+
+    await waitFor(() =>
+      expect(liveSkillsUrls().at(-1)).toContain(
+        "description=Example+description",
+      ),
+    );
+    const alert = await screen.findByTestId("live-skills-error");
+    expect(alert).toHaveTextContent(
+      "Failed to load live-skills template (503)",
+    );
+
+    failing = false;
+    const callsBeforeRetry = liveSkillsUrls().length;
+    await user.click(within(alert).getByRole("button", { name: /^retry$/i }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("live-skills-error")).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(previewPre()?.textContent).toContain("Do a thing."),
+    );
+    expect(liveSkillsUrls().length).toBe(callsBeforeRetry + 1);
+    const params = new URL(
+      liveSkillsUrls().at(-1)!,
+      "http://localhost",
+    ).searchParams;
+    expect(params.get("scope")).toBe("project");
+    expect(params.get("command_name")).toBe("team-skills");
+    expect(params.get("description")).toBe("Example description");
+
+    expect(projectRadio).toBeChecked();
+    expect(screen.getByDisplayValue("team-skills")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Example description")).toBeInTheDocument();
+    expect(screen.getByText("chart-default")).toBeInTheDocument();
+  });
+
+  it("shows the template source as unavailable when a refetch fails after a successful load", async () => {
+    const user = await renderGateway();
+
+    expect(await screen.findByText("chart-default")).toBeInTheDocument();
+
+    liveSkillsResponder = () =>
+      jsonResponse({
+        ok: false,
+        status: 500,
+        body: { message: "template store offline" },
+      });
+    const descInput = screen.getByPlaceholderText(
+      /Browse and install skills from the CAIPE skill catalog/i,
+    );
+    await user.type(descInput, "Changed description");
+
+    await screen.findByTestId("live-skills-error");
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("chart-default")).toBeNull();
+  });
+
+  it("ignores a stale response that resolves after the scope changed", async () => {
+    const pending: Record<string, (body: unknown) => void> = {};
+    liveSkillsResponder = (url) => {
+      const scope =
+        new URL(url, "http://localhost").searchParams.get("scope") ?? "none";
+      return new Promise<Response>((resolve) => {
+        pending[scope] = (body) =>
+          resolve({ ok: true, status: 200, json: async () => body } as Response);
+      });
+    };
+    const user = await renderGateway();
+
+    await waitFor(() => expect(pending.user).toBeDefined());
+    await user.click(
+      screen.getByRole("radio", {
+        name: /project-local \(committed with this repo\)/i,
+      }),
+    );
+    await waitFor(() => expect(pending.project).toBeDefined());
+
+    const projectPath = "./.claude/skills/caipe-skills/SKILL.md";
+    pending.project({ ...LIVE_SKILLS_BODY, scope: "project", install_path: projectPath });
+    const chip = await screen.findByText(/Installing to/i);
+    expect(chip).toHaveTextContent(projectPath);
+
+    pending.user(LIVE_SKILLS_BODY);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText(/Installing to/i)).toHaveTextContent(projectPath);
+  });
+
+  it("hides stale install and copy controls immediately when the scope changes before the refetch resolves", async () => {
+    let resolveProject: ((body: unknown) => void) | undefined;
+    liveSkillsResponder = (url) => {
+      const scope =
+        new URL(url, "http://localhost").searchParams.get("scope") ?? "none";
+      if (scope === "project") {
+        return new Promise<Response>((resolve) => {
+          resolveProject = (body) =>
+            resolve({ ok: true, status: 200, json: async () => body } as Response);
+        });
+      }
+      return jsonResponse({ ok: true, body: LIVE_SKILLS_BODY });
+    };
+    const user = await renderGateway();
+
+    const userPath = "~/.claude/skills/caipe-skills/SKILL.md";
+    expect(await screen.findByText(/Installing to/i)).toHaveTextContent(userPath);
+    expect(
+      screen.getByText(/Show manual install command/i),
+    ).toBeInTheDocument();
+    expect(previewPre()?.textContent).toContain("Do a thing.");
+    expect(previewPre()?.parentElement?.querySelector("button")).not.toBeNull();
+
+    await user.click(
+      screen.getByRole("radio", {
+        name: /project-local \(committed with this repo\)/i,
+      }),
+    );
+
+    expect(screen.queryByText(/Show manual install command/i)).toBeNull();
+    expect(screen.queryByText(/Installing to/i)).toBeNull();
+    expect(previewPre()?.textContent).toContain(LOADING_PLACEHOLDER);
+    expect(previewPre()?.textContent).not.toContain("Do a thing.");
+    expect(previewPre()?.parentElement?.querySelector("button")).toBeNull();
+
+    await waitFor(() => expect(resolveProject).toBeDefined());
+    expect(screen.queryByText(/Show manual install command/i)).toBeNull();
+    expect(previewPre()?.parentElement?.querySelector("button")).toBeNull();
+
+    const projectPath = "./.claude/skills/caipe-skills/SKILL.md";
+    resolveProject!({
+      ...LIVE_SKILLS_BODY,
+      scope: "project",
+      install_path: projectPath,
+      template: "# Live-skills\nProject template.",
+    });
+
+    expect(await screen.findByText(/Installing to/i)).toHaveTextContent(
+      projectPath,
+    );
+    expect(
+      screen.getByText(/Show manual install command/i),
+    ).toBeInTheDocument();
+    expect(previewPre()?.textContent).toContain("Project template.");
+    expect(previewPre()?.parentElement?.querySelector("button")).not.toBeNull();
   });
 });
