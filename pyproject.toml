@@ -40,7 +40,7 @@ dependencies = [
     # S3-compatible object storage client for audit log backend
     "boto3==1.43.16",
     # Parquet writer for columnar audit log files (S3 backend)
-    "pyarrow==23.0.1",
+    "pyarrow==26.0.1",
 ]
 
 [tool.pytest.ini_options]
