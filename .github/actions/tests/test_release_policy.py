@@ -622,9 +622,11 @@ def test_hotfix_merge_backs_do_not_prepare_an_older_stable_version(
   values = dict(line.split("=", 1) for line in output.read_text().splitlines())
   assert values["is_release_merge"] == str(is_release).lower()
   assert values["needs_prepare"] == str(is_release).lower()
-  prepare = next(step for step in steps if step.get("uses") == "./.github/actions/prepare-release")
-  assert "is_release_merge == 'true'" in prepare["if"]
-  assert "needs_prepare == 'true'" in prepare["if"]
+  prepare = workflow["jobs"]["prepare"]
+  assert "needs.version-bump.outputs.prepare" in prepare["if"]
+  gate = workflow["jobs"]["version-bump"]["outputs"]["prepare"]
+  assert "is_release_merge == 'true'" in gate
+  assert "needs_prepare == 'true'" in gate
 
 
 @pytest.mark.parametrize("subject,expected", [
