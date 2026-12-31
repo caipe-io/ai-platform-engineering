@@ -339,15 +339,11 @@ class TestTruncationMarkers:
         )
 
   @pytest.mark.asyncio
-  async def test_exactly_at_truncate_length_no_marker(self):
-    """
-    Content with len == truncate_length is NOT truncated (boundary check).
-    Only len > truncate_length triggers the marker.
-    """
+  async def test_exactly_twice_fallback_length_no_marker(self) -> None:
+    """Content twice the 300-character fallback length gets no marker."""
     at = _make_tools()
-    # Exactly at the boundary
     at.vector_db_query_service.query = AsyncMock(return_value=[
-      _make_result("x" * _TRUNCATE_LEN, document_id="doc-boundary"),
+      _make_result("x" * 600, document_id="doc-boundary"),
     ])
 
     search_fn = at._make_search_fn(_make_single_label_config(), graph_rag_enabled=False)
@@ -355,16 +351,14 @@ class TestTruncationMarkers:
       response = await search_fn(query="test", limit=5, thought="")
 
     text = response["semantic_results"][0]["text_content"]
-    assert "[Content truncated" not in text, (
-      "Content exactly at truncate_length must NOT get a marker (not truncated)"
-    )
+    assert "[Content truncated" not in text
 
   @pytest.mark.asyncio
-  async def test_one_above_truncate_length_gets_marker(self):
-    """Content with len == truncate_length + 1 IS truncated and gets a marker."""
+  async def test_one_above_twice_fallback_length_gets_marker(self) -> None:
+    """Content longer than twice the fallback length gets a marker."""
     at = _make_tools()
     at.vector_db_query_service.query = AsyncMock(return_value=[
-      _make_result("x" * (_TRUNCATE_LEN + 1), document_id="doc-just-over"),
+      _make_result("x" * 601, document_id="doc-just-over"),
     ])
 
     search_fn = at._make_search_fn(_make_single_label_config(), graph_rag_enabled=False)
@@ -372,6 +366,22 @@ class TestTruncationMarkers:
       response = await search_fn(query="test", limit=5, thought="")
 
     text = response["semantic_results"][0]["text_content"]
-    assert "[Content truncated" in text, (
-      "Content one char above truncate_length MUST get a marker"
-    )
+    assert "[Content truncated" in text
+
+  @pytest.mark.asyncio
+  async def test_markers_follow_each_highlighted_snippet(self) -> None:
+    at = _make_tools()
+    at.vector_db_query_service.query = AsyncMock(return_value=[
+      _make_result("needle" + "x" * 246 + "!", document_id="doc-under-budget"),
+      _make_result("x" * 1000 + "needle", document_id="doc-with-ending"),
+    ])
+
+    search_fn = at._make_search_fn(_make_single_label_config(), graph_rag_enabled=False)
+    with patch("server.tools.search_result_truncate_length", _TRUNCATE_LEN):
+      response = await search_fn(query="needle")
+
+    first, second = response["semantic_results"]
+    assert [result["text_content"].count("[Content truncated") for result in (first, second)] == [1, 0]
+    assert "document_id='doc-under-budget'" in first["text_content"]
+    assert "**needle**" in second["text_content"]
+    assert "fetch_document" not in at._build_search_description(_make_single_label_config(), False)

@@ -233,9 +233,10 @@ class TestFormatSearchResult:
 
   def test_includes_highlighted_snippet(self):
     """Snippet with highlighted terms is included."""
-    result = format_search_result("This document explains kubernetes deployment strategies", {}, "kubernetes deployment")
+    result = format_search_result("This document explains kubernetes deployment strategies", {"document_id": "doc-example"}, "kubernetes deployment")
     assert "**Snippet:**" in result
     assert "**kubernetes deployment**" in result or "**kubernetes**" in result
+    assert "[Content truncated" not in result
 
   def test_fallback_when_no_matches(self):
     """Falls back to truncated content when no query matches."""
@@ -270,3 +271,36 @@ class TestFormatSearchResult:
     result = format_search_result(content, {}, "how to deploy")
     # Should highlight the full phrase
     assert "**how to deploy**" in result
+
+  def test_marks_highlighted_snippet_with_substantial_missing_tail(self) -> None:
+    # The 126 source characters fit more than twice into the 253-character document.
+    content = "needle" + "x" * 246 + "!"
+    result = format_search_result(content, {"document_id": "doc-example"}, "needle", 500)
+
+    assert "**needle**" in result
+    assert result.endswith("[Content truncated. Use knowledge-base_fetch_document with document_id='doc-example' to get full content if needed.]")
+
+  def test_omits_marker_when_last_of_multiple_snippets_reaches_document_end(self) -> None:
+    content = "needle " + "body " * 200 + "needle\n\n"
+    result = format_search_result(content, {"document_id": "doc-example"}, "needle", 500)
+
+    assert result.count("**needle**") == 2
+    assert "[Content truncated" not in result
+
+  def test_marks_nonempty_content_when_metadata_leaves_no_snippet_budget(self) -> None:
+    result = format_search_result("body", {"title": "x" * 500, "document_id": "doc-example"}, "", 500)
+
+    assert "**Snippet:**" not in result
+    assert "[Content truncated" in result
+
+  def test_empty_content_has_no_marker(self) -> None:
+    result = format_search_result("", {"document_id": "doc-example"}, "needle")
+
+    assert "[Content truncated" not in result
+
+  def test_marks_fallback_when_matched_window_exceeds_budget(self) -> None:
+    content = "x" * 200 + "needle" + "x" * 200
+    result = format_search_result(content, {"document_id": "doc-example"}, "needle", 100)
+
+    assert f"**Snippet:** {'x' * 80}..." in result
+    assert "[Content truncated" in result
