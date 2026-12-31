@@ -2,12 +2,11 @@
 
 import json
 import logging
-import os
 from typing import Annotated, Optional, List, Dict, Any, Literal, Union
 
 from pydantic import Field
 
-from api.client import make_api_request
+from api.client import browse_base_url, make_api_request
 from config import MCP_JIRA_READ_ONLY
 from tools.jira.constants import check_read_only, check_issues_delete_protection
 from utils.field_discovery import get_field_discovery
@@ -121,8 +120,7 @@ async def get_issue(
         return json.dumps(error_result, indent=2, ensure_ascii=False)
 
     # Add browse URL to response
-    import os
-    base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+    base_url = browse_base_url()
     if base_url:
         response["browse_url"] = f"{base_url}/browse/{issue_key}"
 
@@ -242,8 +240,7 @@ async def create_issue(
     if success:
         logger.info(f"✅ Successfully created issue: {response.get('key', 'unknown')}")
         # Add browse URL to response
-        import os
-        base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+        base_url = browse_base_url()
         issue_key = response.get('key')
         if base_url and issue_key:
             response["browse_url"] = f"{base_url}/browse/{issue_key}"
@@ -588,8 +585,7 @@ async def update_issue(
 
     if success:
         # Add browse URL to response
-        import os
-        base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+        base_url = browse_base_url()
         result = {
             "message": f"✅ Successfully updated issue {issue_key}",
             "updated_fields": list(normalized_fields.keys())
@@ -665,7 +661,7 @@ async def assign_issue(
     )
 
     if success:
-        base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+        base_url = browse_base_url()
         result: Dict[str, Any] = {
             "message": f"✅ Successfully assigned issue {issue_key}" if account_id
                        else f"✅ Successfully unassigned issue {issue_key}",

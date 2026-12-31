@@ -7,8 +7,10 @@ It handles authentication, request formatting, and response parsing.
 import os
 import base64
 import hashlib
+import json
 import logging
 import asyncio
+import re
 import time
 from typing import Optional, Dict, Tuple, Any
 from urllib.parse import urlparse
@@ -39,6 +41,9 @@ ATLASSIAN_ACCESSIBLE_RESOURCES_URL = "https://api.atlassian.com/oauth/token/acce
 # on every tool invocation. Keyed by a sha256 of the token; short TTL bounds drift.
 _CLOUD_ID_CACHE: Dict[str, Tuple[str, float]] = {}
 _CLOUD_ID_CACHE_TTL_S = 600.0
+# An alias can never look like a URL, so a URL-valued selector never matches.
+_SITE_ALIAS = re.compile(r"[A-Za-z0-9_-]+")
+_HTTPS_ORIGIN = re.compile(r"(https://(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(?::[0-9]+)?)/?")
 
 
 # Configure logging
@@ -65,6 +70,65 @@ def _single_credential_header(headers: Headers, name: str) -> str:
     return values[0].strip()
 
 
+def _has_shared_credentials(headers: Headers) -> bool:
+    return "x-jira-email" in headers or "x-jira-api-token" in headers
+
+
+def _unique_aliases(pairs: list[Tuple[str, Any]]) -> Dict[str, Any]:
+    """Reject repeated JSON keys instead of silently keeping the last one."""
+    aliases = dict(pairs)
+    if len(aliases) != len(pairs):
+        raise ValueError("duplicate alias")
+    return aliases
+
+
+def _https_origin(value: Any) -> str:
+    """Return a normalized origin, or raise ValueError for anything else."""
+    match = _HTTPS_ORIGIN.fullmatch(value) if isinstance(value, str) else None
+    # Accessing port raises ValueError when it is out of range.
+    if not match or urlparse(value).port == 0:
+        raise ValueError("not an HTTPS origin")
+    return match[1]
+
+
+def _approved_sites() -> Dict[str, str]:
+    """Read the operator's alias map. One unsafe entry rejects the whole map."""
+    sites = json.loads(os.getenv("JIRA_SITE_URLS") or "{}", object_pairs_hook=_unique_aliases)
+    if not isinstance(sites, dict) or not all(map(_SITE_ALIAS.fullmatch, sites)):
+        raise ValueError("not an object with valid aliases")
+    return {alias: _https_origin(url) for alias, url in sites.items()}
+
+
+def _selected_site_url(headers: Headers) -> Optional[str]:
+    """Resolve X-Jira-Site to an approved origin, or return None when it is absent.
+
+    Raises ValueError with a message that is safe to return to the caller.
+    """
+    if "x-jira-site" not in headers:
+        return None
+    # Server defaults and OAuth tokens belong to one site and must not follow a selector.
+    if not _has_shared_credentials(headers):
+        raise ValueError("X-Jira-Site requires X-Jira-Email and X-Jira-API-Token.")
+    try:
+        sites = _approved_sites()
+    except ValueError:
+        logger.error("JIRA_SITE_URLS must be a JSON object that maps unique aliases to HTTPS origins")
+        raise ValueError("X-Jira-Site is unavailable because the server's site map is invalid.") from None
+    alias = _single_credential_header(headers, "x-jira-site")
+    if alias not in sites:
+        raise ValueError("X-Jira-Site must name exactly one configured site.")
+    return sites[alias]
+
+
+def browse_base_url() -> str:
+    """Return the site for links built during this request, or an empty string."""
+    try:
+        site = _selected_site_url(_request_headers())
+    except ValueError:
+        return ""
+    return (site or os.getenv("ATLASSIAN_API_URL", "")).rstrip("/")
+
+
 def validate_prerequisites(
     token: Optional[str] = None,
     email: Optional[str] = None,
@@ -72,13 +136,17 @@ def validate_prerequisites(
 ) -> Tuple[bool, Dict[str, Any]]:
     """Validate required Jira credentials and reject placeholder URLs."""
     headers = _request_headers()
-    shared = "x-jira-email" in headers or "x-jira-api-token" in headers
+    shared = _has_shared_credentials(headers)
     if shared:
         # Treat the pair as one identity. Never fill a missing half from server defaults.
         email = _single_credential_header(headers, "x-jira-email")
         token = _single_credential_header(headers, "x-jira-api-token")
         if not email or ":" in email or not token:
             return False, {"error": "Provide exactly one valid X-Jira-Email and X-Jira-API-Token together."}
+    try:
+        url = _selected_site_url(headers) or url
+    except ValueError as exc:
+        return False, {"error": str(exc)}
 
     provider_header_token = headers.get("x-caipe-provider-token", "").strip()
     if not token and not provider_header_token and "x-caipe-provider-token" in headers:

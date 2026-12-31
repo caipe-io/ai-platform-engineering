@@ -68,6 +68,74 @@ disable that connection for the call. The client validates credentials before
 reading field metadata and partitions the one-hour cache by site and identity.
 Failed refreshes discard the affected entry.
 
+### Two Jira sites on one HTTPS service
+
+Shared requests use `ATLASSIAN_API_URL` unless a trusted route selects another
+approved site. List the approved sites on the Jira MCP service as a JSON map of
+alias to HTTPS origin. An alias uses only letters, digits, `-` and `_`:
+
+```bash
+JIRA_SITE_URLS='{"primary": "https://primary.example.com", "secondary": "https://secondary.example.org"}'
+```
+
+Then set `X-Jira-Site` on each route in an AgentGateway configuration that you
+manage. Both routes use the same MCP endpoint:
+
+```yaml
+routes:
+- matches: [{ path: { pathPrefix: /mcp/jira-primary } }]
+  policies:
+    # Keep the JWT and authorization policies of your other MCP routes here.
+    transformations:
+      request:
+        set:
+          # A quoted constant overwrites any value sent by the caller.
+          x-jira-site: '"primary"'
+          x-jira-email: 'default(request.headers["x-jira-email"], "")'
+          x-jira-api-token: 'default(request.headers["x-jira-api-token"], "")'
+  backends:
+  - mcp:
+      targets:
+      - name: jira-primary
+        mcp: { host: https://mcp-jira.example.com/mcp }
+- matches: [{ path: { pathPrefix: /mcp/jira-secondary } }]
+  policies:
+    transformations:
+      request:
+        set:
+          x-jira-site: '"secondary"'
+          x-jira-email: 'default(request.headers["x-jira-email"], "")'
+          x-jira-api-token: 'default(request.headers["x-jira-api-token"], "")'
+  backends:
+  - mcp:
+      targets:
+      - name: jira-secondary
+        mcp: { host: https://mcp-jira.example.com/mcp }
+# Strip the header on every other route to this service.
+- matches: [{ path: { pathPrefix: /mcp/jira } }]
+  policies:
+    transformations:
+      request:
+        remove: [x-jira-site]
+  backends:
+  - mcp:
+      targets:
+      - name: jira
+        mcp: { host: https://mcp-jira.example.com/mcp }
+```
+
+- To check the overwrite, send `X-Jira-Site: secondary` to `/mcp/jira-primary`.
+  The result and its `browse_url` must still come from the primary site.
+- The selector needs both shared credential headers. It fails with static or
+  OAuth credentials, so it cannot redirect them. OAuth site selection still
+  uses `ATLASSIAN_OAUTH_CLOUD_ID`.
+- A blank, duplicate or unknown alias fails before Jira is contacted. So does
+  a map with a repeated or invalid alias, or any entry that is not a plain HTTPS
+  origin.
+- Routes rendered by the config bridge neither set nor strip this header. Leave
+  `JIRA_SITE_URLS` unset on a service that they reach, or strip the header in
+  front of them. Otherwise a caller can choose among the approved sites.
+
 ## Jira Cloud Rich Text
 
 The `add_comment`, `add_internal_comment`, and `update_comment` tools support

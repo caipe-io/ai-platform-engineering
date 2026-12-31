@@ -10,6 +10,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from api.client import browse_base_url
+
 from ..base import ApiModel, TimestampMixin
 from ..constants import (
     EMPTY_STRING,
@@ -452,9 +454,8 @@ class JiraIssue(ApiModel, TimestampMixin):
             requested_fields_param = [field.strip() for field in requested_fields_param]
 
         # Generate browse URL from base URL and issue key
-        import os
         browse_url = None
-        base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
+        base_url = browse_base_url()
         if base_url and key:
             browse_url = f"{base_url}/browse/{key}"
 
