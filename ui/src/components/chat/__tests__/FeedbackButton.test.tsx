@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 import { FeedbackButton } from "../FeedbackButton";
 
@@ -88,6 +88,44 @@ it("keeps positive feedback categories and records the selected reason with its 
   expect(thumb).toHaveClass("text-green-500");
   fireEvent.click(thumb);
   expect(thumb).toHaveAttribute("aria-pressed", "false");
+});
+
+it("exposes feedback reasons as a labelled group with pressed state", () => {
+  render(<ChatFeedback />);
+  openPositive();
+  const group = screen.getByRole("group", { name: "Feedback reason" });
+  const options = within(group).getAllByRole("button");
+  expect(options).toHaveLength(4);
+  for (const option of options) {
+    expect(option).toHaveAttribute("aria-pressed", "false");
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Accurate" }));
+  expect(screen.getByRole("button", { name: "Accurate" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Very Helpful" })).toHaveAttribute("aria-pressed", "false");
+
+  fireEvent.click(screen.getByRole("button", { name: "Very Helpful" }));
+  expect(screen.getByRole("button", { name: "Very Helpful" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Accurate" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it("reports the selected dislike reason with pressed state", () => {
+  render(<ChatFeedback />);
+  openNegative();
+  const group = screen.getByRole("group", { name: "Feedback reason" });
+  const options = within(group).getAllByRole("button");
+  expect(options).toHaveLength(5);
+  for (const option of options) {
+    expect(option).toHaveAttribute("aria-pressed", "false");
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Incomplete" }));
+  expect(screen.getByRole("button", { name: "Incomplete" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Inaccurate" })).toHaveAttribute("aria-pressed", "false");
+
+  fireEvent.click(screen.getByRole("button", { name: "Inaccurate" }));
+  expect(screen.getByRole("button", { name: "Inaccurate" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Incomplete" })).toHaveAttribute("aria-pressed", "false");
 });
 
 it("keeps positive comments on Other and sends them with the rating", async () => {
