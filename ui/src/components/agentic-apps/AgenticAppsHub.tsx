@@ -27,6 +27,7 @@ type LoadState =
 export function AgenticAppsHub(): React.ReactElement {
   const router = useRouter();
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const searchParams = useSearchParams();
   const urlQuery = (searchParams.get("q") ?? "").slice(0, 256);
   const [query, setQuery] = useState(urlQuery);
@@ -87,6 +88,13 @@ export function AgenticAppsHub(): React.ReactElement {
         }
       });
 
+    return () => {
+      cancelled = true;
+    };
+  }, [router, catalogAttempt]);
+
+  useEffect(() => {
+    let cancelled = false;
     apiClient.getSettings()
       .then((settings) => {
         if (cancelled) return;
@@ -157,8 +165,8 @@ export function AgenticAppsHub(): React.ReactElement {
         </header>
 
         {state.status === "loading" ? (
-          <div className="flex min-h-64 items-center justify-center rounded-xl border">
-            <LoaderCircle className="h-6 w-6 animate-spin text-muted-foreground" aria-label="Loading Apps" />
+          <div className="flex min-h-64 items-center justify-center rounded-xl border" role="status" aria-label="Loading Apps">
+            <LoaderCircle className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
           </div>
         ) : null}
 
@@ -166,6 +174,18 @@ export function AgenticAppsHub(): React.ReactElement {
           <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-6">
             <h2 className="font-semibold">Could not load Apps</h2>
             <p className="mt-2 text-sm text-muted-foreground">{state.message}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              onClick={() => {
+                setState({ status: "loading" });
+                setCatalogAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry
+            </Button>
           </div>
         ) : null}
 
