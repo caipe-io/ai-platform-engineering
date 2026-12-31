@@ -186,7 +186,7 @@ agent's text about its runtime.
 | RUN-05 | each runtime | Execute an attached safe skill and verify its output marker; baseline skill instructions and tool scope survive restart/reload |
 | RUN-06 | each runtime | Exercise supported attachments/subagents or the declared rejection; delegation uses the saved child runtime and caller's allowed tools, without flattening or scope expansion |
 | PROFILE-01 | sdk-remote/sdk-acp/claude-code | Operator profile create/edit/test/rename/conflict/disable follows permissions; secrets are redacted; existing chats keep their assigned profile |
-| REMOTE-01 | a2a/acp | Discover/read/test remote card; preserve declared protocol and auth; unsupported versions, unsafe destinations and unavailable endpoints fail clearly |
+| REMOTE-01 | a2a/acp | Discover/read/test remote card; preserve declared protocol and auth; unsupported versions, unsafe destinations and unavailable endpoints fail clearly; public URL discovery explains the eight-unique-URL limit inline and recovers when the list is reduced |
 | ROUTE-01 | deepagents | Test new-chat Engine routing, existing native binding and explicit migration separately; outages fail according to the documented provenance policy |
 
 ## Knowledge, apps and integrations

@@ -21,6 +21,51 @@ describe("RemoteAgentRegistry", () => {
     jest.restoreAllMocks();
   });
 
+  it("explains the discovery limit and counts only unique trimmed URLs", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/discovery")) {
+        return jsonResponse(init?.method === "POST" ? { items: [] } : { namespaces: [] });
+      }
+      if (String(input).includes("available-subagents")) return jsonResponse({ agents: [] });
+      return jsonResponse({ items: [], can_manage_registry: true });
+    });
+    global.fetch = fetchMock;
+    render(<RemoteAgentRegistry />);
+    await screen.findByText("No A2A or configured ACP agents are available.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Connect existing agent", exact: true }));
+    });
+
+    const field = screen.getByRole("textbox", { name: "Agent URLs or Agent Card URLs" });
+    const discover = screen.getByRole("button", { name: "Discover", exact: true });
+    const urls = Array.from({ length: 8 }, (_, index) => `https://agent-${index + 1}.example.test`);
+    const message = "Remove URLs until 8 or fewer unique URLs remain to enable Discover.";
+    expect(discover).toBeDisabled();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: urls.join("\n") } });
+    expect(discover).toBeEnabled();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: [...urls, "https://agent-9.example.test"].join("\n") } });
+    expect(discover).toBeDisabled();
+    expect(screen.getByText(message)).toBeVisible();
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(expect.stringContaining(message));
+
+    fireEvent.change(field, { target: { value: [...urls, "", `  ${urls[0]}  `, urls[1]].join("\n") } });
+    expect(discover).toBeEnabled();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(field).toBeValid();
+    expect(field).not.toHaveAccessibleDescription();
+    fireEvent.click(discover);
+    await screen.findByText("No discoverable agents found.");
+    expect(fetchMock).toHaveBeenCalledWith("/api/remote-agents/discovery", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ source: "urls", urls }),
+    }));
+  });
+
   it("registers a remote agent without submitting its parent form", async () => {
     const onParentSubmit = jest.fn((event: React.FormEvent) => event.preventDefault());
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
