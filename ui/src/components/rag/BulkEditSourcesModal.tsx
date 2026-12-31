@@ -61,6 +61,8 @@ export function BulkEditSourcesModal({
   onApplied,
 }: BulkEditSourcesModalProps) {
   const [teams, setTeams] = useState<TeamPickerOption[]>([]);
+  const [teamLoadStatus, setTeamLoadStatus] = useState<"idle" | "failed" | "retrying">("idle");
+  const [teamLoadAttempt, setTeamLoadAttempt] = useState(0);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applyOwner, setApplyOwner] = useState(false);
@@ -72,6 +74,8 @@ export function BulkEditSourcesModal({
 
   useEffect(() => {
     if (!open) return;
+    setTeams([]);
+    setTeamLoadStatus("idle");
     setError(null);
     setResults(null);
     setApplyOwner(false);
@@ -79,13 +83,34 @@ export function BulkEditSourcesModal({
     setApplySearch(false);
     setSearchMode("additive");
     setSearchAccess([]);
-    fetch("/api/dynamic-agents/teams")
-      .then((response) => response.json())
-      .then((data) => {
-        if (data?.success && Array.isArray(data.data)) setTeams(data.data);
-      })
-      .catch(() => undefined);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function loadTeams() {
+      try {
+        const response = await fetch("/api/dynamic-agents/teams", { signal });
+        if (!response.ok) throw new Error(`Team request failed (${response.status})`);
+        const data = await response.json();
+        if (!data?.success || !Array.isArray(data.data)) {
+          throw new Error("Invalid team response");
+        }
+        if (signal.aborted) return;
+        setTeams(data.data);
+        setTeamLoadStatus("idle");
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error("Could not load teams for bulk datasource editing", error);
+        setTeamLoadStatus("failed");
+      }
+    }
+
+    void loadTeams();
+    return () => controller.abort();
+  }, [open, teamLoadAttempt]);
 
   // Additive with nothing picked is a harmless no-op. Replace with nothing
   // picked is not — it wipes Search Access from every selected source with
@@ -161,6 +186,23 @@ export function BulkEditSourcesModal({
 
         <div className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pr-1">
           <div className="min-w-0 space-y-4">
+            {teamLoadStatus !== "idle" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <span role="alert">Could not load teams.</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={applying || teamLoadStatus === "retrying"}
+                  onClick={() => {
+                    setTeamLoadStatus("retrying");
+                    setTeamLoadAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {teamLoadStatus === "retrying" ? "Retrying…" : "Retry"}
+                </Button>
+              </div>
+            )}
             {error && (
               <div
                 className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"

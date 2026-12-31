@@ -2,8 +2,10 @@
  * @jest-environment jsdom
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
+
+type Subject = { kind: "team" | "user"; id: string };
 
 jest.mock("@/components/ui/access-subject-picker", () => ({
   AccessSubjectPicker: ({
@@ -13,8 +15,8 @@ jest.mock("@/components/ui/access-subject-picker", () => ({
     ariaLabel,
   }: {
     teams: { slug: string; name: string }[];
-    value: { kind: "team" | "user"; id: string } | null;
-    onChange: (ref: { kind: "team"; id: string } | null) => void;
+    value: Subject | null;
+    onChange: (ref: Subject | null) => void;
     ariaLabel?: string;
   }) => (
     <select
@@ -22,11 +24,16 @@ jest.mock("@/components/ui/access-subject-picker", () => ({
       value={value?.id ?? ""}
       onChange={(event) =>
         onChange(
-          event.target.value ? { kind: "team", id: event.target.value } : null,
+          event.target.value === "example-user"
+            ? { kind: "user", id: "example-user" }
+            : event.target.value
+              ? { kind: "team", id: event.target.value }
+              : null,
         )
       }
     >
       <option value="">Select a person or team</option>
+      <option value="example-user">Example user</option>
       {teams.map((team) => (
         <option key={team.slug} value={team.slug}>
           {team.name}
@@ -41,11 +48,25 @@ jest.mock("@/components/ui/access-subject-picker", () => ({
     ariaLabel,
   }: {
     teams: { slug: string; name: string }[];
-    selected: { kind: "team" | "user"; id: string }[];
-    onChange: (next: { kind: "team"; id: string }[]) => void;
+    selected: Subject[];
+    onChange: (next: Subject[]) => void;
     ariaLabel?: string;
   }) => (
     <fieldset aria-label={ariaLabel}>
+      <label>
+        <input
+          type="checkbox"
+          checked={selected.some((ref) => ref.id === "example-user")}
+          onChange={(event) =>
+            onChange(
+              event.target.checked
+                ? [...selected, { kind: "user", id: "example-user" }]
+                : selected.filter((ref) => ref.id !== "example-user"),
+            )
+          }
+        />
+        Example user
+      </label>
       {teams.map((team) => (
         <label key={team.slug}>
           <input
@@ -92,6 +113,7 @@ function mockFetch({
     const href = String(url);
     if (href === "/api/dynamic-agents/teams") {
       return Promise.resolve({
+        ok: true,
         json: () => Promise.resolve({ success: true, data: TEAMS }),
       } as Response);
     }
@@ -108,6 +130,133 @@ describe("BulkEditSourcesModal", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFetch();
+  });
+
+  it.each([
+    ["a network failure", () => Promise.reject(new Error("Network unavailable"))],
+    ["an HTTP failure", () => Promise.resolve({ ok: false })],
+    ["an API failure", () => Promise.resolve({
+      ok: true,
+      json: async () => ({ success: false }),
+    })],
+    ["an invalid JSON response", () => Promise.resolve({
+      ok: true,
+      json: async () => { throw new SyntaxError("Invalid JSON"); },
+    })],
+    ["an invalid team list", () => Promise.resolve({
+      ok: true,
+      json: async () => ({ success: true, data: null }),
+    })],
+  ])("retries team loading after %s and preserves edits", async (_failure, request) => {
+    (global.fetch as jest.Mock).mockImplementationOnce(request);
+
+    render(
+      <BulkEditSourcesModal
+        open
+        sourceIds={["source-a", "source-b"]}
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load teams");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Set Owner" }));
+    fireEvent.change(screen.getByLabelText("Owner"), {
+      target: { value: "example-user" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Set Search Access" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Replace/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Example user" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await screen.findByRole("option", { name: "Owner Team" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Owner")).toHaveValue("example-user");
+    expect(screen.getByRole("checkbox", { name: "Example user" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Replace/i })).toBeChecked();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Search Team" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await screen.findByTestId("bulk-edit-result");
+    expect((global.fetch as jest.Mock).mock.calls.slice(0, 2).map(([url]) => url))
+      .toEqual(["/api/dynamic-agents/teams", "/api/dynamic-agents/teams"]);
+    const [, options] = (global.fetch as jest.Mock).mock.lastCall;
+    expect(JSON.parse(options.body)).toEqual({
+      source_ids: ["source-a", "source-b"],
+      owner: { subject: "example-user" },
+      search: { mode: "replace", team_slugs: ["search-team"], user_subjects: ["example-user"] },
+    });
+  });
+
+  it("allows another retry after failure and treats an empty result as success", async () => {
+    const failed = { ok: false };
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, data: [] }) });
+
+    render(
+      <BulkEditSourcesModal
+        open
+        sourceIds={["source-a"]}
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores a pending lookup from a previous dialog opening", async () => {
+    const previousLookup = Promise.withResolvers<Response>();
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockReturnValueOnce(previousLookup.promise);
+    const props = { sourceIds: ["source-a"], onClose: jest.fn(), onApplied: jest.fn() };
+    const { rerender } = render(<BulkEditSourcesModal open {...props} />);
+    const signal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+
+    rerender(<BulkEditSourcesModal open={false} {...props} />);
+    expect(signal.aborted).toBe(true);
+    rerender(<BulkEditSourcesModal open {...props} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Set Owner" }));
+    await screen.findByRole("option", { name: "Owner Team" });
+
+    await act(async () => {
+      previousLookup.resolve({ ok: false } as Response);
+    });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Owner Team" })).toBeInTheDocument();
+  });
+
+  it("disables Retry while applying other edits", async () => {
+    const apply = Promise.withResolvers<Response>();
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValueOnce({ ok: false }).mockReturnValueOnce(apply.promise);
+
+    render(
+      <BulkEditSourcesModal
+        open
+        sourceIds={["source-a"]}
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Set Search Access" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Example user" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(retry).toBeDisabled();
+
+    apply.resolve({ json: async () => ({ success: true, data: { results: [] } }) } as Response);
+    await screen.findByTestId("bulk-edit-result");
+    expect(retry).toBeEnabled();
   });
 
   it("renders the selected source count and disables Apply until Owner or Search Access is set", async () => {
@@ -153,7 +302,7 @@ describe("BulkEditSourcesModal", () => {
     );
 
     fireEvent.click(screen.getByText("Set Owner"));
-    await screen.findByLabelText("Owner");
+    await screen.findByRole("option", { name: "Owner Team" });
     fireEvent.change(screen.getByLabelText("Owner"), {
       target: { value: "owner-team" },
     });
@@ -287,7 +436,7 @@ describe("BulkEditSourcesModal", () => {
     );
 
     fireEvent.click(screen.getByText("Set Owner"));
-    await screen.findByLabelText("Owner");
+    await screen.findByRole("option", { name: "Owner Team" });
     fireEvent.change(screen.getByLabelText("Owner"), {
       target: { value: "owner-team" },
     });
@@ -308,7 +457,7 @@ describe("BulkEditSourcesModal", () => {
       />,
     );
     fireEvent.click(screen.getByText("Set Owner"));
-    await screen.findByLabelText("Owner");
+    await screen.findByRole("option", { name: "Owner Team" });
     fireEvent.change(screen.getByLabelText("Owner"), {
       target: { value: "owner-team" },
     });
@@ -321,14 +470,16 @@ describe("BulkEditSourcesModal", () => {
         onApplied={jest.fn()}
       />,
     );
-    rerender(
-      <BulkEditSourcesModal
-        open
-        sourceIds={["source-b"]}
-        onClose={jest.fn()}
-        onApplied={jest.fn()}
-      />,
-    );
+    await act(async () => {
+      rerender(
+        <BulkEditSourcesModal
+          open
+          sourceIds={["source-b"]}
+          onClose={jest.fn()}
+          onApplied={jest.fn()}
+        />,
+      );
+    });
 
     expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
     expect(screen.getByTestId("bulk-edit-submit")).toBeDisabled();
