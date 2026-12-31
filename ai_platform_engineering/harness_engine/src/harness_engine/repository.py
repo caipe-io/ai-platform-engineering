@@ -97,6 +97,7 @@ class RunRepository(Protocol):
         catalog_revision: str,
         expected_revision: int | None,
     ) -> tuple[AgentRecord, AgentVersion]:
+        """A zero revision requires a new record. None permits an unconditional save."""
         raise NotImplementedError
 
     async def delete_agent(self, agent_id: str) -> bool:
@@ -238,9 +239,7 @@ class InMemoryRunRepository:
     ) -> tuple[AgentRecord, AgentVersion]:
         async with self._lock:
             current = self._agents.get(blueprint.id)
-            if expected_revision is not None and (
-                current is None or current.revision != expected_revision
-            ):
+            if expected_revision is not None and (current.revision if current else 0) != expected_revision:
                 raise RevisionConflictError(blueprint.id)
             now = utc_now()
             version_number = current.current_version + 1 if current else 1
@@ -620,9 +619,7 @@ class MongoRunRepository:
         def write() -> tuple[dict[str, object], dict[str, object]]:
             current_doc = self._db.harness_agents.find_one({"agent_id": blueprint.id}, {"_id": 0})
             current = AgentRecord.model_validate(current_doc) if current_doc else None
-            if expected_revision is not None and (
-                current is None or current.revision != expected_revision
-            ):
+            if expected_revision is not None and (current.revision if current else 0) != expected_revision:
                 raise RevisionConflictError(blueprint.id)
             now = utc_now()
             number = current.current_version + 1 if current else 1

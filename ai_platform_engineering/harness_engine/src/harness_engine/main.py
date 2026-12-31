@@ -26,6 +26,8 @@ from harness_engine.config import Settings
 from harness_engine.coordinator import AgentNotRunnableError, RunCoordinator
 from harness_engine.models import (
     TERMINAL_RUN_STATUSES,
+    AgentRecord,
+    AgentVersion,
     CancelActiveRunRequest,
     ClearAgentSessionRequest,
     ConnectAgentCoreRequest,
@@ -409,6 +411,46 @@ def create_app(
         deleted = await resolved_repository.delete_agent(agent_id)
         return {"success": True, "data": {"deleted": deleted, "agent_id": agent_id}}
 
+    async def refresh_native_version(
+        agent_id: str,
+        record: AgentRecord | None,
+        version: AgentVersion | None,
+    ) -> AgentVersion | None:
+        """Adopt once, then follow deployment seeds only for new Deep Agents sessions."""
+        deep = registry.adapter("dynamic_agents")
+        try:
+            blueprint = await deep.runtime.snapshot(agent_id, previous=version.blueprint if version else None)
+        except ValueError as exc:
+            raise HTTPException(409, "Native configuration is unavailable") from exc
+        if blueprint is None:
+            return version
+        validation = registry.validate(blueprint)
+        if not validation.valid:
+            raise HTTPException(409, "Native configuration cannot be adopted")
+        if version and version.config_fingerprint == validation.config_fingerprint:
+            return version
+        try:
+            _, saved = await resolved_repository.save_agent(
+                validation.normalized_blueprint,
+                validation.config_fingerprint,
+                validation.catalog_revision,
+                record.revision if record else 0,
+            )
+        except RevisionConflictError as exc:
+            # Multiple replicas may observe the same seed change on first use.
+            winner = await resolved_repository.get_agent_version(agent_id)
+            if winner and winner.config_fingerprint == validation.config_fingerprint:
+                return winner
+            raise HTTPException(409, "Harness agent revision conflict") from exc
+        if version:
+            old_tools = version.blueprint.harness.options["runtime"].get("allowed_tools")
+            new_tools = saved.blueprint.harness.options["runtime"].get("allowed_tools")
+            logger.info(
+                "Refreshed config-driven agent %s from version %d to %d (tool selection changed: %s)",
+                agent_id, version.version, saved.version, old_tools != new_tools,
+            )
+        return saved
+
     @app.post("/api/v1/runs", status_code=status.HTTP_202_ACCEPTED)
     async def start_run(
         request: Request,
@@ -440,18 +482,22 @@ def create_app(
                 raise HTTPException(400, "Invalid delegated caller context") from exc
         try:
             record = await resolved_repository.get_agent(body.agent_id)
-            if record is None and resolved_settings.deep_agents_enabled:
+            pinned = await session_manager.current(subject, body.agent_id, body.conversation_id)
+            selected = pinned.agent_version if pinned and pinned.status == "active" else body.agent_version
+            version = None
+            if record is not None:
+                version = await resolved_repository.get_agent_version(body.agent_id, selected or record.current_version)
+            new_native_chat = (
+                selected is None
+                and body.command == "start"
+                and (pinned is None or pinned.status == "closed")
+                and record is not None and record.enabled
+                and version is not None and version.blueprint.harness.id == "dynamic_agents"
+            )
+            if resolved_settings.deep_agents_enabled and (record is None or new_native_chat):
                 if identity is None:
                     raise HTTPException(401, "Deep Agents requires delegated caller credentials")
-                deep = registry.adapter("dynamic_agents")
-                blueprint = await deep.runtime.snapshot(body.agent_id)
-                validation = registry.validate(blueprint)
-                if not validation.valid:
-                    raise HTTPException(409, "Native configuration cannot be adopted")
-                await resolved_repository.save_agent(validation.normalized_blueprint, validation.config_fingerprint,
-                                                      validation.catalog_revision, None)
-            pinned = await session_manager.current(subject, body.agent_id, body.conversation_id)
-            version = await resolved_repository.get_agent_version(body.agent_id, pinned.agent_version if pinned and pinned.status == "active" else body.agent_version)
+                version = await refresh_native_version(body.agent_id, record, version)
             if version:
                 descriptor = registry.adapter(version.blueprint.harness.id).descriptor
                 for capability, required in (("human_input.resume", body.command == "resume"), ("thread.rewind", body.command == "rewind"), ("attachments", bool(body.attachments))):

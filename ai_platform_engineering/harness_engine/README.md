@@ -685,6 +685,11 @@ migration so they enforce the same `execution_thread_leases` ownership fence.
   allowlist; descriptors cannot supply executable UI.
 - Existing subagents remain native Deep Agents subagents. They do not invoke
   other harnesses. Middleware remains a Deep Agents extension.
+- For a configuration-managed Deep Agent, the first new chat after a seed
+  change uses the updated prompt, model and tool selection. Engine validates
+  the seed and saves a new version only when the normalized blueprint changes.
+  Active conversations keep their pinned version. Start a new chat to use
+  the updated configuration. Caller authorization still applies on every run.
 - The BFF validates references and prepares an immutable execution version before
   updating agent metadata. `execution_blueprint_version` in the agent document is
   the publication pointer. New sessions use that pointer; existing sessions keep
