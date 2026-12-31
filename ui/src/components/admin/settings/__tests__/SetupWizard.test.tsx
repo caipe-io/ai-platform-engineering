@@ -126,6 +126,54 @@ describe("SetupWizardSettings", () => {
     jest.restoreAllMocks();
   });
 
+  it.each([
+    ["not_started", "Start setup"],
+    ["in_progress", "Resume setup"],
+    ["dismissed", "Resume setup"],
+    ["completed", "Run setup again"],
+  ])("recovers from a failed status lookup and restores %s", async (status, action) => {
+    const fetchStatus = global.fetch as jest.Mock;
+    const retry = Promise.withResolvers<Response>();
+    fetchStatus
+      .mockImplementationOnce(() => response({ error: "Setup status unavailable" }, 503))
+      .mockReturnValueOnce(retry.promise);
+
+    render(<SetupWizardSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Setup status unavailable");
+    expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading setup status...");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
+    expect(fetchStatus.mock.calls).toEqual([
+      ["/api/admin/setup-wizard", { cache: "no-store" }],
+      ["/api/admin/setup-wizard", { cache: "no-store" }],
+    ]);
+
+    retry.resolve(await response({
+      ...setupPayload,
+      data: { ...setupPayload.data, state: { ...setupPayload.data.state, status } },
+    }));
+
+    expect(await screen.findByRole("button", { name: action })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading setup status...")).not.toBeInTheDocument();
+  });
+
+  it("offers Retry again when a retried status lookup also fails", async () => {
+    const fetchStatus = global.fetch as jest.Mock;
+    fetchStatus
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockImplementationOnce(() => response({ error: "Setup status still unavailable" }, 503));
+
+    render(<SetupWizardSettings readOnly />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Setup status still unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Run setup again" })).toBeDisabled();
+  });
+
   it("disables setup changes during View as simulation", async () => {
     render(<SetupWizardSettings readOnly />);
     expect(await screen.findByRole("button", { name: /run setup again/i })).toBeDisabled();

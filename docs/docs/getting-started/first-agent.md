@@ -16,6 +16,7 @@ connected accounts, and automation can be added later.
 - Completed, dismissed, or hidden setup does not prompt automatically.
 - **CAIPE Tour → Setup experience** in the top-right bar opens the setup page for
   admins. Choose **Start setup**, **Resume setup**, or **Run setup again** there.
+  If the card cannot load setup status, choose **Retry**.
 - `SETUP_WIZARD_ENABLED=false` suppresses automatic onboarding. Manual setup
   and workspace tour replay remain available.
 
