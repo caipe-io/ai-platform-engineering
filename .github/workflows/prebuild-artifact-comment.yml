@@ -6,10 +6,7 @@ on:
     types: [prebuild-artifact-status]
 
 permissions:
-  actions: read
   contents: read
-  issues: write
-  pull-requests: write
 
 concurrency:
   group: prebuild-artifact-comment-pr-${{ github.event.client_payload.pr_number }}-sha-${{ github.event.client_payload.head_sha }}
@@ -33,11 +30,15 @@ jobs:
           permission-pull-requests: write
 
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
 
       - name: Reconcile prebuild artifact comment
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          COMMENT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           PR_NUMBER: ${{ github.event.client_payload.pr_number }}
           HEAD_SHA: ${{ github.event.client_payload.head_sha }}
         run: python3 .github/scripts/reconcile-prebuild-artifacts.py
