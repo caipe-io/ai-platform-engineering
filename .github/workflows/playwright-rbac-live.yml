@@ -196,6 +196,11 @@ jobs:
             > test-results/port-forward-logs/agentgateway.log 2>&1 &
           echo $! > /tmp/pf-agentgateway.pid
 
+          # Playwright seeds UI sessions straight into the UI's session store.
+          kubectl port-forward svc/caipe-mongodb -n caipe 27017:27017 \
+            > test-results/port-forward-logs/mongodb.log 2>&1 &
+          echo $! > /tmp/pf-mongodb.pid
+
       - name: Wait for local endpoints
         run: |
           set -euo pipefail
@@ -221,6 +226,16 @@ jobs:
           kc_admin="$(kubectl get secret caipe-keycloak-admin -n caipe -o jsonpath='{.data.username}' | base64 -d)"
           kc_password="$(kubectl get secret caipe-keycloak-admin -n caipe -o jsonpath='{.data.password}' | base64 -d)"
           nextauth_secret="$(kubectl get secret caipe-ui-secret -n caipe -o jsonpath='{.data.NEXTAUTH_SECRET}' | base64 -d)"
+          # Use the UI pod's own session-store settings, reached via the local port-forward.
+          ui_mongodb_uri="$(kubectl exec deployment/caipe-caipe-ui -n caipe -- printenv MONGODB_URI)"
+          ui_mongodb_database="$(kubectl exec deployment/caipe-caipe-ui -n caipe -- printenv MONGODB_DATABASE)"
+          mongodb_uri="$(UI_MONGODB_URI="${ui_mongodb_uri}" python3 -c '
+          import os, urllib.parse as u
+          p = u.urlsplit(os.environ["UI_MONGODB_URI"])
+          auth = p.netloc.rpartition("@")[0]
+          q = [kv for kv in u.parse_qsl(p.query) if kv[0] != "directConnection"] + [("directConnection", "true")]
+          print(u.urlunsplit((p.scheme, (auth + "@" if auth else "") + "127.0.0.1:27017", p.path, u.urlencode(q), "")))
+          ')"
 
           token_json="$(curl -sf -X POST "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
             -d grant_type=password \
@@ -242,12 +257,16 @@ jobs:
             echo "RBAC_USER_PASSWORD=${LOCAL_ADMIN_PASSWORD}"
             echo "RBAC_USER_SUB=${admin_sub}"
             echo "NEXTAUTH_SECRET=${nextauth_secret}"
+            echo "MONGODB_URI=${mongodb_uri}"
+            echo "MONGODB_DATABASE=${ui_mongodb_database}"
           } >> "$GITHUB_ENV"
 
           echo "::add-mask::${LOCAL_ADMIN_PASSWORD}"
           echo "::add-mask::${LOCAL_USER_PASSWORD}"
           echo "::add-mask::${kc_password}"
           echo "::add-mask::${nextauth_secret}"
+          echo "::add-mask::${mongodb_uri}"
+          echo "::add-mask::${ui_mongodb_uri}"
 
       - name: Run RBAC Playwright target
         id: playwright

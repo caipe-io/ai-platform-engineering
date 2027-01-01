@@ -2,6 +2,7 @@
 
 import { expect, test, type Route } from "@playwright/test";
 
+import { forceCredentialsFeatureFlags } from "./_credentials-browser-fixtures";
 import { rbacEnvOrSkip } from "./_env";
 import { dismissReleaseUpgradeDialog, signIn } from "./_helpers";
 
@@ -75,6 +76,9 @@ test.describe("RBAC e2e — credential team sharing", () => {
       await route.continue();
     });
 
+    // Credential APIs are mocked above, so the UI flag must not depend on the
+    // deployment enabling credential storage.
+    await forceCredentialsFeatureFlags(page);
     await signIn(page, env);
     await page.goto("/credentials/secrets", { waitUntil: "domcontentloaded" });
     await dismissReleaseUpgradeDialog(page);

@@ -623,6 +623,8 @@ export async function installTestSession(
       contentType: "application/json",
       body: JSON.stringify({
         user: { name: input.email, email: input.email },
+        // Mirror the real session callback, which exposes the subject.
+        sub: input.subject,
         role: input.role ?? "admin",
         isAuthorized: true,
         canViewAdmin: true,

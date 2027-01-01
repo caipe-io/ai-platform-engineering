@@ -341,13 +341,17 @@ async function createLlmModel(page: Page, runId: string): Promise<string> {
   return modelId;
 }
 
-async function createCredential(page: Page, runId: string, key: string): Promise<string> {
+async function createCredential(page: Page, runId: string, key: string): Promise<string | null> {
   const result = await postJson(page, "/api/credentials/secrets", {
     name: `RBAC rich ${key} credential ${runId}`,
     type: "api_key",
     description: `${SOURCE} ${runId}`,
     value: `secret-${runId}-${key}`,
   });
+  // Deployments can leave credential storage off; skip only that fixture slice.
+  if (result.status === 404 && JSON.stringify(result.body).includes("CREDENTIALS_DISABLED")) {
+    return null;
+  }
   expectStatus(result, [201]);
   return idFrom(result, ["id", "_id", "secret_id"]);
 }
@@ -522,8 +526,8 @@ async function createFixture(page: Page, runId: string): Promise<RichFixture> {
   }
 
   const privateCredential = await createCredential(page, runId, "private");
-  const sharedCredential = await createCredential(page, runId, "shared");
-  await shareCredentialWithTeam(page, sharedCredential, opsTeam);
+  const sharedCredential = privateCredential ? await createCredential(page, runId, "shared") : null;
+  if (sharedCredential) await shareCredentialWithTeam(page, sharedCredential, opsTeam);
 
   const serviceAccount = await createServiceAccount(page, runId, opsTeam, serviceScopedAgents);
   const unlinkedServiceAccount = await maybeUnlinkedServiceAccount(page);
@@ -554,10 +558,14 @@ async function createFixture(page: Page, runId: string): Promise<RichFixture> {
     assertion("data-member-cannot-use-ops-mcp", "Data member cannot use ops MCP server", dataMember, r("mcp_server", mcpOps, "Ops MCP"), "use", "DENY"),
     assertion("data-member-can-use-data-mcp", "Data member can use data MCP server", dataMember, r("mcp_server", mcpData, "Data MCP"), "use", "ALLOW"),
 
-    assertion("admin-can-read-private-credential", "Credential owner can read private credential metadata", admin, r("secret_ref", privateCredential, "Private credential"), "read-metadata", "ALLOW"),
-    assertion("ops-member-cannot-use-private-credential", "Ops member cannot use private credential", opsMember, r("secret_ref", privateCredential, "Private credential"), "use", "DENY"),
-    assertion("ops-member-can-use-shared-credential", "Ops member can use shared credential", opsMember, r("secret_ref", sharedCredential, "Shared credential"), "use", "ALLOW"),
-    assertion("outsider-cannot-use-shared-credential", "Outsider cannot use shared credential", outsider, r("secret_ref", sharedCredential, "Shared credential"), "use", "DENY"),
+    ...(privateCredential && sharedCredential
+      ? [
+          assertion("admin-can-read-private-credential", "Credential owner can read private credential metadata", admin, r("secret_ref", privateCredential, "Private credential"), "read-metadata", "ALLOW"),
+          assertion("ops-member-cannot-use-private-credential", "Ops member cannot use private credential", opsMember, r("secret_ref", privateCredential, "Private credential"), "use", "DENY"),
+          assertion("ops-member-can-use-shared-credential", "Ops member can use shared credential", opsMember, r("secret_ref", sharedCredential, "Shared credential"), "use", "ALLOW"),
+          assertion("outsider-cannot-use-shared-credential", "Outsider cannot use shared credential", outsider, r("secret_ref", sharedCredential, "Shared credential"), "use", "DENY"),
+        ]
+      : []),
 
     assertion("admin-can-manage-llm", "Org admin can manage created LLM model", admin, r("llm_model", llmModel, "Regression LLM"), "manage", "ALLOW"),
     assertion("outsider-cannot-read-llm", "Outsider cannot read created LLM model", outsider, r("llm_model", llmModel, "Regression LLM"), "read", "DENY"),
@@ -602,7 +610,7 @@ async function createFixture(page: Page, runId: string): Promise<RichFixture> {
     agents,
     mcpServers: [mcpOps, mcpData],
     llmModels: [llmModel],
-    credentials: [privateCredential, sharedCredential],
+    credentials: [privateCredential, sharedCredential].filter((id): id is string => id !== null),
     serviceAccounts: [serviceAccount],
     slackChannels: [slackChannel],
     webexSpaces: [webexSpace],
