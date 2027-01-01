@@ -90,7 +90,6 @@ def test_mixed_image_and_document_both_kept():
 # --- Anthropic text-source shaping (Bedrock rejects non-PDF base64 docs) ------
 
 _ANTHROPIC_MODEL = "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
-_CONVERSE_MODEL = "us.amazon.nova-pro-v1:0"
 
 
 def test_anthropic_text_doc_sent_as_text_source_not_base64():
@@ -100,7 +99,7 @@ def test_anthropic_text_doc_sent_as_text_source_not_base64():
     data = base64.b64encode(b"hello world").decode()
     files = [InputFile(mime_type="text/plain", data=data, name="notes.txt")]
 
-    content, skipped = _build_user_content("read", files, model_id=_ANTHROPIC_MODEL)
+    content, skipped = _build_user_content("read", files, text_format="source")
 
     assert isinstance(content, list)
     block = content[1]
@@ -122,7 +121,7 @@ def test_anthropic_accepts_xml_as_text_source():
     data = base64.b64encode(b"<root><a/></root>").decode()
     files = [InputFile(mime_type="text/xml", data=data, name="win.xml")]
 
-    content, skipped = _build_user_content("parse", files, model_id=_ANTHROPIC_MODEL)
+    content, skipped = _build_user_content("parse", files, text_format="source")
 
     assert isinstance(content, list)
     block = content[1]
@@ -136,7 +135,7 @@ def test_anthropic_accepts_xml_as_text_source():
 def test_anthropic_pdf_still_rides_as_base64():
     # PDF is the one document type Anthropic accepts as base64 — leave it alone.
     files = [InputFile(mime_type="application/pdf", data="cGRm", name="r.pdf")]
-    content, skipped = _build_user_content("summarize", files, model_id=_ANTHROPIC_MODEL)
+    content, skipped = _build_user_content("summarize", files, text_format="source")
 
     block = content[1]
     assert block["base64"] == "cGRm"
@@ -166,7 +165,7 @@ def test_anthropic_text_block_survives_real_langchain_pipeline():
 
     data = base64.b64encode(b"hello world").decode()
     files = [InputFile(mime_type="text/plain", data=data, name="notes.txt")]
-    content, _ = _build_user_content("read", files, model_id=_ANTHROPIC_MODEL)
+    content, _ = _build_user_content("read", files, text_format="source")
 
     normalized = _normalize_messages([HumanMessage(content=content)])
     _system, formatted = _format_messages(normalized, model=_ANTHROPIC_MODEL)
@@ -194,7 +193,7 @@ def test_converse_keeps_text_as_base64_and_skips_xml():
         InputFile(mime_type="text/plain", data=txt, name="n.txt"),
         InputFile(mime_type="text/xml", data=base64.b64encode(b"<a/>").decode(), name="w.xml"),
     ]
-    content, skipped = _build_user_content("x", files, model_id=_CONVERSE_MODEL)
+    content, skipped = _build_user_content("x", files, text_format="base64")
 
     assert isinstance(content, list)
     assert content[1] == {"type": "file", "mime_type": "text/plain", "base64": txt, "name": "n.txt"}
@@ -202,11 +201,21 @@ def test_converse_keeps_text_as_base64_and_skips_xml():
     assert skipped[0].reason == SKIP_UNSUPPORTED_BY_PROVIDER
 
 
-def test_no_model_id_preserves_legacy_base64_shape():
-    # model_id=None (the unit-test default) must not trigger text-source shaping.
+def test_text_client_accepts_xml_and_saves_it_unshaped():
+    # The OpenAI client gets XML as text, but only on the outgoing request. File
+    # text saved as a text block would read as part of the user's own message.
+    xml = base64.b64encode(b"<a/>").decode()
+    files = [InputFile(mime_type="text/xml", data=xml, name="w.xml")]
+    content, skipped = _build_user_content("x", files, text_format="text")
+
+    assert content[1] == {"type": "file", "mime_type": "text/xml", "base64": xml, "name": "w.xml"}
+    assert skipped == []
+
+
+def test_default_text_format_preserves_legacy_base64_shape():
     data = base64.b64encode(b"legacy").decode()
     files = [InputFile(mime_type="text/plain", data=data, name="n.txt")]
-    content, _ = _build_user_content("x", files)  # no model_id
+    content, _ = _build_user_content("x", files)
 
     assert content[1]["base64"] == data
     assert "source_type" not in content[1]
