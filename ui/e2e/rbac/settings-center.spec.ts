@@ -162,6 +162,28 @@ async function installSettingsCenterMocks(
       return true;
     }
 
+    if (path === "/api/notifications/subscriptions" && method === "GET") {
+      await fulfillJson(route,{
+        success: true,
+        data: {
+          global: {
+            channels: { in_app: true,web_push: false,webex: false,slack: false },
+          },
+          sources: [],
+          webPushPublicKey: null,
+        },
+      });
+      return true;
+    }
+
+    if (path === "/api/notifications/channels" && method === "GET") {
+      await fulfillJson(route,{
+        success: true,
+        data: { in_app: true,web_push: false,webex: false,slack: false },
+      });
+      return true;
+    }
+
     if (path === "/api/user/accessible-agents" && method === "GET") {
       await fulfillJson(route,{
         success: true,
