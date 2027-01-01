@@ -68,6 +68,7 @@ jobs:
       - name: Build Docusaurus site
         env:
           NODE_OPTIONS: "--max-old-space-size=8192"
+          CAIPE_DOCS_GA_MEASUREMENT_ID: ${{ vars.CAIPE_DOCS_GA_MEASUREMENT_ID }}
         run: |
           cd docs
           npm run build
