@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // POST /api/authz/v1/explain — admin-only. The ONLY endpoint that surfaces
 // OpenFGA internals (relation strings, tuple shape, store id). Gated on
 // can_audit on the organization.

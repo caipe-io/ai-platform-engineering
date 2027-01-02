@@ -19,7 +19,6 @@ let _backend: AuditBackend | null = null;
 
 class NoopAuditBackend implements AuditBackend {
   write(_event: Record<string, unknown>): void {
-    // assisted-by Codex Codex-sonnet-4-6
     void _event;
   }
 }

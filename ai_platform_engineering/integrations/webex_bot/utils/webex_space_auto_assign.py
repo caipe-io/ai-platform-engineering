@@ -230,7 +230,13 @@ class WebexSpaceAutoAssigner:
                         "created_at": now,
                         "updated_by": "webex_auto_assign",
                         "updated_at": now,
-                    }
+                    },
+                    "$unset": {
+                        "feedback_suggestions": "",
+                        "channel_instructions": "",
+                        "suggestion_revision": "",
+                        "applied_suggestion_ids": "",
+                    },
                 },
                 upsert=True,
             )

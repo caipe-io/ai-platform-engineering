@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by claude code claude-sonnet-4-6
-
 import {
   Dialog,
   DialogContent,

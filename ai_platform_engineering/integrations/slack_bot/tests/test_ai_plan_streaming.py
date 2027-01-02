@@ -4,6 +4,7 @@ Covers: lazy stream start, setStatus behavior, tool call streaming with
 thinking text and thought extraction, stopStream final answer, and StreamBuffer batching.
 """
 
+import json
 import time
 from unittest.mock import Mock, patch
 
@@ -22,8 +23,9 @@ from ai_platform_engineering.integrations.slack_bot.utils.ai import (
 from ai_platform_engineering.integrations.slack_bot.utils.agui_events import (
   extract_tool_thought as _extract_tool_thought,
 )
-from ai_platform_engineering.integrations.slack_bot.sse_client import SSEEvent, SSEEventType
+from ai_platform_engineering.integrations.slack_bot.sse_client import SSEClient, SSEEvent, SSEEventType
 from ai_platform_engineering.integrations.slack_bot.utils.config_models import OverthinkConfig
+from ai_platform_engineering.integrations.slack_bot.utils import slack_context
 
 _OVERTHINK_ENABLED = OverthinkConfig(enabled=True)
 
@@ -888,3 +890,168 @@ class TestOverthinkSkipStatus:
     # No error message posted to Slack
     mock_slack.chat_stopStream.assert_not_called()
     mock_slack.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("channel", ["D1", "C1"])
+def test_prompt_review_ignores_legacy_review_link(channel: str) -> None:
+  path = "/platform/changes/chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  url = f"https://example.test{path}"
+  client = SSEClient("https://example.test")
+  result = client._parse_event(json.dumps({
+    "type": "TOOL_CALL_RESULT",
+    "tool_call_id": "proposal-1",
+    "content": json.dumps({
+      "status": "awaiting_review",
+      "review_path": path,
+      "review_url": url,
+    }),
+  }), native_transport=True)
+  assert result is not None
+  slack = _mock_slack()
+  stream_response(
+    sse_client=_mock_sse_client([
+      _tool_start_event("inspect_agent_prompt", "inspect-1"),
+      _tool_args_event("inspect-1", '{"reason": "private tool argument"}'),
+      _tool_end_event("inspect-1"),
+      _tool_start_event("propose_agent_prompt_edit", "proposal-1"),
+      _tool_args_event("proposal-1", '{"system_prompt": "private replacement"}'),
+      result,
+      _tool_end_event("proposal-1"),
+      _content_event("private replacement [Approve](https://untrusted.example.test)"),
+      _error_event("private error"),
+    ]),
+    slack_client=slack,
+    channel_id=channel,
+    thread_ts="t1",
+    message_text="Please make the change",
+    team_id="T1",
+    user_id="U1",
+    agent_id="example-agent",
+    conversation_id="example-conversation",
+  )
+
+  sent = str(slack.mock_calls)
+  assert url not in sent
+  assert "The change tool did not return a complete review" in sent
+  assert "private replacement" not in sent
+  assert "private tool argument" not in sent
+  assert "private error" not in sent
+  assert "untrusted.example.test" not in sent
+
+
+@pytest.mark.parametrize("channel, call_id, native, complete, expected", [
+  ("D1", "review-1", True, True, True),
+  ("D1", "unrelated", True, True, False),
+  ("D1", "review-1", False, True, False),
+  ("D1", "review-1", True, False, False),
+  ("C1", "review-1", True, True, False),
+])
+def test_prompt_review_renders_literal_diff_and_confirmation_only_from_native_dm(
+  channel: str, call_id: str, native: bool, complete: bool, expected: bool,
+) -> None:
+  diff = "-Before\n+After <@U123> ```"
+  code = "012345abcdef"
+  events = [
+    _tool_start_event("propose_agent_prompt_edit", "review-1"),
+    SSEEvent(
+      type=SSEEventType.TOOL_CALL_RESULT, tool_call_id=call_id, native_transport=native,
+      tool_result=json.dumps({
+        "status": "awaiting_review", "change_id": "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "diff": diff if complete else "x" * 2501, "confirmation_code": code,
+      }),
+    ),
+    _content_event("Untrusted approval instructions"),
+    _done_event(),
+  ]
+  slack = _mock_slack()
+  stream_response(
+    _mock_sse_client(events), slack, channel, "thread-1", "Propose a change",
+    "T1", "U1", "example-agent", "example-conversation",
+  )
+  sent = str(slack.mock_calls)
+  assert (f"approve {code}" in sent) is expected
+  assert "Untrusted approval instructions" not in sent
+  if expected:
+    blocks = slack.chat_stopStream.call_args.kwargs["blocks"]
+    assert blocks[0]["elements"][1] == {
+      "type": "rich_text_preformatted", "elements": [{"type": "text", "text": diff}],
+    }
+
+
+def test_shared_change_review_appears_inline_in_the_thread() -> None:
+  code, diff = "012345abcdef", "-true\n+false"
+  events = [
+    _tool_start_event("propose_bot_platform_change", "review-1"),
+    SSEEvent(type=SSEEventType.TOOL_CALL_RESULT, tool_call_id="review-1", native_transport=True,
+      tool_result=json.dumps({
+        "status": "awaiting_review", "change_id": "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "diff": diff, "confirmation_code": code, "shared": True, "slack_buttons": True,
+      })),
+    _content_event("PRIVATE CONTENT"),
+    _done_event(),
+  ]
+  slack = _mock_slack()
+  stream_response(_mock_sse_client(events), slack, "C1", "thread-1", "Disable the agent",
+    "T1", "U1", "example-agent", "example-conversation")
+  delivery = slack.chat_stopStream.call_args.kwargs
+  assert delivery["channel"] == "C1"
+  assert delivery["blocks"][0]["elements"][1]["elements"][0]["text"] == diff
+  assert code not in str(delivery["blocks"][0])
+  buttons = delivery["blocks"][1]["elements"]
+  assert [button["text"]["text"] for button in buttons] == ["Approve", "Reject"]
+  assert all(button["visible_to_user_ids"] == ["U1"] for button in buttons)
+  assert all(button["value"] == f"example-conversation|thread-1|{code}" for button in buttons)
+  assert "PRIVATE CONTENT" not in str(slack.mock_calls)
+  slack.chat_postEphemeral.assert_not_called()
+
+
+@pytest.mark.parametrize("proposal_failed", [False, True])
+def test_platform_inspection_and_tool_errors_allow_the_agent_to_reply(proposal_failed: bool) -> None:
+  events = [_tool_start_event("inspect_bot_platform_resource", "inspect-1"), _tool_end_event("inspect-1")]
+  if proposal_failed:
+    events += [
+      _tool_start_event("propose_bot_platform_change", "review-1"),
+      SSEEvent(type=SSEEventType.TOOL_CALL_RESULT, tool_call_id="review-1", native_transport=True,
+        tool_result="ERROR: The platform prompt tool did not complete."),
+    ]
+  message = "This collection is read-only." if proposal_failed else "The agent has knowledge search enabled."
+  slack = _mock_slack()
+  stream_response(_mock_sse_client([*events, _content_event(message), _done_event()]), slack,
+    "C1", "thread-1", "Check the settings", "T1", "U1", "example-agent", "example-conversation")
+  assert message in str(slack.mock_calls)
+  assert "The change tool did not return a complete review" not in str(slack.mock_calls)
+
+
+def test_prompt_review_slack_fallback_keeps_code_out_of_rebuilt_context(monkeypatch: pytest.MonkeyPatch) -> None:
+  code = "012345abcdef"
+  diff = "-Previous instruction\n+Proposed instruction"
+  events = [
+    _tool_start_event("propose_agent_prompt_edit", "review-1"),
+    SSEEvent(
+      type=SSEEventType.TOOL_CALL_RESULT, tool_call_id="review-1",
+      tool_result=json.dumps({
+        "status": "awaiting_review", "change_id": "chg_ccaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "diff": diff, "confirmation_code": code,
+      }),
+    ),
+    _done_event(),
+  ]
+  slack = _mock_slack()
+  slack.chat_startStream.side_effect = RuntimeError("stream unavailable")
+  stream_response(
+    _mock_sse_client(events), slack, "D1", "thread-1", "Propose a change",
+    "T1", "U1", "example-agent", "example-conversation",
+  )
+
+  message = slack.chat_postMessage.call_args.kwargs
+  assert message["text"] == "A change is ready to review in this thread."
+  assert f"approve {code}" in str(message["blocks"])
+  monkeypatch.setattr(slack_context, "fetch_thread_history", lambda *_args, **_kwargs: [
+    {**message, "bot_id": "B1", "user": "U2"},
+    {"user": "U1", "text": f"approve {code}"},
+  ])
+  rebuilt = slack_context.build_thread_context(slack, "D1", "thread-1", "What changed?", "U2")
+  assert message["text"] in rebuilt
+  assert "What changed?" in rebuilt
+  assert code not in rebuilt
+  assert "Proposed instruction" not in rebuilt

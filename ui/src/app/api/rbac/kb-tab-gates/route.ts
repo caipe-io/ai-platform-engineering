@@ -124,10 +124,8 @@ function datasourceIdOf(resource: Record<string, unknown>): string {
  * read count drives the `search`/`data_sources`/`graph`/`mcp_tools` tab
  * visibility and `has_any_kb`. Fails closed (zero) on any error.
  *
- * Note: the ingest gate is NO LONGER derived from this enumeration. Authoring
- * new data sources is an explicit org-level capability (`organization#can_ingest`,
- * spec 2026-06-03) checked separately in `orgCanIngest`, so per-KB ingest grants
- * no longer implicitly grant authoring.
+ * A per-KB ingestion grant only covers that KB. Creating new data sources
+ * requires `organization#can_ingest`, checked by `orgCanIngest`.
  */
 async function loadReadableKbCount(session: {
   sub?: string;
@@ -213,7 +211,7 @@ async function loadReadableIngestionSourceCount(session: {
 }
 
 /**
- * Explicit "data source author" capability check (spec 2026-06-03). Returns
+ * Explicit "data source author" capability check. Returns
  * true iff the caller holds `organization#can_ingest` — i.e. they are a member
  * of a team that an org admin opted in via the ingest capability toggle (or
  * they are an org admin, who satisfy `can_ingest` through `admin`). Fails
@@ -235,11 +233,8 @@ async function orgCanIngest(session: { sub?: string }): Promise<boolean> {
 }
 
 /**
- * Explicit "search" capability check (spec
- * 2026-06-03-explicit-search-capability). Returns true iff the caller holds
- * `organization#can_search` — i.e. they are a member of a team an org admin
- * opted in via the search capability toggle (or they are an org admin, who
- * satisfy `can_search` through `admin`). Fails closed (false) on any error.
+ * The organization grants `can_search` through team membership or admin
+ * access. Fail closed if the permission check fails.
  */
 async function orgCanSearch(session: { sub?: string }): Promise<boolean> {
   const subject = session.sub;
@@ -313,16 +308,8 @@ export async function GET() {
   const hasAnyKb = readCount > 0;
   const hasAnyIngestionSource = ingestionSourceCount > 0;
   const gates: KbTabGatesMap = {
-    // Search is gated by the explicit search capability ALONE — not by whether
-    // the caller currently has a readable KB (spec
-    // 2026-06-03-explicit-search-capability). An org admin can grant a team the
-    // search capability before assigning any KB; members must still reach the
-    // Search tab (the toggle's own copy says "results are still limited to the
-    // data sources each member can read"). The server-side `/v1/query` and
-    // `/v1/mcp/invoke` paths re-check `can_search` AND scope results to readable
-    // datasources, so showing the tab with an empty result set is safe and is
-    // strictly better UX than a greyed-out tab. Holding a tool share
-    // (`can_call`) still does NOT imply search.
+    // Teams can receive search access before their first KB assignment.
+    // The server still limits results to readable data sources.
     search: canSearch,
     collections: hasAnyKb || hasAnyIngestionSource || canIngest || canSearch,
     // Data Sources lists existing readable KBs and ingestion-source config
@@ -342,11 +329,7 @@ export async function GET() {
     mcp_tools: hasAnyKb || canSearch,
     has_any_kb: hasAnyKb,
     kb_count: readCount,
-    // Explicit, team-granted "data source author" capability (decoupled from
-    // per-KB ingest). See orgCanIngest / spec 2026-06-03.
     can_ingest: canIngest,
-    // Explicit, team-granted "search" capability. See orgCanSearch / spec
-    // 2026-06-03-explicit-search-capability.
     can_search: canSearch,
   };
 

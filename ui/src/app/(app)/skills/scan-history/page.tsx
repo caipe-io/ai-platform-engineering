@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { AuthGuard } from "@/components/auth-guard";
 import { ScanAllDialog } from "@/components/skills/ScanAllDialog";
 import { Badge } from "@/components/ui/badge";

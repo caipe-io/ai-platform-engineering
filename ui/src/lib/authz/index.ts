@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // Public API for the Centralized Authorization Service (CAS).
 // Everything inside the BFF imports from here — never from engines/,
 // compose.ts, or audit.ts directly. The ESLint boundary rule enforces this.

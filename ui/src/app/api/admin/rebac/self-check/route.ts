@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { NextRequest } from "next/server";
 import type { Document } from "mongodb";
 

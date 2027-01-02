@@ -1,17 +1,7 @@
 /**
- * Spec 104 / spec 2026-05-24-derive-team-from-channel — startup auto-sync of
- * Keycloak RBAC mappings.
- *
- * On server boot we run the BFF-owned Keycloak RBAC reconciliation migration.
- * Before Phase 3 of the channel-team derivation spec, this also materialized
- * per-team `team-<slug>` client scopes. Phase 3 removed that surface: team
- * identity is now derived from the channel→team mapping at message time, so
- * the reconciliation only repairs OBO permissions and any non-team Keycloak
- * wiring still required by the bots.
- *
- * The helper is idempotent and records its status in Mongo migration
- * collections. Failures are logged but never thrown — we don't want a
- * transient Keycloak outage to take the whole Web UI backend down.
+ * Reconcile Keycloak bot permissions at startup. Channel mappings determine
+ * the team at message time. Record migration status in MongoDB and log failures
+ * so a transient Keycloak outage cannot block UI startup.
  */
 import { isMongoDBConfigured } from "@/lib/mongodb";
 import { runKeycloakRbacStartupMigration } from "@/lib/rbac/keycloak-rbac-reconciliation";

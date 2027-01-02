@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { agentGatewayMcpEndpointUrl } from "@/lib/rbac/agentgateway-mcp-discovery";
 
 function stripTrailingSlashes(url: string): string {

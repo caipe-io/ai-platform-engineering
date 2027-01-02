@@ -27,8 +27,6 @@
  * Only used on client-side fetch() calls. Server-to-server calls go
  * through the existing ``api-middleware`` helpers which already
  * normalise upstream failures to ApiError.
- *
- * assisted-by Cursor Composer-Sonnet-4.7
  */
 
 const HTML_PREVIEW_LIMIT = 200;

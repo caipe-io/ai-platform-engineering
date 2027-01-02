@@ -1,7 +1,7 @@
 import { listOpenFgaObjects } from "./openfga";
 
 // 60s TTL keeps team-membership freshness reasonable without hammering the PDP
-// during bursts of authorization checks. See spec FR-026 + plan A2.
+// during bursts of authorization checks.
 const TEAM_MEMBERSHIP_CACHE_TTL_MS = 60_000;
 const TEAM_MEMBERSHIP_CACHE_MAX_ENTRIES = 10_000;
 
@@ -111,7 +111,6 @@ export function __resetUserTeamCacheForTests(): void {
 }
 
 export function invalidateUserTeamMembershipCache(subjects?: string[]): void {
-  // assisted-by Codex Codex-sonnet-4-6
   if (!subjects || subjects.length === 0) {
     teamSlugsBySubject.clear();
     return;

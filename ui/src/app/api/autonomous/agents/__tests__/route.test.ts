@@ -81,12 +81,15 @@ it("returns no agents when the user has no Autonomous entitlement", async () => 
   expect(mockGetCollection).not.toHaveBeenCalled();
 });
 
-it("lists every usable agent for an eligible user, including global agents", async () => {
+it("lists only compatible, usable agents for an eligible user, including global agents", async () => {
   mockCheckTuple.mockResolvedValue({ allowed: true });
-  mockListObjects.mockResolvedValue({ objects: ["agent:global-agent", "agent:team-agent"] });
+  mockListObjects.mockResolvedValue({ objects: ["agent:global-agent", "agent:team-agent", "agent:missing", "agent:blank", "agent:disabled"] });
   mockAgents([
-    { _id: "global-agent", name: "Global Agent" },
-    { _id: "team-agent", name: "Team Agent", owner_team_slug: "team-b" },
+    { _id: "missing" },
+    { _id: "blank", model: { id: "ok", provider: " " }, model_id: "no-fallback" },
+    { _id: "disabled", enabled: false, model: { id: "ok", provider: "ok" } },
+    { _id: "global-agent", name: "Global Agent", model: { id: "example", provider: "openai" } },
+    { _id: "team-agent", name: "Team Agent", owner_team_slug: "team-b", model_id: "legacy", model_provider: "azure_openai" },
   ]);
 
   const response = await GET(request());
@@ -133,4 +136,18 @@ it("404s when the global feature flag is off", async () => {
   const { GET: gatedGet } = await import("@/app/api/autonomous/agents/route");
   const response = await gatedGet(request());
   expect(response.status).toBe(404);
+});
+
+it("requires a ready registered connection for missing legacy providers and does not expose its metadata", async () => {
+  mockCheckTuple.mockResolvedValue({ allowed: true });
+  mockListObjects.mockResolvedValue({ objects: ["agent:a", "agent:b", "agent:c"] });
+  mockAgents([{ _id: "a", model_id: "gpt-4o" }, { _id: "b", model_id: "registered" }, { _id: "c", model_id: "removed" }]);
+  const agents = await mockGetCollection();
+  mockGetCollection.mockResolvedValueOnce(agents)
+    .mockResolvedValueOnce({ find: () => ({ toArray: async () => [
+      { _id: "gpt-4o" }, { _id: "registered", connection_id: "ready" }, { _id: "removed", connection_id: "gone" },
+    ] }) })
+    .mockResolvedValueOnce({ find: () => ({ toArray: async () => [{ _id: "ready", provider: "openai" }] }) });
+  const body = await (await GET(request())).json();
+  expect(body.data.schedulable).toEqual([{ id: "b", name: "b", owner_team_slug: null }]);
 });

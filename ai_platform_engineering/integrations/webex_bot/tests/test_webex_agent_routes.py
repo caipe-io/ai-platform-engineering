@@ -107,6 +107,32 @@ def test_webex_space_openfga_subject_respects_explicit_workspace_id(monkeypatch)
     ) == "webex_bot_installation:primary--CAIPE-WEBEX--space-abc"
 
 
+@pytest.mark.parametrize(("route_workspace", "tuple_workspace", "revision", "expected"), [
+    ("example-workspace", "example-workspace", "example-revision", "Use the secondary region."),
+    ("example-workspace", "unknown", "example-revision", ""),
+    ("unknown", "example-workspace", "example-revision", ""),
+    ("example-workspace", "example-workspace", None, ""),
+])
+def test_owner_guidance_requires_an_exact_route_and_grant(
+    route_workspace: str, tuple_workspace: str, revision: str | None, expected: str,
+) -> None:
+    collection = _Collection([{
+        "workspace_id": route_workspace,
+        "space_id": "example-space",
+        "agent_id": "example-agent",
+        "status": "active",
+        "channel_instructions": " Use the secondary region. ",
+        "suggestion_revision": revision,
+    }])
+    resolver = WebexAgentRouteResolver(
+        collection_factory=lambda: collection,
+        openfga_agent_ids_factory=lambda _bot, workspace, _space: ["example-agent"] if workspace == tuple_workspace else [],
+    )
+
+    assert resolver.channel_instructions("primary", "example-workspace", "example-space", "example-agent") == expected
+    assert resolver.channel_instructions("primary", "example-workspace", "example-space", "other-agent") == ""
+
+
 def test_resolver_uses_newest_route_when_legacy_duplicates_exist() -> None:
     collection = _Collection(
         [

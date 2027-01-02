@@ -1,8 +1,5 @@
 "use client";
 
-// assisted-by claude code claude-sonnet-4-6
-// assisted-by Codex Codex-sonnet-4-6
-
 import dagre from "@dagrejs/dagre";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {

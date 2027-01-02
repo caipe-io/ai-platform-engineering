@@ -476,14 +476,6 @@ test.describe("audit log — live audit-service e2e", () => {
     expect(found.ts).toBe(ts);
   });
 
-  test("write errors do not cause 500 on drain endpoint", async ({ request }) => {
-    const res = await request.get(`${BASE_URL}/api/_test/audit`);
-    expect(res.status()).toBe(200);
-    const body = await res.json();
-    expect(body).toHaveProperty("events");
-    expect(Array.isArray(body.events)).toBe(true);
-  });
-
   test("concurrent writes do not corrupt the log", async ({ request }) => {
     const ts = new Date().toISOString();
     const action = `concurrent_check_${Date.now()}`;

@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server";
 
-// assisted-by Codex GPT-5.5
 
 import { successResponse,withErrorHandler } from "@/lib/api-middleware";
 import { recordMigrationOverride } from "@/lib/rbac/migrations/registry";

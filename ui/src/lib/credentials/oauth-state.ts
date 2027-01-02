@@ -1,6 +1,7 @@
-import { createHash,createHmac,randomBytes,timingSafeEqual } from "crypto";
+import { createHash,createHmac,timingSafeEqual } from "crypto";
 
 import { ApiError } from "@/lib/api-error";
+export { randomOpaqueSecret as randomOAuthValue } from "@/lib/auth/opaque-secret";
 
 export interface OAuthStatePayload {
   providerKey: string;
@@ -25,10 +26,6 @@ function sign(value: string, secret: string): string {
 
 function stateSecret(): string {
   return process.env.CREDENTIAL_OAUTH_STATE_SECRET || process.env.NEXTAUTH_SECRET || "caipe-local-oauth-state";
-}
-
-export function randomOAuthValue(bytes = 32): string {
-  return randomBytes(bytes).toString("base64url");
 }
 
 export function pkceChallenge(codeVerifier: string): string {

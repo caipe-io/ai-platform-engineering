@@ -33,7 +33,6 @@ def _pepper() -> str:
     return os.getenv("CAIPE_CATALOG_API_KEY_PEPPER", os.getenv("SKILLS_API_KEY_PEPPER", ""))
 
 
-# assisted-by Codex Codex-sonnet-4-6
 def _hash_secret(key_id: str, secret: str) -> str:
     digest = hashlib.scrypt(
         f"{_pepper()}:{secret}".encode("utf-8"),

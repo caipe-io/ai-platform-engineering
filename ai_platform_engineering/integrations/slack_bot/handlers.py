@@ -22,6 +22,7 @@ from actions import (
   handle_feedback_other,
   handle_feedback_wrong_answer,
   handle_hitl_action,
+  handle_platform_review_action,
   handle_reaction_added,
   handle_reaction_removed,
   configure_actions,
@@ -31,6 +32,7 @@ from channel_routing import handle_mention, handle_message_events
 from handler_dependencies import HandlerDependencies
 from personal_routing import _register_slash_commands
 from routing import configure_routing
+from utils.prompt_proposal import SLACK_REVIEW_ACTIONS
 
 
 def configure_handlers(dependencies: HandlerDependencies) -> None:
@@ -47,6 +49,8 @@ def register_handlers(bolt_app: Any) -> None:
   bolt_app.event("app_mention")(handle_mention)
   bolt_app.event("message")(handle_message_events)
   bolt_app.action(re.compile(r"hitl_.*"))(handle_hitl_action)
+  for action_id in SLACK_REVIEW_ACTIONS:
+    bolt_app.action(action_id)(handle_platform_review_action)
   bolt_app.action("caipe_feedback")(handle_caipe_feedback)
   bolt_app.action("caipe_feedback_more_detail")(handle_feedback_more_detail)
   bolt_app.action("caipe_feedback_less_verbose")(handle_feedback_less_verbose)

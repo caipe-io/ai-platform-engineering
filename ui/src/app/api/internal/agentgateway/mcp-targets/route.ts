@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { getCollection } from "@/lib/mongodb";
 import { agentGatewayMcpEndpointUrl } from "@/lib/rbac/agentgateway-mcp-discovery";
 import type { MCPCredentialSource, MCPServerConfig } from "@/types/dynamic-agent";

@@ -1,5 +1,5 @@
 /**
- * MongoDB-backed catalog API keys for Skills Gateway (FR-018).
+ * MongoDB-backed catalog API keys for Skills Gateway.
  *
  * Mirrors `ai_platform_engineering/skills_middleware/api_keys_store.py` so the
  * BFF and Skills Gateway use the same key format.
@@ -17,7 +17,6 @@ const KEY_ID_RANDOM_LEN = 12;
 const SECRET_LEN = 32;
 const ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-// assisted-by Codex Codex-sonnet-4-6
 const SCRYPT_PREFIX = "scrypt:v1";
 const SCRYPT_KEY_LEN = 32;
 const SCRYPT_OPTIONS = {

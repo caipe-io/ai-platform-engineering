@@ -54,6 +54,7 @@ class CrawlRequest:
   wait_for_selector: str | None = None
   page_load_timeout: int = 30
   follow_external_links: bool = False
+  restrict_to_url_scope: bool = False
   allowed_url_patterns: list[str] | None = None
   denied_url_patterns: list[str] | None = None
   download_delay: float = 0.5

@@ -1,11 +1,11 @@
 import os
 from contextlib import asynccontextmanager
-from collections.abc import Awaitable, Callable
 from typing import List
 
+from agent_ontology.maintenance import MaintenanceGate
 from agent_ontology.agent import OntologyAgent, RelationCandidateManager
 from common.graph_db.base import GraphDB
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
 from common import constants, utils
 from common.graph_db.neo4j.graph_db import Neo4jDB
@@ -48,6 +48,12 @@ agent: OntologyAgent = OntologyAgent(
 )
 
 
+async def run_ontology() -> None:
+  async with redis_client.admit_writer() as allowed:
+    if allowed:
+      await agent.process_and_evaluate_all()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
   await redis_client.setup()
@@ -56,7 +62,7 @@ async def lifespan(_: FastAPI):
     logger.warning("Automatic heuristics processing and evaluation is disabled, heuristics will be updated only on demand (via REST endpoints)")
   else:
     logger.info("Running the ontology agent periodically every %s seconds ...", SYNC_INTERVAL)
-    scheduler.add_job(agent.process_and_evaluate_all, trigger=IntervalTrigger(seconds=SYNC_INTERVAL))
+    scheduler.add_job(run_ontology, trigger=IntervalTrigger(seconds=SYNC_INTERVAL))
     scheduler.start()
 
   try:
@@ -79,11 +85,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Ontology Agent Admin Server", lifespan=lifespan)
 
 
-@app.middleware("http")
-async def maintenance_gate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-  if os.getenv("RAG_WRITES_PAUSED", "false").lower() == "true" and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-    return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
-  return await call_next(request)
+app.add_middleware(MaintenanceGate, storage=redis_client)
 
 
 async def get_rc_manager_with_latest_ontology() -> RelationCandidateManager | None:

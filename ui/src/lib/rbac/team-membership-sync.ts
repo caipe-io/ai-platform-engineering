@@ -164,7 +164,6 @@ export function mongoRoleToOpenFgaRelations(
       // Creator: full management AND day-to-day membership rights.
       return ["admin", "member"];
     case "admin":
-      // assisted-by Codex Codex-sonnet-4-6
       // Team admins inherit day-to-day member access in the OpenFGA model.
       return ["admin", "member"];
     case "member":

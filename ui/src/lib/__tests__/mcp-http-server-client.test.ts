@@ -213,3 +213,13 @@ it.each(["caller", "deadline"])("cancels an initialized notification on its %s a
     expect(fetchMock).toHaveBeenCalledTimes(3);
   } finally { jest.useRealTimers(); }
 });
+
+it("never starts a request when admission expires during credential resolution", async () => {
+  const caller = new AbortController();
+  jest.mocked(resolveMcpHeaderCredentials).mockImplementationOnce(async () => {
+    caller.abort();
+    return { headers: {}, sources: [] };
+  });
+  await expect(listHttpMcpTools({ ...input, signal: caller.signal })).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchMock).not.toHaveBeenCalled();
+});

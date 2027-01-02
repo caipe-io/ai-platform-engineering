@@ -196,7 +196,7 @@ export function UserManagementTab({
     setTeams([]);
     (async () => {
       try {
-        const res = await fetch(withPreviewScope("/api/admin/teams"));
+        const res = await fetch(withPreviewScope("/api/admin/teams?view=picker"));
         const json = await res.json();
         if (!json.success) return;
         if (!cancelled) {

@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { Button } from "@/components/ui/button";
 import { config } from "@/lib/config";
 import { motion } from "framer-motion";

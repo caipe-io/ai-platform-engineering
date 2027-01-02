@@ -25,16 +25,9 @@ import type { AgentSkill } from "@/types/agent-skill";
 //
 // Query params:
 //   ?tab=files|overview|tools|history  — canonical tab ids
-//   ?tab=variables                     — legacy, remaps to `files`
-//                                        (Variables editor was folded
-//                                        into the Files step as a
-//                                        collapsible side-panel)
+//   ?tab=variables                     — alias for `files`
 //   ?tab=scan                          — alias for `history`
-//                                        (the step is now
-//                                        labelled "Scan skill")
-//   ?tab=test                          — legacy, remaps to
-//                                        Overview (Test tab
-//                                        was removed)
+//   ?tab=test                          — alias for `overview`
 //   ?backHref=/path                    — override Back link
 // ---------------------------------------------------------------------------
 

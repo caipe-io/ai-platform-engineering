@@ -49,7 +49,7 @@ from caipe_scheduler.reconciler import (
   reconcile_cronjob_runner_images,
   reconcile_cronjobs_on_startup,
 )
-from caipe_scheduler.store import ScheduleStore
+from caipe_scheduler.store import ScheduleMutationConflict, ScheduleStore
 from caipe_scheduler.validation import validate_cron, validate_message, validate_tz
 
 log = logging.getLogger(__name__)
@@ -313,9 +313,8 @@ def patch_schedule(
   settings: Annotated[Settings, Depends(get_settings)],
   caller: Annotated[CallerIdentity, Depends(require_caller_identity)],
 ) -> Schedule:
-  existing = get_owned_schedule(schedule_id, store, caller)
-
-  patch = body.model_dump(exclude_unset=True, exclude_none=False)
+  get_owned_schedule(schedule_id, store, caller)
+  patch = body.model_dump(exclude={"expected_version"}, exclude_unset=True)
   if "cron" in patch and patch["cron"] is not None:
     validate_cron(patch["cron"], settings.minimum_schedule_interval_seconds)
   if "tz" in patch and patch["tz"] is not None:
@@ -333,19 +332,20 @@ def patch_schedule(
     if not store.agent_exists(patch["edit_agent_id"]):
       raise HTTPException(404, f"edit_agent_id {patch['edit_agent_id']!r} not found.")
 
-  cronjob_name = existing.get("cronjob_name") or cronjob_name_for(schedule_id)
-  suspend = not patch["enabled"] if "enabled" in patch and patch["enabled"] is not None else None
-  k8s.patch(
-    cronjob_name=cronjob_name,
-    cron=patch.get("cron"),
-    tz=patch.get("tz"),
-    suspend=suspend,
-  )
-
-  updated = store.patch(schedule_id, patch)
-  if updated is None:
-    raise HTTPException(404, "Schedule not found.")
-  return Schedule.model_validate(updated)
+  try:
+    with store.mutation_lock(schedule_id) as lock_id:
+      existing = get_owned_schedule(schedule_id, store, caller)
+      if body.expected_version is not None and body.expected_version != (existing.get("version") or 1):
+        raise HTTPException(409, "The schedule changed after it was inspected.")
+      cronjob_name = existing.get("cronjob_name") or cronjob_name_for(schedule_id)
+      suspend = not patch["enabled"] if "enabled" in patch and patch["enabled"] is not None else None
+      k8s.patch(cronjob_name=cronjob_name, cron=patch.get("cron"), tz=patch.get("tz"), suspend=suspend)
+      updated = store.patch(schedule_id, patch, lock_id=lock_id)
+      if updated is None:
+        raise ScheduleMutationConflict
+      return Schedule.model_validate(updated)
+  except ScheduleMutationConflict as exc:
+    raise HTTPException(409, "Another schedule change is in progress.") from exc
 
 
 @app.delete(
@@ -358,16 +358,21 @@ def delete_schedule(
   k8s: Annotated[CronJobOps, Depends(get_k8s)],
   caller: Annotated[CallerIdentity, Depends(require_caller_identity)],
 ) -> JSONResponse:
-  existing = get_owned_schedule(schedule_id, store, caller)
-  cronjob_name = existing.get("cronjob_name") or cronjob_name_for(schedule_id)
+  get_owned_schedule(schedule_id, store, caller)
   try:
-    k8s.delete(cronjob_name)
-  except Exception as exc:
-    log.exception("CronJob delete failed for %s; keeping Mongo doc for retry", schedule_id)
-    raise HTTPException(502, f"Failed to delete CronJob: {exc}") from exc
-  cancelled = store.cancel_one_off_runs_for_schedule(schedule_id)
-  store.delete(schedule_id)
-  return JSONResponse({"deleted": schedule_id, "cancelled_one_off_runs": cancelled})
+    with store.mutation_lock(schedule_id):
+      existing = get_owned_schedule(schedule_id, store, caller)
+      cronjob_name = existing.get("cronjob_name") or cronjob_name_for(schedule_id)
+      try:
+        k8s.delete(cronjob_name)
+      except Exception as exc:
+        log.exception("CronJob delete failed for %s; keeping Mongo doc for retry", schedule_id)
+        raise HTTPException(502, f"Failed to delete CronJob: {exc}") from exc
+      cancelled = store.cancel_one_off_runs_for_schedule(schedule_id)
+      store.delete(schedule_id)
+      return JSONResponse({"deleted": schedule_id, "cancelled_one_off_runs": cancelled})
+  except ScheduleMutationConflict as exc:
+    raise HTTPException(409, "Another schedule change is in progress.") from exc
 
 
 @app.post(

@@ -136,7 +136,7 @@ def detach_task_from_runtime(task_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pre-flight orchestration (spec #099, FR-001..005)
+# Pre-flight orchestration
 # ---------------------------------------------------------------------------
 
 def ack_relevant_changed(old: TaskDefinition | None, new: TaskDefinition) -> bool:
@@ -233,8 +233,7 @@ def schedule_preflight(task_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Chat-history publishing helpers (spec #099 FR-007 — creation_intent +
-# preflight_ack messages on the per-task chat thread)
+# Publish creation_intent and preflight_ack to the task chat thread.
 # ---------------------------------------------------------------------------
 
 async def publish_creation_intent_safely(task: TaskDefinition) -> None:

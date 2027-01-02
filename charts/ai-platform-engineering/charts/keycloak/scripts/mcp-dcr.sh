@@ -42,7 +42,8 @@ from urllib.parse import urlsplit
 
 url = urlsplit(os.environ["MCP_RESOURCE_URL"])
 client_id = os.environ["MCP_RESOURCE_CLIENT_ID"]
-if url.scheme != "https" or not url.hostname or url.username or url.password or not url.path or url.query or url.fragment:
+loopback = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")
+if (url.scheme != "https" and not loopback) or not url.hostname or url.username or url.password or not url.path or url.query or url.fragment:
     raise SystemExit(1)
 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", client_id):
     raise SystemExit(1)
@@ -50,11 +51,6 @@ if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", client_id):
     echo "${MCP_LOG_PREFIX} ERROR: invalid MCP resource URL or client ID." >&2
     return 1
   fi
-
-  case "${MCP_RESOURCE_URL}" in
-    https://*/*) ;;
-    *) echo "${MCP_LOG_PREFIX} ERROR: MCP_DCR_RESOURCE_URL must be a public HTTPS MCP endpoint." >&2; return 1 ;;
-  esac
 
   echo "${MCP_LOG_PREFIX} Reconciling generic MCP dynamic client registration ..."
   if [ -z "${MCP_AUTH}" ]; then
@@ -143,6 +139,8 @@ print(json.dumps(client))
     fi
   fi
 
+  # The scope carries the exact audience even when Keycloak rebuilds the
+  # client context during an offline refresh without the resource parameter.
   MCP_SCOPES_JSON=$(curl -sf -H "${MCP_AUTH}" \
     "${KC_URL}/admin/realms/${REALM}/client-scopes" 2>/dev/null || echo "[]")
   MCP_SCOPE_ID=$(MCP_SCOPES_JSON="${MCP_SCOPES_JSON}" python3 -c '
@@ -153,7 +151,7 @@ scopes = json.loads(os.environ["MCP_SCOPES_JSON"])
 print(next((scope["id"] for scope in scopes if scope.get("name") == "caipe-mcp-dcr"), ""))
 ' 2>/dev/null) || return 1
   if [ -z "${MCP_SCOPE_ID}" ]; then
-    MCP_SCOPE_PAYLOAD=$(MCP_RESOURCE_CLIENT_ID="${MCP_RESOURCE_CLIENT_ID}" python3 -c '
+    MCP_SCOPE_PAYLOAD=$(MCP_RESOURCE_URL="${MCP_RESOURCE_URL}" python3 -c '
 import json
 import os
 
@@ -168,10 +166,23 @@ print(json.dumps({
         "protocolMapper": "oidc-audience-mapper",
         "consentRequired": False,
         "config": {
-            "included.client.audience": os.environ["MCP_RESOURCE_CLIENT_ID"],
+            "included.custom.audience": os.environ["MCP_RESOURCE_URL"],
             "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
+        },
+    }, {
+        "name": "mcp-upstream-groups",
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-usermodel-attribute-mapper",
+        "config": {
+            "user.attribute": "idp_groups",
+            "claim.name": "groups",
+            "multivalued": "true",
+            "aggregate.attrs": "true",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
         },
     }],
 }))
@@ -185,24 +196,39 @@ print(json.dumps({
     MCP_SCOPE_PAYLOAD=$(curl -sf -H "${MCP_AUTH}" \
       "${KC_URL}/admin/realms/${REALM}/client-scopes/${MCP_SCOPE_ID}" 2>/dev/null || echo "")
     MCP_SCOPE_PAYLOAD=$(MCP_SCOPE_PAYLOAD="${MCP_SCOPE_PAYLOAD}" \
-      MCP_RESOURCE_CLIENT_ID="${MCP_RESOURCE_CLIENT_ID}" python3 -c '
+      MCP_RESOURCE_URL="${MCP_RESOURCE_URL}" python3 -c '
 import json
 import os
 
 scope = json.loads(os.environ["MCP_SCOPE_PAYLOAD"])
 if scope.get("description") != "MCP resource audience for dynamically registered clients":
     raise SystemExit("MCP client scope name is already in use")
-mappers = [mapper for mapper in scope.get("protocolMappers", []) if mapper.get("name") != "mcp-resource-audience"]
+mappers = [mapper for mapper in scope.get("protocolMappers", [])
+           if mapper.get("name") not in ("mcp-resource-audience", "mcp-upstream-groups")]
 mappers.append({
     "name": "mcp-resource-audience",
     "protocol": "openid-connect",
     "protocolMapper": "oidc-audience-mapper",
     "consentRequired": False,
     "config": {
-        "included.client.audience": os.environ["MCP_RESOURCE_CLIENT_ID"],
+        "included.custom.audience": os.environ["MCP_RESOURCE_URL"],
         "id.token.claim": "false",
         "access.token.claim": "true",
         "introspection.token.claim": "true",
+    },
+})
+mappers.append({
+    "name": "mcp-upstream-groups",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-usermodel-attribute-mapper",
+    "config": {
+        "user.attribute": "idp_groups",
+        "claim.name": "groups",
+        "multivalued": "true",
+        "aggregate.attrs": "true",
+        "jsonType.label": "String",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
     },
 })
 scope["protocolMappers"] = mappers

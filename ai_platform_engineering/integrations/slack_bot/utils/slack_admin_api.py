@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 import jwt
 import requests
@@ -374,25 +375,45 @@ class SlackBotAdminService:
 
         assert routes is not None
         for route in planned:
+            set_fields = {
+                **route,
+                "source_type": "config_sync",
+                "status": "active",
+                "updated_by": "slack_admin_sync",
+                "updated_at": now,
+                "suggestion_revision": str(uuid4()),
+            }
+            creation_fields = {"created_by": "slack_admin_sync", "created_at": now}
+            identity = route["execution_identity"]
+            update: dict[str, Any] | list[dict[str, Any]]
+            if identity["mode"] == "service_account":
+                same_account = {"$and": [
+                    {"$eq": ["$status", "active"]},
+                    {"$eq": ["$execution_identity.mode", "service_account"]},
+                    {"$eq": [
+                        "$execution_identity.service_account_sub",
+                        {"$literal": identity["service_account_sub"]},
+                    ]},
+                ]}
+                update = [{"$set": {
+                    **{key: {"$literal": value} for key, value in set_fields.items()},
+                    **{key: {"$ifNull": [f"${key}", value]} for key, value in creation_fields.items()},
+                    "feedback_suggestions": {"$cond": [same_account, "$feedback_suggestions", "$$REMOVE"]},
+                    "channel_instructions": {"$cond": [same_account, "$channel_instructions", "$$REMOVE"]},
+                }}]
+            else:
+                update = {
+                    "$set": set_fields,
+                    "$setOnInsert": creation_fields,
+                    "$unset": {"feedback_suggestions": "", "channel_instructions": ""},
+                }
             routes.update_one(
                 {
                     "workspace_id": route["workspace_id"],
                     "channel_id": route["channel_id"],
                     "agent_id": route["agent_id"],
                 },
-                {
-                    "$set": {
-                        **route,
-                        "source_type": "config_sync",
-                        "status": "active",
-                        "updated_by": "slack_admin_sync",
-                        "updated_at": now,
-                    },
-                    "$setOnInsert": {
-                        "created_by": "slack_admin_sync",
-                        "created_at": now,
-                    },
-                },
+                update,
                 upsert=True,
             )
             summary["routes_upserted"] += 1

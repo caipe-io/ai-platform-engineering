@@ -2,7 +2,6 @@
  * Test MCP server credential_sources by making a live probe request with resolved headers.
  */
 
-// assisted-by claude code claude-sonnet-4-6
 
 import {
   ApiError,
@@ -100,6 +99,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       headers.set(key, value);
     }
     const response = await fetch(url, {
+      ...(headers.has("X-Jira-API-Token") ? { redirect: "error" as const } : {}),
       method: "GET",
       signal: controller.signal,
       headers,

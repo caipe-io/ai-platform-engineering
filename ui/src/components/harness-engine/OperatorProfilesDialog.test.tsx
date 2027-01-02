@@ -60,6 +60,98 @@ it.each(["0", "101", "1.5"])("rejects invalid maximum turns %s locally", async t
   expect(await screen.findByRole("alert")).toHaveTextContent("whole number from 1 to 100");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  {
+    label: "Display name",
+    id: "operator-name",
+    invalid: "   ",
+    corrected: "Example profile",
+    error: /Enter a display name/,
+    help: null,
+  },
+  {
+    label: "Execution model ID",
+    id: "operator-model",
+    invalid: "invalid model",
+    corrected: "example-model",
+    error: /Enter an exact provider model ID/,
+    help: /Use an exact model ID supported by this worker/,
+  },
+  {
+    label: "Default maximum turns",
+    id: "operator-turns",
+    invalid: "101",
+    corrected: "20",
+    error: /Enter a whole number from 1 to 100/,
+    help: /Agent authors can override this default/,
+  },
+])(
+  "associates $label with its error until corrected and preserves help text",
+  async ({ label, id, invalid, corrected, error, help }) => {
+    const fetcher = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(reply({ data: profileCatalog }));
+
+    render(
+      <OperatorProfilesDialog
+        open
+        onOpenChange={jest.fn()}
+        harnessId="claude_code_cli_acp"
+        onCreated={jest.fn()}
+      />,
+    );
+
+    await fillProfile();
+
+    const input = screen.getByLabelText(label);
+
+    const expectNoError = () => {
+      expect(input).toHaveAttribute("aria-invalid", "false");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      if (help) {
+        expect(input).toHaveAttribute("aria-describedby", `${id}-help`);
+        expect(input).toHaveAccessibleDescription(help);
+      } else {
+        expect(input).not.toHaveAttribute("aria-describedby");
+        expect(input).not.toHaveAccessibleDescription();
+      }
+    };
+
+    fireEvent.change(input, { target: { value: invalid } });
+    expectNoError();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create and select profile" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+
+    expect(alert).toHaveAttribute("id", `${id}-error`);
+    expect(alert).toHaveTextContent(error);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    expect(input).toHaveAttribute(
+      "aria-describedby",
+      help ? `${id}-help ${id}-error` : `${id}-error`,
+    );
+
+    input.focus();
+    expect(input).toHaveFocus();
+    expect(input).toHaveAccessibleDescription(error);
+
+    if (help) {
+      expect(input).toHaveAccessibleDescription(help);
+    }
+
+    fireEvent.change(input, { target: { value: corrected } });
+    expectNoError();
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("renders structured validation errors with field names and preserves the draft on reload", async () => {
   const fetcher = jest.spyOn(global, "fetch").mockResolvedValueOnce(reply({ data: profileCatalog }))
     .mockResolvedValueOnce(reply({ detail: [{ loc: ["body", "model"], msg: "Model is unavailable" }] }, false)).mockResolvedValueOnce(reply({ data: profileCatalog }));

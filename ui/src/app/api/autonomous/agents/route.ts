@@ -6,6 +6,7 @@ import {
   successResponse,
   withErrorHandler,
 } from "@/lib/api-middleware";
+import { type AutonomousTarget, schedulableTargets, targetProjection } from "@/lib/autonomous-target";
 import { getConfig } from "@/lib/config";
 import { getCollection } from "@/lib/mongodb";
 import { checkOpenFgaTuple, listOpenFgaObjects } from "@/lib/rbac/openfga";
@@ -27,7 +28,7 @@ export interface AutonomousAgentSummary {
   owner_team_slug: string | null;
 }
 
-interface AgentDoc {
+interface AgentDoc extends AutonomousTarget {
   _id: string;
   name?: string;
   owner_team_slug?: string;
@@ -112,12 +113,12 @@ async function resolveAgents(request: NextRequest): Promise<NextResponse> {
   const agents = await getCollection<AgentDoc>("dynamic_agents");
   const docs = await agents
     .find({ _id: { $in: agentIds } } as never)
-    .project({ name: 1, owner_team_slug: 1 })
+    .project({ name: 1, owner_team_slug: 1, ...targetProjection })
     .sort({ name: 1 })
     .toArray();
 
   return successResponse({
-    schedulable: (docs as AgentDoc[]).map(toSummary),
+    schedulable: (await schedulableTargets(docs as AgentDoc[])).map(toSummary),
     eligible,
   });
 }

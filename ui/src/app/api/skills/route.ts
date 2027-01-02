@@ -13,7 +13,7 @@ import { mergeCatalogSkills } from "@/lib/catalog-skill-identity";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * Skills Catalog API — Single source of truth for UI and assistant (FR-001).
+ * Skills Catalog API — Single source of truth for UI and assistant.
  *
  * GET /api/skills
  *   Returns the merged skill catalog from default (filesystem) + agent_skills + hubs.

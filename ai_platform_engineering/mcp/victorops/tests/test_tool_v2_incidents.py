@@ -13,6 +13,7 @@ Covers behavior the wrapper adds on top of the upstream call:
 import importlib
 import json
 import os
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -158,6 +159,63 @@ class TestAllOrgsFanOut:
         result = await tool_mod.get_api_reporting_v2_incidents(org_slug="ssc", all_orgs=True)
         parsed = json.loads(result)
         assert "error" in parsed
+
+
+class TestIncidentUrls:
+    @pytest.mark.asyncio
+    async def test_each_org_uses_its_own_slug(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        tool_mod, _ = _reload_tool({
+            "VICTOROPS_ORGS": json.dumps({
+                "primary": {"api_url": "https://example.com", "api_key": "test-key", "api_id": "test-id"},
+                "secondary": {"api_url": "https://example.org", "api_key": "test-key", "api_id": "test-id"},
+            }),
+            "VICTOROPS_ORG_SLUG": "example",
+        })
+        upstream_incident = {"incidentNumber": "42", "currentPhase": "resolved"}
+
+        async def fake_request(*args: object, **kwargs: object) -> tuple[bool, dict]:
+            return True, {"incidents": [upstream_incident]}
+
+        monkeypatch.setattr(tool_mod, "make_api_request", fake_request)
+        parsed = json.loads(await tool_mod.get_api_reporting_v2_incidents(all_orgs=True))
+
+        for slug in ("primary", "secondary"):
+            url = urlsplit(parsed["by_org"][slug][0]["incidentUrl"])
+            assert url.scheme == "https"
+            assert url.path == f"/ui/{slug}/incident/42/details"
+        assert "incidentUrl" not in upstream_incident
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("portal_slug", ["primary", None, "../example"])
+    async def test_legacy_org_preserves_default_alias(
+        self, portal_slug: str | None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tool_mod, client_mod = _reload_tool({
+            "VICTOROPS_ORGS": None,
+            "VICTOROPS_API_URL": "https://example.test",
+            "VICTOROPS_ORG_SLUG": portal_slug,
+            "X_VO_API_KEY": "test-key",
+            "X_VO_API_ID": "test-id",
+        })
+
+        async def fake_request(*args: object, **kwargs: object) -> tuple[bool, dict]:
+            return True, {
+                "incidents": [
+                    {"incidentNumber": 42},
+                    {"incidentNumber": "../example"},
+                    {"currentPhase": "resolved"},
+                ]
+            }
+
+        monkeypatch.setattr(tool_mod, "make_api_request", fake_request)
+        rows = json.loads(await tool_mod.get_api_reporting_v2_incidents())["incidents"]
+
+        assert client_mod.list_orgs() == ["default"]
+        if portal_slug == "primary":
+            assert urlsplit(rows[0]["incidentUrl"]).path == "/ui/primary/incident/42/details"
+        else:
+            assert "incidentUrl" not in rows[0]
+        assert all("incidentUrl" not in row for row in rows[1:])
 
 
 class TestFilterParamsForwarded:

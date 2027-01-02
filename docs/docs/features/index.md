@@ -17,6 +17,7 @@ focused guide for the feature.
 | Chat with an agent | [Getting Started](../getting-started/quick-start.md) | Start a conversation and choose the right client |
 | Build an agent without application code | [Agent Builder](./agent-builder.md) | Define behavior, connect capabilities, test, and share an agent |
 | Pick a runtime or connect a remote agent | [Harness Engine](./harness-runtimes.md) and [Remote agents](./remote-agents.md) | Use durable runs, delegate over A2A, and chat with configured ACP workers |
+| Manage CAIPE from an AI client | [Platform MCP](./platform-mcp.md) | Connect a client and review proposed platform edits |
 | Connect and test a language model | [Model Providers](./model-providers.md) | Register model IDs and use saved credentials |
 | Give an agent trusted organizational context | [Knowledge Bases](../knowledge_bases/index.md) | Add sources, search content, create collections, and control access |
 | Automate a repeatable process | [Workflows](./workflows.md) | Chain agent steps, pass context, handle approvals, and inspect runs |

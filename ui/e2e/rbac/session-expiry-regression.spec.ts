@@ -3,13 +3,15 @@ import { fulfillJson, installMockedRbacApp, mockedRbacEnabled, mockSessionBody }
 
 test('expired browser session shows the modal and countdown before redirecting to login', async ({ page }) => {
   test.skip(!mockedRbacEnabled() || !process.env.NEXTAUTH_SECRET, 'Requires mocked-browser session fixtures');
-  test.setTimeout(130_000);
+  await page.clock.install();
   const session = { email: 'user@example.test', name: 'Example User' };
   const expired = { ...mockSessionBody({ session }),
     expiresAt: Math.floor(Date.now() / 1000) - 60, hasRefreshToken: true };
-  // Seed a valid server-side session; only the client response is expired.
+  // The server session stays valid while the browser sees expired credentials.
+  let sessionRequests = 0;
   await installMockedRbacApp(page, { session, handlers: [async ({ path, route }) => {
     if (path === '/api/auth/session') {
+      sessionRequests++;
       await fulfillJson(route, expired);
       return true;
     }
@@ -21,8 +23,16 @@ test('expired browser session shows the modal and countdown before redirecting t
   }] });
   // Isolate the global expiry guard from the home page's separate AuthGuard.
   await page.goto('/settings', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Session Expired', { exact: true })).toBeVisible({ timeout: 110_000 });
+  // Wait for hydration and the first silent refresh before advancing the retry timer.
+  await expect.poll(() => sessionRequests).toBeGreaterThanOrEqual(2);
+  const dialog = page.getByText('Session Expired', { exact: true });
+  await expect(async () => {
+    if (await dialog.isVisible()) return;
+    await page.clock.fastForward(30_000);
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 5_000 });
   await expect(page.getByText(/redirecting to login in/i)).toBeVisible();
+  await page.clock.fastForward(5_000);
   await page.waitForURL(url => url.pathname === '/login' && url.searchParams.get('session_expired') === 'true',
     { timeout: 15_000 });
 });

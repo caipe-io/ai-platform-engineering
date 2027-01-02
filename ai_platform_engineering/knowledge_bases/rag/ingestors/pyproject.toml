@@ -19,7 +19,7 @@ dependencies = [
     "pyjwt==2.15.1",
     "python-dotenv==1.2.2",
     "requests==2.34.2",
-    "scrapy==2.18.0",
+    "scrapy==2.20.0",
     "slack-sdk==3.43.0",
     "twisted==26.10.0rc1",
 ]

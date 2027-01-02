@@ -150,6 +150,7 @@ def webex_event_from_wdm_activity(
             bot_person_id
             and (bot_person_id in normalized_mentions or "all" in normalized_mentions)
         ),
+        "botExplicitlyMentioned": bool(bot_person_id and bot_person_id in normalized_mentions),
         "isSelf": bool(bot_person_id and person_id == bot_person_id),
     }
     if bot_id:
@@ -272,6 +273,8 @@ class WebexWdmRuntime:
             payload = await response.json()
             self._bot_email = (payload.get("emails") or [None])[0]
             self._bot_person_id = payload.get("id")
+            if isinstance(payload.get("displayName"), str) and payload["displayName"].strip():
+                self._bot_name = payload["displayName"].strip()
             logger.info(
                 "Loaded Webex bot identity display=%s id_present=%s",
                 payload.get("displayName"),

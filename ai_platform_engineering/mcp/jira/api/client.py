@@ -5,6 +5,7 @@ It handles authentication, request formatting, and response parsing.
 """
 
 import os
+import base64
 import hashlib
 import logging
 import asyncio
@@ -13,7 +14,9 @@ from typing import Optional, Dict, Tuple, Any
 from urllib.parse import urlparse
 import httpx
 from dotenv import load_dotenv
+from fastmcp.server import dependencies
 from mcp_agent_auth.token import get_request_token
+from starlette.datastructures import Headers
 
 from config import MCP_JIRA_MOCK_RESPONSE
 
@@ -46,16 +49,39 @@ logging.basicConfig(
 logger = logging.getLogger("jira_mcp")
 
 
+def _request_headers() -> Headers:
+    """Read credentials from this request only. STDIO has no HTTP context."""
+    try:
+        return dependencies.get_http_request().headers
+    except RuntimeError:
+        return Headers()
+
+
+def _single_credential_header(headers: Headers, name: str) -> str:
+    """Reject duplicate fields, including values combined by a proxy."""
+    values = headers.getlist(name)
+    if len(values) != 1 or "," in values[0]:
+        return ""
+    return values[0].strip()
+
+
 def validate_prerequisites(
     token: Optional[str] = None,
     email: Optional[str] = None,
     url: Optional[str] = None,
 ) -> Tuple[bool, Dict[str, Any]]:
     """Validate required Jira credentials and reject placeholder URLs."""
-    provider_header_token = get_provider_header_token()
-    caipe_gateway_caller = _caipe_provider_oauth_required() and not token
+    headers = _request_headers()
+    shared = "x-jira-email" in headers or "x-jira-api-token" in headers
+    if shared:
+        # Treat the pair as one identity. Never fill a missing half from server defaults.
+        email = _single_credential_header(headers, "x-jira-email")
+        token = _single_credential_header(headers, "x-jira-api-token")
+        if not email or ":" in email or not token:
+            return False, {"error": "Provide exactly one valid X-Jira-Email and X-Jira-API-Token together."}
 
-    if caipe_gateway_caller:
+    provider_header_token = headers.get("x-caipe-provider-token", "").strip()
+    if not token and not provider_header_token and "x-caipe-provider-token" in headers:
         logger.error(
             "Caller-scoped Atlassian OAuth required but X-CAIPE-Provider-Token is missing."
         )
@@ -104,9 +130,9 @@ def validate_prerequisites(
             {"error": "ATLASSIAN_EMAIL is required. Please set the ATLASSIAN_EMAIL environment variable."},
         )
 
-    from urllib.parse import urlparse as _urlparse
-
-    _parsed = _urlparse(resolved_url)
+    _parsed = urlparse(resolved_url)
+    if shared and (_parsed.scheme != "https" or not _parsed.hostname or _parsed.username is not None):
+        return False, {"error": "Shared Jira credentials require an HTTPS Jira URL without user information."}
     _hostname = (_parsed.hostname or resolved_url).lower()
     if _hostname in ("example.com", "jira.example.com") or _hostname.endswith(".example.com"):
         logger.error(f"Invalid API URL detected: {resolved_url}. This appears to be a placeholder value.")
@@ -122,53 +148,6 @@ def validate_prerequisites(
         )
 
     return True, {"token": resolved_token, "email": resolved_email, "url": resolved_url, "auth_scheme": auth_scheme}
-
-
-def get_provider_header_token() -> Optional[str]:
-    """Retrieve a CAIPE exchanged provider token without consuming the MCP auth JWT."""
-
-    try:
-        from fastmcp.server.dependencies import get_http_request
-
-        req = get_http_request()
-        token = req.headers.get("x-caipe-provider-token", "").strip()
-        return token or None
-    except RuntimeError:
-        # No active HTTP request (STDIO mode).
-        return None
-
-
-def _request_has_caipe_provider_header() -> bool:
-    """True when AgentGateway forwarded the provider-token route (value may be empty)."""
-    try:
-        from fastmcp.server.dependencies import get_http_request
-
-        req = get_http_request()
-        return "x-caipe-provider-token" in req.headers
-    except RuntimeError:
-        return False
-
-
-def _caipe_provider_oauth_required() -> bool:
-    """Caller OAuth is required but no exchanged token was forwarded."""
-    if get_provider_header_token():
-        return False
-    return _request_has_caipe_provider_header()
-
-
-def _request_has_caipe_mcp_auth_jwt() -> bool:
-    """True when AgentGateway forwarded a Keycloak JWT on Authorization (caller context)."""
-    try:
-        from fastmcp.server.dependencies import get_http_request
-
-        req = get_http_request()
-        auth = req.headers.get("authorization", "").strip()
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
-            return bool(token) and _looks_like_jwt(token)
-        return False
-    except RuntimeError:
-        return False
 
 
 def _looks_like_jwt(value: str) -> bool:
@@ -339,8 +318,6 @@ async def make_api_request(
     if auth_scheme == "bearer":
         authorization = f"Bearer {token}"
     else:
-        import base64
-
         auth_str = f"{email}:{token}"
         encoded_auth = base64.b64encode(auth_str.encode()).decode()
         authorization = f"Basic {encoded_auth}"
@@ -367,10 +344,10 @@ async def make_api_request(
     max_retries = 2
     retry_delay = 1  # seconds
 
+    url = f"{url.rstrip('/')}/{path.lstrip('/')}"
     for attempt in range(max_retries + 1):
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                url = f"{url}/{path}"
                 # Log only method + path. The full URL is built from the
                 # credential-bearing prerequisites, so logging it risks leaking
                 # the token (and CodeQL flags it as clear-text logging of a

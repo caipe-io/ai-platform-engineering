@@ -71,7 +71,6 @@ export function ShareButton({
     (sharing?.shared_with_teams?.length ?? 0) > 0 ||
     sharing?.share_link_enabled,
   );
-  // assisted-by Codex Codex-sonnet-4-6
   const isShared = hasSharingConfig || isSharedWithViewer;
   const Icon = isShared ? Users2 : Share2;
   const iconClassName = isShared
@@ -104,7 +103,6 @@ export function ShareButton({
                 <p>{isShared ? "Edit Share" : "Share"}</p>
               ) : (
                 <>
-                  {/* assisted-by Codex Codex-sonnet-4-6 */}
                   <p>{copied ? "Link copied" : sharedByText}</p>
                   {!copied && !shouldOpenDialog && (
                     <p className="text-xs text-muted-foreground">

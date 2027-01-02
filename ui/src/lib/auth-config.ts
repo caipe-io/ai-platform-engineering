@@ -3,6 +3,8 @@ import type { NextAuthOptions } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import { createSession, getStoredSession, refreshSession, revokeSession, SESSION_FORMAT, SESSION_MAX_AGE, SessionExpiredError } from './auth-token-store';
 import { accessTokenExpiry, exchangeRefreshToken } from './auth-token-refresh';
+import { ApiError } from "./api-error";
+import { opaqueSecretDigest } from "./auth/opaque-secret";
 import { isMongoDBConfigured } from './mongodb';
 
 /**
@@ -52,7 +54,6 @@ export const ENABLE_REFRESH_TOKEN = process.env.OIDC_ENABLE_REFRESH_TOKEN !== "f
 // If not set, will auto-detect from common claim names
 export const GROUP_CLAIM = process.env.OIDC_GROUP_CLAIM || "";
 
-// assisted-by claude code claude-sonnet-4-6
 // OIDC_GROUP_INCLUDELIST: comma-separated regex patterns. When set, only groups
 // whose name matches at least one pattern are passed to the reconciler.
 // Unset means all groups are included (existing behaviour).
@@ -366,6 +367,49 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
 const browserOidcIssuer = process.env.OIDC_ISSUER?.replace(/\/+$/, "");
 const serverOidcIssuer = (process.env.OIDC_DISCOVERY_URL || process.env.OIDC_ISSUER)?.replace(/\/+$/, "");
 const hasSplitOidcEndpoints = Boolean(browserOidcIssuer && serverOidcIssuer && browserOidcIssuer !== serverOidcIssuer);
+const userInfoGroupGrants = new Map<string, number>();
+const USERINFO_GROUP_GRANT_MS = 15_000;
+const MAX_USERINFO_GROUP_GRANTS = 512;
+
+export async function hasRequiredBearerGroup(
+  accessToken: string,
+  subject: string | undefined,
+  verifiedClaims: Record<string, unknown> = {},
+): Promise<boolean> {
+  if (!REQUIRED_GROUP || hasRequiredGroup(extractGroups(verifiedClaims))) return true;
+  if (!subject || !serverOidcIssuer) return false;
+  const lookup = opaqueSecretDigest(JSON.stringify([subject, accessToken]));
+  if ((userInfoGroupGrants.get(lookup) ?? 0) > Date.now()) return true;
+  userInfoGroupGrants.delete(lookup);
+
+  // Bind UserInfo group claims to the subject of the already verified access token.
+  const realm = serverOidcIssuer.replace(/\/\.well-known\/openid-configuration$/, "");
+  let response: Response;
+  try {
+    response = await fetch(`${realm}/protocol/openid-connect/userinfo`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    throw new ApiError("Sign-in group information is temporarily unavailable.", 503, "AUTH_BACKEND_ERROR");
+  }
+  if (response.status === 401 || response.status === 403) return false;
+  if (!response.ok) throw new ApiError("Sign-in group information is temporarily unavailable.", 503, "AUTH_BACKEND_ERROR");
+
+  const claims: unknown = await response.json().catch(() => null);
+  if (!claims || typeof claims !== "object" || !("sub" in claims) || claims.sub !== subject) return false;
+  const allowed = hasRequiredGroup(extractGroups(claims as Record<string, unknown>));
+  if (allowed) {
+    if (userInfoGroupGrants.size >= MAX_USERINFO_GROUP_GRANTS) {
+      const oldest = userInfoGroupGrants.keys().next().value;
+      if (oldest !== undefined) userInfoGroupGrants.delete(oldest);
+    }
+    userInfoGroupGrants.set(lookup, Date.now() + USERINFO_GROUP_GRANT_MS);
+  }
+  return allowed;
+}
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -541,7 +585,7 @@ export const authOptions: NextAuthOptions = {
           console.log(`[Auth JWT] ✅ Admin group detected for ${email}; OpenFGA admin bootstrap will reconcile`);
         }
 
-        // Extract org claim for multi-tenant isolation (FR-020)
+        // Extract org claim for multi-tenant isolation
         if (typeof profileData.org === "string") {
           token.org = profileData.org;
         }
@@ -835,7 +879,7 @@ declare module "next-auth" {
     role?: 'admin' | 'user';
     canViewAdmin?: boolean; // Whether user can view admin dashboard (read-only)
     canAccessDynamicAgents?: boolean; // Legacy context flag; OpenFGA authorizes agents
-    org?: string;           // Tenant identifier from org claim (FR-020)
+    org?: string;           // Tenant identifier from org claim
   }
 }
 
@@ -855,6 +899,6 @@ declare module "next-auth/jwt" {
     sessionFormat?: number;
     sessionVersion?: number;
     sessionExpiresAt?: number;
-    org?: string;           // Tenant identifier from org claim (FR-020)
+    org?: string;           // Tenant identifier from org claim
   }
 }

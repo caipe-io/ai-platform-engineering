@@ -1,15 +1,21 @@
 import { test, expect } from "./identity-group-rebac-fixture";
 
-test.describe("@rbac Webex space ReBAC", () => {
-  test("admins can grant a space an agent and check access", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
+// Space grants and access checks resolve the Webex bot through the bot admin
+// API, so they need a running, configured Webex bot. The credential-free e2e
+// stack has none; set E2E_WEBEX_BOT_ID to run them against a stack that does.
+const WEBEX_BOT_ID = process.env.E2E_WEBEX_BOT_ID ?? "";
+
+test.describe("@rbac Webex space ReBAC", { tag: "@admin-only" }, () => {
+  test("admins can grant a space an agent and check access", async ({ apiContext }) => {
+    test.skip(!WEBEX_BOT_ID, "Set E2E_WEBEX_BOT_ID to a configured Webex bot");
+    const botQuery = `?bot_id=${encodeURIComponent(WEBEX_BOT_ID)}`;
 
     const workspaceId = "CAIPE";
     const spaceId = `webex-space-${Date.now()}`;
     const resourceId = `webex-agent-${Date.now()}`;
 
     const put = await apiContext.put(
-      `/api/admin/webex/spaces/${workspaceId}/${spaceId}/resources`,
+      `/api/admin/webex/spaces/${workspaceId}/${spaceId}/resources${botQuery}`,
       {
         data: {
           grants: [{ resource: { type: "agent", id: resourceId }, actions: ["use"] }],
@@ -20,7 +26,7 @@ test.describe("@rbac Webex space ReBAC", () => {
     expect((await put.json()).data?.grants?.length).toBeGreaterThan(0);
 
     const resources = await apiContext.get(
-      `/api/admin/webex/spaces/${workspaceId}/${spaceId}/resources`
+      `/api/admin/webex/spaces/${workspaceId}/${spaceId}/resources${botQuery}`
     );
     expect(resources.status()).toBe(200);
     expect((await resources.json()).data?.grants?.[0]?.resource?.id).toBe(resourceId);
@@ -29,6 +35,7 @@ test.describe("@rbac Webex space ReBAC", () => {
       `/api/integrations/webex/spaces/${workspaceId}/${spaceId}/access-check`,
       {
         data: {
+          bot_id: WEBEX_BOT_ID,
           resource: { type: "agent", id: resourceId },
           action: "use",
         },
@@ -43,8 +50,8 @@ test.describe("@rbac Webex space ReBAC", () => {
     expect(checkBody.data?.reason).toBe("allowed");
   });
 
-  test("access-check returns denied before any grant is written", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
+  test("access-check returns denied before any grant is written", async ({ apiContext }) => {
+    test.skip(!WEBEX_BOT_ID, "Set E2E_WEBEX_BOT_ID to a configured Webex bot");
 
     const workspaceId = "CAIPE";
     // Unique IDs — no grant will exist for these.
@@ -55,6 +62,7 @@ test.describe("@rbac Webex space ReBAC", () => {
       `/api/integrations/webex/spaces/${workspaceId}/${spaceId}/access-check`,
       {
         data: {
+          bot_id: WEBEX_BOT_ID,
           resource: { type: "agent", id: resourceId },
           action: "use",
         },
@@ -67,9 +75,7 @@ test.describe("@rbac Webex space ReBAC", () => {
     expect(body.data?.reason).toBe("missing_space_grant");
   });
 
-  test("admin access-check route is removed", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Webex space ReBAC smoke coverage");
-
+  test("admin access-check route is removed", async ({ apiContext }) => {
     // /api/admin/webex/spaces/.../access-check was deleted in this PR;
     // the runtime route at /api/integrations/... is the only check endpoint.
     const workspaceId = "CAIPE";

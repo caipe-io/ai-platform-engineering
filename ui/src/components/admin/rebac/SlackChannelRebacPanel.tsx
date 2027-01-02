@@ -249,6 +249,7 @@ const SLACK_ADAPTER: ConnectorAdminAdapter = {
         ...(currentRoute?.bots ? { bots: currentRoute.bots } : {}),
         ...(currentRoute?.escalation ? { escalation: currentRoute.escalation } : {}),
         ...(currentRoute?.execution_identity ? { execution_identity: currentRoute.execution_identity } : {}),
+        ...(currentRoute?.feedback_suggestions !== undefined ? { feedback_suggestions: currentRoute.feedback_suggestions } : {}),
       },
     ];
     const res = await fetch(routeUrl, {

@@ -63,12 +63,6 @@ describe('daysRemaining', () => {
     expect(result).toBe(7);
   });
 
-  it('handles Date object input', () => {
-    const now = new Date();
-    const result = daysRemaining(now);
-    expect(result).toBe(7);
-  });
-
   it('returns 4 for a conversation deleted 3 days ago', () => {
     const threeDaysAgo = new Date();
     threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);

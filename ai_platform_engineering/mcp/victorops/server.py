@@ -28,6 +28,7 @@ from tools import (
     api_public_v2_team_oncall,
     api_public_v1_oncall_current,
     orgs,
+    rest_alert,
 )
 
 def main():
@@ -71,6 +72,7 @@ def main():
     mcp.tool()(api_public_v1_chat.post_api_public_v1_chat)
     mcp.tool()(api_public_v1_team.get_api_public_v1_team)
     mcp.tool()(api_public_v2_team_oncall.get_api_public_v2_team_oncall_schedule)
+    mcp.tool()(rest_alert.post_victorops_alert)
     mcp.tool()(api_public_v1_oncall_current.get_api_public_v1_oncall_current)
 
     # Run the MCP server

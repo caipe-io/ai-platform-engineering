@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import type { ConnectorListenMode } from "@/lib/rbac/connector-diagnostics";
 
 /** Turn `agent-jira-gu` into a readable label for admin UI copy. */

@@ -130,17 +130,19 @@ class OAuth2ClientCredentials:
       data=payload,
       headers={"Content-Type": "application/x-www-form-urlencoded"},
       timeout=10,
+      # A 307 or 308 would forward the client secret in the request body.
+      allow_redirects=False,
     )
 
-    if not response.ok:
-      raise RuntimeError(f"OAuth2 token fetch failed: HTTP {response.status_code} - {response.text}")
+    if response.status_code != 200:
+      raise RuntimeError(f"OAuth2 token fetch failed: HTTP {response.status_code}")
 
     token_data = response.json()
     access_token = token_data.get("access_token")
     expires_in = token_data.get("expires_in", 3600)
 
-    if not access_token:
-      raise RuntimeError(f"No access_token in OAuth2 response: {token_data}")
+    if not isinstance(access_token, str) or not access_token.strip():
+      raise RuntimeError("No access_token in OAuth2 response")
 
     self._cached_token = TokenInfo(
       access_token=access_token,

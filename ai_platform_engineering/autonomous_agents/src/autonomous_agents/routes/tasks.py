@@ -438,7 +438,7 @@ async def update_task(task_id: str, task: TaskDefinition, request: Request) -> d
         # immutable text, but we don't want to trust that contract.
         task = task.model_copy(update={"id": task_id})
 
-    # last_ack is server-managed (spec #099 FR-002). Scrub the inbound
+    # last_ack is server-managed. Scrub the inbound
     # value here too so an UPDATE round-trip from the UI (which round-trips
     # the existing ack on the wire) doesn't accidentally pin an old badge.
     if task.last_ack is not None:

@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // POST /api/authz/v1/decisions — single authorization decision.
 // Verifies the caller JWT, enforces subject-binding, evaluates via CAS.
 // A DENY is a 200 with body (see spec §5.3); HTTP error codes are reserved

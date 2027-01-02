@@ -11,9 +11,13 @@ description: How to claim a first issue, join the community, and submit a review
 
 ## Build trust with your first PR
 
-- Introduce yourself briefly in the community and share the issue or PR link. Tell us what your PR changes, why it helps, and what feedback would help you. [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S)
-- Join a community meeting when you can. Bring a question, share your approach, or listen to how other contributors work. [Meeting calendar and Slack signup](https://caipe.io/community/)
+**Before we can merge your first PR, you must introduce yourself in the [CAIPE channel on CNCF Slack](https://cloud-native.slack.com/archives/C08N0AKR52S) and join the conversation there.** [Get a CNCF Slack invite](https://inviter.co/cncf) if you need one.
+
+- Say hello, share a link to your issue or PR, and tell us what you're working on and why.
+- Ask for feedback on your approach, answer a question about your change, or join a related discussion in the channel.
 - In your PR description, link the issue, explain why you chose the approach, and list what you tested and what remains unverified. Reply to review questions with what you changed or learned. [Code review guide](../repo-ops/code-review.md)
+
+You're also welcome to join a [community meeting](https://caipe.io/community/). Attendance is optional.
 
 ## Use coding agents responsibly
 

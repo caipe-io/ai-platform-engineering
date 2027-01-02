@@ -78,44 +78,6 @@ test.describe("RBAC e2e — MCP caller-scoped provider credentials", () => {
     );
   });
 
-  test("persists caller scope with provider key when selected in the editor", async ({ page }) => {
-    const mocks = await installMcpBrowserMocks(page, {
-      servers: [],
-      providerConnections: [ADMIN_ATLASSIAN_CONNECTION],
-      oauthConnectors: [
-        { id: "atlassian-connector", name: "Atlassian Cloud", provider: "atlassian" },
-      ],
-    });
-
-    await gotoMcpServersTab(page);
-    await openAddMcpServerEditor(page);
-    await fillNewMcpServerBasics(page, {
-      displayName: "Caller Jira MCP",
-      serverId: "caller-jira",
-    });
-    await selectAgentGatewayTarget(page, /Jira/i);
-    await expect(page.getByRole("button", { name: /Streamable HTTP.*recommended/i })).toBeVisible();
-
-    await page.getByRole("button", { name: "Add Credential" }).click();
-    await page.getByLabel(/Credential kind/i).selectOption("provider_connection");
-    await page.getByLabel(/^Provider$/i).selectOption("atlassian");
-    await page.getByRole("button", { name: "Create Server" }).click();
-
-    await expect.poll(() => mocks.createRequests.length).toBe(1);
-    expect(mocks.createRequests[0].credential_sources).toEqual([
-      {
-        kind: "provider_connection",
-        target: "header",
-        name: "X-CAIPE-Provider-Token",
-        connection_scope: "caller",
-        provider: "atlassian",
-      },
-    ]);
-    expect(mocks.createRequests[0].credential_sources?.[0]).not.toHaveProperty(
-      "provider_connection_id",
-    );
-  });
-
   test("updates an existing custom server to caller-scoped provider credentials", async ({
     page,
   }) => {

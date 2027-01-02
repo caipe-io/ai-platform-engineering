@@ -165,10 +165,7 @@ def create_app() -> FastAPI:
     serve_metrics_on_main_port = settings.metrics_port in (0, settings.port)
     app.add_middleware(PrometheusHTTPMiddleware, serve_metrics=serve_metrics_on_main_port)
 
-    # Spec 102 Phase 8 / T103: validate incoming Bearer JWTs against
-    # Keycloak and bind current_user_token so the MCP httpx factory can
-    # forward the user identity to agentgateway. Mounted AFTER CORS so
-    # CORS preflights are not auth-gated.
+    # Bind the verified bearer token for MCP requests to AgentGateway.
     from dynamic_agents.auth.jwt_middleware import JwtAuthMiddleware
 
     app.add_middleware(JwtAuthMiddleware)
@@ -224,13 +221,8 @@ def create_app() -> FastAPI:
             "docs": "/docs",
         }
 
-    # Spec 102 Phase 11.2 — expose Prometheus metrics so the RBAC PDP
-    # cache hit/miss + decision counters set in
-    # ai_platform_engineering.utils.auth.metrics are scrapeable. The
-    # endpoint is intentionally NOT auth-gated (standard /metrics
-    # convention; restrict via NetworkPolicy in production).
-    # Skipped when METRICS_PORT moves /metrics to a dedicated port (see
-    # serve_metrics_on_main_port above and run_metrics_server below).
+    # Restrict the unauthenticated metrics endpoint via NetworkPolicy.
+    # A dedicated metrics port serves the same counters when configured.
     if serve_metrics_on_main_port:
         try:
             from prometheus_client import CONTENT_TYPE_LATEST, generate_latest

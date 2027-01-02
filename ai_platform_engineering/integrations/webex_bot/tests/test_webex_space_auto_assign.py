@@ -159,6 +159,9 @@ def test_auto_assign_writes_explicit_mappings_when_enabled(monkeypatch) -> None:
         },
     ]
     assert routes.updates[0]["update"]["$set"]["source_type"] == "auto"
+    assert routes.updates[0]["update"]["$unset"] == {
+        "feedback_suggestions": "", "channel_instructions": "", "suggestion_revision": "", "applied_suggestion_ids": "",
+    }
     assert routes.updates[0]["query"] == {
         "_id": '["primary","CAIPE-WEBEX","space-new"]'
     }

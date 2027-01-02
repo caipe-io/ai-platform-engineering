@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Cursor Auto
-
 import React, { useState } from "react";
 import { Bug, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

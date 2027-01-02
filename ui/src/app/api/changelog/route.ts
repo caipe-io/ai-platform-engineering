@@ -107,7 +107,6 @@ function stableReleasesWithRolledUpPrereleases(releases: ChangelogRelease[]): Ch
       items: [...section.items],
     }));
 
-    // assisted-by Codex Codex-sonnet-4-6
     for (const candidate of releases.slice(index + 1, nextStableIndex)) {
       if (shouldRollIntoStable(candidate, release, nextStable?.release ?? null)) {
         appendSections(sections, candidate.sections);

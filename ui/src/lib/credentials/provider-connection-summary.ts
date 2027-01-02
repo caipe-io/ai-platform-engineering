@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 export function buildProviderProfileSummary(
   provider: string,
   profile?: Record<string, unknown>,

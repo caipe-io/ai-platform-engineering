@@ -756,6 +756,7 @@ helm show values oci://ghcr.io/caipe-io/charts/ai-platform-engineering --version
 | webex-bot.config.WEBEX_ADMIN_JWT_AUDIENCE | string | `"caipe-webex-bot-admin"` |  |
 | webex-bot.config.WEBEX_ADMIN_JWT_ISSUER | string | `""` |  |
 | webex-bot.config.WEBEX_AGENT_ROUTES_MODE | string | `"db_prefer"` |  |
+| webex-bot.config.WEBEX_FEEDBACK_HINT_ENABLED | string | `"false"` |  |
 | webex-bot.config.WEBEX_THREAD_CONTEXT_ENABLED | string | `"true"` |  |
 | webex-bot.config.WEBEX_THREAD_CONTEXT_MAX_CHARS | string | `"4000"` |  |
 | webex-bot.config.WEBEX_THREAD_CONTEXT_MAX_MESSAGES | string | `"10"` |  |

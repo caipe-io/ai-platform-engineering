@@ -72,23 +72,8 @@ interface TeamDoc {
 }
 
 /**
- * Build the per-team baseline-profile overrides for a logging-in user.
- *
- * Pre-2026-05-26 this iterated every team in Mongo and read
- * `team.members[]` to find the user. That code path was the second-to-
- * last reader of the embedded array (see
- * docs/docs/specs/2026-05-26-canonical-team-membership/).
- *
- * Now: query the canonical `team_membership_sources` collection by
- * the user's email/subject to get the candidate team slugs in one
- * round-trip, then fetch only those team docs (so we still have
- * baseline_profile_overrides metadata, which is *not* in the source
- * store — that lives on the team doc itself).
- *
- * Role normalization: the source store uses `"member" | "admin"`. The
- * legacy embedded array also had `"owner"`, which the consumer
- * (effectiveBaselineBootstrapTuples) treats identically to `"admin"`.
- * Collapsing them is behavior-preserving.
+ * Look up active memberships by email first. Only the matching team
+ * documents contain the baseline profile overrides needed at login.
  */
 async function teamOverridesForLogin(email: string | undefined): Promise<TeamBaselineProfileOverride[]> {
   if (!email) return [];

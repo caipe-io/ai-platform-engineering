@@ -1,5 +1,3 @@
-// assisted-by claude code claude-sonnet-4-6
-
 import type { ReasonCode } from "./contract";
 
 export interface ReasonMeta {

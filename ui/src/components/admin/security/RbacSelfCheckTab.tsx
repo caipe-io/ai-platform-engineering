@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { useCallback,useEffect,useMemo,useState } from "react";
 import {
   AlertTriangle,

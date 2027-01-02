@@ -17,8 +17,6 @@
  * global agents are visible; tools come from the Mongo snapshot.
  *
  * 403 for non-admins. 404 when the unlinked SA has not been bootstrapped yet.
- *
- * assisted-by Claude:claude-sonnet-4-6
  */
 
 import { NextResponse } from "next/server";

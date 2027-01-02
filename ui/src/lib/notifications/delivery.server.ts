@@ -4,6 +4,11 @@ import { createInAppNotification } from "@/lib/in-app-notifications.server";
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";
 import { EXTERNAL_NOTIFICATION_TIMEOUT_MS, sendExternalNotification } from "./adapters.server";
 import {
+  isAgentSuggestionNotificationCurrent,
+  queueDueAgentSuggestionNotifications,
+  requireAgentSuggestionRecipient,
+} from "./agent-suggestions.server";
+import {
   notificationKey,
   deliveryAllowed,
   readSubscription,
@@ -11,9 +16,10 @@ import {
 import { quietHoursEnd, type NotificationChannel } from "./channels";
 import {
   NotificationDeliveryError,
-  type NotificationDispatch,
   type NotificationDelivery,
 } from "./delivery-types";
+import type { NotificationJob } from "./jobs.server";
+export { enqueueNotification } from "./jobs.server";
 export type {
   NotificationDispatch,
   NotificationDelivery,
@@ -22,34 +28,6 @@ interface BrowserPushDevice { _id: string; subject: string; expiresAt: Date; }
 type QueuedDelivery = NotificationDelivery;
 
 const DELIVERY_LEASE_MS = 60_000;
-
-interface NotificationJob extends NotificationDispatch {
-  _id: string;
-  expanded: boolean;
-  createdAt: Date;
-  expiresAt: Date;
-}
-/** Persist acceptance before returning; expansion can resume after a process exits. */
-export async function enqueueNotification(
-  input: NotificationDispatch,
-): Promise<void> {
-  if (process.env.NOTIFICATION_EVENTS_ENABLED === "false")
-    throw new Error("Notifications are disabled");
-  await (
-    await getCollection<NotificationJob>("notification_jobs")
-  ).updateOne(
-    { _id: notificationKey(input.sourceId, input.id, input.recipient.subject) },
-    {
-      $setOnInsert: {
-        ...input,
-        expanded: false,
-        createdAt: new Date(),
-        expiresAt: new Date(Date.now() + 90 * 86400_000),
-      },
-    },
-    { upsert: true },
-  );
-}
 
 async function expandNotificationJobs(): Promise<void> {
   const jobs = await getCollection<NotificationJob>("notification_jobs");
@@ -102,6 +80,9 @@ async function expandNotificationJobs(): Promise<void> {
 }
 
 export async function runNotificationDeliveriesOnce(): Promise<number> {
+  await queueDueAgentSuggestionNotifications().catch((error: unknown) =>
+    console.error("[notification-delivery] could not queue suggestion notifications", error),
+  );
   await expandNotificationJobs();
   const deliveries = await getCollection<QueuedDelivery>(
     "notification_deliveries",
@@ -136,7 +117,11 @@ export async function runNotificationDeliveriesOnce(): Promise<number> {
     );
     if (!delivery) continue;
     try {
-      const allowed = await deliveryAllowed(
+      const suggestionId = delivery.agentSuggestionId;
+      const ownerSubject = delivery.recipient.subject;
+      const current = !suggestionId || await isAgentSuggestionNotificationCurrent(suggestionId, ownerSubject);
+      if (current && suggestionId) await requireAgentSuggestionRecipient(ownerSubject);
+      let allowed = current && await deliveryAllowed(
           delivery.recipient.subject,
           delivery.sourceId,
           delivery.eventType,
@@ -163,6 +148,9 @@ export async function runNotificationDeliveriesOnce(): Promise<number> {
             );
             continue;
           }
+        }
+        if (allowed && suggestionId) {
+          allowed = await isAgentSuggestionNotificationCurrent(suggestionId, ownerSubject);
         }
         if (allowed) {
           if (delivery.channel === "in_app") {

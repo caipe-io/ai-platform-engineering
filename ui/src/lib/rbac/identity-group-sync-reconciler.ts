@@ -100,13 +100,6 @@ export async function applyIdentityGroupSyncPlan(
         last_applied_at: input.now,
       };
       await upsertTeamMembershipSource(resolved);
-      // Commit 6/8 of the canonical-team-membership refactor (spec
-      // 2026-05-26-canonical-team-membership): we removed the
-      // syncTeamEmbeddedMember() denormalization step. The Admin UI
-      // now reads its member-count badge from `team.member_count`
-      // (aggregated server-side from team_membership_sources, see
-      // commit 4/8), so there is no consumer of `teams.members[]`
-      // left to keep in sync.
       upsertedSources.push(resolved);
     }
     for (const source of input.plan.membership_sources_to_refresh ?? []) {
@@ -311,10 +304,6 @@ async function ensureIdentitySyncTeams(
         updated_by: input.actor,
         created_at: new Date(input.now),
         updated_at: new Date(input.now),
-        // Commit 6/8 of the canonical-team-membership refactor (spec
-        // 2026-05-26-canonical-team-membership): we no longer seed
-        // an empty `members: []` array. team_membership_sources is
-        // the only store of truth for who belongs to this team.
       });
       teamIdsBySlug.set(team.slug, String(result.insertedId));
       createdTeamSlugsThisCall.add(team.slug);
@@ -374,12 +363,6 @@ async function rollbackPhase2(input: {
       last_applied_at: input.now,
     });
   }
-  // Commit 6/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): the matching
-  // syncTeamEmbeddedMember()/unsyncTeamEmbeddedMember() rollback
-  // branches were removed along with the helpers themselves; with
-  // teams.members[] gone there is nothing to revert outside of the
-  // canonical store.
 }
 
 /**

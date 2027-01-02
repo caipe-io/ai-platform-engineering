@@ -488,6 +488,16 @@ class TestInvokeDynamicAgentStreaming:
                 )
 
     @pytest.mark.asyncio
+    async def test_incompatible_target_has_safe_actionable_error(self, configured) -> None:
+        response = _stream_response(422, [])
+        response.json.return_value = {"detail": {"code": "autonomous_target_incompatible"}, "private": "redacted"}
+        factory, _ = _mock_streaming_client(response)
+        with patch("autonomous_agents.services.dynamic_agents_client.httpx.AsyncClient", factory):
+            with pytest.raises(DynamicAgentsClientError, match="Choose an enabled agent") as exc:
+                await invoke_dynamic_agent_streaming(prompt="hi", task_id="t1", agent_id="agent-x")
+        assert "redacted" not in str(exc.value)
+
+    @pytest.mark.asyncio
     async def test_404_raises_typed_error(self, configured):
         """404 raises ``DynamicAgentsClientError`` with ``no agent with id ...``."""
         response = _stream_response(404, [])
@@ -730,3 +740,17 @@ async def test_started_or_permanent_failures_are_not_retryable(configured, failu
         with pytest.raises(DynamicAgentsClientError) as raised:
             await invoke_dynamic_agent_streaming(prompt="Read status", task_id="example", agent_id="agent-example")
     assert raised.value.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [204, 403, 422, 404, 500])
+async def test_restore_target_requires_explicit_success_and_sends_only_agent_id(configured, status):
+    factory, client = _mock_async_client(_resp(status, {}))
+    with patch.object(da_client.httpx, "AsyncClient", factory):
+        if status in (404, 500):
+            with pytest.raises(DynamicAgentsClientError):
+                await da_client.validate_restore_target("saved", "owner@example.com", "owner-sub")
+        else:
+            assert await da_client.validate_restore_target("saved", "owner@example.com", "owner-sub") is (status == 204)
+    assert client.post.call_args.args[0].endswith("/api/v1/chat/autonomous-target")
+    assert client.post.call_args.kwargs["json"] == {"agent_id": "saved"}

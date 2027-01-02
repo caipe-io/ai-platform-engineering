@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // Workflow-scoped delegation: a workflow may grant agent-use to the user
 // who started it, for the duration of that run. This prevents DA from
 // needing to read workflow_configs or teams from MongoDB.

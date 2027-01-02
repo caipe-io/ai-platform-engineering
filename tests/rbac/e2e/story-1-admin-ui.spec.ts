@@ -19,7 +19,7 @@
  * the persona's pre-authenticated `apiContext` and assert:
  *
  *   alice_admin           → 200 (sees Keycloak-sourced user list)
- *   {bob,carol,dave,eve}  → 403 with PDP-denied reason and admin_ui#view capability code
+ *   {bob,carol,dave,eve}  → 403 with PDP-denied reason and the users admin-surface code
  *
  * Acceptance scenario 6 (audit-log row) is covered by the shared RBAC audit
  * helpers, which query audit-service. This browser spec keeps the UI gate
@@ -49,7 +49,7 @@ test.describe("@rbac Story 1 — Admin UI Keycloak gate", () => {
     const body = await resp.json().catch(() => ({}));
     if (typeof body === "object" && body !== null && "reason" in body) {
       expect(body.reason).toBe("pdp_denied");
-      expect(body.code).toBe("admin_ui#view");
+      expect(body.code).toBe("admin_surface:users#can_read");
     }
   });
 });

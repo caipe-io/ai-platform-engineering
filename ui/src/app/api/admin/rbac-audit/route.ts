@@ -5,7 +5,6 @@ import type { AuditEvent, AuditOutcome, AuditPdp, AuditReasonCode, RbacResource 
 import { getServerSession } from "next-auth";
 import { NextRequest, NextResponse } from "next/server";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 function parseIsoDate(value: string | null, label: string): Date {
   if (!value?.trim()) {

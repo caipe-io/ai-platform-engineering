@@ -45,6 +45,53 @@ Engine run admission and event replay. See [Bot Harness Gateway transport](./bot
 - Optional service-account authentication for BFF calls
 - Just-in-time Keycloak user creation for Slack users when enabled
 
+## Turn channel corrections into prompt suggestions
+
+In **Admin → Integrations → Slack**, edit the channel's agent route. Choose a
+service account and enable **Draft suggestions from written Slack corrections**.
+The setting starts off. Tell channel members that written corrections will be
+visible to the agent owner.
+
+- Anyone in the thread can use **👎 → Wrong answer** and enter a correction.
+  Other written negative feedback also qualifies. Regeneration is independent.
+- Alternatively, reply with `@bot correction: Include the units in the answer`.
+  The bot looks for its most recent earlier answer with feedback buttons in
+  that thread. Use the button on the exact answer if Slack history is unavailable.
+- CAIPE saves the feedback, checks the channel and service account, and queues
+  a private suggestion. A rating alone, a DM, and ordinary replies do not queue
+  suggestions. A service account cannot approve changes.
+
+The individual agent owner receives an in-app notification by default. Open it
+or choose **Agents → Prompt suggestions**. Notification settings control
+delivery. Other channels require an enabled delivery adapter and user opt-in.
+The notice omits the correction, prompt and conversation.
+
+Review the feedback and edit the proposed instruction. If the model cannot
+produce a useful draft, write one or dismiss the feedback. Confirm a channel
+change to append guidance only for that agent and channel. With
+[Platform MCP](../features/platform-mcp.md) enabled, **Propose global change**
+opens a separate prompt diff for explicit approval across all uses of the agent.
+
+### Operating requirements
+
+- Use MongoDB-backed routes with an active service account, an exact workspace
+  and channel grant, and matching `KEYCLOAK_BOT_CLIENT_ID` credentials for
+  the bot and BFF. Only conversations created by that service account qualify.
+- After a bot restart or cache miss, threaded mentions with RBAC enabled use
+  the stored conversation to select the original agent. If the bot cannot
+  read MongoDB, its own credentials can request the agent ID from
+  `POST /api/integrations/slack/thread-owner`. The bot still checks the
+  current channel route and permissions before running the agent.
+- Set **Platform LLM** to select the drafting model. Without a selection, CAIPE
+  uses the first registered model or the platform default. Drafting sends the
+  screened correction to the stateless assistant without tools or thread history.
+  Avoid including sensitive data. Suggestions expire after 30 days. Existing
+  feedback and notification retention policies apply independently.
+- Approved channel guidance accompanies new Slack user messages. It cannot grant
+  permissions. Route admins can clear it in the editor. Disabling intake keeps
+  approved guidance. Replacing the service account removes it. Other replicas
+  pick up the change on cache refresh, and earlier turns retain their history.
+
 ## Required Slack Scopes
 
 | Scope | Purpose |

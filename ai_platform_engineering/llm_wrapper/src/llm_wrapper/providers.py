@@ -16,11 +16,11 @@ from dataclasses import dataclass
 #: Provider option for any OpenAI-compatible endpoint: a self-hosted gateway,
 #: the egress boundary in front of a sandboxed runtime, or a LiteLLM Proxy.
 #: Required rather than optional -- a sandboxed runtime cannot hold raw provider
-#: credentials, so this is a precondition for sandboxed execution (spec FR-021).
+#: credentials, so this is a precondition for sandboxed execution.
 #:
 #: This is also how LiteLLM is reached. There is deliberately no in-process
 #: LiteLLM provider: a routing library in an agent process brings its own
-#: provider closure (FR-024), and `ChatLiteLLM` cannot use the provider-native
+#: provider closure, and `ChatLiteLLM` cannot use the provider-native
 #: paths -- Bedrock and Anthropic prompt caching, shared transport clients --
 #: that the native providers give. Behind a proxy, this option reaches the same
 #: models with no extra dependency.

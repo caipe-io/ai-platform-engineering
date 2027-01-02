@@ -232,11 +232,6 @@ describe("formatTimestamp", () => {
     // Should contain two colons (HH:MM:SS)
     expect(result.split(":")).toHaveLength(3);
   });
-
-  it("should return a string", () => {
-    const result = formatTimestamp(new Date());
-    expect(typeof result).toBe("string");
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -250,33 +245,12 @@ describe("formatDate", () => {
     expect(result).toContain("2026");
     expect(typeof result).toBe("string");
   });
-
-  it("should return a string", () => {
-    const result = formatDate(new Date());
-    expect(typeof result).toBe("string");
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // generateId
 // ─────────────────────────────────────────────────────────────────────────────
 describe("generateId", () => {
-  it("should return a string", () => {
-    const id = generateId();
-    expect(typeof id).toBe("string");
-  });
-
-  it("should return a UUID-like format (8-4-4-4-12)", () => {
-    const id = generateId();
-    const parts = id.split("-");
-    expect(parts).toHaveLength(5);
-    expect(parts[0]).toHaveLength(8);
-    expect(parts[1]).toHaveLength(4);
-    expect(parts[2]).toHaveLength(4);
-    expect(parts[3]).toHaveLength(4);
-    expect(parts[4]).toHaveLength(12);
-  });
-
   it("should generate unique IDs on each call", () => {
     const ids = new Set<string>();
     for (let i = 0; i < 100; i++) {
@@ -285,7 +259,7 @@ describe("generateId", () => {
     expect(ids.size).toBe(100);
   });
 
-  it("should contain only hex characters and dashes", () => {
+  it("returns a lowercase version 4 UUID", () => {
     const id = generateId();
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });

@@ -884,6 +884,20 @@ pre code.hljs {
   text-shadow: none;
 }
 
+/* The composer border indicates focus even when interface shadows are disabled. */
+textarea[data-chat-composer-input]:focus {
+  --tw-inset-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
+  --tw-ring-shadow: 0 0 #0000;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+[data-chat-composer]:has(textarea[data-chat-composer-input]:focus-visible) {
+  border-color: hsl(var(--foreground) / 65%);
+}
+
 /* Focus-within for form groups */
 .focus-within-ring:focus-within {
   @apply ring-2 ring-ring ring-offset-2 ring-offset-background;
@@ -911,6 +925,59 @@ pre code.hljs {
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+}
+
+.seasonal-snow-overlay {
+  background:
+    radial-gradient(ellipse at 12% 8%, rgb(91 163 235 / 9%), transparent 48%),
+    radial-gradient(ellipse at 92% 80%, rgb(147 206 246 / 7%), transparent 44%);
+  color: color-mix(in srgb, #62aae9, currentColor 35%);
+}
+
+.seasonal-snow-overlay .seasonal-particle {
+  opacity: 0.52;
+  filter: drop-shadow(0 0 4px rgb(112 183 245 / 45%));
+}
+
+.seasonal-snow-overlay .seasonal-particle:nth-child(3n) {
+  opacity: 0.32;
+}
+
+.seasonal-snow-overlay[data-snow-style="light"] {
+  background: none;
+}
+
+.seasonal-snow-overlay[data-snow-style="light"] .seasonal-particle {
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, #f8fbff 20%, rgb(140 183 234 / 85%) 55%, transparent);
+  filter: none;
+  opacity: 0.88;
+}
+
+.seasonal-snow-overlay[data-snow-style="light"] .seasonal-particle:nth-child(3n) {
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .seasonal-particle {
+    animation-name: seasonal-snowfall;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+
+  .seasonal-snow-overlay .seasonal-particle:nth-child(even) {
+    animation-name: seasonal-snowfall-alternate;
+  }
+}
+
+@keyframes seasonal-snowfall {
+  from { transform: translate3d(-12px, -85vh, 0) rotate(-15deg); }
+  to { transform: translate3d(24px, 100vh, 0) rotate(56deg); }
+}
+
+@keyframes seasonal-snowfall-alternate {
+  from { transform: translate3d(15px, -85vh, 0) rotate(20deg); }
+  to { transform: translate3d(-24px, 100vh, 0) rotate(-55deg); }
 }
 
 /* Noise texture overlay for depth */

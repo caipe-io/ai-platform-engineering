@@ -1076,6 +1076,16 @@ describe('Sidebar — Live Status Indicator', () => {
       })
     })
 
+    it('confirms a provisional title when the user saves it unchanged', async () => {
+      mockConversations = [makeConv('conv-rename', 'Provisional title')]
+      render(<Sidebar {...defaultProps} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save title' }))
+      await waitFor(() => {
+        expect(mockUpdateConversationTitle).toHaveBeenCalledWith('conv-rename', 'Provisional title')
+      })
+    })
+
     it('cancels title editing without saving', () => {
       mockConversations = [
         makeConv('conv-rename', 'Original Title', {

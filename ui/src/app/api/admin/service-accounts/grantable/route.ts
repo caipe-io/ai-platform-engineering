@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-config";
@@ -20,14 +19,12 @@ import {
 /**
  * GET /api/admin/service-accounts/grantable
  *
- * Returns the agents, tools, and RAG knowledge the caller can grant, to populate the create /
- * add-scope picker (FR-009). Normal users can only delegate their own holdings
- * (FR-007). Platform admins can grant from the full enabled platform catalog,
- * because org-admin authority is administrative and may not be materialized as
- * per-tool `can_call` tuples for list-objects.
+ * Team members can delegate the access they hold. Platform admins can grant
+ * from the full enabled catalog because their administrative authority may
+ * have no corresponding per-tool `can_call` tuples.
  *
  * Backed by `listOpenFgaObjects(user:<caller>, can_use, agent)` and the tool
- * equivalent (`can_call`, `tool`). See research.md R-8.
+ * equivalent (`can_call`, `tool`).
  *
  * Response: { success, data: { agents, tools, datasources, collections } }
  * Credential material is never involved here.
@@ -137,7 +134,6 @@ async function hydrateMissingMcpToolCatalog(
     await Promise.all(
       batch.map(async (serverId) => {
         try {
-          // assisted-by Codex Codex-sonnet-4-6
           // Super-admin grantable lists should show individual tools without
           // requiring a prior manual Probe click in the MCP Servers tab.
           const response = await fetch(
@@ -208,7 +204,6 @@ async function listFullPlatformCatalog(
   let allServers = initialServers;
   if (allServers.length === 0) {
     try {
-      // assisted-by Codex Codex-sonnet-4-6
       // Match the MCP Servers tab: AgentGateway-discovered servers are runtime
       // state, so a grantable catalog request should recover them if startup
       // seeded zero YAML-backed servers.

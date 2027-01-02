@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 

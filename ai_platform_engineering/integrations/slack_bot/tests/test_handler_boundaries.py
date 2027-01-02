@@ -132,6 +132,21 @@ def test_registration_boundary_attaches_each_handler_family(monkeypatch) -> None
   assert kinds.count("middleware") == 1
   assert kinds.count("command") == 4
   assert kinds.count("event") == 7
-  assert kinds.count("action") == 9
+  assert kinds.count("action") == 11
+  assert ("action", "caipe_platform_approve") in bolt_app.registrations
+  assert ("action", "caipe_platform_reject") in bolt_app.registrations
   assert kinds.count("view") == 1
   assert kinds.count("error") == 1
+
+
+def test_review_action_defers_identity_lookup_until_after_acknowledgment(monkeypatch) -> None:
+  module = load_handler_module("authorization", rbac_enabled=True)
+  enrich = MagicMock()
+  next_handler = MagicMock()
+  monkeypatch.setattr(module, "_rbac_enrich_context", enrich)
+  module.rbac_global_middleware(
+    {"type": "block_actions", "actions": [{"action_id": "caipe_platform_approve"}], "user": {"id": "U123"}},
+    {}, next_handler, MagicMock(),
+  )
+  next_handler.assert_called_once_with()
+  enrich.assert_not_called()

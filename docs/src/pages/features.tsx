@@ -55,7 +55,7 @@ export default function FeaturesPage() {
       <main className={`${layout.page} ${styles.page}`}>
         <header className={layout.intro}>
           <Heading as="h1">CAIPE features</Heading>
-          <LastEdited date="2026-12-10" />
+          <LastEdited date="2026-12-17" />
         </header>
 
         {sections.map(({id, label, features}) => (

@@ -1822,6 +1822,8 @@ paths:
           description: Authentication required
         "403":
           description: Feedback permission, browser origin, or caller source denied
+        "503":
+          description: Feedback storage is unavailable for a correction
         "500":
           description: Server error
 
@@ -3570,6 +3572,9 @@ components:
         messageId: { type: string }
         reason: { type: string }
         additionalFeedback: { type: string }
+        correctionText:
+          type: string
+          description: Private correction for owner review on an eligible saved web conversation. Excluded from ratings and analytics.
 
     FeedbackSubmitResponse:
       type: object
@@ -3577,6 +3582,8 @@ components:
         success: { type: boolean }
         message: { type: string }
         langfuseEnabled: { type: boolean }
+        suggestionQueued: { type: boolean }
+        suggestionRetryable: { type: boolean }
 
     ChangelogItem:
       type: object

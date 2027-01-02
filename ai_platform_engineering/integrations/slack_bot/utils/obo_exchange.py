@@ -116,12 +116,14 @@ async def impersonate_user(
         ``aud=caipe-platform`` by default. The token does not carry a
         team claim — downstream services use channel context.
     """
-    return await impersonate_subject(keycloak_user_id, config)
+    return await impersonate_subject(keycloak_user_id, config, include_userinfo=True)
 
 
 async def impersonate_subject(
     subject_sub: str,
     config: OboExchangeConfig | None = None,
+    *,
+    include_userinfo: bool = False,
 ) -> OboToken:
     """Mint a token impersonating any Keycloak subject by ``sub`` (UUID).
 
@@ -142,6 +144,9 @@ async def impersonate_subject(
         "client_id": cfg.bot_client_id,
         "audience": cfg.caipe_platform_audience,
     }
+    # The platform verifies the linked user's required group through UserInfo.
+    if include_userinfo:
+        data["scope"] = "openid"
     if cfg.bot_client_secret:
         data["client_secret"] = cfg.bot_client_secret
 

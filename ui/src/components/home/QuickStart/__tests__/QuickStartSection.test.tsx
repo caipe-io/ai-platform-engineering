@@ -36,9 +36,16 @@ import { QuickStartSection } from '../QuickStartSection'
 import { QUICK_START_TABS } from '../quickStartCards'
 
 describe('QuickStartSection', () => {
-  it('renders the section heading', () => {
+  it('shows five Build actions in one desktop row without Favorites', () => {
     render(<QuickStartSection />)
     expect(screen.getByText('Quick start')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-build-agent')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-add-mcp-server')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-create-skills')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-add-knowledge-base')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-add-model')).toBeInTheDocument()
+    expect(screen.getByTestId('quick-start-card-grid')).toHaveClass('xl:grid-cols-5')
+    expect(screen.queryByTestId('quick-start-tab-favorites')).not.toBeInTheDocument()
   })
 
   it('renders all four tabs', () => {
@@ -46,20 +53,6 @@ describe('QuickStartSection', () => {
     for (const tab of QUICK_START_TABS) {
       expect(screen.getByTestId(`quick-start-tab-${tab.id}`)).toBeInTheDocument()
     }
-  })
-
-  it('shows the Build tab cards by default', () => {
-    render(<QuickStartSection />)
-    expect(screen.getByTestId('quick-start-card-build-agent')).toBeInTheDocument()
-    expect(screen.getByTestId('quick-start-card-add-mcp-server')).toBeInTheDocument()
-    expect(screen.getByTestId('quick-start-card-create-skills')).toBeInTheDocument()
-    expect(screen.getByTestId('quick-start-card-add-knowledge-base')).toBeInTheDocument()
-    expect(screen.getByTestId('quick-start-card-add-model')).toBeInTheDocument()
-  })
-
-  it('keeps the five default actions in one desktop frame', () => {
-    render(<QuickStartSection />)
-    expect(screen.getByTestId('quick-start-card-grid')).toHaveClass('xl:grid-cols-5')
   })
 
   it('uses a distinct icon accent for every Quick Start action', () => {
@@ -124,10 +117,5 @@ describe('QuickStartSection', () => {
 
     fireEvent.mouseDown(screen.getByTestId('quick-start-tab-explore'), { button: 0 })
     expect(screen.getByTestId('quick-start-cta-chat-assistants')).toHaveAttribute('href', '/chat')
-  })
-
-  it('keeps Favorites separate from Quick Start', () => {
-    render(<QuickStartSection />)
-    expect(screen.queryByTestId('quick-start-tab-favorites')).not.toBeInTheDocument()
   })
 })

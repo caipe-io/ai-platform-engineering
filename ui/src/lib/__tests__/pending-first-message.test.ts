@@ -22,3 +22,13 @@ describe("pending first message",() => {
     expect(takePendingFirstMessage("conversation-primary")).toBeNull();
   });
 });
+
+it("keeps the first file draft while a second text-only conversation opens", () => {
+  const files = [{ name: "first.txt", mime_type: "text/plain", data: "YQ==" }];
+  setPendingFirstMessage("first", "read", files);
+  expect(takePendingFirstMessage("first", true)).toBeNull();
+  setPendingFirstMessage("second", "hello");
+  expect(takePendingFirstMessage("second", true)).toEqual({ text: "hello", files: [] });
+  expect(takePendingFirstMessage("first")).toEqual({ text: "read", files });
+  expect(takePendingFirstMessage("first")).toBeNull();
+});

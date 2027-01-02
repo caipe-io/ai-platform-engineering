@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // GET /api/admin/authz/stats — CAS health + decision statistics.
 //
 //   engine    — live, per-replica adapter snapshot (circuit state, cache).

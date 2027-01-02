@@ -277,6 +277,7 @@ export function optionalWebSettings(
     "chunk_overlap",
     "user_agent",
     "allow_non_public_urls",
+    "restrict_to_url_scope",
     "auth_headers",
   ]);
   for (const key of Object.keys(input)) {
@@ -320,9 +321,17 @@ export function optionalWebSettings(
     "follow_external_links",
     "respect_robots_txt",
     "allow_non_public_urls",
+    "restrict_to_url_scope",
   ]) {
     const parsed = optionalBoolean(input[field], `settings.${field}`);
     if (parsed !== undefined) result[field] = parsed;
+  }
+  if (result.restrict_to_url_scope === true && result.render_javascript === true) {
+    throw new ApiError(
+      "URL-scoped crawls require JavaScript rendering to be disabled",
+      400,
+      "INVALID_SOURCE_PAYLOAD",
+    );
   }
   for (const field of ["allowed_url_patterns", "denied_url_patterns"]) {
     const parsed = optionalStringList(input[field], `settings.${field}`);

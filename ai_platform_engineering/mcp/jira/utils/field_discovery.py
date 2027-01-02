@@ -5,10 +5,14 @@ allowing the MCP server to work across different Jira instances with varying
 field configurations.
 """
 
+import hashlib
+import json
 import logging
+import os
+import time
+from collections import OrderedDict
 from typing import Optional, Dict, Any, List
-from datetime import datetime, timedelta
-from api.client import make_api_request
+from api.client import make_api_request, validate_prerequisites
 
 logger = logging.getLogger("mcp-jira")
 
@@ -23,66 +27,48 @@ class FieldDiscovery:
     SPRINT_SCHEMA = "com.pyxis.greenhopper.jira:gh-sprint"
     RANK_SCHEMA = "com.pyxis.greenhopper.jira:gh-lexo-rank"
 
-    def __init__(self):
-        """Initialize field discovery with empty cache."""
-        self._fields_cache: Optional[List[Dict[str, Any]]] = None
-        self._cache_timestamp: Optional[datetime] = None
-        self._cache_ttl = timedelta(hours=1)  # Cache for 1 hour
-        self._field_id_map: Dict[str, str] = {}  # schema_type -> field_id
+    CACHE_TTL_SECONDS = 3600
+    MAX_IDENTITIES = 64
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[bytes, tuple[float, List[Dict[str, Any]]]] = OrderedDict()
+
+    @staticmethod
+    def _cache_key() -> bytes:
+        ok, auth = validate_prerequisites()
+        if not ok:
+            raise ValueError(auth["error"])
+        # Token rotation, account changes and OAuth site overrides must all miss.
+        identity = [
+            auth["url"], os.getenv("ATLASSIAN_OAUTH_CLOUD_ID"), auth["auth_scheme"],
+            auth["email"], auth["token"],
+        ]
+        return hashlib.sha256(json.dumps(identity).encode()).digest()
 
     async def _fetch_fields(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """Fetch all fields from Jira API.
+        """Never serve a different identity's fields or reuse data after a failed refresh."""
+        key = self._cache_key()
+        entry = self._entries.get(key)
+        if not force_refresh and entry and time.monotonic() < entry[0]:
+            self._entries.move_to_end(key)
+            return entry[1]
 
-        Args:
-            force_refresh: Force refresh cache even if valid
+        self._entries.pop(key, None)
+        success, fields = await make_api_request("rest/api/3/field")
+        if not success or not isinstance(fields, list):
+            raise RuntimeError("Failed to fetch Jira field metadata")
+        self._entries[key] = (time.monotonic() + self.CACHE_TTL_SECONDS, fields)
+        if len(self._entries) > self.MAX_IDENTITIES:
+            self._entries.popitem(last=False)
+        return fields
 
-        Returns:
-            List of field metadata dictionaries
-        """
-        # Check if cache is valid
-        if not force_refresh and self._fields_cache is not None and self._cache_timestamp is not None:
-            if datetime.now() - self._cache_timestamp < self._cache_ttl:
-                logger.debug("Using cached field metadata")
-                return self._fields_cache
-
-        logger.info("Fetching field metadata from Jira API")
-        try:
-            success, data = await make_api_request("/rest/api/3/field")
-            if not success or not data:
-                logger.error(f"Failed to fetch fields: {'Request failed' if not success else 'No data returned'}")
-                return self._fields_cache or []
-
-            # data is already the parsed JSON (list of fields)
-            fields = data if isinstance(data, list) else []
-            self._fields_cache = fields
-            self._cache_timestamp = datetime.now()
-
-            # Update field ID map
-            self._build_field_id_map(fields)
-
-            logger.info(f"Successfully cached {len(fields)} field definitions")
-            return fields
-
-        except Exception as e:
-            logger.error(f"Error fetching field metadata: {e}")
-            return self._fields_cache or []
-
-    def _build_field_id_map(self, fields: List[Dict[str, Any]]) -> None:
-        """Build a map of schema types to field IDs.
-
-        Args:
-            fields: List of field metadata
-        """
-        self._field_id_map.clear()
-
-        for field in fields:
-            if field.get("custom") and "schema" in field:
-                schema = field["schema"]
-                if "custom" in schema:
-                    schema_type = schema["custom"]
-                    field_id = field["id"]
-                    self._field_id_map[schema_type] = field_id
-                    logger.debug(f"Mapped schema '{schema_type}' -> field '{field_id}' ({field.get('name')})")
+    async def _schema_field_id(self, schema: str) -> Optional[str]:
+        # Derive IDs from this call's fields, never from a shared mutable index.
+        fields = await self._fetch_fields()
+        for field in reversed(fields):
+            if field.get("custom") and (field.get("schema") or {}).get("custom") == schema:
+                return field["id"]
+        return None
 
     async def get_epic_link_field_id(self) -> Optional[str]:
         """Get the Epic Link field ID for this Jira instance.
@@ -90,8 +76,7 @@ class FieldDiscovery:
         Returns:
             Field ID (e.g., 'customfield_10014') or None if not found
         """
-        await self._fetch_fields()
-        field_id = self._field_id_map.get(self.EPIC_LINK_SCHEMA)
+        field_id = await self._schema_field_id(self.EPIC_LINK_SCHEMA)
 
         if field_id:
             logger.info(f"Epic Link field discovered: {field_id}")
@@ -106,8 +91,7 @@ class FieldDiscovery:
         Returns:
             Field ID (e.g., 'customfield_10011') or None if not found
         """
-        await self._fetch_fields()
-        field_id = self._field_id_map.get(self.EPIC_NAME_SCHEMA)
+        field_id = await self._schema_field_id(self.EPIC_NAME_SCHEMA)
 
         if field_id:
             logger.info(f"Epic Name field discovered: {field_id}")
@@ -122,8 +106,7 @@ class FieldDiscovery:
         Returns:
             Field ID (e.g., 'customfield_10016') or None if not found
         """
-        await self._fetch_fields()
-        field_id = self._field_id_map.get(self.STORY_POINTS_SCHEMA)
+        field_id = await self._schema_field_id(self.STORY_POINTS_SCHEMA)
 
         if field_id:
             logger.info(f"Story Points field discovered: {field_id}")
@@ -138,8 +121,7 @@ class FieldDiscovery:
         Returns:
             Field ID (e.g., 'customfield_10020') or None if not found
         """
-        await self._fetch_fields()
-        field_id = self._field_id_map.get(self.SPRINT_SCHEMA)
+        field_id = await self._schema_field_id(self.SPRINT_SCHEMA)
 
         if field_id:
             logger.info(f"Sprint field discovered: {field_id}")
@@ -214,7 +196,8 @@ class FieldDiscovery:
         Returns:
             Number of fields in cache, or 0 if cache is empty
         """
-        return len(self._fields_cache) if self._fields_cache else 0
+        entry = self._entries.get(self._cache_key())
+        return len(entry[1]) if entry and time.monotonic() < entry[0] else 0
 
     async def normalize_field_name_to_id(self, field_name: str) -> Optional[str]:
         """Convert a field name (or ID) to its canonical field ID.

@@ -1,4 +1,4 @@
-import { fireEvent,render,screen } from "@testing-library/react";
+import { act,fireEvent,render,screen } from "@testing-library/react";
 import { Home,Settings } from "lucide-react";
 import React from "react";
 
@@ -204,5 +204,167 @@ describe("ApplicationNavigationSearch", () => {
       .resolves.toEqual([
         expect.objectContaining({ id: "resource-agent-agent-1" }),
       ]);
+  });
+
+  it("does not open stale resource results after the query changes", async () => {
+    const previousFetch = global.fetch;
+    jest.useFakeTimers();
+
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url.startsWith("/api/user/accessible-agents")) {
+        return response({
+          success: true,
+          data: {
+            agents: [
+              { id: "release-agent",name: "Release Agent" },
+            ],
+          },
+        });
+      }
+
+      if (url.startsWith("/api/chat/search")) {
+        return response({ success: true,data: { items: [] } });
+      }
+
+      if (url.startsWith("/api/skills")) {
+        return response({ skills: [] });
+      }
+
+      if (url.startsWith("/api/workflow-configs")) {
+        return response([]);
+      }
+
+      return response({},false);
+    });
+
+    try {
+      const onNavigate = jest.fn();
+
+      render(
+        <ApplicationNavigationSearch
+          enableShortcut
+          entries={entries}
+          onNavigate={onNavigate}
+        />,
+      );
+
+      fireEvent.keyDown(window,{ key: "k",ctrlKey: true });
+
+      const input = screen.getByRole("combobox", {
+        name: "Search pages and resources",
+      });
+
+      fireEvent.change(input,{ target: { value: "release" } });
+
+      await act(async () => {
+        jest.advanceTimersByTime(180);
+      });
+
+      expect(screen.getByRole("link", { name: "Release Agent, Agent" }))
+        .toBeInTheDocument();
+
+      fireEvent.change(input,{ target: { value: "incident" } });
+      fireEvent.keyDown(input,{ key: "Enter" });
+
+      expect(onNavigate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("link", { name: "Release Agent, Agent" }))
+        .not.toBeInTheDocument();
+    } finally {
+      global.fetch = previousFetch;
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  it("keeps current results when an older search finishes late", async () => {
+    const previousFetch = global.fetch;
+    jest.useFakeTimers();
+
+    let finishOldSearch!: (value: Response) => void;
+    const oldSearchResponse = new Promise<Response>((resolve) => {
+      finishOldSearch = resolve;
+    });
+
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url.startsWith("/api/user/accessible-agents")) {
+        return response({
+          success: true,
+          data: {
+            agents: [
+              { id: "release-agent",name: "Release Agent" },
+              { id: "incident-agent",name: "Incident Agent" },
+            ],
+          },
+        });
+      }
+
+      if (url.startsWith("/api/chat/search?q=release")) {
+        return oldSearchResponse;
+      }
+
+      if (url.startsWith("/api/chat/search")) {
+        return response({ success: true,data: { items: [] } });
+      }
+
+      if (url.startsWith("/api/skills")) {
+        return response({ skills: [] });
+      }
+
+      if (url.startsWith("/api/workflow-configs")) {
+        return response([]);
+      }
+
+      return response({},false);
+    });
+
+    try {
+      render(
+        <ApplicationNavigationSearch
+          enableShortcut
+          entries={entries}
+        />,
+      );
+
+      fireEvent.keyDown(window,{ key: "k",ctrlKey: true });
+
+      const input = screen.getByRole("combobox", {
+        name: "Search pages and resources",
+      });
+
+      fireEvent.change(input,{ target: { value: "release" } });
+
+      await act(async () => {
+        jest.advanceTimersByTime(180);
+      });
+
+      fireEvent.change(input,{ target: { value: "incident" } });
+
+      await act(async () => {
+        jest.advanceTimersByTime(180);
+      });
+
+      expect(screen.getByRole("link", { name: "Incident Agent, Agent" }))
+        .toBeInTheDocument();
+
+      await act(async () => {
+        finishOldSearch({
+          ok: true,
+          json: async () => ({ success: true,data: { items: [] } }),
+        } as Response);
+      });
+
+      expect(screen.getByRole("link", { name: "Incident Agent, Agent" }))
+        .toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Release Agent, Agent" }))
+        .not.toBeInTheDocument();
+    } finally {
+      global.fetch = previousFetch;
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
   });
 });

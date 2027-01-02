@@ -231,9 +231,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     // Build prompts from templates
     const { system_prompt, user_message } = buildPrompts(body);
 
-    // Forward to backend with X-User-Context AND Authorization: Bearer
-    // (Spec 102 Phase 11.4 — DA now requires Bearer; X-User-Context kept
-    // for legacy claim hints but is no longer authoritative).
+    // Forward the bearer token so Dynamic Agents can verify the caller.
     const headers = buildBackendHeaders("application/json", auth);
 
     const response = await fetch(

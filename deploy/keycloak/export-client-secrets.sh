@@ -29,7 +29,6 @@
 #   FORMAT=dotenv ./export-client-secrets.sh >> ../../.env
 #   FORMAT=k8s K8S_NAMESPACE=caipe ./export-client-secrets.sh | kubectl apply -f -
 #
-# assisted-by claude code claude-opus-4-7
 # -------------------------------------------------------------------
 set -eu
 # bash 3.2 on macOS mis-expands `{a,b}` inside `$(cat <<EOF)` even when

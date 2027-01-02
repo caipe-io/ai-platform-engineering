@@ -1,30 +1,7 @@
-// Reads the connector-specific discovery cache TTL used by Slack channel or
-// Webex space discovery.
-//
-// Background: both routes maintain an in-process snapshot of the
-// provider's room/channel list so admins can search/scroll without
-// hammering Slack/Webex API rate limits. The TTL used to be hard-coded
-// to 10 minutes, which was too short for stable workspaces and too long
-// for ad-hoc bot-membership changes (e.g. an admin just added the bot
-// to a brand-new private channel; that channel didn't appear in the
-// picker for up to 10 minutes).
-//
-// Each TTL has its own field in `platform_config`:
-//   - `slack_discovery_cache_ttl_minutes`
-//   - `webex_discovery_cache_ttl_minutes`
-//   - default 60 minutes (good for typical admin workflows)
-//   - range 0..1440 — 0 disables the cache entirely (every request hits
-//     the upstream API; useful for debugging bot-membership rollouts)
-//   - admins force a fresh snapshot at any time with the route's
-//     existing `?refresh=1` query param, which both routes already honor
-//
-// This helper hot-caches the read for `MEMO_TTL_MS` so that a single
-// discovery request doesn't make two extra Mongo round trips per page
-// it walks (the routes call us once per Slack/Webex page). It is fine
-// for an admin TTL change to take a few seconds to propagate — much
-// faster than rolling the UI workers, but slower than per-call reads.
-//
-// assisted-by Cursor claude-opus-4-7
+// Cache the TTL setting briefly to avoid a MongoDB lookup for every page
+// of channel or space discovery. Changes take up to MEMO_TTL_MS to propagate.
+// The snapshot TTL is per connector. Zero disables caching, and `?refresh=1`
+// bypasses an existing snapshot after a membership change.
 
 import { getCollection } from "@/lib/mongodb";
 

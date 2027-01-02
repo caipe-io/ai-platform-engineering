@@ -17,6 +17,7 @@ jest.mock('next/server', () => ({
 }));
 
 import { NextRequest } from 'next/server';
+import { hasRequiredBearerGroup } from '@/lib/auth-config';
 import { createCredentialError } from '@/lib/credentials/errors';
 
 jest.mock('next-auth', () => ({
@@ -25,6 +26,11 @@ jest.mock('next-auth', () => ({
 
 jest.mock('@/lib/mongodb', () => ({
   getCollection: jest.fn(),
+}));
+
+jest.mock('@/lib/auth-config', () => ({
+  ...jest.requireActual('@/lib/auth-config'),
+  hasRequiredBearerGroup: jest.fn(),
 }));
 
 jest.mock('@/lib/jwt-validation', () => ({
@@ -238,6 +244,46 @@ beforeEach(() => {
   _resetKeycloakSubMappingCacheForTests();
 });
 
+describe('getAuthFromBearerOrSession production identity mapping', () => {
+  it.each([
+    { caller: 'denied strict caller', strict: true, admitted: false, writes: 0 },
+    { caller: 'admitted strict caller', strict: true, admitted: true, writes: 1 },
+    { caller: 'non-strict caller', strict: false, admitted: undefined, writes: 1 },
+  ])('performs $writes identity mapping writes per collection for a $caller', async ({
+    strict, admitted, writes,
+  }) => {
+    const production = jest.replaceProperty(process.env, 'NODE_ENV', 'production');
+    const updateOne = jest.fn().mockResolvedValue({ matchedCount: 1 });
+    const updateMany = jest.fn().mockResolvedValue({ modifiedCount: 1 });
+    const request = new Request('https://example.test/api/mcp', {
+      headers: { Authorization: 'Bearer example-token' },
+    }) as unknown as NextRequest;
+    mockValidateBearerJWT.mockResolvedValueOnce({
+      sub: 'example-subject',
+      email: 'test-user@example.test',
+      name: 'Test User',
+    });
+    const mockGroupAdmission = jest.mocked(hasRequiredBearerGroup);
+    mockGroupAdmission.mockReset().mockResolvedValue(admitted ?? false);
+
+    try {
+      await mockGetCollection.withImplementation(
+        async (name: string) => (name === 'users' ? { updateOne } : { updateMany }),
+        async () => {
+          const { session } = await getAuthFromBearerOrSession(request, { strictOidcBearer: strict });
+          expect(session.isAuthorized).toBe(admitted);
+          expect(updateOne).toHaveBeenCalledTimes(writes);
+          expect(updateMany).toHaveBeenCalledTimes(writes);
+        },
+      );
+      expect(mockGroupAdmission).toHaveBeenCalledTimes(strict ? 1 : 0);
+    } finally {
+      production.restore();
+      mockGroupAdmission.mockReset();
+    }
+  });
+});
+
 describe('ApiError', () => {
   it('creates with message and default status 500', () => {
     const err = new ApiError('Something went wrong');
@@ -256,13 +302,9 @@ describe('ApiError', () => {
     expect(err.code).toBe('VALIDATION_ERROR');
   });
 
-  it('name is ApiError', () => {
+  it('identifies itself as an ApiError and extends Error', () => {
     const err = new ApiError('test');
     expect(err.name).toBe('ApiError');
-  });
-
-  it('is instanceof Error', () => {
-    const err = new ApiError('test');
     expect(err instanceof Error).toBe(true);
   });
 });
@@ -1478,31 +1520,47 @@ describe('withAuth', () => {
         .filter((capability): capability is string => typeof capability === 'string');
     }
 
-    it('lets a non-admin signed-in user reach GET /api/admin/platform-config with an explicit system_config read audit row', async () => {
+    it.each(['/api/admin/platform-config', '/api/platform/features'])(
+      'lets an organization member without audit access reach GET %s',
+      async (path) => {
+        viewerSession();
+        mockCheckOpenFgaTuple.mockImplementation(async ({ relation }) => ({ allowed: relation === 'can_use' }));
+        (console.log as jest.Mock).mockClear();
+
+        const handler = jest.fn().mockResolvedValue('config-payload');
+        const req = new Request(`http://test.com${path}`, {
+          method: 'GET',
+        }) as unknown as NextRequest;
+
+        const result = await withAuth(req, handler);
+
+        expect(result).toBe('config-payload');
+        expect(handler).toHaveBeenCalledTimes(1);
+        // A member-only read uses the baseline organization relation.
+        const calls = mockCheckOpenFgaTuple.mock.calls as Array<[
+          { user: string; relation: string; object: string },
+        ]>;
+        const relations = calls.map((c) => c[0]?.relation);
+        expect(relations).toContain('can_use');
+        expect(relations).not.toContain('can_audit'); // admin_ui#view → can_audit
+        expect(loggedCapabilities()).toContain('system_config#read');
+        expect(loggedCapabilities()).not.toContain('admin_ui#view');
+      },
+    );
+
+    it('requires organization access for the shell policy and admin access for writes', async () => {
       viewerSession();
-      mockCheckOpenFgaTuple.mockResolvedValue({ allowed: true });
-      (console.log as jest.Mock).mockClear();
+      const handler = jest.fn();
+      const policy = new Request('http://test.com/api/platform/features') as unknown as NextRequest;
+      mockCheckOpenFgaTuple.mockResolvedValue({ allowed: false });
+      await expect(withAuth(policy, handler)).rejects.toMatchObject({ statusCode: 403 });
 
-      const handler = jest.fn().mockResolvedValue('config-payload');
-      const req = new Request('http://test.com/api/admin/platform-config', {
-        method: 'GET',
+      mockCheckOpenFgaTuple.mockImplementation(async ({ relation }) => ({ allowed: relation === 'can_use' }));
+      const patch = new Request('http://test.com/api/admin/platform-config', {
+        method: 'PATCH',
       }) as unknown as NextRequest;
-
-      const result = await withAuth(req, handler);
-
-      expect(result).toBe('config-payload');
-      expect(handler).toHaveBeenCalledTimes(1);
-      // Confirm the BFF asked OpenFGA for baseline org access, proving the
-      // admin_ui#view gate was bypassed and the narrower in-route
-      // system_config check is free to run.
-      const calls = mockCheckOpenFgaTuple.mock.calls as Array<[
-        { user: string; relation: string; object: string },
-      ]>;
-      const relations = calls.map((c) => c[0]?.relation);
-      expect(relations).toContain('can_use');
-      expect(relations).not.toContain('can_audit'); // admin_ui#view → can_audit
-      expect(loggedCapabilities()).toContain('system_config#read');
-      expect(loggedCapabilities()).not.toContain('admin_ui#view');
+      await expect(withAuth(patch, handler)).rejects.toMatchObject({ statusCode: 403 });
+      expect(handler).not.toHaveBeenCalled();
     });
 
     it.each([

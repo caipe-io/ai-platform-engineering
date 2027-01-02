@@ -6,6 +6,7 @@ import { readOpenFgaTuples,writeOpenFgaTuples } from "@/lib/rbac/openfga";
 import { slackChannelSubjectId,slackWorkspaceRef } from "@/lib/rbac/slack-channel-grant-store";
 import { slackChannelGrantRelationship } from "@/lib/rbac/slack-channel-rebac";
 import {
+clearSlackChannelRouteInstructions,
 deleteSlackChannelAgentRoute,
 listSlackChannelAgentRoutes,
 replaceSlackChannelAgentRoutes,
@@ -13,6 +14,7 @@ type SlackChannelAgentRouteInput,
 } from "@/lib/rbac/slack-channel-route-store";
 import { buildUniversalRebacTupleDiff } from "@/lib/rbac/tuple-builders";
 import { getBySub } from "@/lib/service-accounts";
+import { reloadSlackSuggestionRoute } from "@/lib/slack-suggestion-route.server";
 import type { UniversalRebacRelationship } from "@/types/rbac-universal";
 import type {
 SlackChannelAgentRoute,
@@ -149,6 +151,7 @@ function defaultRouteForAgent(
     // to mention-only; admins can widen to "all" via the Step-2a route
     // picker.
     users: { enabled: true, listen: "mention" },
+    feedback_suggestions: false,
     source_type: "manual",
     status: "active",
     created_at: now,
@@ -301,6 +304,13 @@ function parseRoute(
     throw new ApiError(`routes[${index}] must enable users, bots, or both`, 400);
   }
   const execution_identity = parseExecutionIdentity(input.execution_identity, index);
+  const feedbackSuggestions = input.feedback_suggestions;
+  if (feedbackSuggestions !== undefined && typeof feedbackSuggestions !== "boolean") {
+    throw new ApiError(`routes[${index}].feedback_suggestions must be a boolean`, 400);
+  }
+  if (feedbackSuggestions && execution_identity?.mode !== "service_account") {
+    throw new ApiError(`routes[${index}].feedback_suggestions requires service account execution`, 400);
+  }
   return {
     workspace_id: workspaceId,
     channel_id: channelId,
@@ -311,6 +321,7 @@ function parseRoute(
     bots,
     escalation: parseEscalation(input.escalation),
     ...(execution_identity !== undefined ? { execution_identity } : {}),
+    ...(typeof feedbackSuggestions === "boolean" ? { feedback_suggestions: feedbackSuggestions } : {}),
     created_by: "api",
   };
 }
@@ -376,8 +387,25 @@ export const PUT = withErrorHandler(async (request: NextRequest, context: RouteC
       );
     const openfga = await writeRequiredOpenFgaTuples(writes, deletes);
     const saved = await replaceSlackChannelAgentRoutes(workspaceId, channelId, routes, actor);
+    await reloadSlackSuggestionRoute(slackWorkspaceRef(workspaceId), channelId);
 
     return successResponse({ routes: saved, openfga });
+  }, { workspaceId, channelId });
+});
+
+export const PATCH = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
+  const { workspaceId, channelId } = await context.params;
+  return withSlackChannelRebacManageAuth(request, async () => {
+    const body = (await request.json()) as Record<string, unknown>;
+    const agentId = typeof body.agent_id === "string" ? body.agent_id.trim() : "";
+    const revision = typeof body.suggestion_revision === "string" ? body.suggestion_revision.trim() : "";
+    if (!agentId || !revision || body.clear_channel_instructions !== true) {
+      throw new ApiError("Agent, route revision, and instruction removal are required", 400);
+    }
+    const cleared = await clearSlackChannelRouteInstructions(workspaceId, channelId, agentId, revision, "api");
+    if (!cleared) throw new ApiError("Slack route changed. Reload the channel and try again.", 409);
+    await reloadSlackSuggestionRoute(slackWorkspaceRef(workspaceId), channelId);
+    return successResponse({ cleared });
   }, { workspaceId, channelId });
 });
 
@@ -398,6 +426,7 @@ export const DELETE = withErrorHandler(async (request: NextRequest, context: Rou
     );
     const openfga = await writeRequiredOpenFgaTuples([], [relationship]);
     const routeMetadataDeleted = await deleteSlackChannelAgentRoute(workspaceId, channelId, agentId);
+    if (routeMetadataDeleted) await reloadSlackSuggestionRoute(slackWorkspaceRef(workspaceId), channelId);
 
     return successResponse({
       deleted: {

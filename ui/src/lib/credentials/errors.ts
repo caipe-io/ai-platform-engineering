@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 export const CREDENTIAL_REASON_CODES = {
   credentialPreviewNotFound: "credential_preview_not_found",
   browserRequestDenied: "browser_request_denied",

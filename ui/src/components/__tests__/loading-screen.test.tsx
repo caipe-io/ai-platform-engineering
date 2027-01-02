@@ -62,14 +62,12 @@ describe("LoadingScreen", () => {
     };
   });
 
-  it("renders app name from config", () => {
+  it("shows configured branding and the default message without a retry action", () => {
     render(<LoadingScreen />);
     expect(screen.getByText("Test App")).toBeInTheDocument();
-  });
-
-  it("renders tagline from config", () => {
-    render(<LoadingScreen />);
     expect(screen.getByText("Test tagline")).toBeInTheDocument();
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByText("Clear Session & Retry")).not.toBeInTheDocument();
   });
 
   it("renders logo image", () => {
@@ -77,11 +75,6 @@ describe("LoadingScreen", () => {
     const img = screen.getByRole("img", { name: "Test App" });
     expect(img).toBeInTheDocument();
     expect(img).toHaveAttribute("src", "/logo.svg");
-  });
-
-  it("renders default loading message", () => {
-    render(<LoadingScreen />);
-    expect(screen.getByText("Loading...")).toBeInTheDocument();
   });
 
   it("renders custom message", () => {
@@ -94,11 +87,6 @@ describe("LoadingScreen", () => {
     // Spinner is a div with border animation
     const spinner = container.querySelector(".rounded-full.border-2");
     expect(spinner).toBeInTheDocument();
-  });
-
-  it("hides cancel button by default", () => {
-    render(<LoadingScreen />);
-    expect(screen.queryByText("Clear Session & Retry")).not.toBeInTheDocument();
   });
 
   it("shows cancel button when showCancel=true", () => {
@@ -158,22 +146,12 @@ describe("LoadingScreen", () => {
     expect(screen.getByText("Preview")).toBeInTheDocument();
   });
 
-  it("root container has flex-1 and w-full for flex parent compatibility", () => {
+  it("centers content in standalone and flex layouts", () => {
     const { container } = render(<LoadingScreen />);
     const root = container.firstChild as HTMLElement;
     expect(root.className).toContain("flex-1");
     expect(root.className).toContain("w-full");
-  });
-
-  it("root container retains min-h-screen for standalone usage", () => {
-    const { container } = render(<LoadingScreen />);
-    const root = container.firstChild as HTMLElement;
     expect(root.className).toContain("min-h-screen");
-  });
-
-  it("root container centers content with flexbox", () => {
-    const { container } = render(<LoadingScreen />);
-    const root = container.firstChild as HTMLElement;
     expect(root.className).toContain("flex");
     expect(root.className).toContain("items-center");
     expect(root.className).toContain("justify-center");

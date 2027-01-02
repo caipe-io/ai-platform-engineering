@@ -56,7 +56,7 @@ interface SkillHub {
   labels?: string[];
   /** Team ids or slugs granted use access to every skill from this hub. */
   shared_with_teams?: string[];
-  /** Optional path-prefix allow-list for hub crawl (FR-020). */
+  /** Optional path-prefix allow-list for hub crawl. */
   include_paths?: string[];
   revision?: string;
   entry_paths?: string[];
@@ -100,7 +100,7 @@ export function SkillHubsSection({ isAdmin }: SkillHubsSectionProps) {
   const [formCredRef, setFormCredRef] = useState("");
   const [formLabels, setFormLabels] = useState("");
   const [formTeamRefs, setFormTeamRefs] = useState("");
-  // One prefix per line; empty lines are dropped before submit. FR-020.
+  // One prefix per line; empty lines are dropped before submit.
   const [formIncludePaths, setFormIncludePaths] = useState("");
   const [formRevision, setFormRevision] = useState("");
   const [formEntryPaths, setFormEntryPaths] = useState("");

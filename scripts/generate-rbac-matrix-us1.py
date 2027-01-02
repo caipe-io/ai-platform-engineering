@@ -105,7 +105,7 @@ ROUTES: list[tuple[str, Method, str, str, str]] = [
     ("/api/admin/users/[id]/roles", "POST", "admin_ui", "admin", "TODO migrate"),
     ("/api/admin/users/[id]/roles", "DELETE", "admin_ui", "admin", "TODO migrate"),
     ("/api/admin/users/[id]/role", "PATCH", "admin_ui", "admin", "Legacy Mongo role; TODO migrate"),
-    # Teams — target migration to `team` resource per FR-006
+    # Teams — target migration to `team` resource
     ("/api/admin/teams", "POST", "team", "manage", "Already partial; migrate to team#manage"),
     ("/api/admin/teams/[id]", "GET", "team", "view", "Migrate to team#view"),
     ("/api/admin/teams/[id]", "PATCH", "team", "manage", "Migrate to team#manage"),

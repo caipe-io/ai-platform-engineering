@@ -107,6 +107,7 @@ import {
 import { FileUploadDropzone } from "./FileUploadDropzone";
 import { IngestionSourceCard } from "./IngestionSourceCard";
 import { IngestionSourceForm } from "./IngestionSourceForm";
+import { RagMaintenanceCard } from "./RagMaintenanceCard";
 import { KbSharingPanel } from "./KbSharingPanel";
 import { ReuploadFileModal } from "./ReuploadFileModal";
 import { useFileUploadSelection } from "./useFileUploadSelection";
@@ -290,7 +291,7 @@ const ProgressBar = ({
 };
 
 export default function IngestView() {
-  const { hasPermission } = useRagPermissions();
+  const { hasPermission, userInfo } = useRagPermissions();
   const canIngest = hasPermission(Permission.INGEST);
   const canDelete = hasPermission(Permission.DELETE);
   const { toast } = useToast();
@@ -437,7 +438,7 @@ export default function IngestView() {
     [],
   );
 
-  // Ingestion source config rows (spec 2026-07-21-rag-source-config-db),
+  // Ingestion source config rows,
   // keyed by source_id === datasource_id so the row loop below can join
   // config (source of truth for identity/ownership) against Redis status.
   const [ingestionSourceConfigs, setIngestionSourceConfigs] = useState<
@@ -1530,7 +1531,7 @@ export default function IngestView() {
       if (datasource_id) {
         await fetchJobsForDataSource(datasource_id);
         // Ownership tuples for the owning team are written server-side during
-        // ingest (spec 2026-06-03) — no client-side admin kb-assignment call.
+        // ingest — no client-side admin kb-assignment call.
       }
       if ("_publication_request" in response && response._publication_request) {
         toast(
@@ -4449,6 +4450,7 @@ export default function IngestView() {
                   className="overflow-hidden"
                 >
                   <div className="px-5 pb-5 border-t border-border pt-4">
+                    {userInfo?.role === "ADMIN" && <RagMaintenanceCard />}
                     {loadingIngestors && ingestors.length === 0 ? (
                       <div className="flex items-center justify-center py-8 text-muted-foreground">
                         <Loader2 className="h-5 w-5 animate-spin mr-2" />

@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { Badge } from "@/components/ui/badge";
 import { Popover,PopoverContent,PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";

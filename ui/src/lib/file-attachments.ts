@@ -49,13 +49,93 @@ export const ACCEPTED_MIME_TYPES: readonly string[] = [
   ...ACCEPTED_DOC_MIME_TYPES,
 ];
 
-/** Comma-separated `accept` attribute for the hidden file input. */
-export const ACCEPT_ATTRIBUTE = ACCEPTED_MIME_TYPES.join(",");
+// Some desktop pickers have no MIME mapping for these extensions. The default
+// runtime can read JSON and YAML as plain UTF-8, but has no PowerPoint reader.
+const documentTypes = new Map<string, string>([
+  ["log", "text/plain"], ["jfif", "image/jpeg"], ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"],
+  ["webp", "image/webp"], ["gif", "image/gif"],
+  ["html", "text/html"], ["htm", "text/html"], ["xml", "application/xml"],
+  ["pdf", "application/pdf"], ["doc", "application/msword"],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["xls", "application/vnd.ms-excel"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["md", "text/markdown"], ["markdown", "text/markdown"], ["txt", "text/plain"],
+  ["csv", "text/csv"], ["json", "text/plain"], ["yaml", "text/plain"], ["yml", "text/plain"],
+]);
+export const ACCEPT_ATTRIBUTE = [...ACCEPTED_MIME_TYPES, ...Array.from(documentTypes.keys(), ext => "." + ext)].join(",");
+
+const aliases = new Map<string, string[]>([
+  ["md", ["text/markdown", "text/plain", "text/x-markdown"]],
+  ["csv", ["text/csv", "text/plain", "application/vnd.ms-excel", "application/csv"]],
+  ["json", ["text/plain", "application/json", "text/json"]],
+  ["yaml", ["text/plain", "application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"]],
+  ["xml", ["text/xml", "application/xml"]],
+]);
+
+export function fileExtension(name: string): string {
+  return name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() ?? "";
+}
+
+/** Use the same alias rules for the picker, drafts and persisted messages. */
+export function matchesDocumentMime(name: string, type: string, mime: string): boolean {
+  if (typeof type !== "string") return false;
+  const ext = fileExtension(name);
+  const key = ext === "yml" ? "yaml" : ext === "markdown" ? "md" : ext;
+  return type === mime || !type || type === "application/octet-stream" || aliases.get(key)?.includes(type) === true;
+}
+
+export function asDocument(file: File, mime: string): File | undefined {
+  if (file.type === mime) return file;
+  if (!matchesDocumentMime(file.name, file.type, mime)) return;
+  return new File([file], file.name, { type: mime, lastModified: file.lastModified });
+}
+
+export function filenameError(name: string): string | undefined {
+  if (!name || name.length > 255 || /^[.\s-]|[\\/\p{Cc}\p{Cf}]/u.test(name)) {
+    return "Use a simple filename without paths or control characters.";
+  }
+}
+
+// Catch obvious renames before sending. The receiving runtime still verifies and
+// parses the full document. A ZIP header alone cannot establish the Office kind.
+function checkDocumentContent(name: string, data: string): void {
+  const ext = fileExtension(name);
+  if (["pdf", "doc", "xls", "docx", "xlsx", "pptx"].includes(ext)) {
+    const start = atob(data.slice(0, 12));
+    const signature = ext === "pdf" ? "%PDF-" : ext === "doc" || ext === "xls"
+      ? "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" : "PK\x03\x04";
+    if (!start.startsWith(signature)) throw new Error("The document content does not match its extension.");
+  }
+  if (!["txt", "log", "csv", "md", "markdown", "json", "yaml", "yml"].includes(ext)) return;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let nonBlank = false;
+  // Base64 chunks must end on quartet boundaries. Stream UTF-8 across chunks.
+  const step = 64 * 1024;
+  try {
+    for (let i = 0; i < data.length; i += step) {
+      const bytes = Uint8Array.from(atob(data.slice(i, i + step)), c => c.charCodeAt(0));
+      const text = decoder.decode(bytes, { stream: i + step < data.length });
+      if (text.includes("\0")) throw new Error();
+      if (text.trim()) nonBlank = true;
+    }
+  } catch {
+    throw new Error("Choose a UTF-8 text file without null characters.");
+  }
+  if (!nonBlank) throw new Error("Choose a file containing readable text.");
+}
 
 /** Per-file cap (20 MiB) — mirrors the Slack ingress guard. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** Cumulative cap across all attachments in one turn (40 MiB). */
 export const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+
+export const HELPER_IMAGE_LIMITS = {
+  mimeTypes: ACCEPTED_IMAGE_MIME_TYPES,
+  maxFiles: 3,
+  minFileBytes: 1,
+  maxFileBytes: 2 * 1024 * 1024,
+  maxTotalBytes: 4 * 1024 * 1024,
+};
 /**
  * Max attachment size (bytes) whose base64 data we persist inline in Mongo.
  * Above this we keep the name/size but drop the data, so the transcript still
@@ -97,6 +177,12 @@ export function fileToInputFile(file: File): Promise<InputFile> {
       // result is `data:<mime>;base64,<payload>` — keep only the payload.
       const comma = result.indexOf(",");
       const data = comma >= 0 ? result.slice(comma + 1) : result;
+      try {
+        checkDocumentContent(file.name, data);
+      } catch (error) {
+        reject(error);
+        return;
+      }
       resolve({
         // Fall back to the browser-reported type; some docs (e.g. .md) may be "".
         mime_type: file.type || "application/octet-stream",
@@ -126,36 +212,66 @@ export interface ValidationResult {
  * @param existing Files already staged in the composer (count toward the total cap).
  * @param incoming New files the user is trying to add.
  */
-export function validateFiles(existing: File[], incoming: File[]): ValidationResult {
+export function validateFiles(
+  existing: File[],
+  incoming: File[],
+  {
+    mimeTypes = ACCEPTED_MIME_TYPES,
+    maxFiles = Infinity,
+    minFileBytes = 1,
+    maxFileBytes = MAX_FILE_BYTES,
+    maxTotalBytes = MAX_TOTAL_BYTES,
+  }: { mimeTypes?: readonly string[]; maxFiles?: number; minFileBytes?: number; maxFileBytes?: number; maxTotalBytes?: number } = {},
+): ValidationResult {
   const accepted: File[] = [];
   const rejected: RejectedFile[] = [];
 
   let runningTotal = existing.reduce((sum, f) => sum + f.size, 0);
 
   for (const file of incoming) {
-    if (!isAcceptedMimeType(file.type)) {
+    const unsafe = filenameError(file.name);
+    if (unsafe) {
+      rejected.push({ name: file.name, reason: unsafe });
+      continue;
+    }
+    const ext = fileExtension(file.name);
+    const mime = documentTypes.get(ext);
+    if (!mime && file.name.includes(".")) {
+      rejected.push({ name: file.name, reason: "Unsupported file extension" });
+      continue;
+    }
+    const normalized = mime && !(ext === "xml" && file.type === "text/xml") ? asDocument(file, mime) : file;
+    if (!normalized || !mimeTypes.includes(normalized.type)) {
       rejected.push({
         name: file.name,
         reason: `Unsupported file type${file.type ? ` (${file.type})` : ""}`,
       });
       continue;
     }
-    if (file.size > MAX_FILE_BYTES) {
+    if (file.size < minFileBytes) {
+      rejected.push({ name: file.name, reason: "Choose a non-empty file." });
+      continue;
+    }
+    if (existing.length + accepted.length >= maxFiles) {
+      rejected.push({ name: file.name, reason: "Only " + maxFiles + " images per message" });
+      continue;
+    }
+    if (file.size > maxFileBytes) {
       rejected.push({
         name: file.name,
-        reason: `Exceeds ${formatBytes(MAX_FILE_BYTES)} per-file limit`,
+        reason: `Exceeds ${formatBytes(maxFileBytes)} per-file limit`,
       });
       continue;
     }
-    if (runningTotal + file.size > MAX_TOTAL_BYTES) {
+    if (runningTotal + file.size > maxTotalBytes) {
       rejected.push({
         name: file.name,
-        reason: `Would exceed ${formatBytes(MAX_TOTAL_BYTES)} total attachment limit`,
+        reason: `Would exceed ${formatBytes(maxTotalBytes)} total attachment limit`,
       });
       continue;
     }
     runningTotal += file.size;
-    accepted.push(file);
+    accepted.push(normalized);
   }
 
   return { accepted, rejected };

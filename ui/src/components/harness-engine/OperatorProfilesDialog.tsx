@@ -120,18 +120,98 @@ export function OperatorProfilesDialog({ open, onOpenChange, harnessId, onCreate
             placeholder="Select an existing configuration" searchPlaceholder="Search configurations" emptyLabel="No available configurations"
             ariaLabel="Worker configuration" required loading={loading} disabled={saving || loading} />
         </div>
+
         <div className="space-y-2"><Label htmlFor="operator-id">New profile ID</Label><Input id="operator-id" value={id} onChange={e => setId(e.target.value)} placeholder="e.g., sre-v1 or 100" aria-describedby="operator-id-help operator-id-error" aria-invalid={attempted && Boolean(validation.id)} required disabled={saving} />
           <p id="operator-id-help" className="text-xs text-muted-foreground">{profileId ? <>Saved profile ID: <code>{profileId}</code>. </> : null}The managed- prefix is added automatically. Existing full IDs are accepted.</p>
           {attempted && validation.id && <p id="operator-id-error" role="alert" className="text-sm text-destructive">{validation.id}</p>}
         </div>
-        <div className="space-y-2"><Label htmlFor="operator-name">Display name</Label><Input id="operator-name" value={name} onChange={e => setName(e.target.value)} maxLength={100} aria-invalid={attempted && Boolean(validation.name)} required disabled={saving} />{attempted && validation.name && <p role="alert" className="text-sm text-destructive">{validation.name}</p>}</div>
-        <div className="space-y-2"><Label htmlFor="operator-model">Execution model ID</Label><Input id="operator-model" value={model} onChange={e => setModel(e.target.value)} maxLength={128} aria-invalid={attempted && Boolean(validation.model)} required disabled={saving} />
-          {attempted && validation.model && <p role="alert" className="text-sm text-destructive">{validation.model}</p>}
-          <p className="text-xs text-muted-foreground">Use an exact model ID supported by this worker’s model provider. Saving does not verify provider availability.</p>
+        <div className="space-y-2">
+          <Label htmlFor="operator-name">Display name</Label>
+          <Input
+            id="operator-name"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            maxLength={100}
+            aria-invalid={attempted && Boolean(validation.name)}
+            aria-describedby={
+              attempted && validation.name
+                ? "operator-name-error"
+                : undefined
+            }
+            required
+            disabled={saving}
+          />
+          {attempted && validation.name && (
+            <p
+              id="operator-name-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {validation.name}
+            </p>
+          )}
         </div>
-        <div className="space-y-2"><Label htmlFor="operator-turns">Default maximum turns</Label><Input id="operator-turns" type="number" min={1} max={100} step={1} value={turns} onChange={e => setTurns(e.target.valueAsNumber)} aria-invalid={attempted && Boolean(validation.turns)} required disabled={saving} />
-          {attempted && validation.turns && <p role="alert" className="text-sm text-destructive">{validation.turns}</p>}
-          <p className="text-xs text-muted-foreground">Agent authors can override this default from 1 to 100 in Advanced.</p>
+        <div className="space-y-2">
+          <Label htmlFor="operator-model">Execution model ID</Label>
+          <Input
+            id="operator-model"
+            value={model}
+            onChange={e => setModel(e.target.value)}
+            maxLength={128}
+            aria-invalid={attempted && Boolean(validation.model)}
+            aria-describedby={
+              attempted && validation.model
+                ? "operator-model-help operator-model-error"
+                : "operator-model-help"
+            }
+            required
+            disabled={saving}
+          />
+          {attempted && validation.model && (
+            <p
+              id="operator-model-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {validation.model}
+            </p>
+          )}
+          <p id="operator-model-help" className="text-xs text-muted-foreground">
+            Use an exact model ID supported by this worker’s model provider.
+            Saving does not verify provider availability.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="operator-turns">Default maximum turns</Label>
+          <Input
+            id="operator-turns"
+            type="number"
+            min={1}
+            max={100}
+            step={1}
+            value={turns}
+            onChange={e => setTurns(e.target.valueAsNumber)}
+            aria-invalid={attempted && Boolean(validation.turns)}
+            aria-describedby={
+              attempted && validation.turns
+                ? "operator-turns-help operator-turns-error"
+                : "operator-turns-help"
+            }
+            required
+            disabled={saving}
+          />
+          {attempted && validation.turns && (
+            <p
+              id="operator-turns-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {validation.turns}
+            </p>
+          )}
+          <p id="operator-turns-help" className="text-xs text-muted-foreground">
+            Agent authors can override this default from 1 to 100 in Advanced.
+          </p>
         </div>
         {attempted && validation.base && <p role="alert" className="text-sm text-destructive">{validation.base}</p>}
         <p className="text-xs text-muted-foreground">Connections, credentials, workspace isolation, and tool permissions remain managed by the deployment. A new profile is available to authors of this runtime.</p>

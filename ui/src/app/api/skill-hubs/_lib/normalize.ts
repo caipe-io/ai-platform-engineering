@@ -6,10 +6,10 @@
  *  1. URL → `owner/repo` (or `group/.../project`) normalization. GitHub is
  *     flat (`owner/repo`); GitLab supports arbitrary subgroup nesting
  *     (`mycorp/devops/platform`). The previous two-segment truncation
- *     silently corrupted GitLab subgroup hubs (FR-022 / SC-010).
+ *     silently corrupted GitLab subgroup hubs.
  *
  *  2. `include_paths` validation + normalization for the optional
- *     path-prefix filter on hub crawl (FR-020).
+ *     path-prefix filter on hub crawl.
  *
  * Both `POST /api/skill-hubs` and `PATCH /api/skill-hubs/[id]` reuse this
  * module so the two surfaces can never drift.
@@ -201,7 +201,7 @@ const MAX_INCLUDE_PATHS = 20;
  * Throws ApiError(400) with a descriptive message on rejection so the
  * route handler can surface it directly.
  *
- * Normalization (per FR-020):
+ * Normalization:
  *  - Reject any entry containing `..`, leading `/`, or characters outside
  *    `[A-Za-z0-9._\-/]`.
  *  - Trim each entry; drop empties.

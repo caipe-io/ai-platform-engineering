@@ -2,7 +2,6 @@
 
 import { getErrorMessage } from "@/lib/error-utils";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import {
 CategoryBreakdown,
@@ -15,6 +14,7 @@ import { ActiveTeamsCard } from "@/components/admin/insights/ActiveTeamsCard";
 import { InsightsSourcePicker, type InsightsSource } from "@/components/admin/insights/InsightsSourcePicker";
 import { AutonomousTeamAccessPanel } from "@/components/admin/autonomous/AutonomousTeamAccessPanel";
 import { ReviewConfigsTab } from "@/components/admin/settings/ReviewConfigsTab";
+import { SeasonalThemeSettings } from "@/components/admin/settings/SeasonalThemeSettings";
 import { CaipeTourSettings } from "@/components/admin/settings/CaipeTourSettings";
 import { SetupWizardSettings } from "@/components/admin/settings/SetupWizard";
 import {
@@ -63,12 +63,14 @@ import { UserDetailPanel } from "@/components/admin/teams/UserDetailPanel";
 import { UserManagementTab } from "@/components/admin/teams/UserManagementTab";
 import { AuthGuard } from "@/components/auth-guard";
 import { AdminCredentialManagementPanel } from "@/components/credentials/AdminCredentialManagementPanel";
+import { NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { PlatformAccessSettings } from "@/components/settings/sections/PlatformAccessSettings";
 import { ConnectionGuidanceSettings } from "@/components/agentic-apps/ConnectionGuidanceSettings";
 import { PlatformAnnouncementsSettings } from "@/components/settings/sections/PlatformAnnouncementsSettings";
 import { PlatformDefaultsSettings } from "@/components/settings/sections/PlatformDefaultsSettings";
+import { PlatformHelperSettings } from "@/components/settings/sections/PlatformHelperSettings";
 import { Button } from "@/components/ui/button";
 import {
   BuiltInResourceHint,
@@ -96,6 +98,7 @@ import { pushWithNavigationProgress } from "@/lib/navigation-progress";
 import { withAdminSimulationParams } from "@/lib/rbac/admin-simulation-query";
 import { cn } from "@/lib/utils";
 import type { SkillMetricsAdmin } from "@/types/agent-skill";
+import { AGENT_SUGGESTIONS_PATH } from "@/types/agent-suggestion";
 import { ADMIN_STATS_SECTIONS,type AdminStats,type AdminStatsOwnerType,type AdminStatsSection } from "@/types/admin-stats";
 import type { Team as TeamType } from "@/types/teams";
 import { Activity,Archive,Bot,CheckCircle2,ChevronLeft,ChevronRight,Clock,Database,ExternalLink,Eye,Filter,Globe,KeyRound,Layers,Link2,Loader2,MessageSquare,RefreshCw,Search,Settings,ThumbsDown,ThumbsUp,Trash2,Unlink,UserPlus,Users,UsersIcon,Wrench,X,Zap } from "lucide-react";
@@ -123,7 +126,7 @@ interface FeedbackEntry {
   message_id: string;
   conversation_id?: string;
   conversation_title?: string;
-  source?: 'web' | 'slack';
+  source?: 'web' | 'slack' | 'webex';
   channel_name?: string | null;
   content_snippet?: string;
   role?: string;
@@ -164,13 +167,7 @@ interface Team {
   // are hidden by default and rendered with a dimmed card + ArchivedBadge; they
   // grant no access (their resource-grant tuples are stripped on archive).
   status?: string;
-  // Commit 5/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): `member_count` is now the
-  // authoritative source for the Members badge, aggregated server-side
-  // from `team_membership_sources`. `members[]` remains optional during
-  // the migration window (commit 6/8 stops the dual write entirely)
-  // and is no longer read by the page badge — only kept on the type
-  // so older fixtures and dialog state shapes continue to compile.
+  // The badge counts distinct active members across all membership sources.
   member_count?: number;
   // Server-decorated count of distinct KBs the team can access, sourced live
   // from OpenFGA `knowledge_base` grants (the single source of truth; see
@@ -200,7 +197,7 @@ interface Team {
     role: string;
     added_at: Date;
   }>;
-  // Spec 098 US9 — denormalised channel count for the team-card StatChip.
+  // Denormalised channel count for the team-card StatChip.
   // Source of truth is `channel_team_mappings`, but we mirror a thin array
   // onto the team document so the card doesn't need an extra round-trip.
   slack_channels?: Array<{ slack_channel_id: string }>;
@@ -644,7 +641,7 @@ function AdminPage() {
           const users = (payload.users ?? payload.data?.users ?? []) as SimulationUserOption[];
           if (!cancelled) setSimulationUsers(users);
         } else {
-          const response = await fetch("/api/admin/teams");
+          const response = await fetch("/api/admin/teams?view=picker");
           const payload = await response.json();
           const rows = (payload.data?.teams ?? payload.teams ?? []) as SimulationTeamOption[];
           const normalizedQuery = query.toLowerCase();
@@ -720,7 +717,7 @@ function AdminPage() {
     : presetToRange(datePresetFromUrl);
 
   const [sourceFilter, setSourceFilter] = useState(sourceFromUrl);
-  const feedbackSource = sourceFilter === 'web' || sourceFilter === 'slack' ? sourceFilter : 'all';
+  const feedbackSource = sourceFilter === 'api' ? 'all' : sourceFilter;
   const [userFilter, setUserFilter] = useState<string[]>(usersFromUrl);
   const [datePreset, setDatePreset] = useState<DateRangePreset>(datePresetFromUrl);
   const [dateRange, setDateRange] = useState<DateRange>(dateRangeFromUrl);
@@ -1002,7 +999,7 @@ function AdminPage() {
     loadTabDataEvent(activeTab);
   }, [activeTab, adminRoleLoading, adminTabGatesLoading, resetStatsSections, resetTopUserPages, simulationScopeKey, status]);
   const fetchTeamsFromDb = async (): Promise<Team[]> => {
-    const response = await fetch(withAdminSimulationParams(`/api/admin/teams?fresh=${Date.now()}`, simulationTarget), {
+    const response = await fetch(withAdminSimulationParams(`/api/admin/teams?view=picker&fresh=${Date.now()}`, simulationTarget), {
       cache: 'no-store',
     });
     const result = await response.json();
@@ -1653,7 +1650,9 @@ function AdminPage() {
 
               {tabGateValues.platform_settings && (
                 <TabsContent value="defaults" className="space-y-4">
+                  <PlatformHelperSettings readOnly={isSimulationActive} />
                   <PlatformDefaultsSettings readOnly={isSimulationActive} />
+                  <SeasonalThemeSettings readOnly={isSimulationActive} />
                   <ConnectionGuidanceSettings readOnly={isSimulationActive} />
                 </TabsContent>
               )}
@@ -2035,7 +2034,7 @@ function AdminPage() {
                   <InsightsSourcePicker
                     value={feedbackSource}
                     onChange={handleFeedbackSourceChange}
-                    options={['all', 'web', 'slack']}
+                    options={webexEnabled ? ['all', 'web', 'slack', 'webex'] : ['all', 'web', 'slack']}
                   />
                   {feedbackSource === 'slack' && feedbackChannels.length > 0 && (
                     <MultiSelect
@@ -2061,6 +2060,9 @@ function AdminPage() {
                     badgeLabel="filters"
                   />
                   {insightsUserFilter}
+                  <Button asChild variant="outline" size="sm">
+                    <NavigationProgressLink href={AGENT_SUGGESTIONS_PATH}>My prompt suggestions</NavigationProgressLink>
+                  </Button>
                   <div className="ml-auto shrink-0">{insightsDateFilter}</div>
                 </div>
 
@@ -2126,7 +2128,7 @@ function AdminPage() {
                               ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
                               : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
                           }`}>
-                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : 'Web'}
+                            {entry.source === 'slack' ? `Slack${entry.channel_name ? ` · ${entry.channel_name}` : ''}` : entry.source === 'webex' ? 'Webex' : 'Web'}
                           </span>
                         </div>
                         <div>

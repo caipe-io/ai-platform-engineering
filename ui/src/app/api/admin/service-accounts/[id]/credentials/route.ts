@@ -20,10 +20,10 @@ import type { ProviderConnectionDocument } from "@/lib/credentials/oauth-service
  * account. `[id]` is the SA's OpenFGA subject id (`sa_sub`). All three
  * verbs are gated by the SAME `can_manage` OR org-admin check used elsewhere
  * in the SA admin API (owning-team member). Non-members get 404 (do not
- * reveal existence — FR-022).
+ * reveal existence).
  *
  * GET  — list provider connections owned by this SA. Returns connection
- *         metadata; NEVER returns token material (FR-005).
+ *         metadata; NEVER returns token material.
  * POST — register a pasted access token for a provider. Body: { provider,
  *         token, requestedScopes? }. Provider must be one of the 5
  *         built-in connectors. Returns 409 if a connected credential for

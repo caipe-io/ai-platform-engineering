@@ -149,7 +149,7 @@ def log_authz_decision(
 
     _write_service_event(doc)
 
-    # Spec 102 Phase 11.3 — optional stdout JSON sink for centralized log
+    # Optional stdout JSON sink for centralized log
     # aggregators. Independent of the service write — service failure must not
     # suppress this and vice versa.
     if _stdout_enabled():

@@ -31,7 +31,14 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import lru_cache
 from typing import Any, Optional
+from urllib.parse import quote
+
+import requests
+
+from .obo_exchange import OboExchangeConfig
+from .oauth2_client import OAuth2ClientCredentials
 
 logger = logging.getLogger("caipe.slack_bot.bff_client")
 
@@ -128,3 +135,25 @@ def service_account_token() -> Optional[str]:
     caller decides how to degrade).
     """
     return _default_token_provider.token()
+
+
+@lru_cache(maxsize=1)
+def _keycloak_bot_client(config: OboExchangeConfig) -> OAuth2ClientCredentials:
+    realm = quote(config.realm, safe="")
+    return OAuth2ClientCredentials(
+        token_url=f"{config.server_url.rstrip('/')}/realms/{realm}/protocol/openid-connect/token",
+        client_id=config.bot_client_id.strip() or "caipe-slack-bot",
+        client_secret=config.bot_client_secret or "",
+    )
+
+
+def keycloak_bot_token() -> str | None:
+    """Authenticate with the Slack installation's own Keycloak client."""
+    config = OboExchangeConfig()
+    if not config.bot_client_secret:
+        return None
+    try:
+        return _keycloak_bot_client(config).get_access_token()
+    except (requests.RequestException, RuntimeError, ValueError) as exc:
+        logger.warning("Slack bot credential request failed (type=%s)", type(exc).__name__)
+        return None

@@ -20,6 +20,24 @@ describe("mcp-credential-resolution", () => {
     jest.clearAllMocks();
   });
 
+  it("shares an in-flight exchange only within a single authorized request", async () => {
+    const refreshConnection = jest.fn(async () => ({ accessToken: "rotated" }));
+    const listConnections = jest.fn(async () => [{
+      id: "conn-a", owner: { type: "user", id: "alice" }, provider: "github", status: "connected",
+    }]);
+    getProviderConnectionService.mockResolvedValue({ listConnections, refreshConnection });
+    const resolve = (request: Request) => resolveProviderConnectionCredential({
+      request, session: { sub: "alice", user: { email: "alice@example.test" } },
+      source: { kind: "provider_connection", target: "header", name: "Authorization", provider: "github" },
+    });
+    const request = {} as Request;
+    await Promise.all([resolve(request), resolve(request), resolve({} as Request)]);
+    expect(listConnections).toHaveBeenCalledTimes(3);
+    expect(refreshConnection).toHaveBeenCalledTimes(2);
+    await resolve(request);
+    expect(refreshConnection).toHaveBeenCalledTimes(3);
+  });
+
   it("resolves the caller's OWN connection for a provider-scoped source", async () => {
     const refreshConnection = jest.fn(async () => ({ accessToken: "alice-token", expiresIn: 3600 }));
     getProviderConnectionService.mockResolvedValue({

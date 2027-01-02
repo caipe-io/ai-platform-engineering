@@ -40,7 +40,7 @@ PreviewHandler = Callable[[Client, BaseModel], Awaitable[dict[str, Any]]]
 @asynccontextmanager
 async def ingestion_claim(storage: MongoStorage, datasource_id: str | None, job_id: str | None = None, command: dict | None = None) -> AsyncIterator[bool]:
   """Fence every ingestion path and cancel workers whose lease cannot renew."""
-  claim = await storage.acquire_datasource(datasource_id, job_id) if datasource_id else None
+  claim = await storage.acquire_datasource(datasource_id, job_id, command=command) if datasource_id else None
   if datasource_id and claim is None:
     yield False
     return

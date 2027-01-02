@@ -3,14 +3,11 @@ import { request as playwrightRequest } from "@playwright/test";
 import { test, expect } from "./identity-group-rebac-fixture";
 import { getPersonaToken } from "../fixtures/keycloak";
 
-test.describe("@rbac Manual team membership management", () => {
+test.describe("@rbac Manual team membership management", { tag: "@admin-only" }, () => {
   test("scoped team admins can manage only their delegated team", async ({
-    persona,
     apiContext,
     baseURL,
   }) => {
-    test.skip(persona !== "alice_admin", "Alice provisions the delegated-team scenario");
-
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const managedSlug = `manual-us2-${suffix}`;
     const unrelatedSlug = `manual-us2-other-${suffix}`;

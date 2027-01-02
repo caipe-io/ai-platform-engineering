@@ -10,7 +10,6 @@ import { createHash } from "crypto";
 import { getServerSession } from "next-auth";
 import { NextRequest, NextResponse } from "next/server";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 const VALID_TYPES: string[] = [
   "auth",

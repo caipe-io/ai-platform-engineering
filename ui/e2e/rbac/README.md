@@ -298,19 +298,19 @@ To run it:
 
 **Mocked RBAC browser regression** runs in `.github/workflows/caipe-ui-tests.yml`
 (`playwright-rbac-regression` job) on every PR that touches `ui/**`. It starts
-`next dev`, sets `RUN_RBAC_REGRESSION=1`, and runs:
+two production UI servers with a shared MongoDB database and sets
+`RUN_RBAC_REGRESSION=1`. Two workers run the top-level specs except
+`*-live.spec.ts`. Tests requiring live services keep their runtime guards.
+Each mock must use its own browser context and session. Keep tests that
+modify shared realm settings in the serial live suite.
 
-* `workflow-agent-access.spec.ts`
-* `rbac-admin-regression.spec.ts`
-* `mcp-openfga-tuples.spec.ts`
-* `admin-settings-regression.spec.ts`
+For a local subset, run `RUN_RBAC_REGRESSION=1 npm run test:e2e:rbac-regression`
+against the running UI with the session settings above.
 
-Local parity: `make caipe-ui-e2e-rbac` (with `npm run dev` already on
-`:3000`) or `RUN_RBAC_REGRESSION=1 npm run test:e2e:rbac-regression`.
-
-**Live stack harness** (`sign-in`, `pdp-down`, etc.) is still opt-in via
-`.github/workflows/test-rbac.yaml` (PR label `rbac-e2e` / nightly). Tracked in
-`BLOCKERS.md` until full stack provisioning lands in default CI.
+**Docker persona tests** in `tests/rbac/e2e/` use
+`.github/workflows/test-rbac.yaml` (PR label `rbac-e2e` or nightly).
+Permission checks run for all five personas. The admin project also runs
+the `@admin-only` scenarios and the shared `@once` matrix check.
 
 **Live Playwright stack** runs in
 `.github/workflows/playwright-rbac-live.yml`. It deploys CAIPE into Kind with

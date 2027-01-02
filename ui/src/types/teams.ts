@@ -12,10 +12,6 @@ export interface Team {
    * on team creation; immutable afterwards because renaming the slug
    * would orphan every OpenFGA tuple and every channel/space mapping
    * row pinned to the team.
-   *
-   * (Phase 3 of spec 2026-05-24-derive-team-from-channel removed the
-   * per-team Keycloak client scope; `slug` no longer participates in
-   * any Keycloak object name or JWT claim.)
    */
   slug: string;
   name: string;
@@ -55,7 +51,7 @@ export interface Team {
     admin_profile_id?: string;
   };
   /**
-   * Spec 098 US9 — Slack channels assigned to this team. Each row mirrors a
+   * Slack channels assigned to this team. Each row mirrors a
    * `channel_team_mappings` document. Agent/resource access is managed by
    * Slack channel ReBAC grants rather than a single bound agent.
    */

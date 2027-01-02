@@ -80,6 +80,7 @@ from server.rbac import (
   authorize_mcp_tool_manage,
   authorize_datasource_create,
   authorize_org_admin,
+  is_maintenance_super_admin,
   authorize_search,
   write_datasource_ownership,
   check_datasource_access,
@@ -109,7 +110,7 @@ from common.constants import (
   DEFAULT_SCHEMA_LABEL,
 )
 from common.embeddings_factory import EmbeddingsFactory
-from common.mongo_storage import IngestionLeaseLostError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
+from common.mongo_storage import IngestionLeaseLostError, MaintenancePauseChangedError, MongoStorage, CURRENT_CLAIM, LEASE_SECONDS
 from server.redis_migration import REDIS_MIGRATION_PATH, RedisMigration
 from server.storage_fencing import ClaimCheckedMilvus, assert_current_claim
 from langchain_milvus import BM25BuiltInFunction, Milvus
@@ -118,7 +119,7 @@ from pymongo.errors import PyMongoError
 import time
 import os
 import httpx
-from server.query_service import VectorDBQueryService
+from server.query_service import InvalidQueryFilter, VectorDBQueryService
 from server.doc_acl import merge_acl_filter
 from langchain_core.globals import set_verbose as set_langchain_verbose
 from server.ingestion import DocumentProcessor
@@ -128,6 +129,7 @@ from pydantic import BaseModel, Field
 
 mcp_user_context_var: ContextVar[Optional[UserContext]] = ContextVar("mcp_user_context", default=None)
 
+MAINTENANCE_PATH = "/v1/admin/maintenance"
 redis_client: Optional[MongoStorage] = None
 metadata_storage: Optional[MetadataStorage] = None
 vector_db: Optional[Milvus] = None
@@ -298,9 +300,11 @@ async def periodic_cleanup_task():
       await asyncio.sleep(clean_up_interval)
       if rag_writes_paused():
         continue
-      logger.info("Running periodic cleanup...")
-
-      await run_safe_bulk_cleanup()
+      async with redis_client.admit_writer() as allowed:
+        if not allowed:
+          continue
+        logger.info("Running periodic cleanup...")
+        await run_safe_bulk_cleanup()
 
       # Update last cleanup timestamp
       last_cleanup_timestamp = int(time.time())
@@ -484,8 +488,10 @@ async def combined_lifespan(app: FastAPI):
 
       # Seed default configs if not already present in MongoDB
       if not rag_writes_paused() and not await metadata_storage.get_mcp_builtin_config():
-        await metadata_storage.store_mcp_builtin_config(MCPBuiltinToolsConfig())
-        logger.info("Seeded default MCPBuiltinToolsConfig")
+        async with redis_client.admit_writer() as allowed:
+          if allowed:
+            await metadata_storage.store_mcp_builtin_config(MCPBuiltinToolsConfig())
+            logger.info("Seeded default MCPBuiltinToolsConfig")
 
       # Initialize MCP server tools
       agent_tools = AgentTools(
@@ -577,14 +583,31 @@ else:
 @app.middleware("http")
 async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
   """Carry the worker's fencing token through metadata and job writes."""
-  if request.method == "POST" and request.url.path == REDIS_MIGRATION_PATH:
+  if request.method == "POST" and request.url.path in {REDIS_MIGRATION_PATH, MAINTENANCE_PATH}:
     return await call_next(request)
   if rag_writes_paused() and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
     return JSONResponse(status_code=503, content={"detail": "RAG writes are paused for maintenance"})
   token = request.headers.get("X-RAG-Claim-Token")
   source_id = request.headers.get("X-RAG-Datasource-ID")
-  if not token:
-    return await call_next(request)
+  # Only an existing worker's callbacks can finish under its datasource lease.
+  path = request.url.path
+  callback = (
+    request.method == "PATCH" and re.fullmatch(r"/v1/job/[^/]+", path)
+    or request.method == "POST" and (
+      path in {"/v1/job", "/v1/ingest", "/v1/datasource"}
+      or re.fullmatch(r"/v1/job/[^/]+/(increment-progress|increment-failure|increment-document-count|add-errors)", path)
+    )
+  )
+  if not token or (request.method != "GET" and not callback):
+    if redis_client is None or request.method not in {"POST", "PUT", "PATCH", "DELETE"} or request.url.path in {
+      "/v1/ingestor/heartbeat", "/v1/query", "/v1/jobs/batch",
+      "/v1/graph/explore/data/entity/neighborhood", "/v1/graph/explore/ontology/entity/neighborhood",
+    }:
+      return await call_next(request)
+    async with redis_client.admit_writer() as allowed:
+      if not allowed:
+        return JSONResponse(status_code=503, content={"detail": "RAG is draining for maintenance"})
+      return await call_next(request)
   if not source_id or redis_client is None:
     return JSONResponse(status_code=409, content={"detail": "Ingestion claim is unavailable"})
   try:
@@ -617,13 +640,43 @@ async def bind_ingestion_claim(request: Request, call_next: Callable[[Request], 
     CURRENT_CLAIM.reset(marker)
 
 
-async def require_redis_migration_admin(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
+async def require_rag_admin_session(request: Request, user: UserContext = Depends(require_authenticated_user)) -> UserContext:
   if not request.headers.get("Authorization"):
     raise HTTPException(status_code=401, detail="An authenticated user token is required")
   if user.subject_type != "user" or not user.subject:
     raise HTTPException(status_code=403, detail="An organization administrator is required")
   await authorize_org_admin(user, allow_unsafe_bypass=False)
   return user
+
+
+async def require_maintenance_admin(user: UserContext = Depends(require_rag_admin_session)) -> UserContext:
+  if not await is_maintenance_super_admin(user):
+    raise HTTPException(status_code=403, detail="RAG maintenance requires a super administrator")
+  if redis_client is None or rag_writes_paused():
+    raise HTTPException(status_code=409, detail="Runtime maintenance requires an active deployment")
+  return user
+
+
+@app.get(MAINTENANCE_PATH)
+@app.post(MAINTENANCE_PATH)
+async def rag_maintenance(request: Request, user: UserContext = Depends(require_maintenance_admin)) -> JSONResponse:
+  try:
+    if request.method == "POST":
+      try:
+        confirmation = await request.json()
+      except ValueError:
+        confirmation = None
+      pause = confirmation == {"action": "pause"}
+      if not pause:
+        if not isinstance(confirmation, dict) or confirmation.keys() != {"action", "pause_id"} or confirmation["action"] != "resume":
+          raise HTTPException(status_code=422, detail="Choose pause or resume")
+        if not isinstance(confirmation["pause_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", confirmation["pause_id"]):
+          raise HTTPException(status_code=422, detail="Invalid maintenance pause")
+      if not await redis_client.set_paused(pause, user.subject, confirmation.get("pause_id")):
+        raise HTTPException(status_code=409, detail="Maintenance state changed")
+    return JSONResponse(await redis_client.maintenance_status(), headers={"Cache-Control": "no-store"})
+  except (MaintenancePauseChangedError, PyMongoError):
+    raise HTTPException(status_code=503, detail="Maintenance status is unavailable") from None
 
 
 def get_redis_migration(request: Request) -> RedisMigration:
@@ -635,11 +688,15 @@ def get_redis_migration(request: Request) -> RedisMigration:
 
 @app.get(REDIS_MIGRATION_PATH)
 async def get_redis_migration_status(
+  request: Request,
   migration: RedisMigration = Depends(get_redis_migration),
-  _user: UserContext = Depends(require_redis_migration_admin),
+  _user: UserContext = Depends(require_rag_admin_session),
 ) -> JSONResponse:
   try:
     result = await migration.status()
+    # Older proxies reject unknown states and cannot bind a confirmation to a drain.
+    if request.headers.get("X-RAG-Migration-Version") != "2" and result["state"] in {"ready", "failed", "stopped"}:
+      result = {"state": "blocked", "reason": "upgrade_required", "writes_paused": result["writes_paused"]}
   except PyMongoError:
     raise HTTPException(status_code=503, detail="Migration status is unavailable") from None
   return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -649,20 +706,30 @@ async def get_redis_migration_status(
 async def start_redis_migration(
   request: Request,
   migration: RedisMigration = Depends(get_redis_migration),
-  user: UserContext = Depends(require_redis_migration_admin),
+  user: UserContext = Depends(require_rag_admin_session),
 ) -> JSONResponse:
   try:
     confirmation = await request.json()
   except ValueError:
     confirmation = None
-  if not (
-    isinstance(confirmation, dict)
-    and confirmation.keys() == {"legacy_writers_stopped", "backup_verified"}
-    and all(acknowledgment is True for acknowledgment in confirmation.values())
-  ):
-    raise HTTPException(status_code=422, detail="Confirm that legacy writers are stopped and the external backup is verified")
   try:
-    result = await migration.start(user.subject)
+    if isinstance(confirmation, dict) and confirmation.keys() == {"action", "run_id"} and confirmation["action"] == "stop":
+      run_id = confirmation["run_id"]
+      if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+        raise HTTPException(status_code=422, detail="Invalid migration run")
+      result = await migration.stop(run_id, user.subject)
+      if result.get("run_id") != run_id or not (result.get("stopping") or result["state"] == "stopped"):
+        raise HTTPException(status_code=409, detail="Migration run changed before it could be stopped")
+      return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
+    if confirmation == {"action": "drain"}:
+      result = await migration.start(user.subject, drain=True)
+    elif isinstance(confirmation, dict) and confirmation.keys() == {"backup_verified", "drain_id"} and confirmation["backup_verified"] is True:
+      drain_id = confirmation["drain_id"]
+      if not isinstance(drain_id, str) or len(drain_id) != 32 or any(c not in "0123456789abcdef" for c in drain_id):
+        raise HTTPException(status_code=422, detail="Invalid drain confirmation")
+      result = await migration.start(user.subject, drain_id=drain_id)
+    else:
+      raise HTTPException(status_code=422, detail="Choose a maintenance action or confirm the external backup")
   except PyMongoError:
     raise HTTPException(status_code=503, detail="Migration service is unavailable") from None
   if result["state"] not in {"running", "verified", "live"}:
@@ -1152,8 +1219,11 @@ async def ping_ingestor(ingestor_ping: IngestorPingRequest, user: UserContext = 
   logger.info(f"Received heartbeat from ingestor: name={ingestor_ping.ingestor_name} type={ingestor_ping.ingestor_type} (by {user.email})")
   ingestor_id = generate_ingestor_id(ingestor_ping.ingestor_name, ingestor_ping.ingestor_type)
   ingestor_info = IngestorInfo(ingestor_id=ingestor_id, ingestor_type=ingestor_ping.ingestor_type, ingestor_name=ingestor_ping.ingestor_name, description=ingestor_ping.description, metadata=ingestor_ping.metadata, last_seen=int(time.time()))
-  await metadata_storage.store_ingestor_info(ingestor_info=ingestor_info)
-  return IngestorPingResponse(ingestor_id=ingestor_id, message="Ingestor heartbeat registered", max_documents_per_ingest=max_documents_per_ingest)
+  async with redis_client.admit_writer() as allowed:
+    if allowed:
+      await metadata_storage.store_ingestor_info(ingestor_info=ingestor_info)
+  message = "Ingestor heartbeat registered" if allowed else "RAG maintenance is enabled"
+  return IngestorPingResponse(ingestor_id=ingestor_id, message=message, max_documents_per_ingest=max_documents_per_ingest)
 
 
 @app.delete("/v1/ingestor/delete")
@@ -1945,18 +2015,21 @@ async def get_chunk_content(
   chunk_id: str,
   user: UserContext = Depends(require_role(Role.READONLY)),
 ):
-  """Fetch the text content of a specific chunk."""
+  """Fetch chunk text. Missing chunks and chunks in unreadable datasources both return 404."""
   if not vector_db or not vector_db_query_service:
     raise HTTPException(status_code=500, detail="Server not initialized")
 
   await authorize_search(user)
   try:
-    # Query Milvus for the specific chunk by ID
-    filters = merge_acl_filter({"id": chunk_id}, user)
-    filter_expression = await vector_db_query_service.build_filter_expression(filters)
+    # Chunk IDs are exact record identifiers, outside the public metadata filter vocabulary.
+    acl_expression = await vector_db_query_service.build_filter_expression(merge_acl_filter(None, user))
+    expression = "id == {chunk_id}"
+    if acl_expression:
+      expression += f" AND ({acl_expression})"
     results = vector_db.client.query(
       collection_name=default_collection_name_docs,
-      filter=filter_expression,
+      filter=expression,
+      filter_params={"chunk_id": chunk_id},
       output_fields=["id", "text", "datasource_id"],
       limit=1,
     )
@@ -1965,7 +2038,13 @@ async def get_chunk_content(
       raise HTTPException(status_code=404, detail="Chunk not found")
 
     chunk = results[0]
-    await check_datasource_access(user, chunk.get("datasource_id"), "read")
+    try:
+      await check_datasource_access(user, chunk.get("datasource_id"), "read")
+    except HTTPException as exc:
+      if exc.status_code != 403:
+        raise
+      # A search grant does not entitle the caller to know this chunk exists.
+      raise HTTPException(status_code=404, detail="Chunk not found") from None
 
     return ChunkContentResponse(
       id=chunk.get("id", chunk_id),
@@ -1975,8 +2054,8 @@ async def get_chunk_content(
   except HTTPException:
     raise
   except Exception as e:
-    logger.error(f"Failed to fetch chunk content for {chunk_id}: {e}")
-    raise HTTPException(status_code=500, detail=str(e))
+    logger.error("Chunk content lookup failed (%s)", type(e).__name__)
+    raise HTTPException(status_code=500, detail="Failed to fetch chunk content") from e
 
 
 # ============================================================================
@@ -2226,7 +2305,7 @@ async def query_documents(
 ):
   """Query for relevant documents using semantic search in the unified collection."""
 
-  # Explicit org-level search capability (spec 2026-06-03-explicit-search-capability).
+  # Explicit org-level search capability.
   # Defense-in-depth alongside the BFF gate; the per-datasource ACL below
   # (inject_kb_filter) still narrows results to readable sources.
   await authorize_search(user)
@@ -2247,13 +2326,16 @@ async def query_documents(
   if await inject_kb_filter(query_request, user):
     return []
 
-  results = await vector_db_query_service.query(
-    query=query_request.query,
-    filters=query_request.filters,
-    limit=query_request.limit,
-    ranker=query_request.ranker_type,
-    ranker_params=query_request.ranker_params,
-  )
+  try:
+    results = await vector_db_query_service.query(
+      query=query_request.query,
+      filters=query_request.filters,
+      limit=query_request.limit,
+      ranker=query_request.ranker_type,
+      ranker_params=query_request.ranker_params,
+    )
+  except InvalidQueryFilter:
+    raise HTTPException(status_code=400, detail="Invalid search filter") from None
   return results
 
 
@@ -2274,7 +2356,6 @@ LOCAL_FILE_PDF_MIME_TYPES = {"application/pdf"}
 LOCAL_FILE_MARKDOWN_EXTENSIONS = {".md", ".markdown"}
 LOCAL_FILE_TEXT_EXTENSIONS = {".txt", ".text"}
 LOCAL_FILE_PDF_EXTENSIONS = {".pdf"}
-# assisted-by Codex Codex-sonnet-4-6
 LOCAL_FILE_FORBIDDEN_TEXT_PREFIXES = (
   "<!doctype html",
   "<html",
@@ -2609,7 +2690,7 @@ async def ingest_local_file(
       default_chunk_size=bounded_chunk_size,
       default_chunk_overlap=bounded_chunk_overlap,
       # Config is the source of truth for ownership; OpenFGA is the derived
-      # projection (spec 2026-06-03). Persist the same owner/creator the
+      # projection. Persist the same owner/creator the
       # tuples below encode so the sharing panel reflects the owning team.
       owner_team_slug=(owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
@@ -3205,7 +3286,7 @@ async def ingest_confluence_page(
       default_chunk_overlap=confluence_request.default_chunk_overlap,
       reload_interval=confluence_request.reload_interval,
       # Config is the source of truth for ownership; OpenFGA is the derived
-      # projection (spec 2026-06-03). Persist the same owner/creator the
+      # projection. Persist the same owner/creator the
       # tuples below encode so the sharing panel reflects the owning team.
       owner_team_slug=(confluence_request.owner_team_slug or "").strip() or None,
       creator_subject=user.subject,
@@ -4440,7 +4521,7 @@ async def invoke_mcp_tool(request: MCPToolInvokeRequest, user: UserContext = Dep
   if not agent_tools:
     raise HTTPException(status_code=500, detail="MCP tools not initialized")
 
-  # Explicit org-level search capability (spec 2026-06-03-explicit-search-capability).
+  # Explicit org-level search capability.
   # Gates BOTH built-in (search/fetch_document) and custom search tools here, so
   # holding `mcp_tool#can_call` on a shared tool does not, by itself, permit
   # search. The per-tool `can_call` gate (BFF) and per-datasource ACL still apply.

@@ -1,7 +1,6 @@
 /**
  * GET  /api/workflow-runs/[id]  — Fetch a single run by path param (shareable URL)
  * PATCH /api/workflow-runs/[id] — Update sharing visibility (owner only)
- * # assisted-by claude code claude-sonnet-4-6
  */
 
 import {

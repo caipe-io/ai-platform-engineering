@@ -1,6 +1,6 @@
 [project]
 name = "ai-platform-engineering"
-version = "1.5.0-rc.11"
+version = "1.6.4"
 description = "Multi-Agent Collaboration & Workflow Automation - AI agents collaborating across tools and teams to deliver high quality results"
 authors = [
   {name = "CAIPE Contributors"}
@@ -40,7 +40,7 @@ dependencies = [
     # S3-compatible object storage client for audit log backend
     "boto3==1.43.16",
     # Parquet writer for columnar audit log files (S3 backend)
-    "pyarrow==23.0.1",
+    "pyarrow==26.0.1",
 ]
 
 [tool.pytest.ini_options]

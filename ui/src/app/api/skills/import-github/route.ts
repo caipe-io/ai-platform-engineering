@@ -11,7 +11,7 @@ import { runImport } from "../import/route";
  * @deprecated — prefer POST /api/skills/import (source-agnostic).
  *
  * Thin proxy that injects `source: "github"` and forwards to the unified
- * importer (FR-016). Kept for back-compat with any out-of-tree callers
+ * importer. Kept for back-compat with any out-of-tree callers
  * that still POST to this URL or use the legacy single-`path: string`
  * body shape.
  *
