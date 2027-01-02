@@ -89,7 +89,7 @@ jest.mock("framer-motion", () => ({
 
 import { DynamicAgentEditor } from "../DynamicAgentEditor";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
-import type { DynamicAgentConfig } from "@/types/dynamic-agent";
+import type { DynamicAgentConfig, InterruptToolConfig } from "@/types/dynamic-agent";
 import { pickTeam } from "@/__test-utils__/team-picker";
 
 // ============================================================================
@@ -258,6 +258,57 @@ describe("DynamicAgentEditor — unsaved-changes back-button guard", () => {
 
     expect(screen.getByText("Keep editing")).toBeInTheDocument();
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it.each<{ saved: string; rule: true | InterruptToolConfig; decision: string }>([
+    {
+      saved: "an explicit rule with reordered decisions",
+      rule: { allowed_decisions: ["approve", "edit", "reject"] },
+      decision: "approve",
+    },
+    // Rechecking the last option preserves order and isolates the shorthand.
+    { saved: "a shorthand rule saved as true", rule: true, decision: "reject" },
+  ])("clears dirty state after restoring $saved", async ({ rule, decision }) => {
+    const onCancel = jest.fn();
+    if (rule !== true) {
+      Object.freeze(rule.allowed_decisions);
+      Object.freeze(rule);
+    }
+    const agent: DynamicAgentConfig = {
+      ...fixtureAgent,
+      allowed_tools: { example: ["create_item"] },
+      interrupt_on: { example: Object.freeze({ create_item: rule }) },
+    };
+
+    render(<DynamicAgentEditor agent={agent} onCancel={onCancel} onSave={jest.fn()} />);
+    await flushAsync();
+
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByText("Human Approval"));
+    fireEvent.click(screen.getByTitle("Configure allowed decisions"));
+    const checkbox = screen.getByRole("checkbox", { name: decision });
+    expect(checkbox).toBeChecked();
+    expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Keep editing"));
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    await waitFor(() => {
+      expect(useUnsavedChangesStore.getState().hasUnsavedChanges).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Keep editing")).not.toBeInTheDocument();
   });
 
   it("clears dirty state when an approval rule is restored", async () => {

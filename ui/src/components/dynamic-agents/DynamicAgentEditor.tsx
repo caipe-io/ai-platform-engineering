@@ -53,6 +53,7 @@ import type {
   BuiltinToolsConfig,
   BuiltinToolsConfigWithIndex,
   CustomThemeConfig,
+  DecisionType,
   DynamicAgentConfig,
   DynamicAgentConfigCreate,
   DynamicAgentConfigUpdate,
@@ -159,6 +160,19 @@ function effectiveInterruptOn(
     result.builtin = builtin;
   } else {
     delete result.builtin;
+  }
+
+  // Compare permitted decisions independently of picker order and shorthand.
+  const defaults: DecisionType[] = ["approve", "edit", "reject"];
+  for (const [namespace, tools] of Object.entries(result)) {
+    const normalized = { ...tools };
+    for (const [tool, rule] of Object.entries(tools)) {
+      if (rule === false) continue;
+      const config = rule === true ? { allowed_decisions: defaults } : rule;
+      const decisions = config.allowed_decisions ?? defaults;
+      normalized[tool] = { ...config, allowed_decisions: [...decisions].sort() };
+    }
+    result[namespace] = normalized;
   }
 
   return result;
