@@ -115,7 +115,7 @@ enough to determine which kind of evidence they provide.
 | WF-02 | core | Create/edit/save/reload/run a disposable multi-step workflow; verify actual step outputs and data handoff using harmless tools |
 | WF-03 | core | Exercise workflow interruption/approval/resume, failure, retry and cancellation; no duplicate tool side effects; unauthorized run/edit/share/revoke is denied |
 | WF-04 | core | Create an owned schedule; verify timezone/next run and one bounded real invocation; disable prevents another run; delete cleans jobs and grants |
-| SKL-01 | core | Discover/filter/preview/import or clone a safe skill; edit/save/reload/update/remove it; invalid/flagged packages fail without partial install |
+| SKL-01 | core | Open the new Skill workspace directly with an empty store and create once. Verify the editor stays mounted through reload and opens the saved Skill. Discover/filter/preview/import or clone a safe skill; edit/save/reload/update/remove it; invalid/flagged packages fail without partial install |
 | SKL-02 | core | Private/team/global skill access and revoke hold in catalog, direct API and execution; installed baseline skills survive upgrade |
 | INT-01 | core | Existing connected-provider calls preserve caller scope; missing/expired/revoked connections produce an actionable denial without bypass credentials. Product reports require explicit opt-in. Host-managed feedback uses repository-scoped GitHub App installation tokens when configured |
 | OBS-01 | core | Health, audit and metrics agree with observed operations; mutations have attributable audit records without secrets |

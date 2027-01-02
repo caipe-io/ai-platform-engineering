@@ -10,7 +10,7 @@
  */
 
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const pushMock = jest.fn();
@@ -22,6 +22,27 @@ const mockToast = jest.fn();
 jest.mock("@/components/ui/toast", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
+// Control AI Review results in Save race-condition tests.
+const mockEnsurePassedOrRun = jest.fn();
+
+const mockReviewState = {
+  isBlocking: false,
+  result: null,
+  config: null,
+};
+
+jest.mock("@/components/ai-review", () => {
+  const actual = jest.requireActual("@/components/ai-review");
+
+  return {
+    ...actual,
+    sha256Hex: jest.fn(async (content: string) => `hash:${content}`),
+    useAiReview: () => ({
+      ...mockReviewState,
+      ensurePassedOrRun: mockEnsurePassedOrRun,
+    }),
+  };
+});
 
 // Mock the scan indicator
 jest.mock("@/components/skills/SkillScanStatusIndicator", () => ({
@@ -57,6 +78,8 @@ jest.mock("@/components/skills/workspace/tabs/HistoryTab", () => ({
 type FormShape = {
   isDirty: boolean;
   isSubmitting: boolean;
+  skillContent: string;
+  ancillaryFiles: Record<string, string>;
   ancillaryOverLimit: boolean;
   showDiscardConfirm: boolean;
   formData: { name: string; description: string; category: string; difficulty: string; thumbnail: string };
@@ -64,6 +87,7 @@ type FormShape = {
   cancelDiscard: jest.Mock;
   confirmDiscard: jest.Mock;
   handleSubmit: jest.Mock;
+  cancelPendingNavigation: jest.Mock;
   setSkillContent: jest.Mock;
 };
 
@@ -72,6 +96,8 @@ function resetForm(overrides: Partial<FormShape> = {}) {
   mockForm = {
     isDirty: false,
     isSubmitting: false,
+    skillContent: "Skill content B",
+    ancillaryFiles: { "notes.txt": "Version A" },
     ancillaryOverLimit: false,
     showDiscardConfirm: false,
     formData: {
@@ -85,6 +111,7 @@ function resetForm(overrides: Partial<FormShape> = {}) {
     cancelDiscard: jest.fn(),
     confirmDiscard: jest.fn(),
     handleSubmit: jest.fn().mockResolvedValue(undefined),
+    cancelPendingNavigation: jest.fn(),
     setSkillContent: jest.fn(),
     ...overrides,
   };
@@ -138,6 +165,10 @@ const SAMPLE_SKILL: AgentSkill & {
 
 beforeEach(() => {
   pushMock.mockClear();
+  mockEnsurePassedOrRun.mockReset();
+  mockReviewState.isBlocking = false;
+  mockReviewState.result = null;
+  mockReviewState.config = null;
   mockToast.mockClear();
   mockSetUnsaved.mockClear();
   mockCancelNav.mockClear();
@@ -332,6 +363,267 @@ describe("SkillWorkspace — save", () => {
   it("calls form.handleSubmit when clicked", () => {
     render(<SkillWorkspace existingConfig={SAMPLE_SKILL} />);
     fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    expect(mockForm.handleSubmit).toHaveBeenCalledTimes(1);
+  });
+  it("does not submit after unmounting during AI Review", async () => {
+    const passingReview = {
+      hash: "hash:Skill content B",
+      passed: true,
+      score: 1,
+      grade: "A" as const,
+      enforcement: "blocking" as const,
+      criteria: [],
+      total: 0,
+      passed_count: 0,
+      model: { id: "test-model", provider: "test" },
+    };
+
+    type ReviewOutcome = {
+      passed: boolean;
+      result: typeof passingReview;
+    };
+
+    let resolveReview!: (value: ReviewOutcome) => void;
+
+    const pendingReview = new Promise<ReviewOutcome>((resolve) => {
+      resolveReview = resolve;
+    });
+
+    mockReviewState.isBlocking = true;
+    mockEnsurePassedOrRun.mockReturnValue(pendingReview);
+
+    resetForm({ skillContent: "Skill content B" });
+
+    const { unmount } = render(
+      <SkillWorkspace existingConfig={SAMPLE_SKILL} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    expect(mockEnsurePassedOrRun).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    await act(async () => {
+      resolveReview({ passed: true, result: passingReview });
+      await pendingReview;
+    });
+
+    expect(mockForm.handleSubmit).not.toHaveBeenCalled();
+  });
+  it("does not save when supporting files change during AI Review", async () => {
+    const passingReview = {
+      hash: "hash:Skill content A",
+      passed: true,
+      score: 1,
+      grade: "A" as const,
+      enforcement: "blocking" as const,
+      criteria: [],
+      total: 0,
+      passed_count: 0,
+      model: { id: "test-model", provider: "test" },
+    };
+
+    let resolveReview!: (value: {
+      passed: boolean;
+      result: typeof passingReview;
+    }) => void;
+
+    const pendingReview = new Promise<{
+      passed: boolean;
+      result: typeof passingReview;
+    }>((resolve) => {
+      resolveReview = resolve;
+    });
+
+    mockReviewState.isBlocking = true;
+    mockEnsurePassedOrRun.mockReturnValue(pendingReview);
+
+    resetForm({
+      skillContent: "Skill content A",
+      ancillaryFiles: { "notes.txt": "Version A" },
+    });
+
+    const originalSubmit = mockForm.handleSubmit;
+
+    const { rerender } = render(
+      <SkillWorkspace existingConfig={SAMPLE_SKILL} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    expect(mockForm.cancelPendingNavigation).toHaveBeenCalledTimes(1);
+    expect(mockForm.handleSubmit).not.toHaveBeenCalled();
+
+    expect(mockEnsurePassedOrRun).toHaveBeenCalledTimes(1);
+
+    // The Markdown stays the same, but a supporting file changes.
+    mockForm = {
+      ...mockForm,
+      ancillaryFiles: { "notes.txt": "Version B" },
+    };
+
+    rerender(<SkillWorkspace existingConfig={SAMPLE_SKILL} />);
+
+    await act(async () => {
+      resolveReview({
+        passed: true,
+        result: passingReview,
+      });
+      await pendingReview;
+    });
+
+    expect(originalSubmit).not.toHaveBeenCalled();
+  });
+  it("does not save when Skill content changes during AI Review", async () => {
+    const passingReview = {
+      hash: "hash:Skill content A",
+      passed: true,
+      score: 1,
+      grade: "A" as const,
+      enforcement: "blocking" as const,
+      criteria: [],
+      total: 0,
+      passed_count: 0,
+      model: { id: "test-model", provider: "test" },
+    };
+
+    let resolveReview!: (value: {
+      passed: boolean;
+      result: typeof passingReview;
+    }) => void;
+
+    const pendingReview = new Promise<{
+      passed: boolean;
+      result: typeof passingReview;
+    }>((resolve) => {
+      resolveReview = resolve;
+    });
+
+    mockReviewState.isBlocking = true;
+    mockEnsurePassedOrRun.mockReturnValue(pendingReview);
+
+    resetForm({ skillContent: "Skill content A" });
+
+    const originalSubmit = mockForm.handleSubmit;
+
+    const { rerender } = render(
+      <SkillWorkspace existingConfig={SAMPLE_SKILL} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    // The user edits Markdown while AI Review is running.
+    mockForm = {
+      ...mockForm,
+      skillContent: "Skill content B",
+    };
+
+    rerender(<SkillWorkspace existingConfig={SAMPLE_SKILL} />);
+
+    await act(async () => {
+      resolveReview({
+        passed: true,
+        result: passingReview,
+      });
+      await pendingReview;
+    });
+
+    expect(originalSubmit).not.toHaveBeenCalled();
+  });
+
+    it("does not save when AI Review approves a different content hash", async () => {
+    mockReviewState.isBlocking = true;
+
+    mockEnsurePassedOrRun.mockResolvedValue({
+      passed: true,
+      result: {
+        hash: "hash-for-different-content",
+        passed: true,
+        score: 1,
+        grade: "A",
+        enforcement: "blocking",
+        criteria: [],
+        total: 0,
+        passed_count: 0,
+        model: { id: "test-model", provider: "test" },
+      },
+    });
+
+    resetForm({ skillContent: "Skill content B" });
+
+    render(<SkillWorkspace existingConfig={SAMPLE_SKILL} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+      await Promise.resolve();
+    });
+
+    expect(mockEnsurePassedOrRun).toHaveBeenCalledTimes(1);
+    expect(mockForm.handleSubmit).not.toHaveBeenCalled();
+  });
+
+  it("does not submit an older Save after a newer AI Review finishes", async () => {
+        const passingReview = {
+      hash: "hash:Skill content B",
+      passed: true,
+      score: 1,
+      grade: "A" as const,
+      enforcement: "blocking" as const,
+      criteria: [],
+      total: 0,
+      passed_count: 0,
+      model: { id: "test-model", provider: "test" },
+    };
+    type ReviewOutcome = {
+      passed: boolean;
+      result: typeof passingReview;
+    };
+
+    let resolveFirst!: (value: ReviewOutcome) => void;
+    let resolveSecond!: (value: ReviewOutcome) => void;
+    const firstReview = new Promise<ReviewOutcome>(
+      (resolve) => {
+        resolveFirst = resolve;
+      },
+    );
+
+    const secondReview = new Promise<ReviewOutcome>(
+      (resolve) => {
+        resolveSecond = resolve;
+      },
+    );
+
+    mockReviewState.isBlocking = true;
+
+    mockEnsurePassedOrRun
+      .mockImplementationOnce(() => firstReview)
+      .mockImplementationOnce(() => secondReview);
+
+    render(<SkillWorkspace existingConfig={SAMPLE_SKILL} />);
+
+    const saveButton = screen.getByRole("button", { name: /^Save$/i });
+
+    fireEvent.click(saveButton);
+    fireEvent.click(saveButton);
+
+    expect(mockEnsurePassedOrRun).toHaveBeenCalledTimes(2);
+    expect(mockForm.handleSubmit).not.toHaveBeenCalled();
+
+    // The newer Save finishes reviewing first.
+    await act(async () => {
+      resolveSecond({ passed: true, result: passingReview });
+      await secondReview;
+    });
+
+    expect(mockForm.handleSubmit).toHaveBeenCalledTimes(1);
+
+    // The older Save finishes afterward and must not submit.
+    await act(async () => {
+      resolveFirst({ passed: true, result: passingReview });
+      await firstReview;
+    });
+
     expect(mockForm.handleSubmit).toHaveBeenCalledTimes(1);
   });
 

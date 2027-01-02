@@ -194,7 +194,7 @@ export default function SkillWorkspacePage({
     return false;
   }, [skill]);
 
-  if (!ready || (isLoading && configs.length === 0)) {
+  if (!ready || (!isNew && isLoading && configs.length === 0)) {
     return (
       <AuthGuard>
         <div className="flex h-[calc(100vh-4rem)] items-center justify-center">
