@@ -34,10 +34,10 @@ export const useCaipeTourStore = create<CaipeTourPreferences>((set, get) => ({
     try {
       const response = await fetch("/api/onboarding/product-tour", { cache: "no-store" });
       const payload = await response.json();
-      if (!response.ok || payload?.success !== true || !payload.data?.state) throw new Error(payload?.error || "Could not load CAIPE Tour settings");
+      if (!response.ok || payload?.success !== true || !payload.data?.state) throw new Error(payload?.error || "Could not load tour settings");
       if (version === requestVersion) get().receive(payload.data);
     } catch (error) {
-      if (version === requestVersion) set({ error: error instanceof Error ? error.message : "Could not load CAIPE Tour settings" });
+      if (version === requestVersion) set({ error: error instanceof Error ? error.message : "Could not load tour settings" });
     }
   },
   reset: () => {

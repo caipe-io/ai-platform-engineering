@@ -4,7 +4,9 @@ import { NextResponse } from "next/server";
 import type { AuthResult } from "@/lib/da-proxy";
 import { getAgentId } from "@/types/a2a";
 import type { Conversation } from "@/types/mongodb";
+import { attestAppAssistantCompletion } from "./assistant-completion";
 import { getAgenticAppRoutingSnapshot } from "./config";
+import { ASSISTANT_MESSAGE_ID_HEADER, ASSISTANT_TURN_ID_HEADER } from "./request-headers";
 import { proxyAgenticAppRequest } from "./proxy";
 import { supportsAssistantClient, verifyWebexAssistantContext, type AssistantClientContext } from "./assistant-clients";
 import { ApiError } from "@/lib/api-error";
@@ -101,9 +103,19 @@ export async function proxyAgenticAppAssistantStream(
     try { validateAssistantRequestOptions(body.forwarded_props, options); }
     catch { return NextResponse.json({ success: false, error: "Invalid assistant request options" }, { status: 400 }); }
   }
+  const messageId = request.headers.get(ASSISTANT_MESSAGE_ID_HEADER);
+  const turnId = request.headers.get(ASSISTANT_TURN_ID_HEADER);
+  const localId = /^[a-zA-Z0-9_-]{1,256}$/;
+  const resume = operation === "resume";
+  const canConfirm = (operation === "start" || resume) && conversation.client_type === "webui" &&
+    options?.messageActions?.length && savedAgentId && messageId && turnId &&
+    localId.test(messageId) && localId.test(turnId) && (resume || body.turn_id === turnId);
+  const resumeDispatch = resume && canConfirm
+    ? { kind: "resume" as const, requestedTurnId: turnId }
+    : undefined;
   const response = await proxyAgenticAppRequest(request, {
     params: Promise.resolve({ appId: target.appId, path: target.path }),
-  }, auth.authenticatedUser, clientContext);
+  }, auth.authenticatedUser, clientContext, resumeDispatch);
   if (!response.ok) return response;
   const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   const expected = operation === "cancel" || operation === "status" ? "application/json" : "text/event-stream";
@@ -114,5 +126,15 @@ export async function proxyAgenticAppAssistantStream(
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-cache, no-transform");
   if (expected === "text/event-stream") headers.set("X-Accel-Buffering", "no");
-  return new Response(response.body, { status: response.status, headers });
+  const stream = response.body;
+  const responseBody = stream && canConfirm
+    ? attestAppAssistantCompletion(stream, {
+        conversationId: String(conversation._id),
+        appId: target.appId,
+        agentId: savedAgentId,
+        messageId,
+        turnId,
+      }, { requireRuntimeTurn: resume })
+    : stream;
+  return new Response(responseBody, { status: response.status, headers });
 }

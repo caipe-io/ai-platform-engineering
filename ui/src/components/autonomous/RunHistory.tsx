@@ -156,7 +156,12 @@ export function RunHistory({
       const message =
         err instanceof AutonomousApiError ? err.message : "Failed to load run history";
       setError(message);
-      setRuns([]);
+      // Transient failures can keep the last result. A lost session,
+      // denied access or a missing task invalidates previously fetched runs.
+      if (err instanceof AutonomousApiError && [401, 403, 404].includes(err.status)) {
+        setRuns([]);
+        setExpanded(new Set());
+      }
     } finally {
       if (requestId === inflightRef.current && !options.silent) setLoading(false);
     }

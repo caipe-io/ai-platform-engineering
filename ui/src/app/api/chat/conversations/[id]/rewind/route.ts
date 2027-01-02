@@ -1,3 +1,4 @@
+import { deleteAppAssistantCompletions } from "@/lib/agentic-apps/assistant-completion";
 import { getPinnedHarnessGatewayTarget, getHarnessGatewayNativeThread, invokeHarnessGatewayRun } from "@/lib/harness-gateway";
 import { createAuthzTraceContext } from "@/lib/rbac/authz-tracing";
 import {
@@ -216,6 +217,7 @@ export async function POST(
     });
   }
   if (removedMessageIds.length > 0) {
+    await deleteAppAssistantCompletions(conversationId, removedMessageIds);
     const feedback = await getCollection("feedback");
     const bookmarks = await getCollection("conversation_bookmarks");
     await feedback.deleteMany({

@@ -161,6 +161,9 @@ export interface HITLInputField {
 }
 
 export interface HITLMetadata {
+  type?: "platform_change_review" | "platform_change_resumed";
+  interrupt_id?: string;
+  change_id?: string;
   user_input?: boolean;
   input_title?: string;
   input_description?: string;

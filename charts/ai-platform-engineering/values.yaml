@@ -950,6 +950,8 @@ caipe-ui:
     KEYCLOAK_RESOURCE_SERVER_ID: "caipe-platform"
     # NextAuth URL (non-sensitive)
     NEXTAUTH_URL: "http://localhost:3000"
+    CAIPE_PLATFORM_MCP_ENABLED: "false"
+    CAIPE_PLATFORM_MCP_OAUTH_ENABLED: "false"
     # Node environment
     NODE_ENV: "production"
     # Branding configuration
@@ -1649,6 +1651,7 @@ webex-bot:
     CAIPE_API_URL: ""
     WEBEX_WORKSPACE_ALIAS: "CAIPE-WEBEX"
     WEBEX_AGENT_ROUTES_MODE: "db_prefer"
+    WEBEX_FEEDBACK_HINT_ENABLED: "false"
     WEBEX_THREAD_CONTEXT_ENABLED: "true"
     WEBEX_THREAD_CONTEXT_MAX_MESSAGES: "10"
     WEBEX_THREAD_CONTEXT_MAX_CHARS: "4000"

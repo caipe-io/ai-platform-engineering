@@ -10,8 +10,6 @@
  *  - Idempotent: writeOpenFgaTuples skips tuples that already exist.
  *  - Bounded: processes at most MAX_SA_CONVERSATIONS per run to keep
  *    startup latency predictable; logs a warning when capped.
- *
- * assisted-by Claude:claude-sonnet-4-6
  */
 
 import { getCollection, isMongoDBConfigured } from "@/lib/mongodb";

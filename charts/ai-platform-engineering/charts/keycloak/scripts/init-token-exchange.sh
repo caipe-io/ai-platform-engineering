@@ -682,15 +682,6 @@ if [ -n "${RM_CLIENT_ID:-}" ]; then
   fi
 fi
 
-# ------------------------------------------------------------------
-# Phase 3 of spec 2026-05-24-derive-team-from-channel removed the
-# team-personal client scope, the `active_team=__personal__` hardcoded
-# claim mapper, and the optional-scope binding on the bot client. The
-# `active_team` mechanism never shipped to production, so we do not
-# need an idempotent cleanup branch here — operators starting from
-# scratch get a clean realm, and any realm that was provisioned by an
-# older version of this script can drop the scope manually if needed.
-# ------------------------------------------------------------------
 
 # ------------------------------------------------------------------
 # 9. Seed the bot service accounts' OpenFGA grants
@@ -860,7 +851,6 @@ fi
 # (e.g. forge-cli) and tune callbacks/session length. Defaults mirror
 # the caipe-cli definition in realm-config.json.
 #
-# assisted-by Claude:claude-opus-4-8
 # -------------------------------------------------------------------
 _reconcile_cli_client() {
   CLI_CLIENT_ID="${KEYCLOAK_CLI_CLIENT_ID:-caipe-cli}"

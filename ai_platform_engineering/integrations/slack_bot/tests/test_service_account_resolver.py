@@ -156,6 +156,20 @@ class TestBffUnavailable:
 
 
 class TestCaching:
+    def test_empty_cache_and_invalidation_at_clock_zero(self) -> None:
+        resolver = ServiceAccountResolver()
+        with (
+            patch("ai_platform_engineering.integrations.slack_bot.utils.service_account_resolver.time") as clock,
+            patch.object(resolver, "_fetch_unlinked_sub", side_effect=[None, _UNLINKED_SUB]) as fetch,
+        ):
+            clock.monotonic.return_value = 0.0
+            assert resolver.get_unlinked_service_account_sub() is None
+            assert resolver.get_unlinked_service_account_sub() is None
+            fetch.assert_called_once_with()
+            resolver.invalidate_unlinked_cache()
+            assert resolver.get_unlinked_service_account_sub() == _UNLINKED_SUB
+            assert fetch.call_count == 2
+
     def test_result_cached_within_ttl(self, monkeypatch) -> None:
         """Second call must NOT re-query BFF if within TTL."""
         monkeypatch.setenv("CAIPE_API_URL", _BFF_URL)

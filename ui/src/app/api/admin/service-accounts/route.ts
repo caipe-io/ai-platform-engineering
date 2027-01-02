@@ -107,7 +107,7 @@ function parseCreateBody(raw: unknown): { body?: CreateBody; error?: string } {
  * GET /api/admin/service-accounts
  *
  * List service accounts the caller can manage — active SAs in teams the caller
- * belongs to (FR-014, FR-021). Owning-team membership is the visibility
+ * belongs to. Owning-team membership is the visibility
  * boundary: callers only ever see SAs owned by their own teams. Organization
  * admins (`hasOrganizationAdmin`) instead see SAs across every team.
  *
@@ -117,7 +117,7 @@ function parseCreateBody(raw: unknown): { body?: CreateBody; error?: string } {
  * mirroring `admin/teams`: callers that omit `page` (e.g. `ServiceAccountSelect`)
  * still get the full unpaginated list, exactly as before.
  *
- * NEVER returns credential material (FR-005). `scope_counts` come from the
+ * NEVER returns credential material. `scope_counts` come from the
  * display snapshot (cheap); the per-SA detail route reads authoritative scopes
  * from OpenFGA.
  *
@@ -246,7 +246,7 @@ export async function GET(request: NextRequest) {
       // Org admin, no team filter, no preview subject: the full org-wide view.
       owningTeamIds = null;
     } else {
-      // Visibility boundary: the caller's own team memberships (FR-021).
+      // Visibility boundary: the caller's own team memberships.
       const teamObjects = await listOpenFgaObjects({
         user: effectiveSubject,
         relation: "member",
@@ -307,18 +307,18 @@ export async function GET(request: NextRequest) {
 /**
  * POST /api/admin/service-accounts
  *
- * Create a scoped service account (US1; FR-001..FR-008). 7-step flow:
+ * Create a scoped service account. 7-step flow:
  *  0. Validate body at the boundary (400 on malformed — constitution VII).
  *  1. Team membership: check(user:<caller>, member, team:<owning_team_id>) → 403.
- *  2. Name unique among active SAs in team, case-insensitive (FR-002a) → 409.
+ *  2. Name unique among active SAs in team, case-insensitive → 409.
  *  3. Per-scope check(user:<caller>, …): reject the WHOLE request if any scope
- *     is not held (FR-006/008) → 403, reporting which scopes were rejected.
+ *     is not held → 403, reporting which scopes were rejected.
  *  4. Keycloak: create confidential client → client_uuid, client_secret, sa_sub.
  *  5. OpenFGA: write owner_team tuple + one base tuple per granted scope.
  *  6. Mongo: insert the service_accounts doc (status active, scopes_snapshot).
- *  7. Audit: service_account.create (FR-026).
+ *  7. Audit: service_account.create.
  *
- * Returns the credential ONCE (FR-005) in the 201 response — never re-fetchable.
+ * Returns the credential ONCE in the 201 response — never re-fetchable.
  * On a post-Keycloak failure, the created client + any written tuples are
  * compensated (deleted) so a failed create leaves no orphans.
  */
@@ -356,7 +356,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    // Step 1 — team membership (FR-002).
+    // Step 1 — team membership.
     const membership = await checkOpenFgaTuple({
       user: caller,
       relation: "member",
@@ -372,7 +372,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Step 2 — name uniqueness among active SAs in the team (FR-002a).
+    // Step 2 — name uniqueness among active SAs in the team.
     if (await isNameTakenInTeam(body.owning_team_id, body.name)) {
       return NextResponse.json(
         {
@@ -384,7 +384,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Step 3 — per-scope authorization: reject the whole request if ANY scope
-    // is not held by the caller (FR-006/008). Deduplicate first.
+    // is not held by the caller. Deduplicate first.
     const seen = new Set<string>();
     const scopes: ScopeRef[] = [];
     for (const scope of body.scopes) {
@@ -516,7 +516,7 @@ export async function POST(request: NextRequest) {
       throw mongoError;
     }
 
-    // Step 7 — audit (FR-026): actor + target + scopes.
+    // Step 7 — audit: actor + target + scopes.
     logOpenFgaRebacAuditEvent({
       sub: callerSub,
       operation: "service_account.create",
@@ -526,7 +526,7 @@ export async function POST(request: NextRequest) {
       correlationId: `service_account.create:${client.saSub}:${body.owning_team_id}:agents=${grantedSnapshot.filter((s) => s.type === "agent").length},tools=${grantedSnapshot.filter((s) => s.type === "tool").length},datasources=${grantedSnapshot.filter((s) => s.type === "datasource").length},collections=${grantedSnapshot.filter((s) => s.type === "collection").length}`,
     });
 
-    // Credential returned ONCE (FR-005).
+    // Credential returned ONCE.
     return NextResponse.json(
       {
         success: true,

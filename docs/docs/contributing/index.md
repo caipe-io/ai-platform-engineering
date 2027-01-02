@@ -4,6 +4,8 @@
 
 We welcome contributions to CAIPE! To get started, please review our [Contributing Guide](https://github.com/caipe-io/ai-platform-engineering/blob/main/CONTRIBUTING.md). It outlines the process for submitting issues, proposing changes, and creating pull requests.
 
+Making your first PR? Learn how to claim an issue, meet the community, and use coding agents responsibly. [First-time contributor guide](./first-time-contributors.md)
+
 ### Steps to Contribute
 
 1. **Fork the Repository** — Create a copy of the repository under your GitHub account.

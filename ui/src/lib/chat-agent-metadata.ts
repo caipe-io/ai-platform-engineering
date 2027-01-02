@@ -6,8 +6,10 @@ interface AgentInfoResult {
   unavailable?: boolean;
 }
 
-export function buildAgentChatTitle(agentName: string, appName: string): string {
-  return `${agentName} · Chat · ${appName}`;
+export function buildAgentChatTitle(agentName: string | undefined, appName: string, conversationTitle?: string): string {
+  const title = conversationTitle?.trim();
+  const chatName = title === "New Conversation" || title === agentName ? undefined : title;
+  return [chatName, agentName, "Chat", appName].filter(Boolean).join(" · ");
 }
 
 /**

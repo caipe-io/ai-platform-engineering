@@ -155,6 +155,7 @@ def test_wdm_activity_uses_fetched_message_detail_for_gate_payload() -> None:
             "text": "neo-coder hello",
             "mentionedPeople": ["bot-person-id"],
             "botMentioned": True,
+            "botExplicitlyMentioned": True,
             "isSelf": False,
         },
     }

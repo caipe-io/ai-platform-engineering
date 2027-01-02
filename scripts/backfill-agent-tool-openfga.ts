@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { MongoClient } from "mongodb";
 
 export const MIGRATION_ID = "openfga_agent_tool_backfill_v1";

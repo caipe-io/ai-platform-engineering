@@ -1163,6 +1163,141 @@ describe("dynamic agents RBAC routes", () => {
     expect(updateDoc).not.toHaveProperty("$unset");
   });
 
+  it.each([
+    { selection: false, expected: ["search"], reviewed: true, readable: true, writesTools: true },
+    { selection: ["fetch_document"], expected: ["fetch_document", "search"], reviewed: true, readable: true, writesTools: true },
+    { selection: true, expected: true, reviewed: true, readable: true, writesTools: false },
+    { selection: [], expected: [], reviewed: true, readable: true, writesTools: false },
+    { selection: ["search"], expected: ["search"], reviewed: true, readable: true, writesTools: false },
+    { selection: false, expected: false, reviewed: false, readable: true, writesTools: false },
+    { selection: false, expected: false, reviewed: true, readable: false, writesTools: false },
+  ])("handles a scoped search opt-in with $selection, reviewed=$reviewed, readable=$readable", async ({
+    selection, expected, reviewed, readable, writesTools,
+  }) => {
+    const previousTools = { "knowledge-base": selection, example: true };
+    const existingAgent = {
+      _id: "agent-existing", name: "Existing agent", owner_team_slug: "primary", owner_subject: "example-user",
+      visibility: "team", allowed_tools: previousTools, datasource_ids: ["source-primary"],
+    };
+    const findOneAndUpdate = jest.fn().mockResolvedValue(existingAgent);
+    mockGetCollection.mockImplementation(async (name: string) => {
+      if (name === "dynamic_agents") return { findOne: jest.fn().mockResolvedValue(existingAgent), findOneAndUpdate };
+      if (name === "rag_collections") return {
+        find: jest.fn().mockReturnValue({
+          project: jest.fn().mockReturnThis(), toArray: jest.fn().mockResolvedValue([{ _id: "example-collection" }]),
+        }),
+      };
+      throw new Error(`unexpected collection ${name}`);
+    });
+    if (!readable) mockFilterResourcesByPermission.mockResolvedValueOnce([]);
+    const update = request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT",
+      body: JSON.stringify({ rag_collection_ids: ["example-collection"], ...(!reviewed && { enable_knowledge_base_search: true }) }),
+    });
+    if (reviewed) {
+      const { platformResourceRevision, setExpectedPlatformRevision } = await import("@/lib/platform-resource-state.server");
+      setExpectedPlatformRevision(update, platformResourceRevision("agent", existingAgent), true);
+    }
+
+    const { PUT } = await import("../route");
+    const response = await PUT(update);
+
+    expect(mockFilterResourcesByPermission).toHaveBeenCalledWith(
+      session, [{ id: "example-collection" }], expect.objectContaining({ type: "rag_collection", action: "read" }), expect.any(Object),
+    );
+    if (!readable) {
+      expect(response.status).toBe(403);
+      expect(findOneAndUpdate).not.toHaveBeenCalled();
+      expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+      return;
+    }
+    expect(response.status).toBe(200);
+    const [filter, updateDoc] = findOneAndUpdate.mock.calls[0];
+    expect(filter).toEqual(reviewed ? { _id: "agent-existing", updated_at: { $exists: false } } : { _id: "agent-existing" });
+    expect(updateDoc.$set.rag_collection_ids).toEqual(["example-collection"]);
+    expect(updateDoc.$set).not.toHaveProperty("datasource_ids");
+    expect(updateDoc.$set).not.toHaveProperty("enable_knowledge_base_search");
+    const nextTools = { "knowledge-base": expected, example: true };
+    if (writesTools) expect(updateDoc.$set.allowed_tools).toEqual(nextTools);
+    else expect(updateDoc.$set).not.toHaveProperty("allowed_tools");
+    expect(mockReconcileAgentRelationships).toHaveBeenCalledWith(expect.objectContaining({
+      previousAllowedTools: previousTools, nextAllowedTools: nextTools,
+    }));
+  });
+
+  it("rejects a reviewed search opt-in with an empty knowledge scope", async () => {
+    const existingAgent = { _id: "agent-existing", name: "Existing agent" };
+    const findOneAndUpdate = jest.fn();
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue(existingAgent), findOneAndUpdate });
+    const update = request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ rag_collection_ids: [] }),
+    });
+    const { platformResourceRevision, setExpectedPlatformRevision } = await import("@/lib/platform-resource-state.server");
+    setExpectedPlatformRevision(update, platformResourceRevision("agent", existingAgent), true);
+
+    const { PUT } = await import("../route");
+    expect((await PUT(update)).status).toBe(400);
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+    expect(mockReconcileAgentRelationships).not.toHaveBeenCalled();
+  });
+
+  it("refuses to clear a required system prompt on direct updates", async () => {
+    const findOneAndUpdate = jest.fn();
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue({ _id: "agent-existing" }), findOneAndUpdate });
+    const { PUT } = await import("../route");
+    const response = await PUT(request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ system_prompt: null }),
+    }));
+    expect(response.status).toBe(400);
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("clears knowledge scopes in both the saved agent and its published runtime", async () => {
+    const existing = {
+      _id: "agent-existing", name: "Example", system_prompt: "Example", model: { id: "example", provider: "example" },
+      datasource_ids: ["source-a"], rag_collection_ids: ["collection-a"],
+    };
+    const findOneAndUpdate = jest.fn().mockResolvedValue(existing);
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue(existing), findOneAndUpdate });
+    const update = request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ datasource_ids: null, rag_collection_ids: null }),
+    });
+    const { platformResourceRevision, setExpectedPlatformRevision } = await import("@/lib/platform-resource-state.server");
+    setExpectedPlatformRevision(update, platformResourceRevision("agent", existing));
+    const previous = process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED;
+    process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = "true";
+    mockProxyHarnessEngine.mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { version: { version: 2 }, record: { revision: 2 } } }));
+    try {
+      const { PUT } = await import("../route");
+      expect((await PUT(update)).status).toBe(200);
+      expect(findOneAndUpdate.mock.calls[0][1].$unset).toEqual({ datasource_ids: "", rag_collection_ids: "" });
+      const runtime = JSON.parse(mockProxyHarnessEngine.mock.calls[1][3].body).blueprint.harness.options.runtime;
+      expect(runtime).not.toHaveProperty("datasource_ids");
+      expect(runtime).not.toHaveProperty("rag_collection_ids");
+    } finally {
+      if (previous === undefined) delete process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED;
+      else process.env.HARNESS_ENGINE_DEEP_AGENTS_ENABLED = previous;
+    }
+  });
+
+  it("preserves other built-in tool settings when applying a reviewed toggle", async () => {
+    const builtinTools = { fetch_url: { enabled: false, allowed_domains: "example.test" }, wait: { enabled: true } };
+    const existingAgent = { _id: "agent-existing", name: "Existing agent", builtin_tools: builtinTools };
+    const findOneAndUpdate = jest.fn().mockResolvedValue(existingAgent);
+    mockGetCollection.mockResolvedValue({ findOne: jest.fn().mockResolvedValue(existingAgent), findOneAndUpdate });
+    const update = request("/api/dynamic-agents?id=agent-existing", {
+      method: "PUT", body: JSON.stringify({ builtin_tools: { fetch_url: { enabled: true } } }),
+    });
+    const { platformResourceRevision, setExpectedPlatformRevision } = await import("@/lib/platform-resource-state.server");
+    setExpectedPlatformRevision(update, platformResourceRevision("agent", existingAgent));
+    const { PUT } = await import("../route");
+    expect((await PUT(update)).status).toBe(200);
+    expect(findOneAndUpdate.mock.calls[0][1].$set.builtin_tools).toEqual({
+      ...builtinTools, fetch_url: { enabled: true, allowed_domains: "example.test" },
+    });
+  });
+
   it("sets datasource_ids without touching an untouched rag_collection_ids field", async () => {
     const existingAgent = {
       _id: "agent-existing",

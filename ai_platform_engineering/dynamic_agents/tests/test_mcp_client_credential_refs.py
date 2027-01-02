@@ -1,10 +1,12 @@
 """Tests for MCP credential reference resolution."""
 
+import httpx
 import pytest
 
 from dynamic_agents.auth.token_context import current_user_token
 from dynamic_agents.models import MCPCredentialSource, MCPServerConfig, TransportType
 from dynamic_agents.services import mcp_client
+from dynamic_agents.services.credential_exchange import CredentialExchangeClient
 from dynamic_agents.services.mcp_client import (
     CALLER_PROVIDER_NOT_CONNECTED,
     McpCredentialUnavailableError,
@@ -503,3 +505,51 @@ async def test_resolve_mcp_connections_omits_caller_scope_failures(monkeypatch):
     assert "github" in result.connections
     assert result.failures["jira"].reason == CALLER_PROVIDER_NOT_CONNECTED
     assert "Atlassian" in mcp_credential_connect_warning(result.failures["jira"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["403", "503", "blank", "missing", "disabled", "partial", "http", "unverified", "insecure-store", "ok"])
+async def test_shared_jira_bindings_are_required(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    monkeypatch.setenv("USE_IMPERSONATION_TOKENS", "false" if failure == "disabled" else "true")
+    monkeypatch.setenv("SSL_VERIFY", "false" if failure == "unverified" else "true")
+    monkeypatch.setenv("TEST_FALLBACK", "unintended-identity")
+    sources = [
+        MCPCredentialSource(kind="secret_ref", target="header", name=name, secret_ref=ref,
+                            fallback_env="TEST_FALLBACK", fallback_client_credentials=True)
+        for name, ref in [("X-Jira-Email", "email"), ("X-Jira-API-Token", "token")]
+    ]
+    server = MCPServerConfig(
+        _id="primary", name="primary", transport=TransportType.HTTP,
+        endpoint="http://primary.example.test/mcp" if failure == "http" else "https://primary.example.test/mcp",
+        credential_sources=sources[:1] if failure == "partial" else sources,
+    )
+
+    lookups = []
+
+    def retrieve(request: httpx.Request) -> httpx.Response:
+        lookups.append(request.url)
+        if failure in {"403", "503"}:
+            return httpx.Response(int(failure))
+        token = " " if failure == "blank" else "test-token"
+        return httpx.Response(200, json={"credential": "user@example.test" if len(lookups) == 1 else token})
+
+    scheme = "http" if failure == "insecure-store" else "https"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(retrieve)) as http:
+        store = CredentialExchangeClient(
+            base_url=f"{scheme}://credentials.example.test", audience="test",
+            token_provider=lambda: "test", http_client=http,
+        )
+        result = await resolve_mcp_connections_credential_refs(
+            [server], {server.id: build_mcp_connection_config(server)},
+            credential_client=None if failure == "missing" else store,
+        )
+    if failure in {"disabled", "partial", "http", "unverified", "insecure-store", "missing"}:
+        assert not lookups
+    if failure == "ok":
+        assert not result.failures
+        assert result.connections[server.id]["headers"] == {
+            "X-Jira-Email": "user@example.test", "X-Jira-API-Token": "test-token",
+        }
+    else:
+        assert server.id in result.failures
+        assert server.id not in result.connections

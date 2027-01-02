@@ -10,6 +10,7 @@ const mockCheckOpenFgaTuple = jest.fn();
 const mockReadOpenFgaTuples = jest.fn();
 const mockWriteOpenFgaTuples = jest.fn();
 const mockRequireAvailableWebexBotPolicy = jest.fn();
+const mockReloadWebexSuggestionRoute = jest.fn();
 const mockCollections: Record<string, ReturnType<typeof createMockCollection>> = {};
 
 jest.mock("@/lib/rbac/keycloak-authz", () => ({
@@ -28,6 +29,9 @@ jest.mock("@/lib/rbac/resource-authz", () => ({
 jest.mock("@/lib/webex-bot-policy", () => ({
   requireAvailableWebexBotPolicy: (...args: unknown[]) =>
     mockRequireAvailableWebexBotPolicy(...args),
+}));
+jest.mock("@/lib/webex-suggestion-route.server", () => ({
+  reloadWebexSuggestionRoute: (...args: unknown[]) => mockReloadWebexSuggestionRoute(...args),
 }));
 
 jest.mock("@/lib/jwt-validation", () => ({
@@ -64,22 +68,32 @@ jest.mock("@/lib/auth-config", () => ({
 }));
 
 function createMockCollection(rows: Record<string, unknown>[]) {
+  const matches = (row: Record<string, unknown>, filter: Record<string, unknown>) =>
+    Object.entries(filter).every(([key, value]) =>
+      value && typeof value === "object" && "$exists" in value
+        ? Object.hasOwn(row, key) === value.$exists
+        : row[key] === value
+    );
   return {
     rows,
-    find: jest.fn(() => ({
+    find: jest.fn((filter: Record<string, unknown>) => ({
       sort: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
-      toArray: jest.fn().mockResolvedValue(rows.filter((r) => r.status === "active")),
+      toArray: jest.fn().mockResolvedValue(rows.filter((row) => matches(row, filter)).map((row) => ({ ...row }))),
     })),
     findOne: jest.fn(async (filter: Record<string, unknown>) =>
       rows.find((row) => row.agent_id === filter.agent_id) ?? null
     ),
-    updateOne: jest.fn(),
+    updateOne: jest.fn(async (filter: Record<string, unknown>, patch: { $set: Record<string, unknown> }) => {
+      const row = rows.find((candidate) => matches(candidate, filter));
+      if (row) Object.assign(row, patch.$set);
+      return { matchedCount: row ? 1 : 0 };
+    }),
     updateMany: jest.fn(),
-    deleteMany: jest.fn(async (filter: Record<string, unknown>) => {
-      const matching = rows.filter((row) => row.agent_id === filter.agent_id);
-      for (const row of matching) rows.splice(rows.indexOf(row), 1);
-      return { deletedCount: matching.length };
+    deleteOne: jest.fn(async (filter: Record<string, unknown>) => {
+      const index = rows.findIndex((row) => matches(row, filter));
+      if (index >= 0) rows.splice(index, 1);
+      return { deletedCount: index >= 0 ? 1 : 0 };
     }),
   };
 }
@@ -103,6 +117,7 @@ beforeEach(() => {
   mockWriteOpenFgaTuples.mockResolvedValue({ enabled: true, writes: 0, deletes: 1 });
   mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes] = createMockCollection([
     {
+      _id: "example-route",
       workspace_id: workspaceAlias,
       space_id: spaceId,
       bot_id: "primary",
@@ -148,6 +163,7 @@ describe("DELETE /api/admin/webex/spaces/.../routes", () => {
         },
       ],
     });
-    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].deleteMany).toHaveBeenCalled();
+    expect(mockCollections[RBAC_COLLECTION_NAMES.webexSpaceAgentRoutes].rows).toEqual([]);
+    expect(mockReloadWebexSuggestionRoute).toHaveBeenCalledWith(workspaceId, spaceId, "primary");
   });
 });

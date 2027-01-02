@@ -31,7 +31,7 @@ it('retains owning records when authorization cleanup has an uncertain outcome',
 
 });
 
-it('deletes scoped sharing data and agent checkpoints before deleting owners', async () => {
+it('deletes scoped sharing data, assistant confirmations, and checkpoints before deleting owners', async () => {
   await deleteConversationsPermanently([
     { _id: 'example-agent', participants: [{ type: 'agent', id: 'example' }] },
     { _id: 'example-chat' },
@@ -43,9 +43,11 @@ it('deletes scoped sharing data and agent checkpoints before deleting owners', a
   expect(mockDelete).toHaveBeenCalledWith('checkpoints_conversation', {
     thread_id: { $in: ['example-agent'] },
   });
-  expect(mockDelete).toHaveBeenLastCalledWith('conversations', {
-    _id: { $in: ['example-chat'] },
-  });
+  expect(mockDelete.mock.calls.slice(-3)).toEqual([
+    ['app_assistant_completions', { conversation_id: 'example-chat' }],
+    ['conversation_share_mutations', { _id: { $in: ['example-chat'] } }],
+    ['conversations', { _id: { $in: ['example-chat'] } }],
+  ]);
 });
 
 it('retains owning records if associated-data cleanup fails', async () => {

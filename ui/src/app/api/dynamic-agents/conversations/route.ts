@@ -55,7 +55,6 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   }
 
   const { session } = await getAuthFromBearerOrSession(request);
-  // assisted-by Codex Codex-sonnet-4-6
   await requireResourcePermission(
     session,
     { type: "audit_log", id: "dynamic_agent_conversations", action: "read" },

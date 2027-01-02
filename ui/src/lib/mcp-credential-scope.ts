@@ -1,15 +1,10 @@
 import type { MCPCredentialSource } from "@/types/dynamic-agent";
 
-// Provider-connection credential sources are always caller-scoped: each caller
-// resolves their OWN connection (by provider key, or by the connection id's
-// provider). The legacy "pinned" scope — a single admin connection reused for
-// every caller — was removed because it let one user act as another's identity
-// against the upstream MCP. The `connection_scope` field is still accepted on
-// the wire for backward-compatible parsing of old documents, but is ignored.
+// Resolve the caller’s own provider connection to prevent cross-user impersonation.
+// Ignore any `connection_scope` value in legacy documents.
 export type McpConnectionScope = "caller";
 
-// Always caller-scoped now (the "pinned"/all-callers scope was removed). The
-// source argument is accepted and ignored so existing call sites compile.
+// Keep the parameter for callers passing legacy documents.
 export function effectiveConnectionScope(source?: MCPCredentialSource): McpConnectionScope {
   void source;
   return "caller";

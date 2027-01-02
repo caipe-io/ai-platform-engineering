@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 

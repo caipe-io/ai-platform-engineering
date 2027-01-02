@@ -32,8 +32,8 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { portalContainer?: HTMLElement | null }
+>(({ className, children, portalContainer, ...props }, ref) => {
   const [contentEl, setContentEl] = React.useState<HTMLDivElement | null>(null);
 
   const setRefs = React.useCallback(
@@ -46,7 +46,7 @@ const DialogContent = React.forwardRef<
   );
 
   return (
-    <DialogPortal>
+    <DialogPortal container={portalContainer}>
       <DialogOverlay />
       <DialogPrimitive.Content
         ref={setRefs}

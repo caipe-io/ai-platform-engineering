@@ -116,7 +116,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     simulation: simulationScope ? simulationScope.openfgaUser : null,
   });
   const rating = searchParams.get('rating'); // 'positive' | 'negative' | null (all)
-  const source = searchParams.get('source'); // 'web' | 'slack' | null (all)
+  const source = searchParams.get('source'); // 'web' | 'slack' | 'webex' | null (all)
   const channel = searchParams.get('channel'); // comma-separated channel names | null (all)
   const userFilter = searchParams.get('user'); // comma-separated user emails | null (all)
   const teamFilter = searchParams.get('team'); // comma-separated team slugs | null (all)
@@ -142,8 +142,8 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   if (rating === 'positive' || rating === 'negative') {
     filter.rating = rating;
   }
-  if (source === 'web') {
-    filter.source = 'web';
+  if (source === 'web' || source === 'webex') {
+    filter.source = source;
   } else if (source === 'slack') {
     filter.source = 'slack';
     if (channel) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scan packaged/default skills under SKILLS_DIR with Cisco AI Defense skill-scanner (FR-023).
+# Scan packaged/default skills under SKILLS_DIR with Cisco AI Defense skill-scanner.
 # Usage:
 #   SKILLS_DIR=/path/to/skills ./scripts/scan-packaged-skills.sh
 #   ./scripts/scan-packaged-skills.sh /path/to/skills

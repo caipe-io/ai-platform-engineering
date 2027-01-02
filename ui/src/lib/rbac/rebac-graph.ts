@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import type { UniversalRebacResourceAction } from "@/types/rbac-universal";
 import { getRbacCollection,type RebacRelationshipDocument } from "./mongo-collections";
 import { readOpenFgaTuples,type OpenFgaTuple } from "./openfga";

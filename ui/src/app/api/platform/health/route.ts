@@ -576,7 +576,6 @@ function webIngestorReadiness(ragServerHealthy: boolean, redisHealthy: boolean):
 }
 
 async function buildDiagnosticProbes(): Promise<DiagnosticProbeResult[]> {
-  // assisted-by Codex Codex-sonnet-4-6
   // Admin diagnostics restore dependency probes without making the header UX noisy.
   const keycloakUrl = trimTrailingSlash(envValue("KEYCLOAK_URL") || "http://keycloak:7080");
   const keycloakRealm = envValue("KEYCLOAK_REALM") || "caipe";
@@ -957,7 +956,6 @@ async function probeAuditServiceCapability(auditBackend: string): Promise<Capabi
     };
   }
 
-  // assisted-by Codex Codex-sonnet-4-6
   // Audit health uses queue-worker state because a 200 response can still hide backpressure.
   const startedAt = Date.now();
   const controller = new AbortController();

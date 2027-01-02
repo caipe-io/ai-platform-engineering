@@ -294,25 +294,13 @@ describe("SkillsGallery — WORKFLOW_RUNNER_ENABLED=false (default)", () => {
     expect(urls).toEqual(["/api/skills?include_content=true"]);
   });
 
-  it("opens modal with Try Skill button when clicking a skill card", async () => {
+  it("offers Try Skill and Cancel without workflow actions when the runner is disabled", async () => {
     await renderGallery();
     const card = screen.getByText("Incident Correlation & Root Cause Analysis");
     await act(async () => { fireEvent.click(card); });
     expect(screen.getByRole("button", { name: /try skill/i })).toBeInTheDocument();
-  });
-
-  it("does NOT show Run Workflow or Run in Chat buttons in the modal", async () => {
-    await renderGallery();
-    const card = screen.getByText("Incident Correlation & Root Cause Analysis");
-    await act(async () => { fireEvent.click(card); });
     expect(screen.queryByRole("button", { name: /run workflow/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /run in chat/i })).not.toBeInTheDocument();
-  });
-
-  it("still renders Cancel button in the modal when the flag is off", async () => {
-    await renderGallery();
-    const card = screen.getByText("Incident Correlation & Root Cause Analysis");
-    await act(async () => { fireEvent.click(card); });
     expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
   });
 });
@@ -770,13 +758,6 @@ describe("SkillsGallery — Try Skill", () => {
   });
 
   it("Try Skill stays enabled without backend sync gating", async () => {
-    await renderGallery();
-    await act(async () => { fireEvent.click(screen.getByText("Chat Skill")); });
-    const tryBtn = screen.getByRole("button", { name: /try skill/i });
-    expect(tryBtn).not.toBeDisabled();
-  });
-
-  it("Try Skill is enabled when required parameters are valid", async () => {
     await renderGallery();
     await act(async () => { fireEvent.click(screen.getByText("Chat Skill")); });
     const tryBtn = screen.getByRole("button", { name: /try skill/i });

@@ -198,7 +198,7 @@ export const DELETE = withErrorHandler(async (
     // admins still bypass via `admin_ui#admin`.
     await requireTeamMembershipManagementPermission(session, user.email, team);
 
-    // FR-025 (service accounts): block deletion while the team still owns any
+    // Block deletion while the team still owns any
     // service account. Orphaning a service account would leave an
     // unmanageable bot identity (only owning-team members can manage it). The
     // team's members must revoke its service accounts first. OpenFGA is
@@ -274,10 +274,6 @@ export const DELETE = withErrorHandler(async (
 
     await teams.deleteOne({ _id: teamId });
 
-    // Phase 3 (spec 2026-05-24-derive-team-from-channel): the Keycloak
-    // per-team client scope no longer exists, so team deletion is a pure
-    // Mongo + OpenFGA operation. The feature was never released, so no
-    // realm has stale `team-<slug>` scopes to clean up.
     const slug = typeof team.slug === 'string' ? team.slug : '';
 
     console.log(`[Admin] Team deleted: ${team.name} (${params.id}, slug=${slug}) by ${user.email}`);

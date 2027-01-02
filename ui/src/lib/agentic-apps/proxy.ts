@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import { NextRequest } from "next/server";
 
 import {
@@ -12,7 +13,11 @@ import {
 import { deriveAgenticAppSubjectId } from "@/lib/agentic-apps/identity";
 import { externalMcpRoute } from "@/lib/agentic-apps/mcp-routing";
 import { resolveAgenticAppHttpPolicyAction } from "@/lib/agentic-apps/policy-routing";
-import { isHostControlledAgenticAppRequestHeader, RUNTIME_NEXT_URL_HEADER } from "@/lib/agentic-apps/request-headers";
+import {
+  ASSISTANT_TURN_ID_HEADER,
+  isHostControlledAgenticAppRequestHeader,
+  RUNTIME_NEXT_URL_HEADER,
+} from "@/lib/agentic-apps/request-headers";
 import {
   buildAgenticAppPublicPath,
   buildAgenticAppTargetUrl,
@@ -50,11 +55,22 @@ export type ProxyContext = {
   legacyMcpResource?: boolean;
 };
 
+// Created by the host's assistant handlers after their conversation and agent checks.
+type AssistantDispatch =
+  | { kind: "message-action"; actionId: string }
+  | { kind: "resume"; requestedTurnId: string };
+
+function comparableRuntimePath(path: string): string {
+  // Runtimes may treat case, repeated slashes, or a trailing slash as equivalent.
+  return posix.normalize(path.replaceAll("\\", "/")).replace(/\/$/, "").toLowerCase();
+}
+
 export async function proxyAgenticAppRequest(
   request: Request,
   context: ProxyContext,
   authenticatedUser?: Awaited<ReturnType<typeof getAuthenticatedUser>>,
   assistantClientContext?: AssistantClientContext,
+  assistantDispatch?: AssistantDispatch,
 ): Promise<Response> {
   if (!isAgenticAppsEnabled()) {
     return Response.json({ error: "app_not_found" }, { status: 404 });
@@ -71,7 +87,13 @@ export async function proxyAgenticAppRequest(
   if (nativeExtension && nativeExtension.auth.mode !== app.manifest.auth.mode) {
     return Response.json({ error: "native_extension_auth_mismatch" }, { status: 500 });
   }
-  const mcpRoute = externalMcpRoute(app.manifest, request.method, `/${path.join("/")}`);
+  const runtimePath = `/${path.join("/")}`;
+  const assistant = app.manifest.ui.assistant;
+  const messageActions = assistant?.hostOptions?.messageActions ?? [];
+  const comparablePath = comparableRuntimePath(runtimePath);
+  const reservedActionPath = messageActions.some((action) => comparableRuntimePath(action.path) === comparablePath);
+  // Reserved destinations always use the host's authentication and dispatch checks.
+  const mcpRoute = reservedActionPath ? null : externalMcpRoute(app.manifest, request.method, runtimePath);
   const explicitMcpCredential = request.headers.has("authorization") ||
     Boolean(app.manifest.api.mcp?.apiKeyHeader && request.headers.has(app.manifest.api.mcp.apiKeyHeader));
   if (!authenticatedUser && mcpRoute &&
@@ -112,7 +134,17 @@ export async function proxyAgenticAppRequest(
     return Response.json({ error: "stable_subject_required" }, { status: 401 });
   }
 
-  const runtimePath = `/${path.join("/")}`;
+  if (assistantDispatch?.kind === "message-action") {
+    const matchesDeclaration = messageActions.some(
+      (action) => action.id === assistantDispatch.actionId && action.path === runtimePath,
+    );
+    if (request.method !== "POST" || !authenticatedUser || !matchesDeclaration) {
+      return Response.json({ error: "assistant_action_requires_confirmation" }, { status: 403 });
+    }
+  } else if (reservedActionPath) {
+    return Response.json({ error: "assistant_action_requires_confirmation" }, { status: 403 });
+  }
+
   const policy = resolveAgenticAppHttpPolicyAction(
     app.manifest,
     request.method,
@@ -186,6 +218,11 @@ export async function proxyAgenticAppRequest(
     request, appId, bearerToken, authMode, subject,
     roles: deriveRoles(session, auth.user.role), decisionId, correlationId,
   });
+  if (assistantDispatch?.kind === "resume" && authenticatedUser &&
+      request.method === "POST" && assistant?.resumePath === runtimePath) {
+    // This is a proposed ID. The runtime must acknowledge the actual resumed turn.
+    forwardHeaders.set(ASSISTANT_TURN_ID_HEADER, assistantDispatch.requestedTurnId);
+  }
   if (mcpRoute && context.legacyMcpResource && app.manifest.api.mcp) {
     forwardHeaders.set("x-caipe-mcp-resource-path", app.manifest.api.mcp.path);
   }

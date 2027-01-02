@@ -1,9 +1,6 @@
 "use client";
 
 /**
- * Per-source card for the Ingestion Sources tab
- * (spec 2026-07-21-rag-source-config-db).
- *
  * Badge markup mirrors `DynamicAgentsTab.tsx`'s config-driven Badge and
  * `getVisibilityIcon`/`getVisibilityColor` so operators have one visual
  * language for "loaded from config" and "team vs global" across dynamic

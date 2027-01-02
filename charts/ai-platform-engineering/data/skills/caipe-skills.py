@@ -76,7 +76,6 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-# assisted-by Codex Codex-sonnet-4-6
 DEFAULT_BASE_URL = "{{BASE_URL}}"
 """install.sh installer rewrites this to the deployment's public origin
 (e.g. ``https://caipe.example.com``). When unrewritten (raw repo file

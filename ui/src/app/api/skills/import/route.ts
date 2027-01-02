@@ -43,8 +43,6 @@ import { NextRequest } from "next/server";
  *       dropped_from: string,              //   prefix whose copy was discarded
  *     }>,
  *   }
- *
- * Per FR-016, FR-017, FR-018.
  */
 
 const MAX_PATHS = 5;
@@ -62,7 +60,7 @@ interface ImportResult {
 }
 
 function normalizeImportPaths(body: Record<string, unknown>): string[] {
-  // Accept legacy single-`path` shape transparently (FR-016).
+  // Accept legacy single-`path` shape transparently.
   const rawPaths: unknown[] = Array.isArray(body.paths)
     ? body.paths
     : typeof body.path === "string"
@@ -107,7 +105,7 @@ function normalizeImportPaths(body: Record<string, unknown>): string[] {
  * Merge a per-prefix file map into the cumulative result with first-wins
  * conflict resolution. The same relative filename appearing under two
  * different prefixes lands in `conflicts[]` so the caller can surface a
- * non-blocking toast (FR-018).
+ * non-blocking toast.
  */
 function mergeIntoResult(
   result: ImportResult,

@@ -8,17 +8,19 @@ const mockCreateIndex = jest.fn<Promise<string>, [string, IndexKeys, IndexOption
 const mockConnect = jest.fn();
 const mockAggregate = jest.fn();
 const mockDeleteMany = jest.fn();
+const mockDropIndex = jest.fn();
 
 jest.mock('mongodb', () => ({
   MongoClient: jest.fn().mockImplementation(() => ({
     connect: mockConnect,
+    close: jest.fn(),
     db: () => ({
       collection: (name: string) => ({
         createIndexes: (indexes: IndexSpec[]) => mockCreateIndexes(name, indexes),
         createIndex: (keys: IndexKeys, options: IndexOptions) => mockCreateIndex(name, keys, options),
         aggregate: (...args: unknown[]) => mockAggregate(name, ...args),
         deleteMany: (...args: unknown[]) => mockDeleteMany(name, ...args),
-        dropIndex: async () => undefined,
+        dropIndex: (index: string) => mockDropIndex(name, index),
       }),
     }),
   })),
@@ -39,6 +41,7 @@ beforeEach(() => {
   mockCreateIndex.mockReset().mockResolvedValue('existing');
   mockAggregate.mockReset().mockReturnValue({ toArray: async () => [] });
   mockDeleteMany.mockReset().mockResolvedValue({ deletedCount: 0 });
+  mockDropIndex.mockReset().mockResolvedValue(undefined);
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -77,13 +80,35 @@ it('batches every definition by collection and bounds concurrent DDL', async () 
   expect(overlappingBuilds).toBe(0);
   expect(peakCollections).toBeGreaterThan(1);
   expect(peakCollections).toBeLessThanOrEqual(8);
-  expect(mockCreateIndexes).toHaveBeenCalledTimes(35);
-  expect(mockCreateIndexes.mock.calls.reduce((count, [, indexes]) => count + indexes.length, 0)).toBe(120);
+  const builtCollections = mockCreateIndexes.mock.calls.map(([collection]) => collection);
+  expect(builtCollections).toHaveLength(new Set(builtCollections).size);
   expect(mockCreateIndex).not.toHaveBeenCalled();
   expect(console.error).not.toHaveBeenCalled();
   await api.connectToDatabase();
   expect(mockConnect).toHaveBeenCalledTimes(1);
-  expect(mockCreateIndexes).toHaveBeenCalledTimes(35);
+  expect(mockCreateIndexes).toHaveBeenCalledTimes(builtCollections.length);
+});
+
+it.each([true, false])('installs the review TTL in one startup with legacy index present=%s', async hasLegacyIndex => {
+  let legacyIndex = hasLegacyIndex;
+  mockDropIndex.mockImplementation(async (collection, index) => {
+    if (collection !== 'platform_changes' || index !== 'expires_at_1') return;
+    if (!legacyIndex) throw { code: 27 };
+    legacyIndex = false;
+  });
+  mockCreateIndexes.mockImplementation(async collection => {
+    if (collection === 'platform_changes' && legacyIndex) throw { code: 85 };
+    return ['created'];
+  });
+  await warmup();
+  expect(mockCreateIndex).not.toHaveBeenCalled();
+  expect(mockCreateIndexes).toHaveBeenCalledWith('platform_changes', [
+    expect.objectContaining({
+      name: 'unapplied_review_expiry',
+      partialFilterExpression: { status: { $in: ['pending', 'cancelled', 'expired'] } },
+    }),
+  ]);
+  expect(legacyIndex).toBe(false);
 });
 
 it('preserves unique, TTL and compound-key options in batches', async () => {
@@ -101,9 +126,24 @@ it('preserves unique, TTL and compound-key options in batches', async () => {
   expect(mockCreateIndexes).toHaveBeenCalledWith('auth_sessions', [
     { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
   ]);
+  expect(mockCreateIndexes).toHaveBeenCalledWith('platform_helper_turn_tickets', [
+    { key: { expires_at: 1 }, expireAfterSeconds: 0 },
+    { key: { subject: 1, conversation_id: 1 } },
+  ]);
+  expect(mockCreateIndexes).toHaveBeenCalledWith('platform_mcp_bot_chat_tickets', [
+    { key: { expires_at: 1 }, expireAfterSeconds: 0 },
+  ]);
+  expect(mockCreateIndexes).toHaveBeenCalledWith('platform_helper_history', [
+    { key: { subject: 1, conversation_id: 1, created_at: 1, _id: 1 } },
+    { key: { subject: 1, lifecycle_managed: 1, conversation_id: 1 } },
+    { key: { lifecycle_managed: 1, updated_at: 1 } },
+  ]);
   expect(mockCreateIndexes).toHaveBeenCalledWith('publication_requests', expect.arrayContaining([
     { key: { status: 1, created_at: -1 } },
   ]));
+  expect(mockCreateIndexes).toHaveBeenCalledWith('app_assistant_completions', [
+    { key: { conversation_id: 1, message_id: 1 } },
+  ]);
   expect(mockCreateIndexes).toHaveBeenCalledWith('feedback', expect.arrayContaining([
     { key: { user_email: 1, created_at: -1 } },
     { key: { conversation_id: 1, created_at: -1 } },
@@ -239,6 +279,52 @@ describe('individual recovery after a rejected batch', () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
+  it('keeps the newest turn in each duplicate compound-key group before retrying', async () => {
+    let attempts = 0;
+    mockCreateIndex.mockImplementation(async (name, keys) => {
+      if (name === 'turns' && 'turn_id' in keys && ++attempts === 1) throw { code: 11000 };
+      return 'created';
+    });
+    const groups = ['first', 'second'].map(id => ({
+      _id: { conversation_id: 'example', client_type: 'web', turn_id: id },
+      keepId: id,
+      count: 2,
+    }));
+    mockAggregate.mockReturnValue({ toArray: async () => groups });
+    mockDeleteMany.mockResolvedValue({ deletedCount: 1 });
+
+    await warmup();
+
+    expect(attempts).toBe(2);
+    expect(mockAggregate).toHaveBeenCalledWith('turns', [
+      { $sort: { _id: -1 } },
+      { $group: {
+        _id: { conversation_id: '$conversation_id', client_type: '$client_type', turn_id: '$turn_id' },
+        keepId: { $first: '$_id' },
+        count: { $sum: 1 },
+      } },
+      { $match: { count: { $gt: 1 } } },
+    ]);
+    expect(mockDeleteMany).toHaveBeenCalledTimes(groups.length);
+    for (const group of groups) {
+      expect(mockDeleteMany).toHaveBeenCalledWith('turns', { ...group._id, _id: { $ne: group.keepId } });
+    }
+  });
+
+  it('only retries unique indexes on duplicate errors and leaves an empty result untouched', async () => {
+    mockCreateIndex.mockImplementation(async name => {
+      if (name === 'users') throw { code: 11000 };
+      return 'created';
+    });
+
+    await warmup();
+
+    expect(mockCreateIndex.mock.calls.filter(([name, keys]) => isUserEmailIndex(name, keys))).toHaveLength(2);
+    expect(mockAggregate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteMany).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('duplicate-key recovery'), { code: 11000 });
+  });
+
   it.each([85, 86])('preserves handling of existing index conflicts (%s)', async code => {
     let attempts = 0;
     mockCreateIndex.mockImplementation(async (name, keys) => {
@@ -276,4 +362,23 @@ describe('individual recovery after a rejected batch', () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('users'), cleanupError);
   });
 
+});
+
+
+it('enforces uniqueness only on new keyed saves without deleting chat history on index failure', async () => {
+  mockCreateIndexes.mockImplementation(async name => {
+    if (name === 'messages') throw { code: 11000 };
+    return ['created'];
+  });
+  mockCreateIndex.mockImplementation(async (name, keys) => {
+    if (name === 'messages' && keys.message_id) throw { code: 11000 };
+    return 'created';
+  });
+  const api = await import('../mongodb');
+  await expect(api.connectToDatabase()).rejects.toMatchObject({ code: 11000 });
+  expect(mockCreateIndex).toHaveBeenCalledWith('messages', { conversation_id: 1, message_id: 1 }, {
+    name: 'unique_client_save', unique: true, partialFilterExpression: { client_save: true },
+  });
+  expect(mockDeleteMany).not.toHaveBeenCalled();
+  expect(mockAggregate).not.toHaveBeenCalled();
 });

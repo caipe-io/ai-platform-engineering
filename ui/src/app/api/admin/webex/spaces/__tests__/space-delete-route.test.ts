@@ -12,6 +12,7 @@ const mockDeleteWebexSpaceAgentRoutes = jest.fn();
 const mockDeleteWebexSpaceGrants = jest.fn();
 const mockGetRbacCollection = jest.fn();
 const mockRequireAvailableWebexBotPolicy = jest.fn();
+const mockReloadWebexSuggestionRoute = jest.fn();
 
 jest.mock("@/lib/rbac/openfga", () => ({
   readOpenFgaTuples: (...args: unknown[]) => mockReadOpenFgaTuples(...args),
@@ -35,6 +36,9 @@ jest.mock("@/lib/webex-bot-policy", () => ({
   requireAvailableWebexBotPolicy: (...args: unknown[]) =>
     mockRequireAvailableWebexBotPolicy(...args),
 }));
+jest.mock("@/lib/webex-suggestion-route.server", () => ({
+  reloadWebexSuggestionRoute: (...args: unknown[]) => mockReloadWebexSuggestionRoute(...args),
+}));
 
 jest.mock("../_lib", () => ({
   withWebexSpaceRebacManageAuth: (
@@ -43,7 +47,7 @@ jest.mock("../_lib", () => ({
   ) => handler(),
 }));
 
-const WORKSPACE_ID = "Cisco";
+const WORKSPACE_ID = "example";
 const SPACE_ID = "space-123";
 const SPACE_REF = `webex_space:${WORKSPACE_ID}--${SPACE_ID}`;
 const INSTALLATION_REF = `webex_bot_installation:primary--${WORKSPACE_ID}--${SPACE_ID}`;
@@ -131,6 +135,7 @@ describe("DELETE /api/admin/webex/spaces/[workspaceId]/[spaceId]", () => {
     expect(deleteMany).not.toHaveBeenCalled();
     expect(mockDeleteWebexSpaceAgentRoutes).not.toHaveBeenCalled();
     expect(mockDeleteWebexSpaceGrants).not.toHaveBeenCalled();
+    expect(mockReloadWebexSuggestionRoute).not.toHaveBeenCalled();
   });
 
   it("purges Webex metadata after successful tuple deletion", async () => {
@@ -146,6 +151,7 @@ describe("DELETE /api/admin/webex/spaces/[workspaceId]/[spaceId]", () => {
 
     expect(response.status).toBe(200);
     expect(mockDeleteWebexSpaceAgentRoutes).toHaveBeenCalledWith(WORKSPACE_ID, SPACE_ID, "primary");
+    expect(mockReloadWebexSuggestionRoute).toHaveBeenCalledWith(WORKSPACE_ID, SPACE_ID, "primary");
     expect(mockDeleteWebexSpaceGrants).toHaveBeenCalledWith(WORKSPACE_ID, SPACE_ID);
     expect(deleteMany).toHaveBeenCalledWith({
       webex_workspace_id: WORKSPACE_ID,

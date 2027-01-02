@@ -2,7 +2,6 @@
  * Probe MCP endpoint URLs before saving a server.
  */
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import {
 ApiError,

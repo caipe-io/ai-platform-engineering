@@ -11,8 +11,12 @@ import { AppearanceSettings } from "@/components/settings/sections/AppearanceSet
 import { ChatSettings } from "@/components/settings/sections/ChatSettings";
 import { DeveloperSettings } from "@/components/settings/sections/DeveloperSettings";
 import { NotificationsSettings } from "@/components/settings/sections/NotificationsSettings";
+import { PlatformConnectionSettings } from "@/components/settings/sections/PlatformConnectionSettings";
 
-function SettingsContent({ route }: { route: SettingsRouteDefinition }): React.ReactElement {
+function SettingsContent({ route, connectEndpoint }: {
+  route: SettingsRouteDefinition;
+  connectEndpoint: string | null;
+}): React.ReactElement {
   switch (route.id) {
     case "appearance":
       return <AppearanceSettings />;
@@ -20,6 +24,8 @@ function SettingsContent({ route }: { route: SettingsRouteDefinition }): React.R
       return <ChatSettings />;
     case "notifications":
       return <NotificationsSettings />;
+    case "connect":
+      return <PlatformConnectionSettings endpoint={connectEndpoint} />;
     case "access":
       return (
         <div className="space-y-10">
@@ -42,8 +48,10 @@ function SettingsContent({ route }: { route: SettingsRouteDefinition }): React.R
 
 export function SettingsWorkspace({
   activeRouteId,
+  connectEndpoint = null,
 }: {
   activeRouteId: SettingsRouteId;
+  connectEndpoint?: string | null;
 }): React.ReactElement {
   const requestedRoute = findSettingsRouteById(activeRouteId);
   const defaultRoute = findSettingsRouteById(DEFAULT_SETTINGS_ROUTE_ID)!;
@@ -54,7 +62,7 @@ export function SettingsWorkspace({
       aria-label={`${matchedRoute.label} settings`}
       className="min-w-0 max-w-4xl"
     >
-      <SettingsContent route={matchedRoute} />
+      <SettingsContent route={matchedRoute} connectEndpoint={connectEndpoint} />
     </section>
   );
 }

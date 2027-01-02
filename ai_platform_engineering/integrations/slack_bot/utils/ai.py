@@ -31,6 +31,7 @@ from .agui_events import (
   strip_confidence_markers as _strip_confidence_markers,
 )
 from .hitl_handler import format_hitl_form_blocks, parse_agui_interrupt
+from .prompt_proposal import PRIVATE_PROMPT_TOOLS, PromptProposalReply
 
 APP_NAME = os.environ.get("SLACK_INTEGRATION_APP_NAME", os.environ.get("APP_NAME", "CAIPE"))
 
@@ -211,6 +212,7 @@ def stream_response(
   client_context=None,
   files=None,
   reasoning_effort=None,
+  resume_bearer=None,
 ):
   """
   Stream an AG-UI response to Slack.
@@ -261,6 +263,7 @@ def stream_response(
   response_ts = None  # progress message ts for non-streaming fallback
 
   # Tool tracking for progress display (bot-user fallback)
+  proposal = PromptProposalReply(direct=channel_id.startswith("D"))
   current_tool = None
   active_tools = {}  # tool_call_id -> tool_name
 
@@ -505,6 +508,7 @@ def stream_response(
       form_data=resume_form_data or "",
       trace_id=resume_trace_id,
       client_context=client_context,
+      **({"bearer_token": resume_bearer} if resume_bearer else {}),
     )
   else:
     effective_message = message_text
@@ -523,6 +527,16 @@ def stream_response(
       if thread_deleted:
         logger.info(f"[{thread_ts}] Thread deleted — stopping stream processing")
         break
+
+      if event.native_transport:
+        if update.kind is AguiEventKind.TOOL_CALL_START:
+          proposal.begin(update.tool_call_name, update.tool_call_id)
+        elif update.kind is AguiEventKind.TOOL_CALL_RESULT:
+          proposal.receive_result(update.tool_call_id, update.raw.tool_result)
+      if proposal.replaces_reply:
+        if update.kind in {AguiEventKind.RUN_FINISHED, AguiEventKind.RUN_ERROR}:
+          break
+        continue
 
       # Reset keepalive timer on every event (overthink mode only).
       _schedule_keepalive()
@@ -614,7 +628,7 @@ def stream_response(
         # Consume pending thinking text — logged but not sent to Slack plan card
         if pending_thinking:
           thinking_text = "".join(pending_thinking).strip()
-          if thinking_text:
+          if thinking_text and tool_name not in PRIVATE_PROMPT_TOOLS:
             logger.debug(f"[{thread_ts}] Thinking before {tool_name}: {thinking_text[:300]}")
           pending_thinking.clear()
 
@@ -625,7 +639,11 @@ def stream_response(
       # --- TOOL_CALL_ARGS ---
       elif update.kind is AguiEventKind.TOOL_CALL_ARGS:
         # Accumulate tool arguments; extract thought/reason for display
-        if update.tool_call_id and update.delta:
+        if (
+          update.tool_call_id
+          and update.delta
+          and active_tools.get(update.tool_call_id) not in PRIVATE_PROMPT_TOOLS
+        ):
           tool_args_buffer[update.tool_call_id] = tool_args_buffer.get(update.tool_call_id, "") + update.delta
 
           # Extract thought from partial args and set status immediately,
@@ -753,6 +771,12 @@ def stream_response(
 
       # --- RUN_ERROR ---
       elif update.kind is AguiEventKind.RUN_ERROR:
+        if is_resume and update.raw.code == "platform_review_already_resumed":
+          _cancel_pending_status()
+          _set_typing_status("")
+          if response_ts:
+            slack_client.chat_delete(channel=channel_id, ts=response_ts)
+          return []
         error_msg = update.message or "Unknown agent error"
         logger.error(f"[{thread_ts}] RUN_ERROR: {error_msg} conv={conversation_id} agent={agent_id}")
 
@@ -771,7 +795,7 @@ def stream_response(
           # Fall through to finalization
           break
 
-        # No content — return retry marker
+        # Deliver a stream failure once, reusing the active Slack message if available.
         if stream_ts:
           try:
             error_blocks = slack_formatter.format_error_message(error_msg)
@@ -794,6 +818,9 @@ def stream_response(
             slack_client.chat_delete(channel=channel_id, ts=response_ts)
           except Exception as e:
             logger.debug(f"[{thread_ts}] Failed to delete message {response_ts}: {e}")
+        if is_resume:
+          if not stream_ts and not thread_deleted:
+            slack_client.chat_postMessage(channel=channel_id, thread_ts=thread_ts, text=error_msg)
         return {"retry_needed": True, "error": error_msg}
 
       # --- RAW / unknown ---
@@ -808,7 +835,18 @@ def stream_response(
     # last text segment — still sitting in pending_thinking — is the real
     # answer.  Use it when available; fall back to accumulated_text only
     # when there was no tool-interleaved thinking.
-    if pending_thinking:
+    proposal_blocks = proposal.review.slack_blocks(
+      conversation_id=conversation_id, thread_ts=thread_ts, reviewer_id=user_id,
+    ) if proposal.review is not None else None
+    proposal_text = proposal.message() if proposal_blocks is None else None
+    if proposal_blocks is not None:
+      pending_thinking.clear()
+    elif proposal_text:
+      pending_thinking[:] = [proposal_text]
+      needs_separator = True
+    if proposal_blocks is not None:
+      final_text = "A change is ready to review in this thread."
+    elif pending_thinking:
       final_text = "".join(pending_thinking).strip()
     else:
       final_text = "".join(accumulated_text).strip()
@@ -865,7 +903,7 @@ def stream_response(
 
       # Build stop call
       stop_chunks = []
-      if not streamed_any_text and final_text:
+      if not streamed_any_text and final_text and proposal_blocks is None:
         stop_chunks.append({"type": "markdown_text", "text": _strip_confidence_markers(final_text)})
 
       stop_blocks = _build_stream_final_blocks(
@@ -877,6 +915,8 @@ def stream_response(
         escalation_config=escalation_config,
         agent_id=agent_id,
       )
+      if proposal_blocks is not None:
+        stop_blocks[:0] = proposal_blocks
       logger.debug(f"[{thread_ts}] SLACK stopStream: chunks={len(stop_chunks)}, blocks={len(stop_blocks)}")
       try:
         slack_client.chat_stopStream(
@@ -900,6 +940,7 @@ def stream_response(
             additional_footer=additional_footer,
             escalation_config=escalation_config,
             agent_id=agent_id,
+            content_blocks=proposal_blocks,
           )
         raise
 
@@ -918,6 +959,7 @@ def stream_response(
         additional_footer=additional_footer,
         escalation_config=escalation_config,
         agent_id=agent_id,
+        content_blocks=proposal_blocks,
       )
     else:
       if thread_deleted:
@@ -940,6 +982,7 @@ def stream_response(
         additional_footer=additional_footer,
         escalation_config=escalation_config,
         agent_id=agent_id,
+        content_blocks=proposal_blocks,
       )
 
   except Exception as e:
@@ -995,7 +1038,7 @@ def stream_response(
         )
       except Exception as slack_err:
         logger.warning(f"[{thread_ts}] Failed to post error to Slack: {slack_err}")
-    return error_blocks
+    return {"retry_needed": True, "error": str(e)} if is_resume else error_blocks
 
 
 def invoke_response(
@@ -1089,15 +1132,16 @@ def _post_final_response(
   additional_footer=None,
   escalation_config=None,
   agent_id=None,
+  content_blocks=None,
 ):
   """Post final response as a regular message (fallback for bot messages)."""
   final_text = _strip_confidence_markers(final_text)
   if not final_text:
     logger.warning(f"[{thread_ts}] _post_final_response: empty text after stripping — suppressing post")
     return []
-  text_chunks = slack_formatter.split_text_into_blocks(final_text)
-
-  content_blocks = [{"type": "markdown", "text": chunk} for chunk in text_chunks]
+  if content_blocks is None:
+    text_chunks = slack_formatter.split_text_into_blocks(final_text)
+    content_blocks = [{"type": "markdown", "text": chunk} for chunk in text_chunks]
 
   footer_blocks = _build_stream_final_blocks(
     channel_id,

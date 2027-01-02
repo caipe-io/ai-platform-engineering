@@ -29,7 +29,6 @@ _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 _MAX_FETCH_REDIRECTS = 10
 
 
-# assisted-by claude code claude-sonnet-4-6
 def _is_publicly_routable_ip(ip_address: str) -> bool:
     addr = ipaddress.ip_address(ip_address)
     return addr.is_global and not (
@@ -196,6 +195,12 @@ def get_builtin_tool_definitions() -> list[BuiltinToolDefinition]:
             description="Returns this agent's identity and configuration — the agent MUST use this to know who it is",
             enabled_by_default=True,
             config_fields=[],
+        ),
+        BuiltinToolDefinition(
+            id="platform_management",
+            name="Platform management",
+            description="Propose changes to this agent in supported chats for the authorized user to review.",
+            enabled_by_default=False,
         ),
     ]
 

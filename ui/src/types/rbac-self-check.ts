@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 export interface RbacSelfCheckTuple {
   user: string;
   relation: string;

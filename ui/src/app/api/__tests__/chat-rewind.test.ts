@@ -160,6 +160,7 @@ describe("POST /api/chat/conversations/[id]/rewind", () => {
     const turns = collection();
     const feedback = collection();
     const bookmarks = collection();
+    const assistantCompletions = collection();
     mockGetCollection.mockImplementation((name: string) => {
       const collections = {
         conversations,
@@ -167,6 +168,7 @@ describe("POST /api/chat/conversations/[id]/rewind", () => {
         turns,
         feedback,
         conversation_bookmarks: bookmarks,
+        app_assistant_completions: assistantCompletions,
       };
       return Promise.resolve(collections[name as keyof typeof collections]);
     });
@@ -213,6 +215,10 @@ describe("POST /api/chat/conversations/[id]/rewind", () => {
       conversation_id: conversationId,
       client_type: "ui",
       turn_id: { $in: ["turn-2"] },
+    });
+    expect(assistantCompletions.deleteMany).toHaveBeenCalledWith({
+      conversation_id: conversationId,
+      message_id: { $in: ["user-2", "assistant-2"] },
     });
     expect(feedback.deleteMany).toHaveBeenCalledWith({
       conversation_id: conversationId,

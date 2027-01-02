@@ -45,7 +45,6 @@ class NoopAuditReader implements AuditReader {
   readonly backendName: string;
 
   constructor(backendName: string) {
-    // assisted-by Codex Codex-sonnet-4-6
     this.backendName = backendName;
   }
 

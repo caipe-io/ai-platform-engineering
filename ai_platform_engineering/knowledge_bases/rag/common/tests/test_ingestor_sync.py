@@ -6,6 +6,7 @@ as the reload interval fallback instead of DEFAULT_RELOAD_INTERVAL, causing a ti
 when datasources were older than CHECK_INTERVAL but younger than DEFAULT_RELOAD_INTERVAL.
 """
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -45,6 +46,23 @@ def _mock_client(datasources: list[DataSourceInfo]) -> AsyncMock:
   client.ingestor_id = "webloader:default"
   client.list_datasources = AsyncMock(return_value=datasources)
   return client
+
+
+@pytest.mark.asyncio
+async def test_paused_startup_stays_idle_without_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setenv("RAG_WRITES_PAUSED", "true")
+  builder = _make_builder()
+  builder._name = builder._type = builder._description = "example"
+  builder._metadata = {}
+  builder._sync_function = AsyncMock()
+  with patch("common.ingestor.Client") as client:
+    worker = asyncio.create_task(builder._run_ingestor())
+    await asyncio.sleep(0)
+    assert not worker.done()
+    client.assert_not_called()
+    worker.cancel()
+    with pytest.raises(asyncio.CancelledError):
+      await worker
 
 
 class TestCalculateNextSyncTime:

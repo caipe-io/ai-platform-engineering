@@ -1,7 +1,4 @@
 /**
- * Recognized-ingestor-service-account bypass for RAG ingestion sources
- * (spec 2026-07-21-rag-source-config-db).
- *
  * First-party ingestor pods (Slack, Confluence, Jira, web, Webex) call
  * `GET /api/rag/sources` and `PATCH /api/rag/sources/[sourceId]/status` as
  * Keycloak service accounts, scoped by `source_type` rather than by

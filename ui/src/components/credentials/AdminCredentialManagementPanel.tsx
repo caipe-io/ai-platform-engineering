@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
 import { usePathname,useRouter,useSearchParams } from "next/navigation";
 import React from "react";
 

@@ -26,7 +26,6 @@ set -eu
 # Disable brace expansion — bash 3.2 (macOS /bin/sh) mis-expands `{a,b}`
 # inside `$(cat <<EOF)` even when the whole expression is quoted, which
 # splits our JSON payloads across args. No-op under dash/ash/POSIX sh.
-# assisted-by claude code claude-opus-4-7
 #
 # NB: busybox `sh` (alpine/curl) treats `set +B` as a parse-time error
 # and aborts with exit 2 *before* the `2>/dev/null || true` guard runs.
@@ -38,7 +37,7 @@ KC_URL="${KC_URL:-http://localhost:7080}"
 BOT_OBO_AUDIENCE_CLIENT_ID="${CAIPE_PLATFORM_AUDIENCE:-caipe-platform}"
 
 # -------------------------------------------------------------------
-# Persona seeding (spec 102 T019).
+# Persona seeding.
 #
 # Demo persona seeding has been removed from this script — pre-seeding
 # identity rows with hardcoded passwords is not appropriate for a script
@@ -148,7 +147,6 @@ seed_personas_main() {
   # pre-seeding identity rows in Keycloak: the upstream IdP (or JIT user
   # creation) is the source of truth, and tests/CI provision their own
   # ephemeral users via the Admin API.
-  # assisted-by Claude:claude-opus-4-7
   echo "[init-idp] [spec-102]   no demo personas seeded by this script (identity is upstream-IdP / JIT)."
 
   echo "[init-idp] [spec-102] persona seeding done. Verify with:"
@@ -162,7 +160,7 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Spec 104: Team-scoped ReBAC seed
+# Team-scoped ReBAC seed
 #
 # Keycloak is identity-only for CAIPE authorization. Bootstrap admins are
 # handled by BOOTSTRAP_ADMIN_EMAILS in the application until durable
@@ -174,7 +172,7 @@ seed_spec104_main() {
 
 seed_spec104_main || echo "[init-idp] [spec-104] seed had errors (see above)"
 
-# Spec 103 + RBAC migration: realm-management role pinning for
+# Realm-management role pinning for
 # service-account-caipe-platform is a hard requirement for the slack-bot JIT
 # user path and for the BFF's Keycloak RBAC reconciliation migration. Run it
 # BEFORE the early-exit below so dev/CI stacks that don't wire IDP_ISSUER still
@@ -182,7 +180,7 @@ seed_spec104_main || echo "[init-idp] [spec-104] seed had errors (see above)"
 _ensure_caipe_platform_user_roles() {
   local desired_roles="view-realm manage-realm view-users query-users manage-users query-clients view-clients manage-clients view-authorization manage-authorization impersonation"
   echo "[init-idp] Ensuring caipe-platform service account has realm-management roles: ${desired_roles} ..."
-  # Spec 103: AUTH may not be set yet when this helper runs from the
+  # AUTH may not be set yet when this helper runs from the
   # pre-IdP path (we run it right after persona seeding so dev stacks without
   # IDP_ISSUER still get role-pinned). Acquire a master-realm admin token
   # locally if AUTH is empty. This mirrors the token-acquisition pattern used
@@ -395,7 +393,6 @@ _reconcile_caipe_ui_client_secret
 # When KEYCLOAK_PLATFORM_CLIENT_SECRET is empty we leave the
 # Keycloak-managed value alone (default for dev installs).
 #
-# assisted-by Claude:claude-opus-4-7
 # -------------------------------------------------------------------
 _reconcile_caipe_platform_client_secret() {
   local PLATFORM_CLIENT_SECRET="${KEYCLOAK_PLATFORM_CLIENT_SECRET:-}"
@@ -490,7 +487,6 @@ _reconcile_caipe_platform_client_secret
 # (e.g. forge-cli) and tune callbacks/session length. Defaults mirror
 # the caipe-cli definition in realm-config.json.
 #
-# assisted-by Claude:claude-opus-4-8
 # -------------------------------------------------------------------
 _reconcile_cli_client() {
   local CLI_CLIENT_ID="${KEYCLOAK_CLI_CLIENT_ID:-caipe-cli}"
@@ -722,7 +718,6 @@ fi
 #   - the network is unreachable (curl error)
 # Only an HTTP 200 with a real access_token is treated as a failure.
 #
-# assisted-by Claude:claude-opus-4-7
 # -------------------------------------------------------------------
 _assert_dev_placeholders_rejected() {
   if [ "${KEYCLOAK_STRICT_CLIENT_SECRETS:-false}" != "true" ]; then
@@ -1282,8 +1277,6 @@ ENDJSON
 # FORCE would re-run mappers on every login and rebuild the user's
 # attributes from the IdP claims, wiping any sidecar attributes set by
 # other surfaces (Slack, future Teams/Webex bots, manual Admin patches).
-# Spec 103 R-12: see docs/docs/specs/103-slack-jit-user-creation/plan.md
-# for the full discussion of FORCE vs IMPORT vs selective-FORCE trade-offs.
 #
 # If you need live propagation of a specific IdP claim (e.g. group changes),
 # add a per-mapper syncMode=FORCE override on JUST that mapper — never
@@ -1746,15 +1739,11 @@ else
   update_browser_execution_requirement "${FORMS_ID}" "${FORMS_PROVIDER_ID}" "ALTERNATIVE" "forms"
 fi
 
-# Spec 103: caipe-platform realm-management role pinning was already invoked
-# above (right after persona seeding) so it runs even on stacks without an
-# external IdP. Re-running here is idempotent and harmless when this branch
-# is reached (i.e. when IDP_ISSUER was set), and it serves as a final audit
-# pass after the IdP setup is complete.
+# Recheck role grants after IdP setup. This operation is idempotent.
 _ensure_caipe_platform_user_roles
 
 # -------------------------------------------------------------------
-# Spec 104: register `agentgateway` as a known audience in the realm.
+# Register `agentgateway` as a known audience in the realm.
 #
 # Bot OBO exchanges now target the CAIPE UI BFF audience (`caipe-platform`
 # by default), but AgentGateway still accepts `agentgateway` for direct
@@ -1785,7 +1774,7 @@ else
 fi
 
 # -------------------------------------------------------------------
-# Spec 104: allow caipe-slack-bot to perform token-exchange whose
+# Allow caipe-slack-bot to perform token-exchange whose
 # *target audience* is the CAIPE UI BFF resource server (`caipe-platform`
 # by default). Keycloak gates token-exchange
 # per target client via a scope-permission on the realm-management
@@ -1829,7 +1818,7 @@ else
 fi
 
 # -------------------------------------------------------------------
-# Spec 104: bind built-in client scopes (`roles`, `profile`, `email`,
+# Bind built-in client scopes (`roles`, `profile`, `email`,
 # `web-origins`) as DEFAULT scopes on the `agentgateway` client.
 #
 # Why: Keycloak's RFC 8693 token exchange (with `requested_subject`)
@@ -1873,7 +1862,7 @@ else
 fi
 
 # -------------------------------------------------------------------
-# Spec 104: ensure the `roles` client scope's `realm-roles` mapper
+# Ensure the `roles` client scope's `realm-roles` mapper
 # writes to the standard nested OIDC claim `realm_access.roles`,
 # NOT a flat top-level `roles` claim.
 #
@@ -1883,7 +1872,6 @@ fi
 # don't implement. Keycloak's default is `realm_access.roles` (which
 # AGW handles correctly); some bootstrap scripts in this repo's
 # history flipped it to flat `roles`. We force the standard form here.
-# assisted-by claude composer-2-fast
 # -------------------------------------------------------------------
 echo "[init-idp] Ensuring 'roles' client scope writes nested 'realm_access.roles' (gateway RBAC compatibility) ..."
 ROLES_SCOPE_ID=$(curl -sf -H "${AUTH}" "${KC_URL}/admin/realms/${REALM}/client-scopes" 2>/dev/null \
@@ -1907,7 +1895,7 @@ for m in json.load(sys.stdin):
       || echo "[init-idp]   WARNING: failed to update realm-roles mapper."
   fi
 
-  # Spec 104: ensure the standard `client roles` mapper exists in the
+  # Ensure the standard `client roles` mapper exists in the
   # `roles` scope, writing the OIDC-standard nested claim
   # `resource_access.${client_id}.roles`. Without this, Keycloak's own
   # realm-management API refuses tokens issued to service accounts
@@ -1936,7 +1924,6 @@ fi
 # 'caipe-ui' as an audience. The bot talks to caipe-ui with a Bearer
 # token; caipe-ui validates audience==OIDC_CLIENT_ID (which is caipe-ui).
 # Without this mapper the default audience is caipe-platform only.
-# assisted-by claude code claude-opus-4-7
 # -------------------------------------------------------------------
 echo "[init-idp] Ensuring caipe-slack-bot token includes 'caipe-ui' audience ..."
 SB_CLIENT_ID=$(curl -sf -H "${AUTH}" \
@@ -2106,10 +2093,8 @@ fi
 
 
 # -------------------------------------------------------------------
-# Spec 103 / dev unblock — first-party service callers (Slack bot today,
-# Webex/Teams bots later) authenticate to caipe-ui via Bearer JWT minted
-# from their own Keycloak client. Keycloak remains identity-only for CAIPE
-# product authorization; OpenFGA handles the allow/deny decision. We still need:
+# Bots use Keycloak client credentials for first-party requests.
+# OpenFGA evaluates access. Token exchange also requires the following grants.
 #
 #   (a) the bot to be able to mint impersonated (OBO) tokens that carry
 #       the *real Slack user's* identity → grant token-exchange + users
@@ -2121,7 +2106,6 @@ fi
 # Implemented imperatively (not via realm import) because Keycloak's
 # realm export does not round-trip the realm-management authz policies
 # in a stable way across versions.
-# assisted-by claude code claude-sonnet-4-7
 # -------------------------------------------------------------------
 echo "[init-idp] Configuring caipe-slack-bot OBO permissions ..."
 

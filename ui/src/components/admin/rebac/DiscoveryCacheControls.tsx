@@ -22,8 +22,6 @@
  *   PATCH requires admin_ui:admin; viewers see the popover open in read-
  *   only mode (input + Save are disabled) so they can still see the TTL
  *   that's in effect.
- *
- * assisted-by Cursor claude-opus-4-7
  */
 
 import { CheckCircle2,Loader2,RefreshCw,Save,SlidersHorizontal } from "lucide-react";

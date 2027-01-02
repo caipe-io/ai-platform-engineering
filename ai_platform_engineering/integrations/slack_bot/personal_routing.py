@@ -21,6 +21,7 @@ from conversation import (
   _msg_link,
   _record_message_turns,
   _track_interaction,
+  resume_platform_review,
 )
 from handler_dependencies import PersonalRoutingDependencies
 from sse_client import AgentAccessDeniedError, SSEClient
@@ -34,6 +35,7 @@ from utils.dm_authz_client import DmAuthzClient
 from utils.dm_thread_overrides import OverrideKey, get_default_override_store
 from utils.file_ingest import download_slack_files
 from utils.platform_settings import resolve_default_agent_id
+from utils.prompt_proposal import parse_prompt_decision, submit_prompt_decision
 from utils.slash_commands import (
   SlashCommandResult,
   _cmd_prefix,
@@ -333,7 +335,25 @@ def handle_dm_message(
       return
 
     user_id = event.get("user")
-    message_text = slack_context.extract_message_text(event)
+    decision = parse_prompt_decision(event.get("text"))
+    bearer_token = _obo_token_from_context(context) if context else None
+    if decision:
+      if not (
+        event.get("channel_type") == "im"
+        and channel_id
+        and channel_id.startswith("D")
+        and user_id
+        and not event.get("subtype")
+        and not event.get("bot_id")
+        and bearer_token
+        and (context or {}).get("keycloak_user_id")
+        and not (context or {}).get("unlinked_fallback")
+      ):
+        return
+      if not event.get("thread_ts"):
+        say(text="Reply inside the thread that contains the prompt review.", thread_ts=thread_ts)
+        return
+    message_text = "Prompt review" if decision else slack_context.extract_message_text(event)
 
     user_name, user_email = utils.get_message_author_info(event, client)
 
@@ -348,7 +368,6 @@ def handle_dm_message(
 
     # DM selection follows override → saved preference → deployment defaults.
     # Requests without RBAC or an OBO token use the static configured default.
-    bearer_token = _obo_token_from_context(context) if context else None
     agent_id: str = ""
     resolver_notices: list[str] = []
     resolver_source: str = "legacy"
@@ -425,6 +444,7 @@ def handle_dm_message(
         agent_id=agent_id,
         owner_id=user_email or user_id,
         idempotency_key=thread_ts,
+        **({"existing_only": True} if decision else {}),
         metadata={
           "thread_ts": thread_ts,
           "channel_id": channel_id,
@@ -443,6 +463,23 @@ def handle_dm_message(
     conversation_id = conv_result["conversation_id"]
     conv_created = conv_result["created"]
     conv_metadata = conv_result.get("metadata", {})
+    if decision:
+      if not conversation_id or conv_created or conv_metadata.get("channel_id") != channel_id or conv_metadata.get("thread_ts") != thread_ts:
+        say(text="No pending prompt change matches that code in this thread.", thread_ts=thread_ts)
+        return
+      outcome = submit_prompt_decision(
+        base_url=sse_client.base_url,
+        surface="slack",
+        conversation_id=conversation_id,
+        bearer=bearer_token,
+        command=decision,
+        **({"agent_id": conv_result.get("agent_id")} if decision[0] == "continue" else {}),
+      )
+      if decision[0] != "continue" or outcome.resume is None:
+        say(text=outcome.message, thread_ts=thread_ts)
+      resume_platform_review(client=client, outcome=outcome, bearer=bearer_token, conversation_id=conversation_id,
+          channel_id=channel_id, thread_ts=thread_ts, user_id=user_id, team_id=event.get("team") or "")
+      return
     pending_effort_key = (
       PendingEffortKey(workspace_id_for_override, channel_id, user_id)
       if workspace_id_for_override and channel_id and user_id

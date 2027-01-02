@@ -63,7 +63,6 @@ function auditEventResourceRef(event: Record<string, unknown>): string | null {
   return typeof raw === "string" && raw.trim() ? raw : null;
 }
 
-// assisted-by Codex Codex-sonnet-4-6
 async function loadSlackListHealth(rows: ChannelListRow[]): Promise<Map<string, SlackChannelHealthSummary>> {
   const healthByKey = new Map<string, SlackChannelHealthSummary>();
   if (rows.length === 0) return healthByKey;
@@ -131,7 +130,6 @@ async function slackChannelAccess(
   let [read, manage] = await checkAccess();
   let repairedManageGrant = false;
   if (repairManageGrant && read.allowed && !manage.allowed && teamSlug) {
-    // assisted-by Codex Codex-sonnet-4-6
     // Older channel assignments may only have the team-member use tuple.
     // Re-materialize the central assignment policy so upgraded installs get
     // the new team-member manage tuple without a manual migration first.

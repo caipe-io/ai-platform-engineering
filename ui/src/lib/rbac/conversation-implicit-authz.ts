@@ -41,7 +41,6 @@ export function conversationVisibilityCandidateQuery(
       identityMatch("owner_id", identities),
       identityMatch("sharing.shared_with", identities),
       ...directIdCandidate,
-      // assisted-by Codex Codex-sonnet-4-6
       // Team membership is still decided by ReBAC; this only bounds the Mongo candidate set.
       { "sharing.shared_with_teams.0": { $exists: true } },
     ],
@@ -90,7 +89,6 @@ export function annotateConversationsWithViewerSharing<
 ): Array<T & ConversationViewerSharingFlag> {
   return conversations.map((conversation) => ({
     ...conversation,
-    // assisted-by Codex Codex-sonnet-4-6
     // Sidebar needs an explicit recipient signal even when owner metadata is absent client-side.
     viewer_has_shared_access: !isImplicitConversationOwner(session, userEmail, conversation),
   }));

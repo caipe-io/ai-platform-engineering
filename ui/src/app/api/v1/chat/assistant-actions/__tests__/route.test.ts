@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { POST } from "../route";
 import { normalizeLegacyAgenticAppManifest } from "../../../../../../../app-sdk/agentic-app-manifest.mjs";
@@ -9,6 +10,7 @@ const mockConversationAccess = jest.fn();
 const mockLoadApps = jest.fn();
 const mockGetApp = jest.fn();
 const mockFindMessage = jest.fn();
+const mockFindConfirmation = jest.fn();
 const mockAuditWrite = jest.fn();
 
 jest.mock("@/lib/da-proxy", () => ({ authenticateRequest: (...args: unknown[]) => mockAuthenticate(...args) }));
@@ -25,7 +27,7 @@ jest.mock("@/lib/agentic-apps/config", () => ({
   getConfiguredAgenticApp: () => mockGetApp(),
 }));
 jest.mock("@/lib/mongodb", () => ({
-  getCollection: async () => ({ findOne: (...args: unknown[]) => mockFindMessage(...args) }),
+  getCollection: async (name: string) => ({ findOne: name === "app_assistant_completions" ? mockFindConfirmation : mockFindMessage }),
 }));
 jest.mock("@/lib/audit", () => ({ getAuditBackend: () => ({ write: (...args: unknown[]) => mockAuditWrite(...args) }) }));
 
@@ -61,6 +63,19 @@ const valid = {
   action_id: "flag-answer", input: { text: "Corrected text" },
 };
 
+const savedMessage = {
+  message_id: "example-message", role: "assistant", content: "Example answer",
+  metadata: { turn_id: "stored-turn", is_final: true, turn_status: "done" },
+};
+const confirmationFilter = {
+  _id: JSON.stringify(["example-conversation", "example-message"]),
+  conversation_id: "example-conversation", turn_id: "stored-turn",
+  app_id: "example-app",
+  agent_id: "example-agent",
+  message_id: "example-message",
+  content_hash: createHash("sha256").update(savedMessage.content, "utf16le").digest("hex"),
+};
+
 function call(body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return POST(new NextRequest("https://host.example.test/api/v1/chat/assistant-actions?x=1", {
     method: "POST",
@@ -86,7 +101,10 @@ beforeEach(() => {
   mockConversationAccess.mockResolvedValue({ conversation, denial: null });
   mockLoadApps.mockReturnValue([app]);
   mockGetApp.mockReturnValue(app);
-  mockFindMessage.mockResolvedValue({ message_id: "example-message", role: "assistant", metadata: { turn_id: "stored-turn" } });
+  mockFindMessage.mockResolvedValue(savedMessage);
+  mockFindConfirmation.mockImplementation(async (filter: Record<string, string>) =>
+    Object.entries(confirmationFilter).every(([key, value]) => filter[key] === value) ? { _id: "example-turn" } : null,
+  );
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -194,6 +212,32 @@ describe("resolution", () => {
 });
 
 describe("message checks", () => {
+  it("forwards an action only after the saved reply has server confirmation", async () => {
+    const fetchSpy = appReply(200, {});
+    mockFindConfirmation.mockResolvedValueOnce(null);
+    const pending = await call(valid);
+    expect(pending.status).toBe(409);
+    expect(await pending.json()).toMatchObject({ code: "ASSISTANT_MESSAGE_INVALID" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    expect((await call(valid)).status).toBe(200);
+    expect(mockFindConfirmation).toHaveBeenLastCalledWith(confirmationFilter, { projection: { _id: 1 } });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sentBody(fetchSpy).turn_id).toBe("stored-turn");
+  });
+
+  it.each([
+    ["a legacy reply without final status", { ...savedMessage, metadata: { turn_id: "stored-turn" } }],
+    ["a cancelled reply", { ...savedMessage, metadata: { ...savedMessage.metadata, turn_status: "cancelled" } }],
+    ["a reply with different content", { ...savedMessage, content: "Different answer" }],
+    ["a reply with a different turn", { ...savedMessage, metadata: { ...savedMessage.metadata, turn_id: "other-turn" } }],
+  ])("does not forward actions for %s", async (_name, message) => {
+    mockFindMessage.mockResolvedValue(message);
+    const fetchSpy = appReply(200, {});
+    expect((await call(valid)).status).toBe(409);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("looks the message up inside the authorized conversation", async () => {
     appReply(200, {});
     await call(valid);

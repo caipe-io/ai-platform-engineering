@@ -4,11 +4,12 @@ import importlib
 import json
 from collections.abc import AsyncGenerator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
 from dynamic_agents.models import ChatRequest, DynamicAgentConfig, ModelConfig, UserContext
+from dynamic_agents.services.platform_review import PlatformReviewResumeError
 from dynamic_agents.services.stream_encoders import get_encoder
 from dynamic_agents.services.tool_call_recovery import ToolCallRecoveryError
 
@@ -16,20 +17,21 @@ chat = importlib.import_module("dynamic_agents.routes.chat")
 ERROR = "The model reached its output token limit. Stopped after one unsuccessful repair attempt."
 
 
-async def _failed_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[str, None]:
-    raise ToolCallRecoveryError(ERROR)
-    yield ""  # Makes this the same async-generator contract as stream/resume.
+def _cache(error: Exception) -> MagicMock:
+    fail = Mock(side_effect=error)
 
+    async def failed_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[str, None]:
+        yield fail()
 
-def _cache() -> MagicMock:
-    runtime = MagicMock(stream=_failed_stream, resume=_failed_stream)
+    runtime = MagicMock(stream=failed_stream, resume=failed_stream)
     return MagicMock(get_or_create=AsyncMock(return_value=runtime))
 
 
 @pytest.mark.parametrize("protocol", ["custom", "agui"])
 @pytest.mark.parametrize("resume", [False, True])
 async def test_stream_error_returns_safe_recovery_guidance(monkeypatch: pytest.MonkeyPatch, protocol: str, resume: bool) -> None:
-    monkeypatch.setattr(chat, "get_runtime_cache", _cache)
+    cache = _cache(ToolCallRecoveryError(ERROR))
+    monkeypatch.setattr(chat, "get_runtime_cache", lambda: cache)
     agent = DynamicAgentConfig(
         _id="example-agent",
         name="Example Agent",
@@ -54,8 +56,22 @@ async def test_stream_error_returns_safe_recovery_guidance(monkeypatch: pytest.M
     assert ERROR not in wire
 
 
-async def test_invoke_returns_actionable_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = _cache()
+@pytest.mark.parametrize(
+    ("exception", "status_code", "error", "code"),
+    [
+        (ToolCallRecoveryError(ERROR), 422, chat.TOOL_CALL_RECOVERY_ERROR, None),
+        (
+            PlatformReviewResumeError("Private checkpoint details"),
+            409,
+            "Finish the pending platform review before sending a new message.",
+            "platform_review_required",
+        ),
+    ],
+)
+async def test_invoke_returns_safe_recovery_guidance(
+    monkeypatch: pytest.MonkeyPatch, exception: Exception, status_code: int, error: str, code: str | None,
+) -> None:
+    cache = _cache(exception)
     monkeypatch.setattr(chat, "get_runtime_cache", lambda: cache)
     monkeypatch.setattr(chat, "_enforce_chat_authz", AsyncMock())
     monkeypatch.setattr(chat, "get_settings", lambda: MagicMock(invoke_persist_history=True))
@@ -72,8 +88,12 @@ async def test_invoke_returns_actionable_422(monkeypatch: pytest.MonkeyPatch) ->
         user=UserContext(email="user@example.com"),
         mongo=mongo,
     )
-    assert response.status_code == 422
-    assert json.loads(response.body)["error"] == chat.TOOL_CALL_RECOVERY_ERROR
+    assert response.status_code == status_code
+    body = json.loads(response.body)
+    assert body["success"] is False
+    assert body["error"] == error
+    assert body.get("code") == code
+    assert str(exception) not in response.body.decode()
 
 
 @pytest.mark.parametrize("protocol", ["custom", "agui"])

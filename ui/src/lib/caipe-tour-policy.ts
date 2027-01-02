@@ -6,7 +6,7 @@ export const ALL_PRODUCT_TOUR_IDS = Object.keys(PRODUCT_TOURS) as ProductTourId[
 export function normalizeEnabledTours(value: unknown, strict = false): ProductTourId[] {
   if (value === undefined && !strict) return [...ALL_PRODUCT_TOUR_IDS];
   if (!Array.isArray(value) || value.some((id) => !isProductTourId(id))) {
-    if (strict) throw new Error("enabled_tours must contain only known CAIPE Tour IDs");
+    if (strict) throw new Error("enabled_tours must contain only known tour IDs");
     return [];
   }
   return ALL_PRODUCT_TOUR_IDS.filter((id) => value.includes(id));

@@ -1,7 +1,5 @@
 "use client";
 
-// assisted-by claude code claude-sonnet-4-6
-
 import { AdminBadge } from "@/components/admin/shared/AdminBadge";
 import { SaveButton } from "@/components/admin/shared/SaveButton";
 import { Button } from "@/components/ui/button";

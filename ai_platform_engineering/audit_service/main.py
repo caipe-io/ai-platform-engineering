@@ -98,14 +98,12 @@ async def _purge_local_retention(store: LocalAuditStore, retention_days: int) ->
 
 
 async def _run_local_retention_cleanup(store: LocalAuditStore, retention_days: int) -> None:
-    # assisted-by Codex Codex-sonnet-4-6
     while True:
         await asyncio.sleep(_LOCAL_RETENTION_CLEANUP_INTERVAL_SECONDS)
         await _purge_local_retention(store, retention_days)
 
 
 def _storage_health(store: LocalAuditStore | S3AuditStore, settings: Settings) -> dict[str, Any]:
-    # assisted-by Codex Codex-sonnet-4-6
     try:
         if isinstance(store, LocalAuditStore):
             return store.storage_health(

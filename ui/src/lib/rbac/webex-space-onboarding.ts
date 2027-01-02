@@ -202,10 +202,7 @@ export async function onboardWebexSpace(
     };
   }
 
-  // Phase 3 (spec 2026-05-24-derive-team-from-channel): Webex space onboarding
-  // no longer needs per-team Keycloak client scopes. Team identity is derived
-  // from the space→team mapping at message time. We still ensure the Webex bot
-  // has general OBO permissions in place so token exchange works.
+  // Token exchange requires bot permissions. The space mapping determines the team.
   await ensureWebexBotOboPermissions();
   const [mappings, grants] = await Promise.all([
     getRbacCollection<WebexSpaceTeamMappingDoc>("webexSpaceTeamMappings"),

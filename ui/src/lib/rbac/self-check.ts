@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import type { Document,Filter } from "mongodb";
 
 import { getCollection } from "@/lib/mongodb";
@@ -669,7 +667,6 @@ function buildExpectedTuplesAndStaleReferences(
     const object = `team:${teamSlug}`;
     tuples.push(expected("team_membership_sources", subject, relationship, object));
     if (relationship === "admin") {
-      // assisted-by Codex Codex-sonnet-4-6
       // Team admins also receive member access so runtime member checks pass.
       tuples.push(expected("team_membership_sources", subject, "member", object));
     }

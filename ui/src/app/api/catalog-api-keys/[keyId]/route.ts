@@ -12,7 +12,7 @@ import { isMongoDBConfigured } from "@/lib/mongodb";
 import { NextRequest,NextResponse } from "next/server";
 
 /**
- * DELETE /api/catalog-api-keys/[keyId] — revoke a catalog API key (T051).
+ * DELETE /api/catalog-api-keys/[keyId] — revoke a catalog API key.
  */
 
 export const DELETE = withErrorHandler(

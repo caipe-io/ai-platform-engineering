@@ -1,0 +1,41 @@
+name: Holiday Break PR Notice
+
+on:
+  pull_request:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  holiday-notice:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post holiday break notice
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const createdAt = new Date(context.payload.pull_request.created_at);
+            const breakStarts = new Date('2026-12-18T00:00:00Z');
+            const breakEnds = new Date('2027-01-05T00:00:00Z');
+
+            if (createdAt < breakStarts || createdAt >= breakEnds) {
+              core.info('Pull request was created outside the holiday break window.');
+              return;
+            }
+
+            const body = [
+              '### 🎄 CAIPE maintainer holiday break',
+              '',
+              'Many maintainers are on holiday break through January 4, 2027, and will gradually return to full speed. From December 18, 2026 through January 4, 2027, maintainers will focus on patching urgent security issues. ✨',
+              '',
+              'Community meetings on December 21 and December 28 are cancelled. Meetings resume Monday, January 4, 2027. 📅',
+              '',
+              'For security questions, email [caipe-security@googlegroups.com](mailto:caipe-security@googlegroups.com) or [submit a private vulnerability report](https://github.com/caipe-io/ai-platform-engineering/security). 🔐',
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body,
+            });

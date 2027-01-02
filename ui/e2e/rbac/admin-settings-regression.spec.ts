@@ -138,6 +138,8 @@ test.describe("mocked Admin workspace browser regression",() => {
     });
     await page.goto("/admin/people/users",{ waitUntil: "domcontentloaded" });
 
+    // The navigation trigger can appear before the admin page is ready.
+    await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
     const drawerTrigger = page.getByRole("button",{ name: "Open navigation",exact: true });
     await expect(drawerTrigger).toBeVisible();
     await drawerTrigger.click();

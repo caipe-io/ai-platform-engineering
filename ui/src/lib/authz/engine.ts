@@ -1,5 +1,3 @@
-// assisted-by claude code claude-sonnet-4-6
-
 import type { Action, AuthorizeRequest, AuthorizeResult, GrantIntent, ReasonCode, ResourceType, Subject } from "./contract";
 
 /** A durable write intent exists, but its outcome needs operator verification. */

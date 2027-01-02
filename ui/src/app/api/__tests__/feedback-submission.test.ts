@@ -19,6 +19,16 @@ import { ApiError } from '@/lib/api-middleware';
 // Mocks
 // ============================================================================
 
+const mockResolveCorrection = jest.fn();
+const mockResolveWeb = jest.fn();
+const mockResolveWebex = jest.fn();
+const mockQueueSuggestion = jest.fn();
+jest.mock('@/lib/feedback-suggestions.server', () => ({
+  resolveWebCorrection: (...args: unknown[]) => mockResolveWeb(...args),
+  resolveWebexFeedback: (...args: unknown[]) => mockResolveWebex(...args),
+  resolveSlackFeedback: (...args: unknown[]) => mockResolveCorrection(...args),
+  queueFeedbackSuggestion: (...args: unknown[]) => mockQueueSuggestion(...args),
+}));
 const mockAuthenticate = jest.fn();
 const mockRequirePermission = jest.fn();
 jest.mock('../v1/chat/_stream-auth', () => ({
@@ -107,6 +117,10 @@ function slackSession(clientId = 'caipe-slack-bot') {
 }
 
 function resetMocks() {
+  mockResolveCorrection.mockReset();
+  mockResolveWeb.mockReset();
+  mockResolveWebex.mockReset();
+  mockQueueSuggestion.mockReset();
   mockAuthenticate.mockReset();
   mockRequirePermission.mockReset();
   mockScore.mockClear();
@@ -179,6 +193,209 @@ describe('feedback authentication', () => {
     }, { authorization: 'Bearer service-token' }));
     expect(res.status).toBe(200);
     expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('isolates legacy Slack ratings and drops unverified permalinks from the admin view', async () => {
+    const rating = {
+      threadTs: '123.1', messageId: '123.2', userId: 'U99', feedbackType: 'like', source: 'slack',
+      slackPermalink: 'https://untrusted.example.test/archives/example',
+    };
+    mockAuthenticate.mockResolvedValueOnce(NextResponse.json({}, { status: 401 }));
+    expect((await POST(makePostRequest(rating))).status).toBe(200);
+    mockAuthenticate.mockResolvedValueOnce(slackSession());
+    expect((await POST(makePostRequest({ ...rating, slackPermalink: undefined }))).status).toBe(200);
+    const [[legacyFilter, legacyWrite], [authenticatedFilter]] = mockUpdateOne.mock.calls;
+    expect(legacyFilter.legacy_slack).toBe(true);
+    expect(legacyWrite.$set.slack_permalink).toBeNull();
+    expect(authenticatedFilter.legacy_slack).toEqual({ $ne: true });
+  });
+
+  const correction = {
+    messageId: '123.2', threadTs: '123.1', workspaceId: 'workspace', channelId: 'CEXAMPLE',
+    agentId: 'agent-example', userId: 'USECOND', reason: 'Mention units.', value: 'thread_correction',
+    feedbackType: 'dislike', source: 'slack',
+  };
+
+  it.each(['messageId', 'userId', 'threadTs', 'conversationId'])(
+    'rejects an object in %s before looking up or writing feedback', async field => {
+      mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+      const result = await POST(makePostRequest({ ...correction, [field]: { $ne: null } }));
+      expect(result.status).toBe(400);
+      expect(mockUpdateOne).not.toHaveBeenCalled();
+      expect(mockInsertOne).not.toHaveBeenCalled();
+      expect(mockScore).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a private correction out of ratings and scores even if a client duplicates it', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    const text = 'Check the units. {"token":"example-private-marker"}';
+    mockResolveWeb.mockResolvedValueOnce({ agentId: 'example', correction: '[redacted]' });
+    mockQueueSuggestion.mockResolvedValueOnce(true);
+    const response = await POST(makePostRequest({
+      feedbackType: 'dislike', conversationId: 'chat', messageId: 'reply',
+      reason: 'Incomplete', additionalFeedback: text, correctionText: text,
+    }));
+    expect(await response.json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockUpdateOne.mock.calls[0][1].$setOnInsert.comment).toBe('Incomplete');
+    expect(mockScore).toHaveBeenCalledTimes(2);
+    for (const [score] of mockScore.mock.calls) expect(score.comment).toBe('Incomplete');
+    expect(JSON.stringify([mockUpdateOne.mock.calls, mockScore.mock.calls])).not.toContain('example-private-marker');
+  });
+
+  it('does not send private text to analytics when an owner is unavailable', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockResolvedValueOnce(null);
+    await POST(makePostRequest({
+      feedbackType: 'dislike', conversationId: 'chat', messageId: 'reply',
+      reason: 'private text', correctionText: 'private text', additionalFeedback: 'private text',
+    }));
+    expect(mockUpdateOne.mock.calls[0][1].$setOnInsert.comment).toBeNull();
+    for (const [score] of mockScore.mock.calls) expect(score.comment).toBeUndefined();
+  });
+
+  it('automatically queues saved corrections from the authenticated bot for a second responder', async () => {
+    const identity = slackSession();
+    mockAuthenticate.mockResolvedValue(identity);
+    const resolved = { conversationId: 'existing-thread' };
+    mockResolveCorrection.mockResolvedValue({ ...resolved, suggestion: resolved });
+    mockQueueSuggestion.mockResolvedValue(true);
+    const result = await POST(makePostRequest(correction, { authorization: 'Bearer example' }));
+    expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockQueueSuggestion).toHaveBeenCalledWith(resolved, identity);
+    expect(mockUpdateOne.mock.calls[0][1].$set.comment).toBeNull();
+    for (const [score] of mockScore.mock.calls) expect(score.comment).toBeUndefined();
+    expect(mockUpdateOne.mock.calls[0][1].$set.conversation_id).toBe('existing-thread');
+    expect(mockQueueSuggestion.mock.invocationCallOrder[0]).toBeGreaterThan(mockUpdateOne.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps a rating tied to its real Slack session without suggesting an edit', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+    mockResolveCorrection.mockResolvedValueOnce({ conversationId: 'thread', suggestion: null });
+    const rating = { ...correction, value: 'thumbs_down', reason: '' };
+    await POST(makePostRequest(rating));
+    expect(mockUpdateOne.mock.calls[0][1].$set.conversation_id).toBe('thread');
+    expect(mockScore.mock.calls[0][0].sessionId).toBe('thread');
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+    await POST(makePostRequest(rating));
+    expect(mockUpdateOne.mock.calls[1][1].$set).not.toHaveProperty('conversation_id');
+  });
+
+  it('queues the browser correction automatically after a successful rating write', async () => {
+    const caller = webSession();
+    mockAuthenticate.mockResolvedValue(caller);
+    const row = { agentId: 'example' };
+    mockResolveWeb.mockResolvedValue(row);
+    mockQueueSuggestion.mockResolvedValue(true);
+    const body = { conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', additionalFeedback: 'Add units.' };
+    await POST(makePostRequest(body));
+    expect(mockResolveWeb).not.toHaveBeenCalled();
+    const result = await POST(makePostRequest({ ...body, correctionText: 'Add units.' }));
+    expect(await result.json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockQueueSuggestion).toHaveBeenCalledWith(row, caller);
+    expect(mockQueueSuggestion).toHaveBeenCalledTimes(1);
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: expect.anything() }),
+      { $setOnInsert: expect.objectContaining({ comment: null, source: 'web' }) },
+      { upsert: true },
+    );
+  });
+
+  it('distinguishes an ineligible browser correction from a queue outage', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockResolvedValue(null);
+    const response = await POST(makePostRequest({
+      conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', correctionText: 'Add units.',
+    }));
+    expect(await response.json()).toMatchObject({ success: true, suggestionQueued: false, suggestionRetryable: false });
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('retries queueing a saved browser correction without creating another rating or scores', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockResolvedValue({ agentId: 'example' });
+    mockQueueSuggestion.mockRejectedValueOnce(new Error('Queue unavailable')).mockResolvedValueOnce(true);
+    mockUpdateOne.mockResolvedValueOnce({ upsertedCount: 1 }).mockResolvedValueOnce({ upsertedCount: 0 });
+    const body = { conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike',
+      additionalFeedback: 'Add units.', correctionText: 'Add units.' };
+
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: false, suggestionRetryable: true });
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: true });
+    expect(mockUpdateOne).toHaveBeenCalledTimes(2);
+    expect(mockUpdateOne.mock.calls[1][0]).toEqual(mockUpdateOne.mock.calls[0][0]);
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockScore).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for a retry before saving browser feedback when the completed reply is missing', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    mockResolveWeb.mockRejectedValue(new ApiError('The reply hasn’t been saved yet. Please try again.', 409));
+    const response = await POST(makePostRequest({
+      conversationId: 'chat', messageId: 'reply', feedbackType: 'dislike', correctionText: 'Add units.',
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ success: false });
+    expect(mockInsertOne).not.toHaveBeenCalled();
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it('denies browser impersonation and scores Webex against the verified thread and linked user', async () => {
+    const body = { messageId: 'event', source: 'webex', threadTs: 'root', channelId: 'space', feedbackType: 'dislike',
+      value: 'thread_correction', reason: 'Add units.', conversationId: 'untrusted', userId: 'untrusted' };
+    mockAuthenticate.mockResolvedValueOnce(webSession());
+    expect((await POST(makePostRequest(body))).status).toBe(403);
+    expect(mockResolveWebex).not.toHaveBeenCalled();
+    const caller = { subject: 'linked-user', email: 'user@example.test', authenticatedUser: { session: {
+      authMethod: 'bearer', isAuthorized: true, authorizedParty: process.env.KEYCLOAK_WEBEX_BOT_CLIENT_ID || 'caipe-webex-bot',
+    } } };
+    mockAuthenticate.mockResolvedValue(caller);
+    mockResolveWebex.mockResolvedValue({ conversationId: 'verified-thread', suggestion: null });
+    expect(await (await POST(makePostRequest(body))).json()).toMatchObject({ success: true, suggestionQueued: false });
+    expect(mockUpdateOne.mock.calls[0][0]).toEqual({
+      source: 'webex', conversation_id: 'verified-thread', message_id: 'event', user_id: 'linked-user',
+    });
+    expect(mockScore).toHaveBeenCalledTimes(2);
+    expect(mockUpdateOne.mock.calls[0][1].$set.comment).toBeNull();
+    for (const [score] of mockScore.mock.calls) expect(score.comment).toBeUndefined();
+    expect(mockScore).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'verified-thread', name: 'all webex' }));
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('keeps legacy unauthenticated Slack feedback out of the owner workflow', async () => {
+    mockAuthenticate.mockResolvedValue(NextResponse.json({}, { status: 401 }));
+    expect((await POST(makePostRequest(correction))).status).toBe(200);
+    expect(mockResolveCorrection).not.toHaveBeenCalled();
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('still records a plain Slack rating in telemetry during a storage outage', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+    mockResolveCorrection.mockResolvedValueOnce({ conversationId: 'existing-thread', suggestion: null });
+    mockUpdateOne.mockRejectedValueOnce(new Error('storage unavailable'));
+    const response = await POST(makePostRequest({ ...correction, value: 'thumbs_down', reason: '' }));
+    expect(response.status).toBe(200);
+    expect(mockScore).toHaveBeenCalled();
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge a correction if only telemetry is available', async () => {
+    mockAuthenticate.mockResolvedValue(slackSession());
+    mockResolveCorrection.mockResolvedValue({ conversationId: 'existing-thread', suggestion: {} });
+    mockUpdateOne.mockRejectedValueOnce(new Error('storage unavailable'));
+    expect((await POST(makePostRequest(correction))).status).toBe(503);
+    expect(mockQueueSuggestion).not.toHaveBeenCalled();
+    expect(mockScore).not.toHaveBeenCalled();
+  });
+
+  it('screens credentials in ordinary feedback without dropping non-sensitive text', async () => {
+    mockAuthenticate.mockResolvedValue(webSession());
+    const response = await POST(makePostRequest({
+      feedbackType: 'like', messageId: 'reply', additionalFeedback: 'Example {"token":"example-private-marker"}',
+    }));
+    expect(response.status).toBe(200);
+    expect(mockInsertOne.mock.calls[0][0].comment).toBe('Example {"token":"[redacted]"}');
+    for (const [score] of mockScore.mock.calls) expect(score.comment).toBe('Example {"token":"[redacted]"}');
   });
 
   it('rejects the local anonymous identity', async () => {
@@ -373,11 +590,12 @@ describe('POST /api/feedback — Slack with channel: 3 Langfuse scores + upsert'
     expect(mockInsertOne).not.toHaveBeenCalled();
 
     const [filter, update, options] = mockUpdateOne.mock.calls[0];
-    // Upsert filter: keyed on message_id, user_id, source
+    // Authenticated refinements can still match pre-upgrade records.
     expect(filter).toEqual({
       message_id: 'thread-123',
       user_id: 'U99',
       source: 'slack',
+      legacy_slack: { $ne: true },
     });
     // $set includes channel context and rating
     expect(update.$set.channel_name).toBe('ask-platform');

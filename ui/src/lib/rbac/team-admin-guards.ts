@@ -3,12 +3,7 @@ import { isEveryoneTeamSlug } from "@/lib/rbac/reserved-teams";
 import { findUserRoleInTeam } from "@/lib/rbac/team-membership-store";
 
 /**
- * Minimal team shape required by this gate. Only `slug` is consulted —
- * the canonical reader (`findUserRoleInTeam`) takes it from there.
- *
- * Pre-2026-05-26 the gate read `team.members[]` directly. That dual-write
- * field is being removed; see
- * docs/docs/specs/2026-05-26-canonical-team-membership/.
+ * `findUserRoleInTeam` resolves membership by slug.
  */
 interface TeamLike {
   slug?: string;

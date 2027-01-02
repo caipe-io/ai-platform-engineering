@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 /** Apply to non-login forms so browsers/password managers skip save/autofill prompts. */
 export const SUPPRESS_PASSWORD_MANAGER_FORM_PROPS = {
   autoComplete: "off" as const,

@@ -13,10 +13,10 @@ import { hasOrganizationAdmin } from "@/lib/rbac/platform-admin";
 /**
  * POST /api/admin/service-accounts/[id]/rotate
  *
- * Rotate the credential (US4; FR-017/019). `[id]` is the SA's OpenFGA subject
+ * Rotate the credential. `[id]` is the SA's OpenFGA subject
  * id (`sa_sub`). Gated by can_manage OR org admin. Regenerates the Keycloak client secret
  * (the old secret stops working immediately) and returns the NEW secret ONCE.
- * Scopes are unchanged (FR-019) — no OpenFGA/Mongo scope writes here.
+ * Scopes are unchanged — no OpenFGA/Mongo scope writes here.
  *
  * Response 200: { success, data: { credential: { client_id, client_secret, token_url } } }
  */
@@ -76,7 +76,7 @@ export async function POST(_request: Request, context: RouteContext) {
       correlationId: `service_account.rotate:${id}`,
     });
 
-    // New secret returned ONCE (FR-005/017).
+    // New secret returned ONCE.
     return NextResponse.json({
       success: true,
       data: {

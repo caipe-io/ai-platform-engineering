@@ -38,6 +38,7 @@ interface GuardedNavigationLinkProps {
   "aria-label"?: string;
   "data-navigation-leaf"?: string;
   "data-testid"?: string;
+  "data-tour"?: string;
   children: React.ReactNode;
   className?: string;
   dataNavKey?: string;
@@ -62,6 +63,7 @@ export function GuardedNavigationLink({
   "aria-label": ariaLabel,
   "data-navigation-leaf": dataNavigationLeaf,
   "data-testid": testId,
+  "data-tour": tourTarget,
 }: GuardedNavigationLinkProps): React.ReactElement {
   const { hasUnsavedChanges,requestNavigation } = useUnsavedChangesStore();
   const pathname = usePathname();
@@ -83,6 +85,7 @@ export function GuardedNavigationLink({
       data-navigation-leaf={dataNavigationLeaf}
       data-nav-key={dataNavKey}
       data-testid={testId}
+      data-tour={tourTarget}
       href={href}
       onClick={handleClick}
       prefetch={prefetch}

@@ -104,7 +104,6 @@ export async function replaceWebexSpaceGrants(
   return listWebexSpaceGrants(workspaceRef, spaceId);
 }
 
-// assisted-by Codex Codex-sonnet-4-6
 export async function deleteWebexSpaceGrants(
   workspaceId: string,
   spaceId: string

@@ -73,7 +73,7 @@ export const PATCH = withErrorHandler(
       if (body.enabled !== undefined) update.enabled = !!body.enabled;
       if (body.location !== undefined) {
         // Use the existing hub's `type` so a GitLab subgroup URL is
-        // preserved end-to-end on PATCH (FR-022).
+        // preserved end-to-end on PATCH.
         update.location = normalizeHubLocation(
           String(body.location),
           existing.type ?? "github",

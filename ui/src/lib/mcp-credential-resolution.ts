@@ -30,7 +30,12 @@ export function isMcpCredentialUnavailableError(error: unknown): boolean {
   );
 }
 
+// Share only overlapping exchanges within one request. Always authorize
+// and resolve ownership first, even when two catalogs use the same provider.
+const refreshes = new WeakMap<Request, Map<string, Promise<{ accessToken: string }>>>();
+
 export async function resolveProviderConnectionCredential(input: {
+  request?: Request;
   session: ResourceAuthzSession;
   source: MCPCredentialSource;
   mcpServer?: Pick<MCPServerConfig, "_id" | "credential_sources">;
@@ -83,7 +88,16 @@ export async function resolveProviderConnectionCredential(input: {
     });
   }
 
-  const token = await service.refreshConnection(connection.id);
+  const scope = input.request;
+  const pending = scope ? refreshes.get(scope) ?? new Map<string, Promise<{ accessToken: string }>>() : undefined;
+  if (scope && pending) refreshes.set(scope, pending);
+  const key = JSON.stringify([ownerType, subject, connection.id]);
+  let exchange = pending?.get(key);
+  if (!exchange) {
+    exchange = service.refreshConnection(connection.id).finally(() => pending?.delete(key));
+    pending?.set(key, exchange);
+  }
+  const token = await exchange;
   if (!token.accessToken?.trim()) {
     throw new McpCredentialUnavailableError("Provider connection token refresh failed");
   }

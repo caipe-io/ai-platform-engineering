@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // Shared HTTP-layer helpers for the /api/authz/v1 routes: caller resolution,
 // input validation, and subject-binding. These enforce the trust boundary —
 // see spec §6 (threats 1–3). The rule of thumb: FAIL CLOSED. If we cannot

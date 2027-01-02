@@ -1,5 +1,5 @@
 /**
- * Spec 104 — Team-scoped RBAC: resource assignment endpoint.
+ * Team-scoped RBAC: resource assignment endpoint.
  *
  * GET  /api/admin/teams/[id]/resources
  *   → returns the agents/tools the team is currently granted (read live from

@@ -18,7 +18,7 @@ OpenFGA for relationship-based resource grants.
 5. The bot exchanges its service-account token for a user-scoped OBO token with
    the active team scope.
 6. The route resolver reads OpenFGA tuples for
-   `webex_space:<workspace_alias>--<space_id>` and joins MongoDB route metadata
+   `webex_bot_installation:<bot_id>--<workspace_alias>--<space_id>` and joins MongoDB route metadata
    from `webex_space_agent_routes`.
 7. The bot calls the CAIPE UI BFF Webex access-check API before dispatching.
 8. Agent execution starts only after identity, team, route, and ReBAC checks pass.
@@ -39,7 +39,7 @@ The Web UI backend exposes Webex administration under:
 | `GET /api/admin/webex/available-spaces` | Discover spaces through the server-side Webex token |
 | `POST /api/admin/webex/spaces/onboard` | Idempotently wire one Webex space to a team, Dynamic Agent, OpenFGA grant, route metadata, and bot runtime reload |
 | `GET/PUT /api/admin/webex/spaces/{workspaceId}/{spaceId}/resources` | Read or replace Webex space resource grants |
-| `GET/PUT/DELETE /api/admin/webex/spaces/{workspaceId}/{spaceId}/routes` | Read, update, or remove route metadata |
+| `GET/PUT/PATCH/DELETE /api/admin/webex/spaces/{workspaceId}/{spaceId}/routes` | Read, update, clear approved instructions, or remove a bot-scoped route |
 | `POST /api/admin/webex/spaces/{workspaceId}/{spaceId}/access-check` | Runtime PDP check used by the bot |
 | `GET /api/admin/webex/spaces/{workspaceId}/{spaceId}/diagnostics` | Show OpenFGA/Mongo/runtime drift |
 | `GET/POST /api/admin/webex/runtime/status` | Inspect running bot route cache and mode |
@@ -54,6 +54,13 @@ server-side. The one-shot onboarding endpoint is the preferred control-plane
 entrypoint for default teams and agents because it converges MongoDB metadata,
 Keycloak team scope setup, OpenFGA tuples, route metadata, and runtime cache
 invalidation in one idempotent request.
+
+Use `?bot_id=<bot_id>` to select the route. Its optional
+`feedback_suggestions` field in a `PUT` request configures written-correction
+suggestions. The setting defaults to off for a new route. To clear approved
+instructions, send a `PATCH` request with `agent_id`, the current
+`suggestion_revision` from `GET`, and `clear_channel_instructions: true`.
+The route returns HTTP 409 if its revision has changed.
 
 ## OpenFGA Model
 

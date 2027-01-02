@@ -1,7 +1,6 @@
 "use client";
 
-// assisted-by Codex Codex-sonnet-4-6
-
+import { getConfig } from "@/lib/config";
 import { AuthGuard } from "@/components/auth-guard";
 import { ConversationsTab } from "@/components/dynamic-agents/ConversationsTab";
 import { DynamicAgentsTab } from "@/components/dynamic-agents/DynamicAgentsTab";
@@ -17,11 +16,16 @@ import {
 import {
   WorkspaceNavigationList,
 } from "@/components/layout/WorkspaceNavigation";
+import { isSameTabNavigation, NavigationProgressLink } from "@/components/layout/NavigationProgressLink";
 import { WorkspacePageHeader } from "@/components/layout/WorkspacePageHeader";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
+import { Button } from "@/components/ui/button";
 import { useAdminTabGates } from "@/hooks/useAdminTabGates";
+import { pushWithNavigationProgress } from "@/lib/navigation-progress";
+import { MCP_SERVERS_TITLE_ID } from "@/lib/product-tour-catalog";
 import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
+import { AGENT_SUGGESTIONS_PATH, agentSuggestionsHref } from "@/types/agent-suggestion";
 import { usePathname,useRouter,useSearchParams } from "next/navigation";
 import React from "react";
 
@@ -46,6 +50,7 @@ function DynamicAgentsPageContent() {
   const activeTab = requestedTab === "remote-agents" ? "agents" : visibleTabs.has(requestedTab) ? requestedTab : "agents";
   const selectedAgentId = searchParams.get("agent");
   const creatingAgent = !selectedAgentId && searchParams.get("create") === "true";
+  const showSuggestionsShortcut = activeTab === "agents" && !creatingAgent && getConfig("agentSuggestionsShortcutEnabled");
   const createdFromCatalog = React.useRef(false);
   React.useEffect(() => { if (!creatingAgent) createdFromCatalog.current = false; }, [creatingAgent]);
   const selectedServerId = searchParams.get("server");
@@ -55,12 +60,8 @@ function DynamicAgentsPageContent() {
   const requestedAgentStep = searchParams.get("step");
   const agentStep = isAgentSetupStep(requestedAgentStep) ? requestedAgentStep : "basic";
 
-  // When the embedded DynamicAgentEditor has unsaved changes, switching sibling
-  // tabs would unmount it and silently discard work. Intercept the switch and
-  // surface the in-app modal instead. The interception is local to this page;
-  // the global store's pendingNavigationHref is reserved for header-level
-  // navigation handled by AppHeader.
-  const [pendingTab, setPendingTab] = React.useState<string | null>(null);
+  // Workspace navigation can unmount the embedded agent editor with an unsaved draft.
+  const [pendingNavigation, setPendingNavigation] = React.useState<(() => void) | null>(null);
 
   function hrefFor(params: URLSearchParams): string {
     const query = params.toString();
@@ -126,21 +127,16 @@ function DynamicAgentsPageContent() {
   function setActiveTab(tab: string) {
     if (tab === activeTab) return;
     if (useUnsavedChangesStore.getState().hasUnsavedChanges) {
-      setPendingTab(tab);
+      setPendingNavigation(() => () => performTabSwitch(tab));
       return;
     }
     performTabSwitch(tab);
   }
 
-  function handleConfirmTabSwitch() {
-    const target = pendingTab;
-    setPendingTab(null);
+  function handleConfirmNavigation() {
+    setPendingNavigation(null);
     useUnsavedChangesStore.getState().setUnsaved(false);
-    if (target) performTabSwitch(target);
-  }
-
-  function handleCancelTabSwitch() {
-    setPendingTab(null);
+    pendingNavigation?.();
   }
 
   const navigationGroups = buildDynamicAgentNavigationGroups({
@@ -164,8 +160,9 @@ function DynamicAgentsPageContent() {
   const agentHomeHref = hrefForTab("agents");
   const modelsHref = hrefForTab("model-providers");
   const currentHref = hrefFor(new URLSearchParams(searchParams.toString()));
+  const suggestionsHref = selectedAgentId ? agentSuggestionsHref(selectedAgentId) : AGENT_SUGGESTIONS_PATH;
   const selectedResourceName = activeTab === "agents" && creatingAgent
-    ? "Create CAIPE Agent"
+    ? `Create ${getConfig("appName")} Agent`
     : activeTab === "agents" && selectedAgentId
     ? selectedAgentName
     : activeTab === "mcp-servers" && selectedServerId
@@ -190,6 +187,20 @@ function DynamicAgentsPageContent() {
       <WorkspaceShell
         header={(
           <WorkspacePageHeader
+            actions={showSuggestionsShortcut ? (
+              <Button asChild variant="outline" size="sm">
+                <NavigationProgressLink
+                  href={suggestionsHref}
+                  onClick={(event) => {
+                    if (!isSameTabNavigation(event) || !useUnsavedChangesStore.getState().hasUnsavedChanges) return;
+                    event.preventDefault();
+                    setPendingNavigation(() => () => pushWithNavigationProgress(router, suggestionsHref));
+                  }}
+                >
+                  Prompt suggestions
+                </NavigationProgressLink>
+              </Button>
+            ) : undefined}
             breadcrumbs={[
               { label: "Home",href: "/" },
               ...(activeTab === "agents"
@@ -222,6 +233,7 @@ function DynamicAgentsPageContent() {
             actionsClassName={activeTab === "agents" ? "w-full xl:w-auto" : undefined}
             description={activeDescription}
             title={activeNavigationItem.label}
+            titleId={activeTab === "mcp-servers" && !selectedServerId ? MCP_SERVERS_TITLE_ID : undefined}
           />
         )}
         navigation={(
@@ -269,11 +281,11 @@ function DynamicAgentsPageContent() {
       </WorkspaceShell>
 
       <UnsavedChangesDialog
-        open={pendingTab !== null}
-        onCancel={handleCancelTabSwitch}
-        onDiscard={handleConfirmTabSwitch}
+        open={pendingNavigation !== null}
+        onCancel={() => setPendingNavigation(null)}
+        onDiscard={handleConfirmNavigation}
         title="Unsaved changes"
-        description="You have unsaved changes in the agent editor. They will be lost if you switch tabs."
+        description="You have unsaved changes in the agent editor. They will be lost if you leave the editor."
       />
     </>
   );

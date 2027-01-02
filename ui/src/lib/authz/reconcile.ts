@@ -1,5 +1,3 @@
-// assisted-by Cursor:composer-2.5
-//
 // CAS-backed OpenFGA tuple reconciliation (PAP batch writes). Routes tuple
 // diffs through the CAS module so graph mutations invalidate the decision
 // cache and emit durable audit events — instead of calling openfga.ts directly.

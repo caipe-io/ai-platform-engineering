@@ -82,17 +82,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Default is "warn": flagged skills are blocked (unless an override
-# is present), but unscanned/missing-status rows are allowed so
-# deployments without the optional skill-scanner sidecar still
-# function. Operators who run the scanner can opt into "strict" to
-# refuse anything not explicitly cleared.
-#
-# History: this briefly defaulted to "strict", which silently broke
-# every dynamic-agent skill in deployments without SKILL_SCANNER_URL
-# configured ("N skill(s) failed to load"). The value-of-strict trade
-# was a fresh deploy excluding unscanned content; the cost-of-strict
-# was the feature being broken by default. Cost won.
+# SKILL_SCANNER_GATE defaults to warn, which allows unscanned skills.
+# Flagged skills require an active admin override in warn mode.
+# Strict mode is intended to allow only passed skills.
 _DEFAULT_GATE = "warn"
 
 

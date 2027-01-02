@@ -1,7 +1,7 @@
 /**
  * `POST /api/rag/sources/[sourceId]/adopt` — permanently converts a
  * Helm-seeded (`config_driven: true`) ingestion source into a DB-native
- * record (spec 2026-07-21-rag-source-config-db, US5).
+ * record.
  *
  * Org-admin only, mirroring `sync-from-config/route.ts`'s
  * `requireRbacPermission(session, "admin_ui", "admin")` gate — adoption

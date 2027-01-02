@@ -9,6 +9,7 @@
  * `test_sse_client.py::TestStreamChatPayload`.
  */
 
+import { ASSISTANT_MESSAGE_ID_HEADER, ASSISTANT_TURN_ID_HEADER } from "@/lib/agentic-apps/request-headers";
 import type { StreamCallbacks, StreamParams } from "../callbacks";
 import { AGUIStreamAdapter } from "../clients/browser-agui-consumer";
 import { CustomStreamAdapter } from "../clients/browser-custom-consumer";
@@ -83,4 +84,16 @@ describe.each([
     );
     expect(sentBody().turn_id).toBe("turn-1");
   });
+});
+
+it.each(["streamMessage", "resumeStream"] as const)("sends the host reply IDs in AG-UI %s headers", async (operation) => {
+  mockFetch.mockResolvedValue(terminalSSEResponse("agui"));
+  await new AGUIStreamAdapter()[operation]({
+    conversationId: "example-conversation", agentId: "example-agent",
+    message: "Example question", resumeData: "{}", turnId: "example-turn", assistantMessageId: "example-reply",
+  }, noopCallbacks());
+  const headers = new Headers(mockFetch.mock.calls[0][1].headers);
+  expect(headers.get(ASSISTANT_MESSAGE_ID_HEADER)).toBe("example-reply");
+  expect(headers.get(ASSISTANT_TURN_ID_HEADER)).toBe("example-turn");
+  expect(sentBody()).not.toHaveProperty("assistant_message_id");
 });

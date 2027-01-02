@@ -52,17 +52,17 @@ export function KnowledgePanel() {
       <div className="flex flex-col items-center justify-center h-full bg-background text-muted-foreground p-4 text-center">
         <WifiOff className="h-16 w-16 mb-4 text-destructive" />
         <h2 className="text-2xl font-bold mb-2 text-foreground">RAG Server Unavailable</h2>
-        <p className="text-lg mb-4">
-          Unable to connect to the RAG server at{" "}
-          <span className="font-mono text-sm text-foreground">{config.ragUrl}</span>
-        </p>
-        <Button
-          onClick={checkRagHealth}
-          className="mt-4 flex items-center gap-2"
-        >
-          <RefreshCw className="h-4 w-4" />
-          Retry Connection
-        </Button>
+        {config.ragEnabled ? (
+          <>
+            <p className="text-lg mb-4">Unable to connect to the RAG server.</p>
+            <Button onClick={checkRagHealth} className="mt-4 flex items-center gap-2">
+              <RefreshCw className="h-4 w-4" />
+              Retry Connection
+            </Button>
+          </>
+        ) : (
+          <p className="text-lg mb-4">Knowledge Bases are disabled for this deployment.</p>
+        )}
       </div>
     );
   }

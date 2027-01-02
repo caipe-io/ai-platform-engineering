@@ -31,7 +31,7 @@ export function formatNextRun(value?: string | null, timeZone?: string): string 
   }
 }
 
-/** Human-readable relative offset, e.g. "in 4h" or "5m ago". Spec #099 FR-012. */
+/** Human-readable relative offset, e.g. "in 4h" or "5m ago". */
 export function formatRelative(value?: string | null, nowMs: number = Date.now()): string {
   if (!value) return "";
   try {

@@ -204,6 +204,11 @@ const sidebars: SidebarsConfig = {
         },
         {
           type: 'doc',
+          id: 'development/cli-backed-skills',
+          label: 'CLI-Backed Skills',
+        },
+        {
+          type: 'doc',
           id: 'development/spec-driven-development',
           label: 'Spec-Driven Development',
         },

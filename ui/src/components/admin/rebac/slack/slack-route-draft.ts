@@ -41,6 +41,7 @@ export interface RouteDraft {
   executionServiceAccountSub: string;
   /** Display name cache — only relevant when executionMode === "service_account". */
   executionServiceAccountName: string;
+  feedbackSuggestions: boolean;
 }
 
 export function splitList(value: string): string[] {
@@ -82,6 +83,16 @@ export function emptyRouteDraft(): RouteDraft {
     executionMode: "obo_user",
     executionServiceAccountSub: "",
     executionServiceAccountName: "",
+    feedbackSuggestions: false,
+  };
+}
+
+export function setRouteServiceAccount(draft: RouteDraft, subject: string, name: string): RouteDraft {
+  return {
+    ...draft,
+    executionServiceAccountSub: subject,
+    executionServiceAccountName: name,
+    feedbackSuggestions: subject === draft.executionServiceAccountSub && draft.feedbackSuggestions,
   };
 }
 
@@ -126,6 +137,7 @@ export function routeToDraft(route: ItemAgentRoute): RouteDraft {
     executionMode,
     executionServiceAccountSub: eid?.service_account_sub ?? "",
     executionServiceAccountName: eid?.service_account_name ?? "",
+    feedbackSuggestions: executionMode === "service_account" && route.feedback_suggestions === true,
   };
 }
 
@@ -184,6 +196,7 @@ export function draftToRoute(draft: RouteDraft): DraftRoutePayload {
     ...(draft.botsEnabled ? { bots: sideDraftToConfig(draft.bots, true, "bot_list") } : {}),
     ...(escalation && Object.keys(escalation).length > 0 ? { escalation } : {}),
     execution_identity,
+    feedback_suggestions: execution_identity.mode === "service_account" && draft.feedbackSuggestions,
   };
 }
 

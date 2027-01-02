@@ -23,6 +23,26 @@ export interface RawSSEEvent {
 // Parser
 // ═══════════════════════════════════════════════════════════════
 
+/** Parse a complete data-bearing frame. Comments and keep-alives return no event. */
+export function parseSSEFrame(frame: string): RawSSEEvent | undefined {
+  let event = "message";
+  let id: string | undefined;
+  const data: string[] = [];
+
+  for (const line of frame.split(/\r?\n/)) {
+    if (line.startsWith("event: ")) {
+      event = line.slice(7).trim();
+    } else if (line.startsWith("id:")) {
+      id = line.slice(3).trim();
+    } else if (line.startsWith("data:")) {
+      data.push(line.startsWith("data: ") ? line.slice(6) : line.slice(5));
+    }
+  }
+
+  if (data.length === 0) return undefined;
+  return { event, data: data.join("\n"), ...(id !== undefined && { id }) };
+}
+
 /**
  * Parse an SSE stream from a fetch Response.
  *
@@ -53,33 +73,9 @@ export async function* parseSSEStream(
       // Keep the last incomplete chunk in the buffer
       buffer = events.pop() || "";
 
-      for (const eventStr of events) {
-        if (!eventStr.trim()) continue;
-
-        let eventType = "message";
-        let id: string | undefined;
-        const dataLines: string[] = [];
-
-        for (const line of eventStr.split("\n")) {
-          if (line.startsWith("event: ")) {
-            eventType = line.slice(7).trim();
-          } else if (line.startsWith("id:")) {
-            id = line.slice(3).trim();
-          } else if (line.startsWith("data: ")) {
-            dataLines.push(line.slice(6));
-          } else if (line.startsWith("data:")) {
-            // Handle "data:" without space (valid per SSE spec)
-            dataLines.push(line.slice(5));
-          }
-        }
-
-        // Comments and event-only keep-alives do not dispatch application data.
-        // An explicit empty data field still counts as a data-bearing frame.
-        if (dataLines.length === 0) continue;
-
-        // Join multiple data lines with newlines (SSE spec)
-        const eventData = dataLines.join("\n");
-        yield { event: eventType, data: eventData, ...(id !== undefined && { id }) };
+      for (const frame of events) {
+        const event = parseSSEFrame(frame);
+        if (event) yield event;
       }
     }
   } finally {

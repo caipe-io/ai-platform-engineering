@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import type { StreamCallbacks } from "@/lib/streaming/callbacks";
+import { createStreamEvent } from "@/lib/streaming/types";
 import type { useChatStore } from "@/store/chat-store";
 import type { ExternalChatActivity } from "@/store/chat-store";
 import type { ChatMessage, Conversation } from "@/types/a2a";
@@ -124,6 +125,50 @@ beforeEach(() => {
 });
 
 const actions = [{ id: "flag-answer", label: "Flag answer", icon: "flag" as const, path: "/api/example/actions/flag" }];
+
+describe("platform change reviews in native chat", () => {
+  const changeId = "chg_00112233-4455-4677-8899-aabbccddeeff";
+  const result = JSON.stringify({ change_id: changeId });
+  const fetchSpy = jest.spyOn(globalThis, "fetch");
+
+  afterEach(() => fetchSpy.mockReset());
+
+  function setProposalTurn(toolName: string, namespace: string[] = []) {
+    setConversation([message("u1", "user", "Change the agent prompt."), message("a1", "assistant", result, {
+      streamEvents: [
+        createStreamEvent("tool_start", { tool_call_id: "call-1", tool_name: toolName, namespace }),
+        createStreamEvent("tool_end", { tool_call_id: "call-1", result, namespace }),
+      ],
+    })]);
+  }
+
+  it("loads the signed-in review for a root prompt proposal", async () => {
+    setProposalTurn("propose_agent_prompt_edit");
+    fetchSpy.mockImplementation(async (request) => {
+      if (request !== `/api/platform/changes/${changeId}`) return { ok: false, status: 404 } as Response;
+      return { ok: true, json: async () => ({ data: {
+        change_id: changeId, kind: "agent", operation: "update", status: "pending", resource_id: "example-agent",
+        reason: "Clarify the response.", diff: { system_prompt: { before: "Say hello.", after: "Give a brief greeting." } },
+      } }) } as Response;
+    });
+
+    render(<ChatPanel agentId="example-agent" conversationId="chat-1" />);
+    expect(await screen.findByRole("button", { name: "Apply change" })).toBeEnabled();
+    expect(screen.getByText("Give a brief greeting.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["another tool", "read_platform_resource", [], false],
+    ["a nested tool", "propose_agent_prompt_edit", ["child"], false],
+    ["a read-only transcript", "propose_agent_prompt_edit", [], true],
+  ] as const)("omits controls for %s", (_label, toolName, namespace, readOnly) => {
+    setProposalTurn(toolName, [...namespace]);
+    fetchSpy.mockResolvedValue({ ok: false, status: 404 } as Response);
+    render(<ChatPanel agentId="example-agent" conversationId="chat-1" readOnly={readOnly} />);
+    expect(screen.queryByRole("region", { name: "Review proposed change" })).not.toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining("/api/platform/changes/"), expect.anything());
+  });
+});
 
 describe("app message actions on assistant answers", () => {
   it("shows enabled actions on finished assistant answers only", () => {

@@ -543,6 +543,11 @@ update_agent_file() {
         return 1
     fi
     
+    if [[ -f "$target_file" ]] && grep -Fqx '<!-- speckit:manual-context -->' "$target_file"; then
+        log_info "Skipping manually maintained context: $target_file"
+        return 0
+    fi
+
     log_info "Updating $agent_name context file: $target_file"
     
     local project_name
@@ -739,18 +744,18 @@ update_all_existing_agents() {
 }
 print_summary() {
     echo
-    log_info "Summary of changes:"
+    log_info "Plan metadata:"
     
     if [[ -n "$NEW_LANG" ]]; then
-        echo "  - Added language: $NEW_LANG"
+        echo "  - language: $NEW_LANG"
     fi
     
     if [[ -n "$NEW_FRAMEWORK" ]]; then
-        echo "  - Added framework: $NEW_FRAMEWORK"
+        echo "  - framework: $NEW_FRAMEWORK"
     fi
     
     if [[ -n "$NEW_DB" ]] && [[ "$NEW_DB" != "N/A" ]]; then
-        echo "  - Added database: $NEW_DB"
+        echo "  - database: $NEW_DB"
     fi
     
     echo

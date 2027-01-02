@@ -30,7 +30,7 @@ dependencies = [
     "python-dotenv==1.2.2",
     "PyJWT[crypto]==2.15.1",
     "common[migration]",
-    "pypdf==6.21.4",
+    "pypdf==7.2.0",
 ]
 
 [project.scripts]

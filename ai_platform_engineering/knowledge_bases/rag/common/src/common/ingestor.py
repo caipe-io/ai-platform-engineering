@@ -1028,6 +1028,11 @@ class IngestorBuilder:
     schedule_mode = "datasource" if self._datasource_scheduled else "fixed"
     logger.info(f"Starting ingestor: {self._name} (type: {self._type}, schedule: {schedule_mode}, sync_interval: {self._sync_interval}s, init_delay: {self._init_delay}s, exit_after_first_sync: {exit_after_first_sync})")
 
+    if os.getenv("RAG_WRITES_PAUSED", "").lower() == "true":
+      logger.info("RAG maintenance is enabled. Waiting for a rollout with writes enabled before registering.")
+      await asyncio.Event().wait()
+      return
+
     # Create and initialize RAG client
     client = Client(self._name, self._type, self._description, self._metadata)
     startup_task: asyncio.Task | None = None

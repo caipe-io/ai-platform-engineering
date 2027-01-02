@@ -222,6 +222,8 @@ config:
   BUILTIN_SKILL_IDS: "none"
   # NextAuth URL (non-sensitive)
   NEXTAUTH_URL: "http://localhost:3000"
+  CAIPE_PLATFORM_MCP_ENABLED: "false"
+  CAIPE_PLATFORM_MCP_OAUTH_ENABLED: "false"
   # Optional host-owned secondary auth; every resource requires an audience binding.
   CAIPE_SECONDARY_OIDC_JWKS_URI: ""
   CAIPE_SECONDARY_OIDC_ISSUER: ""
@@ -390,8 +392,10 @@ config:
   # Header link URLs (leave empty/commented to hide)
   # DOCS_URL: "https://your-docs-site.com"
   # SOURCE_URL: "https://github.com/your-org/your-repo"
-  # Report a Problem: enabled by default, set to "false" to hide the button
-  # REPORT_PROBLEM_ENABLED: "false"
+  # Enable product reports after configuring a destination. Chat ratings work independently.
+  # REPORT_PROBLEM_ENABLED: "true"
+  # Optional header shortcut for enabled reports
+  # PROVIDE_FEEDBACK_ENABLED: "true"
   # Ticket integration: route reported problems to Jira/GitHub agents
   # Jira ticket creation (set both to enable)
   # JIRA_TICKET_ENABLED: "true"

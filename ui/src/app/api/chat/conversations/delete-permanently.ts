@@ -1,3 +1,4 @@
+import { deleteAppAssistantCompletions } from '@/lib/agentic-apps/assistant-completion';
 import { withConversationSharingLock, type ConversationSharingMutation } from '@/lib/rbac/conversation-sharing-mutation';
 import { deleteAllConversationRelationshipTuples } from '@/lib/rbac/openfga-owned-resources-reconcile';
 import { getCollection } from '@/lib/mongodb';
@@ -24,6 +25,8 @@ export async function deleteConversationsPermanently(
 
       const messages = await getCollection('messages');
       await assertOwned.runExclusive(() => messages.deleteMany({ conversation_id: { $in: ids } }));
+
+      await assertOwned.runExclusive(() => deleteAppAssistantCompletions(item._id));
 
       const agentIds = [item]
         .filter((c) => c.participants?.some((p: { type: string }) => p.type === 'agent'))

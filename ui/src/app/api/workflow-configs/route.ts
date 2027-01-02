@@ -1,4 +1,5 @@
 import { withSkillReferenceLock, assertSavedSkillsExist } from "@/lib/skill-reference-lock";
+import { requireExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
 import {
 ApiError,
 successResponse,
@@ -270,7 +271,6 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
     if (existing.config_driven) {
       throw new ApiError("Cannot modify a config-driven workflow. Edit app-config.yaml instead.", 403);
     }
-
     if (user.role !== "admin") {
       await requireWorkflowConfigWriteAccess(
         session,
@@ -283,6 +283,7 @@ export const PUT = withErrorHandler(async (request: NextRequest) => {
         user.email,
       );
     }
+    requireExpectedPlatformRevision(request, "workflow", existing);
 
     if (body.steps !== undefined) {
       validateSteps(body.steps);

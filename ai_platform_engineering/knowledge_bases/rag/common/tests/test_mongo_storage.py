@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from datetime import timedelta
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -17,7 +18,7 @@ from common.job_manager import JobManager, JobStatus
 from common.metadata_storage import MetadataStorage
 from common.migrations.redis_to_mongo import import_snapshot, snapshot_digest, snapshot_mongo, normalize_snapshot, verify_snapshot
 from common.models.rag import DataSourceInfo
-from common.mongo_storage import MongoStorage, CURRENT_CLAIM, utcnow
+from common.mongo_storage import MaintenancePauseChangedError, MongoStorage, CURRENT_CLAIM, utcnow
 
 pytestmark = pytest.mark.skipif(not os.getenv("RAG_TEST_MONGODB_URI"), reason="Set RAG_TEST_MONGODB_URI to an isolated MongoDB for persistence tests")
 
@@ -85,7 +86,7 @@ def test_concurrent_counters_errors_termination_and_history():
   asyncio.run(isolated(scenario))
 
 
-def test_commands_claim_once_and_recover_crash_before_datasource_claim():
+def test_commands_claim_once_and_recover_crash_before_datasource_claim(monkeypatch):
   async def scenario(storage):
     jobs = JobManager(storage=storage)
     await jobs.upsert_job("primary", datasource_id="source")
@@ -94,7 +95,22 @@ def test_commands_claim_once_and_recover_crash_before_datasource_claim():
     assert len([claim for claim in claims if claim]) == 1
     command = next(claim for claim in claims if claim)
     await storage.db.rag_commands.update_one({"_id": command["_id"]}, {"$set": {"lease_until": utcnow() - timedelta(seconds=1)}})
-    await storage.recover_interrupted()
+    await storage.set_paused(True, "admin")
+    original = AsyncCollection.update_one
+
+    async def interrupt(collection, *args, **kwargs):
+      if collection.name == "rag_jobs":
+        raise TimeoutError("recovery interrupted")
+      return await original(collection, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+      patch.setattr(AsyncCollection, "update_one", interrupt)
+      with pytest.raises(TimeoutError):
+        await storage.recover_interrupted()
+    status = await storage.maintenance_status()
+    assert status["commands"] == 1 and status["jobs"] == 0
+    await MongoStorage(storage.db).recover_interrupted()
+    assert (await storage.maintenance_status())["commands"] == 0
     assert (await jobs.get_job("primary")).status == JobStatus.FAILED
     assert await storage.claim_command("example") is None
     assert (await storage.db.rag_commands.find_one({"_id": command["_id"]}))["state"] == "failed"
@@ -281,4 +297,92 @@ def test_ensure_setup_initializes_indexes_once() -> None:
     await fresh.ensure_setup()
     indexes = await fresh.db.rag_ontology_examples.index_information()
     assert "expires_at_1" in indexes
+  asyncio.run(isolated(scenario))
+
+
+@pytest.mark.parametrize("pause_again", [False, True])
+def test_drain_rejects_status_spanning_a_resume(monkeypatch: pytest.MonkeyPatch, pause_again: bool) -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    replica = MongoStorage(storage.db)
+    await storage.set_paused(True, "primary")
+    original_pause = (await storage.maintenance_status())["pause_id"]
+    count = AsyncCollection.count_documents
+
+    async def resume_before_last_count(collection: AsyncCollection, query: dict[str, Any], **kwargs: Any) -> int:
+      if collection.name == "rag_commands" and query.get("state") == "queued":
+        resumed = await replica.set_paused(False, "secondary", original_pause)
+        assert resumed
+        # A new writer arrives after the status reader counted active leases.
+        claim = await replica.acquire_datasource("example")
+        assert claim
+        if pause_again:
+          await replica.set_paused(True, "secondary")
+      return await count(collection, query, **kwargs)
+
+    with monkeypatch.context() as patch:
+      patch.setattr(AsyncCollection, "count_documents", resume_before_last_count)
+      with pytest.raises(MaintenancePauseChangedError):
+        await storage.maintenance_status()
+    current = await storage.maintenance_status()
+    assert current["paused"] is pause_again
+    if pause_again:
+      assert current["pause_id"] != original_pause
+      assert current["claims"] == 1
+  asyncio.run(isolated(scenario))
+
+
+def test_pause_preserves_existing_leases_and_queues_across_replicas() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    replica = MongoStorage(storage.db)
+    await storage.enqueue("primary", "{}")
+    await storage.db.rag_jobs.insert_one({"_id": "stale", "status": "pending", "created_at": 0})
+    jobs = JobManager(storage=storage)
+    claim = await storage.acquire_datasource("existing")
+    async with storage.admit_writer() as admitted:
+      assert admitted and claim
+      assert await replica.set_paused(True, "admin")
+      pause_id = (await storage.maintenance_status())["pause_id"]
+      assert not await replica.set_paused(True, "secondary")
+      assert await storage.maintenance_status() == {
+        "paused": True, "pause_id": pause_id, "claims": 1, "writers": 1, "commands": 0, "jobs": 0, "queued": 1,
+      }
+      await storage.db.rag_jobs.insert_one({"_id": "abandoned", "status": "pending", "claim_until": utcnow() - timedelta(seconds=1)})
+      assert (await storage.maintenance_status())["jobs"] == 1
+      await replica.recover_interrupted()
+      assert (await storage.maintenance_status())["jobs"] == 0
+      assert not await jobs.fail_stale_pending_job("stale")
+      assert await storage.acquire_datasource("new") is None
+      assert await storage.claim_command("primary") is None
+      assert await storage.renew(claim)
+      await storage.release_datasource(claim)
+    assert (await replica.maintenance_status())["writers"] == 0
+    assert (await replica.maintenance_status())["claims"] == 0
+    assert not await replica.set_paused(False, "admin")
+    assert await replica.set_paused(False, "admin", pause_id)
+    assert await storage.set_paused(True, "secondary")
+    assert not await replica.set_paused(False, "admin", pause_id)
+    newer = await storage.maintenance_status()
+    assert newer["paused"] and newer["pause_id"] != pause_id
+    assert await replica.set_paused(False, "admin", newer["pause_id"])
+    assert await jobs.fail_stale_pending_job("stale")
+    assert await storage.claim_command("primary")
+
+  asyncio.run(isolated(scenario))
+
+
+def test_mongo_scan_can_stop_inside_large_error_list() -> None:
+  async def scenario(storage: MongoStorage) -> None:
+    await storage.db.rag_job_errors.insert_many([
+      {"job_id": "primary", "sequence": index, "message": "example"} for index in range(205)
+    ])
+    counts = []
+
+    async def stop(scanned: int) -> None:
+      counts.append(scanned)
+      raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+      await snapshot_mongo(storage, on_scan=stop)
+    assert counts == [100]
+
   asyncio.run(isolated(scenario))

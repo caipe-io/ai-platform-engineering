@@ -1,13 +1,15 @@
 import { NextRequest } from "next/server";
 
 import {
-ApiError,
-getAuthFromBearerOrSession,
-successResponse,
-withErrorHandler,
+  ApiError,
+  getAuthFromBearerOrSession,
+  successResponse,
+  withErrorHandler,
 } from "@/lib/api-middleware";
+import { requireResourcePermission } from "@/lib/rbac/resource-authz";
+import { slackChannelSubjectId } from "@/lib/rbac/slack-channel-grant-store";
 import { checkSlackChannelAccess } from "@/lib/rbac/slack-channel-rebac";
-import type { UniversalRebacResourceAction,UniversalRebacResourceRef } from "@/types/rbac-universal";
+import type { UniversalRebacResourceAction, UniversalRebacResourceRef } from "@/types/rbac-universal";
 
 interface RouteContext {
   params: Promise<{ workspaceId: string; channelId: string }>;
@@ -28,9 +30,14 @@ function parseResource(value: unknown): UniversalRebacResourceRef {
 
 export const POST = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
   const { session } = await getAuthFromBearerOrSession(request);
-  void session; // Authentication is required; agent-level can_use is the authorization gate.
-
   const { workspaceId, channelId } = await context.params;
+
+  // Match the organization-admin visibility policy of the channel admin routes.
+  await requireResourcePermission(session, {
+    type: "slack_channel",
+    id: slackChannelSubjectId(workspaceId, channelId),
+    action: "read",
+  }, { bypassForOrgAdmin: true });
 
   const body = (await request.json()) as Record<string, unknown>;
   const action =

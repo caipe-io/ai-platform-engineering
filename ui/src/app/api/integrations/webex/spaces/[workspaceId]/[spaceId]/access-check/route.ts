@@ -1,15 +1,17 @@
 import { NextRequest } from "next/server";
 
 import {
-ApiError,
-getAuthFromBearerOrSession,
-successResponse,
-withErrorHandler,
+  ApiError,
+  getAuthFromBearerOrSession,
+  successResponse,
+  withErrorHandler,
 } from "@/lib/api-middleware";
+import { requireResourcePermission } from "@/lib/rbac/resource-authz";
+import { webexSpaceSubjectId } from "@/lib/rbac/webex-space-grant-store";
 import { parseWebexSpaceRouteParams } from "@/lib/rbac/webex-space-openfga";
 import { checkWebexSpaceAccess } from "@/lib/rbac/webex-space-rebac";
 import { requireAvailableWebexBotPolicy } from "@/lib/webex-bot-policy";
-import type { UniversalRebacResourceAction,UniversalRebacResourceRef } from "@/types/rbac-universal";
+import type { UniversalRebacResourceAction, UniversalRebacResourceRef } from "@/types/rbac-universal";
 
 interface RouteContext {
   params: Promise<{ workspaceId: string; spaceId: string }>;
@@ -30,10 +32,15 @@ function parseResource(value: unknown): UniversalRebacResourceRef {
 
 export const POST = withErrorHandler(async (request: NextRequest, context: RouteContext) => {
   const { session } = await getAuthFromBearerOrSession(request);
-  void session; // Authentication is required; agent-level can_use is the authorization gate.
-
   const raw = await context.params;
   const { workspaceId, spaceId } = parseWebexSpaceRouteParams(raw.workspaceId, raw.spaceId);
+
+  // Match the organization-admin visibility policy of the space admin routes.
+  await requireResourcePermission(session, {
+    type: "webex_space",
+    id: webexSpaceSubjectId(workspaceId, spaceId),
+    action: "read",
+  }, { bypassForOrgAdmin: true });
 
   const body = (await request.json()) as Record<string, unknown>;
   const botId = (

@@ -46,6 +46,7 @@ import { useAdminTabGates } from "@/hooks/useAdminTabGates";
 import { usePlatformFeatures } from "@/hooks/use-platform-features";
 import { KNOWLEDGE_NAV_ITEMS } from "@/components/rag/KnowledgeSidebar";
 import { PERSONAL_SETTINGS_ROUTES } from "@/components/settings/settings-routes";
+import { SeasonalMark } from "@/components/season/SeasonalTheme";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { config } from "@/lib/config";
 import type { AgenticAppNavigationSection,PublicAgenticApp } from "@/types/agentic-app";
@@ -559,6 +560,7 @@ function ApplicationNavigationContents({
               >
                 <CollapsedNavigationFlyout
                   active={active}
+                  data-tour={item.key === "knowledge" ? "knowledge-bases" : undefined}
                   icon={Icon}
                   label={item.label}
                 >
@@ -607,6 +609,7 @@ function ApplicationNavigationContents({
               aria-current={active && !appSections ? "page" : undefined}
               aria-label={collapsed ? item.label : undefined}
               className={cn(className, appSections && "min-w-0 w-auto flex-1 rounded-r-none")}
+              data-tour={item.key === "schedules" ? "schedules" : undefined}
               href={item.href}
               onClick={closeMobileNavigation}
               prefetch
@@ -673,6 +676,7 @@ function ApplicationNavigationContents({
               aria-controls={sectionNavigationId}
               aria-current={active ? "page" : undefined}
               aria-expanded={contextExpanded}
+              data-tour={item.key === "knowledge" ? "knowledge-bases" : undefined}
               className={className}
               onClick={toggleContext}
               type="button"
@@ -751,13 +755,15 @@ function ApplicationBrand({
       href="/"
       onClick={applicationNavigation?.closeMobileNavigation}
     >
-      <BrandLogo
-        className="h-12 w-auto"
-        logoStyle={config.logoStyle}
-        size={48}
-        themed={config.logoThemed}
-        src={config.logoUrl}
-      />
+      <SeasonalMark>
+        <BrandLogo
+          className="h-12 w-auto"
+          logoStyle={config.logoStyle}
+          size={48}
+          themed={config.logoThemed}
+          src={config.logoUrl}
+        />
+      </SeasonalMark>
       {!collapsed ? (
         <span className="brand-lockup relative min-w-0">
           <span
@@ -838,6 +844,7 @@ export function ApplicationNavigationMenuButton(): React.ReactElement | null {
   return (
     <button
       aria-label="Open navigation"
+      data-tour="application-navigation-menu"
       className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
       onClick={applicationNavigation.openMobileNavigation}
       type="button"
@@ -854,13 +861,15 @@ export function MobileApplicationBrand(): React.ReactElement {
       className="brand-link flex min-w-0 items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
       href="/"
     >
-      <BrandLogo
-        className="h-9 w-auto"
-        logoStyle={config.logoStyle}
-        size={36}
-        themed={config.logoThemed}
-        src={config.logoUrl}
-      />
+      <SeasonalMark>
+        <BrandLogo
+          className="h-9 w-auto"
+          logoStyle={config.logoStyle}
+          size={36}
+          themed={config.logoThemed}
+          src={config.logoUrl}
+        />
+      </SeasonalMark>
       <span className="brand-lockup relative hidden min-w-0 sm:inline-block">
         <span className="gradient-text truncate text-lg font-bold">
           {config.appName}

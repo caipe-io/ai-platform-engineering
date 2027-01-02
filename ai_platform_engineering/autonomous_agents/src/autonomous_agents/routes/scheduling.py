@@ -10,6 +10,7 @@ from autonomous_agents.services.delayed_runs import (
     create_delayed_run,
     list_delayed_runs,
 )
+from autonomous_agents.services.dynamic_agents_client import DynamicAgentsClientError, validate_restore_target
 from autonomous_agents.services.task_lifecycle import get_task_store
 
 router = APIRouter(tags=["tasks"])
@@ -99,4 +100,15 @@ async def restore_version(task_id: str, version: int, request: Request) -> dict:
             "next_run_at": None,
         }
     )
+    # Restore requests carry only a version. Validate the resolved target with
+    # the persisted owner, never an identity from the snapshot or request body.
+    try:
+        valid = (
+            task.owner_id and task.owner_sub and restored.dynamic_agent_id
+            and await validate_restore_target(restored.dynamic_agent_id, task.owner_id, task.owner_sub)
+        )
+    except DynamicAgentsClientError as exc:
+        raise HTTPException(status_code=503, detail="Target validation unavailable.") from exc
+    if not valid:
+        raise HTTPException(status_code=422, detail="Choose a compatible agent before restoring this task.")
     return await update_task(task_id, restored, request)

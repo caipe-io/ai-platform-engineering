@@ -1,6 +1,5 @@
 # Copyright 2025 CNOE
 # SPDX-License-Identifier: Apache-2.0
-# assisted-by claude code claude-sonnet-4-6
 
 from .middleware import MCPAuthMiddleware
 from .pdp import check_scope_or_503, is_pdp_enabled, reset_cache_for_tests

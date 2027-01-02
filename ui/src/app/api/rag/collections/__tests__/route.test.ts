@@ -2,6 +2,8 @@
 
 import { NextRequest } from "next/server";
 
+import { platformResourceRevision, setExpectedPlatformRevision } from "@/lib/platform-resource-state.server";
+
 const mockGetAuthFromBearerOrSession = jest.fn();
 const mockGetCollection = jest.fn();
 const mockRequireResourcePermission = jest.fn();
@@ -99,6 +101,7 @@ jest.mock("@/lib/rbac/platform-admin", () => ({
 }));
 
 jest.mock("@/lib/rag-collections.server", () => ({
+  ...jest.requireActual("@/lib/rag-collections.server"),
   RAG_COLLECTIONS_COLLECTION: "rag_collections",
   RAG_COLLECTION_ID_PATTERN: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/,
   ragCollectionSetFields: (value: Record<string, unknown>) =>
@@ -201,7 +204,13 @@ beforeEach(() => {
   mockRequireResourcePermission.mockResolvedValue(undefined);
   mockHasOrganizationAdmin.mockResolvedValue(false);
   mockFilterResourcesByPermission.mockImplementation(
-    async (_session, rows) => rows,
+    async (session, rows, permission) => {
+      if (permission.type !== "data_source") return rows;
+      const searchable = await mockSearchableDatasourceIdsForCollectionPublishing(
+        session, rows.map((row: { source_id: string }) => row.source_id),
+      );
+      return rows.filter((row: { source_id: string }) => searchable.has(row.source_id));
+    },
   );
   mockReconcileCollectionRelationships.mockResolvedValue(undefined);
   mockReplaceCollectionSources.mockImplementation(async (_id, sourceIds) => ({
@@ -261,6 +270,51 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/rag/collections/[id]", () => {
+  it("rejects a stale reviewed revision before updating the collection", async () => {
+    const reviewed = request("PATCH", { name: "Updated knowledge" });
+    setExpectedPlatformRevision(reviewed, platformResourceRevision("rag_collection", {
+      ...personalCollection, name: "Previous knowledge",
+    }));
+
+    const response = await PATCH(reviewed, context());
+
+    expect(response.status).toBe(409);
+    expect(mockReconcileCollectionRelationships).not.toHaveBeenCalled();
+  });
+
+  it("keeps the concurrent collection state when a reviewed update loses the compare-and-set", async () => {
+    const updateOne = jest.fn().mockResolvedValue({ matchedCount: 0 });
+    const replaceOne = jest.fn();
+    mockGetCollection.mockResolvedValue({
+      findOne: jest.fn().mockResolvedValue(personalCollection), updateOne, replaceOne,
+    });
+    const reviewed = request("PATCH", { description: null });
+    setExpectedPlatformRevision(reviewed, platformResourceRevision("rag_collection", personalCollection));
+
+    const response = await PATCH(reviewed, context());
+
+    expect(response.status).toBe(409);
+    expect(updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        _id: "primary", updated_at: personalCollection.updated_at, source_ids: personalCollection.source_ids,
+      }),
+      expect.objectContaining({ $unset: { description: "" } }),
+    );
+    expect(replaceOne).not.toHaveBeenCalled();
+  });
+
+  it("rechecks access to current memberships when applying a reviewed replacement", async () => {
+    const reviewed = request("PATCH", { source_ids: [] });
+    setExpectedPlatformRevision(reviewed, platformResourceRevision("rag_collection", personalCollection));
+    mockSearchableDatasourceIdsForCollectionPublishing.mockResolvedValueOnce(new Set());
+
+    const response = await PATCH(reviewed, context());
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "PLATFORM_COLLECTION_HIDDEN_MEMBERS" });
+    expect(mockReplaceCollectionSources).not.toHaveBeenCalled();
+  });
+
   it("rejects service-account collection mutations", async () => {
     mockGetAuthFromBearerOrSession.mockResolvedValueOnce({
       user: { email: "automation@example.com" },

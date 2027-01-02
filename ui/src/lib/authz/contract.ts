@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import type { UniversalRebacResourceAction, UniversalRebacResourceType } from "@/types/rbac-universal";
 
 export type SubjectType = "user" | "service_account";

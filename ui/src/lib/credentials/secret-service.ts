@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-
 import { ApiError } from "@/lib/api-error";
 import type { ResourceAuthzSession } from "@/lib/rbac/resource-authz";
 

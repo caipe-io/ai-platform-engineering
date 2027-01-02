@@ -21,7 +21,6 @@ realm-management credentials. The token does service-to-service auth; the
 OpenFGA grants are its RBAC.
 """
 
-# assisted-by Codex Codex-sonnet-4-6
 
 from __future__ import annotations
 

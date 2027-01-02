@@ -30,8 +30,6 @@
  *     remains open even when the feature is off so stuck overrides
  *     can be cleaned up; matches the agent_skills route)
  *   - Mongo configured
- *
- * assisted-by Cursor Composer-Sonnet-4.7
  */
 
 import {

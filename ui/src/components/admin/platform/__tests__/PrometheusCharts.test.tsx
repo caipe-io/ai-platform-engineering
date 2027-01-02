@@ -1,9 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cloneElement, type ReactElement } from "react";
 
 import type { PrometheusMetric } from "@/hooks/use-prometheus";
 
 import { AgentHealthTable, TimeseriesChart } from "../PrometheusCharts";
 
+const mockTooltip = jest.fn();
 const mockUsePrometheusQuery = jest.fn();
 const mockGetLabeledValues = jest.fn((): Array<{ label: string; value: number }> => []);
 
@@ -13,18 +15,14 @@ jest.mock("@/hooks/use-prometheus", () => ({
   getLabeledValues: (...args: unknown[]) => mockGetLabeledValues(...args),
 }));
 
-// recharts' ResponsiveContainer needs layout APIs jsdom lacks; the global
-// ResizeObserver stub from jest.setup.js reports a fixed width which is
-// sufficient for the chart to render without throwing.
-beforeAll(() => {
-  if (!global.ResizeObserver) {
-    global.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-});
+// JSDOM has no chart layout. Supply measured dimensions and capture the
+// tooltip renderer so the test can pass a hover payload to the chart.
+jest.mock("recharts", () => ({
+  ...jest.requireActual("recharts"),
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
+    cloneElement(children, { width: 600, height: 250 }),
+  Tooltip: (props: unknown) => mockTooltip(props),
+}));
 
 function makeSeriesMetric(name: string, values: number[]): PrometheusMetric {
   return {
@@ -102,6 +100,24 @@ describe("TimeseriesChart", () => {
     expect(screen.getByText("series-d")).toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /Show \d+ more/ })).not.toBeInTheDocument();
+  });
+
+  it("ranks tooltip values and shows the remaining count only when truncated", () => {
+    const payload = [80, 100, 40, 90, 60].map(value => ({
+      name: "series-" + value, value, color: "blue",
+    }));
+    const data = payload.map(({ name, value }) => makeSeriesMetric(name, [value]));
+    render(<TimeseriesChart title="Test chart" state={{ data, loading: false, error: null, configured: true }} />);
+    const { content } = mockTooltip.mock.calls[0][0];
+    const tooltip = render(content({ active: true, payload }));
+    const tip = within(tooltip.container);
+    const names = () => tip.getAllByText(/^series-/).map(node => node.textContent);
+    expect(names()).toEqual(["series-100", "series-90", "series-80"]);
+    expect(tip.getByText("+2 more")).toBeInTheDocument();
+
+    tooltip.rerender(content({ active: true, payload: payload.slice(0, 2) }));
+    expect(names()).toEqual(["series-100", "series-80"]);
+    expect(tip.queryByText(/more/)).not.toBeInTheDocument();
   });
 
   it("keeps existing chart data visible with a loading overlay during refresh", () => {
@@ -190,61 +206,5 @@ describe("AgentHealthTable", () => {
     expect(screen.getByText("agent-25")).toBeInTheDocument();
     expect(screen.queryByText("agent-11")).not.toBeInTheDocument();
     expect(screen.getByText("Showing 21–25 of 25")).toBeInTheDocument();
-  });
-});
-
-// ────────────────────────────────────────────────────────────────
-// Tooltip capping logic
-//
-// `renderTooltip` inside TimeseriesChart is not exported, and recharts'
-// Tooltip only renders its content via real mouse-move DOM measurement,
-// which jsdom does not support (no layout engine). Rather than exporting
-// the internal render function purely for testability, this block
-// duplicates the exact sort/slice arithmetic from `renderTooltip` in
-// PrometheusCharts.tsx (top 3 by value, "+N more" for the rest) and
-// exercises it directly against a fixed payload, so the capping logic
-// itself stays covered.
-// ────────────────────────────────────────────────────────────────
-
-interface TooltipEntry {
-  name: string;
-  value: number;
-  color: string;
-}
-
-function capTooltipEntries(payload: TooltipEntry[]) {
-  const sorted = [...payload].sort((a, b) => b.value - a.value);
-  const TOP_TOOLTIP = 3;
-  const visible = sorted.slice(0, TOP_TOOLTIP);
-  const tooltipHidden = Math.max(0, sorted.length - TOP_TOOLTIP);
-  return { visible, tooltipHidden };
-}
-
-describe("tooltip capping arithmetic (mirrors renderTooltip in PrometheusCharts.tsx)", () => {
-  it("keeps only the top 3 entries by value, sorted descending", () => {
-    const payload: TooltipEntry[] = [
-      { name: "series-c", value: 80, color: "blue" },
-      { name: "series-a", value: 100, color: "teal" },
-      { name: "series-g", value: 40, color: "cyan" },
-      { name: "series-b", value: 90, color: "purple" },
-      { name: "series-e", value: 60, color: "green" },
-    ];
-
-    const { visible, tooltipHidden } = capTooltipEntries(payload);
-
-    expect(visible.map((e) => e.name)).toEqual(["series-a", "series-b", "series-c"]);
-    expect(tooltipHidden).toBe(2);
-  });
-
-  it("reports zero hidden entries when there are 3 or fewer", () => {
-    const payload: TooltipEntry[] = [
-      { name: "series-a", value: 100, color: "teal" },
-      { name: "series-b", value: 90, color: "purple" },
-    ];
-
-    const { visible, tooltipHidden } = capTooltipEntries(payload);
-
-    expect(visible).toHaveLength(2);
-    expect(tooltipHidden).toBe(0);
   });
 });

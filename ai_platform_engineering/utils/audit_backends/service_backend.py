@@ -30,7 +30,6 @@ class ServiceBackend:
         flush_batch_size: int = _FLUSH_BATCH_SIZE,
         timeout_seconds: float = 2.0,
     ) -> None:
-        # assisted-by Codex Codex-sonnet-4-6
         self._service_url = service_url.rstrip("/")
         self._flush_interval = flush_interval
         self._flush_batch_size = flush_batch_size

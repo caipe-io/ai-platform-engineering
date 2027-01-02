@@ -1,5 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
-//
 // Mongo-backed scope filter for dynamic agents. OpenFGA is authoritative at
 // invoke time, but stale `user:* user agent:<id>` tuples (e.g. after a
 // global → team demote before reconcile runs) can temporarily grant

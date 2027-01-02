@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { NextRequest } from "next/server";
 
 import { ApiError,successResponse,withErrorHandler } from "@/lib/api-middleware";

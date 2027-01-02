@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 
 import { GET, PATCH } from "@/app/api/settings/notification-preferences/route";
 import { POST as sendTest } from "@/app/api/settings/notification-preferences/test/route";
+import { NOTIFICATION_EVENT_TYPES } from "@/lib/notifications/taxonomy";
 import { createFakeUserSettings } from "@/lib/notifications/testing/fake-user-settings";
 
 const fake = createFakeUserSettings();
@@ -66,8 +67,9 @@ describe("GET /api/settings/notification-preferences", () => {
 
   it("returns every catalog event with its default for a user with no settings", async () => {
     const data = await view(await GET(req("GET")));
-    expect(data.events).toHaveLength(13);
+    expect(data.events.map((event) => event.type)).toEqual(NOTIFICATION_EVENT_TYPES);
     expect(data.events.find((event) => event.type === "agent.requires_input")?.enabled).toBe(true);
+    expect(data.events.find((event) => event.type === "agent.suggestion_ready")?.enabled).toBe(true);
     expect(data.events.every((event) => event.explicit === false)).toBe(true);
     expect(data.events.find((e) => e.type === "workflow.completed")?.enabled).toBe(true);
     expect(data.events.find((e) => e.type === "workflow.started")?.enabled).toBe(false);

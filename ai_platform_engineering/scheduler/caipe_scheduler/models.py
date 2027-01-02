@@ -129,6 +129,7 @@ class SchedulePatch(BaseModel):
   message_template: str | None = None
   title: str | None = None
   attributes: dict[str, Any] | None = None
+  expected_version: int | None = Field(default=None, ge=1)
 
   @field_validator("title")
   @classmethod

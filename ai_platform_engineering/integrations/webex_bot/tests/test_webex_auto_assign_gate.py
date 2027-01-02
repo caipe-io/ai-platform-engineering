@@ -24,6 +24,7 @@ from ai_platform_engineering.integrations.webex_bot.tests.test_runtime_gate impo
 from ai_platform_engineering.integrations.webex_bot.utils.space_team_resolver import (
     SpaceTeamResolution,
 )
+from ai_platform_engineering.integrations.webex_bot.utils.webex_rebac import WebexSpaceRebacDecision
 from ai_platform_engineering.integrations.webex_bot.utils.webex_space_auto_assign import (
     WebexSpaceAutoAssignResult,
 )
@@ -125,8 +126,9 @@ def test_gate_auto_assign_re_resolves_team_and_invalidates_routes(monkeypatch: p
     assigner.assign_space.assert_called_once()
 
 
-def test_all_spaces_repairs_missing_agent_grant_before_dispatch(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("agent_use_allowed", [True, False], ids=["allowed", "denied"])
+def test_all_spaces_rechecks_invocation_after_repair(
+    monkeypatch: pytest.MonkeyPatch, agent_use_allowed: bool,
 ) -> None:
     monkeypatch.setenv(
         "WEBEX_INTEGRATION_BOTS_JSON",
@@ -138,8 +140,8 @@ def test_all_spaces_repairs_missing_agent_grant_before_dispatch(
                     "tokenEnv": "PRIMARY_TOKEN",
                     "spaces": {
                         "accessMode": "all_spaces",
-                        "defaultTeamSlug": "platform-eng",
-                        "defaultAgentId": "default-agent",
+                        "defaultTeamSlug": "example-team",
+                        "defaultAgentId": "example-agent",
                     },
                     "directMessages": {"accessMode": "disabled"},
                 }
@@ -154,6 +156,13 @@ def test_all_spaces_repairs_missing_agent_grant_before_dispatch(
         assigner.ensure_space_agent_grant.return_value = True
         assigner_factory.return_value = assigner
         dispatcher = FakeDispatcher()
+        rebac = MagicMock()
+        rebac.check_space_grant.side_effect = [
+            WebexSpaceRebacDecision(False, False, "missing_space_grant"),
+            WebexSpaceRebacDecision(
+                agent_use_allowed, True, "allowed" if agent_use_allowed else "agent_access_denied",
+            ),
+        ]
 
         result = asyncio.run(
             handle_webex_message(
@@ -161,21 +170,20 @@ def test_all_spaces_repairs_missing_agent_grant_before_dispatch(
                 identity_linker=FakeIdentityLinker(),
                 team_resolver=FakeTeamResolver(),
                 obo_exchanger=FakeOboExchanger(),
-                rebac_checker=FakeRebacChecker(
-                    allowed=False,
-                    reason="missing_space_grant",
-                ),
-                route_resolver=FakeRouteResolver(agent_id="default-agent"),
+                rebac_checker=rebac,
+                route_resolver=FakeRouteResolver(agent_id="example-agent"),
                 dispatcher=dispatcher,
             )
         )
 
-    assert result.reason_code == REASON_DISPATCH_ALLOWED
-    assert len(dispatcher.calls) == 1
+    assert result.reason_code == (REASON_DISPATCH_ALLOWED if agent_use_allowed else "agent_access_denied")
+    assert len(dispatcher.calls) == int(agent_use_allowed)
+    assert rebac.check_space_grant.call_count == 2
+    assert rebac.check_space_grant.call_args_list[0] == rebac.check_space_grant.call_args_list[1]
     assigner.ensure_space_agent_grant.assert_called_once_with(
         bot_id="primary",
         workspace_id="CAIPE-WEBEX",
         space_id="space12345",
-        agent_id="default-agent",
+        agent_id="example-agent",
         team_slug="platform-eng",
     )

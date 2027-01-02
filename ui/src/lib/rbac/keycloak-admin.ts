@@ -1,4 +1,3 @@
-// assisted-by Codex Codex-sonnet-4-6
 import { randomBytes } from "crypto";
 
 export interface KeycloakRole {
@@ -68,18 +67,25 @@ function getAdminBaseUrl(): string {
   return `${getKeycloakUrl()}/admin/realms/${encodeURIComponent(getRealm())}`;
 }
 
-async function readErrorBody(response: Response): Promise<string> {
+// These errors reach operator logs. Never include a proxy response or an
+// arbitrary error description that could echo the credential-bearing form.
+const OAUTH_ERROR_CODES = new Set([
+  "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+  "unsupported_grant_type", "invalid_scope", "server_error", "temporarily_unavailable",
+]);
+
+async function keycloakErrorSummary(response: Response): Promise<string> {
+  const status = String(response.status);
   const text = await response.text();
-  if (!text) {
-    return response.statusText || String(response.status);
-  }
+  let data: { error?: unknown; error_description?: unknown } | null;
   try {
-    const json = JSON.parse(text) as { error?: string; error_description?: string };
-    if (json.error || json.error_description) {
-      return [json.error, json.error_description].filter(Boolean).join(": ");
-    }
-  } catch {}
-  return text.slice(0, 500);
+    data = JSON.parse(text);
+  } catch {
+    return status;
+  }
+  if (typeof data?.error !== "string" || !OAUTH_ERROR_CODES.has(data.error)) return status;
+  const detail = data.error_description === "Invalid client credentials" ? ": Invalid client credentials" : "";
+  return `${status} ${data.error}${detail}`;
 }
 
 async function requestTokenFromKeycloak(
@@ -89,16 +95,17 @@ async function requestTokenFromKeycloak(
   signal?: AbortSignal,
 ): Promise<TokenCache> {
   signal?.throwIfAborted();
+  // A 307 or 308 would forward the credential-bearing form to the redirect target.
   const response = await fetch(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
     ...(signal ? { signal } : {}),
   });
 
   if (!response.ok) {
-    const detail = await readErrorBody(response);
-    throw new Error(`Keycloak token (${label}) failed: ${response.status} ${detail}`);
+    throw new Error(`Keycloak token (${label}) failed: ${await keycloakErrorSummary(response)}`);
   }
 
   const data = (await response.json()) as {
@@ -166,8 +173,7 @@ async function fetchFreshAdminToken(signal?: AbortSignal): Promise<TokenCache> {
     } catch (err) {
       signal?.throwIfAborted();
       if (!adminPasswordFallbackAllowed()) {
-        // Re-throw the underlying error verbatim so the operator sees
-        // exactly which Keycloak response broke us (status + body).
+        // Preserve the status and recognized OAuth error without trying the master realm.
         throw err;
       }
       console.warn(
@@ -236,15 +242,27 @@ export async function getAdminToken(signal?: AbortSignal): Promise<string> {
 }
 
 async function adminFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = await getAdminToken(init.signal ?? undefined);
-  init.signal?.throwIfAborted();
   const url = `${getAdminBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  if (init.body !== undefined && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  const method = (init.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  for (let attempt = 0; ; attempt++) {
+    const token = await getAdminToken(init.signal ?? undefined);
+    init.signal?.throwIfAborted();
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    // Keep writes and the single authorized read retry on the configured endpoint.
+    const response = await fetch(url, { ...init, headers, redirect: "error" });
+    if (response.status !== 401) return response;
+
+    // A token issued before kc-admin-api reconciliation lacks the new scope.
+    // A late 401 must not evict a concurrent request's replacement token.
+    if (tokenCache?.token === token) tokenCache = null;
+    if (!canRetry || attempt > 0) return response;
+    await response.body?.cancel();
   }
-  return fetch(url, { ...init, headers });
 }
 
 async function parseJsonArray<T>(response: Response): Promise<T[]> {
@@ -266,8 +284,7 @@ async function assertOk(response: Response, action: string): Promise<void> {
   if (response.ok || response.status === 204) {
     return;
   }
-  const detail = await readErrorBody(response);
-  throw new Error(`Keycloak Admin ${action} failed: ${response.status} ${detail}`);
+  throw new Error(`Keycloak Admin ${action} failed: ${await keycloakErrorSummary(response)}`);
 }
 
 export async function listRealmRoles(): Promise<KeycloakRole[]> {
@@ -717,7 +734,7 @@ export async function deleteIdpMapper(alias: string, mapperId: string): Promise<
 export { getAdminToken as getKeycloakAdminToken };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Spec 104 helpers — Keycloak admin conveniences used during ReBAC sync.
+// Keycloak admin conveniences used during ReBAC sync.
 //
 // `ensureRealmRole` is retained for coarse/bootstrap role administration only.
 // Per-resource grants such as `agent_user:<id>` and `tool_user:<id>` belong in
@@ -1874,12 +1891,6 @@ export async function getKeycloakRbacDiagnosticValues(): Promise<KeycloakRbacDia
   };
 }
 
-// Phase 3 (spec 2026-05-24-derive-team-from-channel) deleted
-// `deleteTeamClientScope(slug)`. Team deletion is now a pure Mongo
-// + OpenFGA operation. The team-* Keycloak client scope mechanism
-// was never released to any user-facing realm so no operator-side
-// cleanup is required.
-
 function readAttributeValue(attrs: unknown, attributeName: string): string | undefined {
   if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return undefined;
   const values = (attrs as Record<string, unknown>)[attributeName];
@@ -1918,13 +1929,8 @@ export async function findRealmUserIdByAttribute(
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Service-account clients (spec 2026-06-05-service-accounts, WS-B / T008).
-//
-// Each service account is a dynamically-created Keycloak confidential client
-// with serviceAccountsEnabled — one client = one credential. The client's
-// service-account-user `sub` (UUID) becomes the OpenFGA subject id
-// (`service_account:<sub>`). These mirror the existing adminFetch/assertOk
-// helpers above; they add no new abstraction. assisted-by Claude claude-opus-4-8
+// Each service account has one confidential Keycloak client. Its service-account
+// user’s `sub` becomes the OpenFGA subject `service_account:<sub>`.
 // ───────────────────────────────────────────────────────────────────────────
 
 /** The credential + identity read back after creating a service-account client. */
@@ -1975,7 +1981,7 @@ function clientUuidFromLocation(location: string | null): string | null {
  * serviceAccountsEnabled:true, standardFlowEnabled:false,
  * directAccessGrantsEnabled:false). clientId = `caipe-sa-<slug>-<short-rand>`,
  * where the random suffix guarantees uniqueness even when two teams reuse a
- * display name (FR-002a allows that).
+ * display name.
  */
 export async function createServiceAccountClient(name: string): Promise<ServiceAccountClient> {
   const slug = slugifyServiceAccountName(name);
@@ -2056,7 +2062,7 @@ export async function createServiceAccountClient(name: string): Promise<ServiceA
 /**
  * Rotate a service account's credential by regenerating its client secret.
  * Returns the new secret (shown once). The old secret stops working
- * immediately (FR-017).
+ * immediately.
  */
 export async function regenerateClientSecret(clientUuid: string): Promise<string> {
   const encUuid = encodeURIComponent(clientUuid);
@@ -2073,7 +2079,7 @@ export async function regenerateClientSecret(clientUuid: string): Promise<string
 
 /**
  * Delete a service-account client (revoke). After deletion the credential no
- * longer authenticates (FR-018). A 404 is treated as already-gone (idempotent).
+ * longer authenticates. A 404 is treated as already-gone (idempotent).
  */
 export async function deleteServiceAccountClient(clientUuid: string): Promise<void> {
   const encUuid = encodeURIComponent(clientUuid);
@@ -2087,7 +2093,7 @@ export async function deleteServiceAccountClient(clientUuid: string): Promise<vo
 /**
  * The realm's client-credentials token endpoint — the URL an external service
  * account POSTs to (with its client_id + client_secret) to obtain a JWT. Shown
- * once alongside the credential on create/rotate (FR-005).
+ * once alongside the credential on create/rotate.
  *
  * MUST be HOST/EXTERNALLY reachable (#55). `KEYCLOAK_URL` is the Docker-INTERNAL
  * hostname (e.g. `http://keycloak:7080`) used for server-side admin calls — it

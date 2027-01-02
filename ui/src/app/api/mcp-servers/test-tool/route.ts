@@ -161,6 +161,7 @@ async function mcpJsonRpc(input: {
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
     const response = await fetch(input.endpoint, {
+      ...(new Headers(input.headers).has("X-Jira-API-Token") ? { redirect: "error" as const } : {}),
       method: "POST",
       signal: controller.signal,
       headers: {

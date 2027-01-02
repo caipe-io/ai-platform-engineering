@@ -785,46 +785,20 @@ describe("generateSkillMd", () => {
 // createBlankSkillMd
 // ─────────────────────────────────────────────────────────────────────────────
 describe("createBlankSkillMd", () => {
-  it("should return a non-empty string", () => {
-    const result = createBlankSkillMd();
-    expect(typeof result).toBe("string");
-    expect(result.length).toBeGreaterThan(0);
-  });
-
-  it("should have valid YAML frontmatter", () => {
-    const result = createBlankSkillMd();
-    expect(result).toMatch(/^---\n/);
-    expect(result).toContain("name:");
-    expect(result).toContain("description:");
-    expect(result).toMatch(/\n---\n/);
-  });
-
-  it("should be parseable by parseSkillMd", () => {
+  it("generates a parseable template with frontmatter and instructions", () => {
     const blank = createBlankSkillMd();
-    const parsed = parseSkillMd(blank);
-    expect(parsed.name).toBe("my-skill-name");
-    expect(parsed.description).toBeTruthy();
-    expect(parsed.title).toBeTruthy();
-    expect(parsed.body.length).toBeGreaterThan(0);
-  });
-
-  it("should follow the Anthropic template structure", () => {
-    const blank = createBlankSkillMd();
+    expect(blank).toMatch(/^---\n/);
+    expect(blank).toContain("name:");
+    expect(blank).toContain("description:");
+    expect(blank).toMatch(/\n---\n/);
     expect(blank).toContain("## Examples");
     expect(blank).toContain("## Guidelines");
-  });
 
-  it("should have a placeholder H1 title", () => {
-    const blank = createBlankSkillMd();
     const parsed = parseSkillMd(blank);
+    expect(parsed.name).toBe("my-skill-name");
     expect(parsed.title).toBe("My Skill Name");
-  });
-
-  it("should match the Anthropic template format pattern", () => {
-    const blank = createBlankSkillMd();
-    const parsed = parseSkillMd(blank);
-    expect(parsed.name).toMatch(/^[a-z0-9-]+$/);
     expect(parsed.description.length).toBeGreaterThan(10);
+    expect(parsed.body.length).toBeGreaterThan(0);
   });
 
   it("should produce consistent output on multiple calls", () => {

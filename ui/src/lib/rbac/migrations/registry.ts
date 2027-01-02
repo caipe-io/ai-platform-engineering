@@ -92,11 +92,8 @@ SchemaVersionBootstrapApplyResult,
 SchemaVersionBootstrapPlanResult,
 } from "./types";
 export const RELEASE_051 = "0.5.1";
-// 0.5.8 manifest — the unified shareable-resource RBAC backfills
-// (spec 2026-06-03). The migration framework tracks completed runs and the
-// override key per release, so a new release constant is threaded through
-// `ACTIVE_RELEASES` (the runs query, override scope, and runtime label all
-// span every active release).
+// Track completed backfills and overrides by release so a run for one
+// release cannot suppress a different release’s migrations.
 export const RELEASE_058 = "0.5.8";
 // 0.6.0 manifest — runtime storage cleanup. The
 // `legacy_runtime_cleanup_v1` migration keeps only checkpoint collections and
@@ -118,19 +115,9 @@ const ORGANIZATION_MEMBERSHIP_MIGRATION_ID = "organization_membership_backfill_v
 const SKILL_HUB_TEAM_GRANTS_MIGRATION_ID = "skill_hub_team_grants_backfill_v1";
 const AGENT_TOOL_MIGRATION_ID = "agent_tool_openfga_backfill_v1";
 export const AGENT_ORG_ADMIN_MIGRATION_ID = "agent_org_admin_inheritance_v1";
-// assisted-by Cursor Claude:claude-opus-4-7
-// Backfills the OpenFGA tuples implied by every existing agent's
-// `shared_with_teams` field. Until 2026-05-27 the Agent editor stored
-// shared teams in Mongo only — no `team:<slug>#member can_use agent:<id>`
-// tuples were ever written — so the multi-select silently denied access in
-// DMs (which evaluate `user:<sub> can_use agent:<id>` and only fall back
-// to a team-union check against EXISTING tuples). This migration walks
-// the dynamic_agents collection, resolves each shared entry (legacy
-// Mongo `_id` OR slug) against the teams collection, and writes the
-// canonical team-member/team-admin tuple pair for every resolved slug.
-// Idempotent — re-running it is safe and a no-op when nothing changed.
+// A shared team stored only in MongoDB cannot grant access through OpenFGA.
+// Resolve each legacy ID or slug and backfill its member and admin tuples.
 export const AGENT_SHARED_TEAM_GRANTS_MIGRATION_ID = "agent_shared_team_grants_backfill_v1";
-// assisted-by Cursor Claude:claude-opus-4-7
 // Adds `rag_datasources` to PRIVILEGED_ADMIN_SURFACES, but every
 // previously-bootstrapped org-admin in OpenFGA still lacks the matching
 // `user:<sub> manager admin_surface:rag_datasources` tuple. The `rag` +
@@ -141,7 +128,6 @@ export const AGENT_SHARED_TEAM_GRANTS_MIGRATION_ID = "agent_shared_team_grants_b
 // it writes the same tuples and OpenFGA no-ops on identical writes.
 export const ADMIN_SURFACE_RAG_DATASOURCES_ADMIN_GRANT_MIGRATION_ID =
   "admin_surface_rag_datasources_admin_grant_v1";
-// assisted-by Cursor Claude:claude-opus-4-8
 // Issue #1513: the Slack admin surface is gated by
 // `requireAdminSurfaceManage(session, "slack")`, which checks
 // `admin_surface:slack#can_manage`. The admin baseline writes
@@ -180,7 +166,6 @@ export const KNOWLEDGE_BASE_OWNER_TEAM_MEMBER_MANAGER_MIGRATION_ID =
 // Strictly additive — no deletes are ever planned by this migration.
 // See [docs/docs/security/rbac/architecture.md] for the policy and
 // rollout sequence.
-// assisted-by Cursor claude-opus-4-7
 export const DATA_SOURCE_GRANTS_BACKFILL_MIGRATION_ID =
   "data_source_grants_backfill_v1";
 // `mcp_tool_grants_backfill_v1` walks Mongo `team_rag_tools` and
@@ -190,7 +175,6 @@ export const DATA_SOURCE_GRANTS_BACKFILL_MIGRATION_ID =
 // teams without an explicit owner team it's a no-op — admins keep
 // access via the `organization#admin → manager` model edge documented
 // in [deploy/openfga/model.fga].
-// assisted-by Cursor claude-opus-4-7
 export const MCP_TOOL_GRANTS_BACKFILL_MIGRATION_ID =
   "mcp_tool_grants_backfill_v1";
 // Follow-up to `mcp_tool_grants_backfill_v1` (schema_area `team_rag_tools`,
@@ -203,17 +187,15 @@ export const MCP_TOOL_OWNER_TEAM_MEMBER_MANAGER_MIGRATION_ID =
   "mcp_tool_grants_backfill_v2";
 // `parent_kb_inheritance_backfill_v1` writes one
 // `data_source:<id> parent_kb knowledge_base:<id>` inheritance edge per
-// existing datasource (spec 2026-06-03-unified-shareable-resource-rbac, US4).
+// existing datasource.
 // It supersedes the per-grant `data_source_grants_backfill_v1` mirror: with
 // the edge in place the data source inherits read/ingest/manage from its KB
 // via the model's `... from parent_kb` permissions, so KB grants enforce on
 // the data source without duplicating tuples. Strictly additive, idempotent.
 export const PARENT_KB_INHERITANCE_BACKFILL_MIGRATION_ID =
   "parent_kb_inheritance_backfill_v1";
-// `creator_from_owner_backfill_v1` writes the audit-only `creator` relation
-// from each existing personal `owner` tuple on the shareable types (US2,
-// research FR-012 option b). The `owner` tuple is RETAINED — no access is
-// removed. Strictly additive, idempotent.
+// Copy personal owners to the audit-only `creator` relation. Retain the
+// owner tuples so the migration preserves access and is safe to repeat.
 export const CREATOR_FROM_OWNER_BACKFILL_MIGRATION_ID =
   "creator_from_owner_backfill_v1";
 // Reconciles every `agent_skills` Mongo row to OpenFGA: owner/creator tuples,
@@ -227,7 +209,6 @@ const SLACK_CHANNEL_REBAC_MIGRATION_ID = "slack_channel_rebac_backfill_v1";
 const WEBEX_SPACE_REBAC_MIGRATION_ID = "webex_space_rebac_backfill_v1";
 const MESSAGING_TEAM_MAPPING_MIGRATION_ID = "messaging_team_mapping_reconciliation_v1";
 const MESSAGING_REBAC_INDEXES_MIGRATION_ID = "messaging_rebac_indexes_v1";
-// assisted-by Cursor Claude:claude-opus-4-7
 // Issue: previously-onboarded Slack channels / Webex spaces stayed invisible in
 // the admin panels because no inbound team→channel (or team→space) tuples were
 // ever written. The /api/admin/{slack,webex}/{channels,spaces} list routes
@@ -806,12 +787,8 @@ function deriveUniversalRebacPlan(input: {
       continue;
     }
 
-    // Historic universal-rebac migration: reads legacy team.members[] to seed
-    // team_membership_sources for clusters upgrading from < 0.5.1. After the
-    // canonical-team-membership refactor (spec 2026-05-26), live writers no
-    // longer populate this array, but this code path must remain for legacy
-    // upgrade paths and is harmless on already-canonical clusters (the array
-    // is undefined, so the loop is empty).
+    // Clusters upgrading from before 0.5.1 may only have embedded memberships.
+    // Teams with canonical membership sources omit this array.
     for (const member of team.members ?? []) {
       const email = normalizeEmail(member.user_id);
       const subject = email ? emailSubjects.get(email) ?? email : null;
@@ -1614,7 +1591,7 @@ export function deriveDataSourceGrantsBackfillPlan(
 
 /**
  * Backfill the `data_source:<id> parent_kb knowledge_base:<id>` inheritance
- * edge for every existing datasource (spec 2026-06-03, US4). A data_source is
+ * edge for every existing datasource. A data_source is
  * 1:1 with its knowledge_base (same id), so the set of datasource ids is
  * exactly the set of knowledge_base ids that appear in OpenFGA. Writing the
  * single inheritance edge lets the data source inherit read/ingest/manage from
@@ -1673,12 +1650,9 @@ export function deriveParentKbInheritanceBackfillPlan(
 }
 
 /**
- * Backfill the audit-only `creator` relation from each existing personal
- * `owner` tuple on the shareable types (spec 2026-06-03, US2; research FR-012
- * option b). For every `user:<sub> owner <type>:<id>` on agent /
- * knowledge_base / data_source / mcp_tool, plan a `user:<sub> creator
- * <type>:<id>` write. The `owner` tuple is RETAINED — no deletes, no access
- * removed. `creator` is referenced by no `can_*`, so it grants nothing.
+ * Backfill the audit-only `creator` relation from personal `owner` tuples on
+ * agents, knowledge bases, data sources and MCP tools. Preserve all ownership
+ * grants so access stays unchanged.
  *
  * Service-account owners are skipped: provenance ("who created this") is a
  * human concept, and `creator` is typed `[user]` in the model.
@@ -2084,8 +2058,6 @@ export function deriveMessagingTeamMappingPlan(input: {
   };
 }
 
-// assisted-by Cursor Claude:claude-opus-4-7
-//
 // Derives team→channel/space visibility tuples from already-onboarded Slack
 // channel and Webex space mappings. Without these tuples, the admin listing
 // endpoints filter every row out via their `can_read` check, which is why
@@ -2395,7 +2367,6 @@ async function loadAgentSharedTeamGrantInputs() {
   return { agentDocs, teamDocs };
 }
 
-// assisted-by Cursor Claude:claude-opus-4-7
 // Walk the existing OpenFGA `user:<sub> admin organization:<key>` tuples
 // to discover every previously-bootstrapped org admin subject. Pages
 // through the store because some deployments have thousands of users.
@@ -2678,7 +2649,6 @@ function migrationListStatus(
   version?: SchemaVersionDoc,
   run?: SchemaMigrationDoc,
 ): MigrationListItem["status"] {
-  // assisted-by Codex Codex-sonnet-4-6
   // data_schema_versions is the source of truth; completed run rows can drift
   // and must not hide a repairable version mismatch from the admin UI.
   if (isMigrationComplete(definition, version)) return "completed";

@@ -1,9 +1,7 @@
 import { test, expect } from "./identity-group-rebac-fixture";
 
-test.describe("@rbac Slack channel ReBAC", () => {
-  test("admins can grant a channel multiple resources and check access", async ({ persona, apiContext }) => {
-    test.skip(persona !== "alice_admin", "Alice owns Slack channel ReBAC smoke coverage");
-
+test.describe("@rbac Slack channel ReBAC", { tag: "@admin-only" }, () => {
+  test("admins can grant a channel multiple resources and check access", async ({ apiContext }) => {
     const workspaceId = "TUS6SMOKE";
     const channelId = "CUS6SMOKE";
     const resourceId = `slack-agent-${Date.now()}`;
@@ -26,15 +24,18 @@ test.describe("@rbac Slack channel ReBAC", () => {
     expect((await resources.json()).data?.grants?.[0]?.resource?.id).toBe(resourceId);
 
     const check = await apiContext.post(
-      `/api/admin/slack/channels/${workspaceId}/${channelId}/access-check`,
+      `/api/integrations/slack/channels/${workspaceId}/${channelId}/access-check`,
       {
         data: {
-          user_subject: "team:platform-engineering#member",
           resource: { type: "agent", id: resourceId },
           action: "use",
         },
       }
     );
     expect(check.status()).toBe(200);
+    const checkBody = await check.json();
+    expect(checkBody.data?.allowed).toBe(true);
+    expect(checkBody.data?.channel_allowed).toBe(true);
+    expect(checkBody.data?.reason).toBe("allowed");
   });
 });

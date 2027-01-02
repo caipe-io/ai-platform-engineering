@@ -6,7 +6,7 @@ A **spec** (specification) is a project-specific document describing the design 
 
 - Cover high-level decisions and architecture to set boundaries for implementing agents
 - Define acceptance criteria that become automated tests
-- Are the **source of truth** — code is regenerated from specs, not the other way around
+- Define the intended behavior for the feature under development
 - May rely on skills to provide best practices, but may override skills explicitly
 
 ## What Is a Plan?
@@ -29,12 +29,16 @@ idea → spec.md → plan.md → tasks.md → implementation → production
 
 ## Directory Structure
 
-All specs live under `docs/docs/specs/` so they are automatically published to the Docusaurus documentation site. The `.specify/specs` symlink points here for spec-kit compatibility.
+Store feature work in `docs/docs/specs/` (also accessible through `.specify/specs`).
+Docusaurus excludes this directory. Open only the relevant feature folder.
+
+When a feature ships, update its product and operations guides. Keep durable
+contracts, migration guidance, and decisions available. Check references in
+code, automation, and docs before retiring completed plans to Git history.
 
 ```text
 docs/docs/specs/
 ├── index.md                     # Overview page
-├── _category_.json              # Docusaurus sidebar config
 └── <YYYY-MM-DD-feature-name>/   # e.g., 2026-04-29-user-auth
     ├── spec.md                  # The feature specification (PRD)
     ├── plan.md                  # Implementation plan

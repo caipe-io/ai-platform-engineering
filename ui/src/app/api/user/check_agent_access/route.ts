@@ -1,20 +1,9 @@
 /**
  * POST /api/user/check_agent_access — bot-facing PDP endpoint.
  *
- * Phase 2 of spec 2026-05-24-derive-team-from-channel. The Slack and
- * Webex bots call this on every DM / 1:1 message to decide whether the
- * dispatched agent is allowed for the signed-in user. The route is a
- * thin wrapper around `evaluateAgentAccess` (the Phase 1 PDP helper)
- * that:
- *
- *   1. Authenticates the caller (OBO Bearer token, signed by Keycloak).
- *   2. Validates the agent_id is OpenFGA-safe.
- *   3. Runs the user-vs-agent decision (direct grant ∪ team union).
- *   4. Returns a stable, audit-friendly decision shape.
- *
- * Failures are surfaced with stable error codes so the bot can fail-
- * closed on infrastructure errors but still emit a clean deny on
- * legitimate denies.
+ * Slack and Webex check the signed-in user’s access to the selected agent
+ * on direct messages. Stable error codes let bots distinguish an explicit
+ * denial from a failed check and fail closed in both cases.
  */
 
 import { NextRequest, NextResponse } from "next/server";

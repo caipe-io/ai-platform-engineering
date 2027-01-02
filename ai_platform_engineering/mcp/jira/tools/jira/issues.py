@@ -665,7 +665,6 @@ async def assign_issue(
     )
 
     if success:
-        # assisted-by Codex Codex-sonnet-4-6
         base_url = os.getenv("ATLASSIAN_API_URL", "").rstrip("/")
         result: Dict[str, Any] = {
             "message": f"✅ Successfully assigned issue {issue_key}" if account_id

@@ -3,7 +3,6 @@
 /**
  * Create/edit form for a RAG ingestion source. New sources can render inline
  * in the Ingest panel; existing-source management uses the dialog shell.
- * (spec 2026-07-21-rag-source-config-db).
  *
  * The `source_type` selector switches between the 5 discriminated variants'
  * identity fields, which — like `IMMUTABLE_FIELDS` on the API
@@ -1212,7 +1211,7 @@ export function IngestionSourceForm({
     ownerAccessRef?.kind === "user" ? [ownerAccessRef] : [];
 
   // In edit mode, an adopted whole-space source may carry no start_page_url
-  // at all (spec 2026-07-21-rag-source-config-db) — fall back to the stored
+  // at all — fall back to the stored
   // content_kind/whole_space so its scope still renders correctly.
   const confluenceInitial = initial?.source_type === "confluence_space" ? initial : null;
   const confluenceLocator = parseConfluenceLocator(values.start_page_url);

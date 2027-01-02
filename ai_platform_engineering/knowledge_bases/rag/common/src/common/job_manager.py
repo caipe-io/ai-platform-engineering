@@ -138,14 +138,17 @@ class JobManager:
   async def fail_stale_pending_job(self, job_id: str) -> bool:
     # A durable command is still active while waiting for its worker to bind
     # the datasource lease. Recovery handles a command abandoned after claim.
-    command = await self.storage.db.rag_commands.find_one({"job_id": job_id, "state": {"$in": ["queued", "claimed"]}, **live_filter()})
+    command = await self.storage.db.rag_commands.find_one({"job_id": job_id, "state": {"$in": ["queued", "claimed", "recovering"]}, **live_filter()})
     if command:
       return False
-    changed = await self.jobs.update_one(
-      {"_id": job_id, "status": "pending", "created_at": {"$lt": int(time.time()) - DEFAULT_STALE_PENDING_JOB_SECONDS}},
-      {"$set": {"status": "failed", "message": "No ingestor picked up this job before it went stale; marked as failed.", "completed_at": int(time.time())}},
-    )
-    return changed.modified_count == 1
+    async with self.storage.admit_writer() as allowed:
+      if not allowed:
+        return False
+      changed = await self.jobs.update_one(
+        {"_id": job_id, "status": "pending", "created_at": {"$lt": int(time.time()) - DEFAULT_STALE_PENDING_JOB_SECONDS}},
+        {"$set": {"status": "failed", "message": "No ingestor picked up this job before it went stale; marked as failed.", "completed_at": int(time.time())}},
+      )
+      return changed.modified_count == 1
 
   async def terminate_job(self, job_id: str) -> bool:
     return await self.upsert_job(job_id, status=JobStatus.TERMINATED)

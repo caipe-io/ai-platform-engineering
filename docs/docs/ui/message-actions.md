@@ -101,9 +101,25 @@ if (bridge.getCapabilities()?.composerExtensions?.includes("messageActions.v1"))
 ## 3. Handle the call
 
 The host calls your declared path as the signed-in user, with the same auth mode
-as your assistant stream.
+as your assistant stream. Each message-action path is reserved for host
+dispatch after the host verifies the completed reply. Use other paths for
+ordinary app API calls.
 
-Request:
+### Turn IDs for initial and resumed replies
+
+On an initial stream, the runtime can omit `turnId`. Whenever `RUN_STARTED`
+or `RUN_FINISHED` includes `turnId`, it must match the requested turn.
+A mismatch on either event keeps the reply readable and blocks message actions.
+
+For a resume that can produce an actionable reply, the host sends the proposed
+turn in `X-CAIPE-Assistant-Turn-Id`. After binding the resume to its interruption
+and recording the resumed turn, the runtime includes that turn's ID as
+`turnId` in its AG-UI `RUN_STARTED` event. The runtime must derive the
+acknowledgement from the turn it resumed. If the acknowledgement is missing
+or differs from the proposed ID, the reply still streams and the host rejects
+message actions for that reply.
+
+### Action request
 
 ```json
 {
@@ -116,7 +132,8 @@ Request:
 ```
 
 - `text` is present only for actions with a dialog.
-- `turn_id` comes from the stored message, not from the browser.
+- The host forwards the saved turn ID after observing a complete assistant text message and a successful `RUN_FINISHED` for the same AG-UI run. Set `threadId` to the request's `conversation_id` in both lifecycle events. The saved reply must match that stream.
+- Earlier replies without a server confirmation may still appear in chat. Run the assistant again to use message actions on a confirmed reply.
 - The body is JSON. Redirects are not followed. The call stops after about 30 s.
 
 Response:

@@ -1,4 +1,8 @@
-from caipe_scheduler.store import ScheduleStore
+from unittest.mock import Mock
+
+import pytest
+
+from caipe_scheduler.store import ScheduleMutationConflict, ScheduleStore
 
 
 class _FakeCursor(list):
@@ -67,3 +71,27 @@ def test_record_change_event_caps_embedded_history():
       }
     }
   }
+
+
+def test_mutation_lock_releases_only_its_token_on_failure() -> None:
+  store = ScheduleStore.__new__(ScheduleStore)
+  store._col = Mock()
+  store._col.update_one.side_effect = [Mock(modified_count=1), Mock(modified_count=1)]
+  with pytest.raises(ValueError, match="Test failure"):
+    with store.mutation_lock("schedule-1") as token:
+      raise ValueError("Test failure")
+
+  acquire, release = store._col.update_one.call_args_list
+  assert acquire.args[0]["$or"][0] == {"mutation_lock_expires_at": {"$exists": False}}
+  assert acquire.args[1]["$set"]["mutation_lock_id"] == token
+  assert release.args[0] == {"schedule_id": "schedule-1", "mutation_lock_id": token}
+  assert release.args[1] == {"$unset": {"mutation_lock_id": "", "mutation_lock_expires_at": ""}}
+
+
+def test_mutation_lock_rejects_contention() -> None:
+  store = ScheduleStore.__new__(ScheduleStore)
+  store._col = Mock()
+  store._col.update_one.return_value = Mock(modified_count=0)
+  with pytest.raises(ScheduleMutationConflict), store.mutation_lock("schedule-1"):
+    pytest.fail("Contended lock was acquired")
+  store._col.update_one.assert_called_once()

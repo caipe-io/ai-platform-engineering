@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 
-// assisted-by Codex Codex-sonnet-4-6
 
 import { KMSClient } from "@aws-sdk/client-kms";
 

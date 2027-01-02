@@ -28,6 +28,10 @@ jest.mock("@/components/admin/settings/SetupWizard", () => ({
   SetupWizardGate: () => null,
 }));
 
+jest.mock("@/components/platform/PlatformHelper", () => ({
+  PlatformHelper: () => <button type="button">Helper</button>,
+}));
+
 jest.mock("@/components/onboarding/ProductTour", () => ({
   ProductTourGate: () => null,
 }));
@@ -41,6 +45,15 @@ jest.mock("@/lib/navigation-progress", () => ({
 }));
 
 describe("AppLayoutClient", () => {
+  it("remounts the private helper after an account switch", () => {
+    const { rerender } = render(<AppLayoutClient initialNavigationCollapsed={false}
+      platformHelperEnabled platformHelperSubject="first-user"><div /></AppLayoutClient>);
+    const first = screen.getByRole("button", { name: "Helper" });
+    rerender(<AppLayoutClient initialNavigationCollapsed={false}
+      platformHelperEnabled platformHelperSubject="second-user"><div /></AppLayoutClient>);
+    expect(screen.getByRole("button", { name: "Helper" })).not.toBe(first);
+  });
+
   it("keeps page scrolling inside the viewport shell", () => {
     render(
       <AppLayoutClient initialNavigationCollapsed={false}>

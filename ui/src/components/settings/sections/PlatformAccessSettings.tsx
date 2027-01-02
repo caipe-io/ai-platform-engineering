@@ -1,5 +1,6 @@
 "use client";
 
+import { getConfig } from "@/lib/config";
 import { UnlinkedServiceAccountModal } from "@/components/admin/UnlinkedServiceAccountModal";
 import { SettingsCard } from "@/components/settings/shared/SettingsCard";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ export function PlatformAccessSettings({
   return (
     <>
       <SettingsCard
-        description="Set starting access for people who message CAIPE from Slack or Webex before linking their identity."
+        description={`Set starting access for people who message ${getConfig("appName")} from Slack or Webex before linking their identity.`}
         title={<span className="flex items-center gap-2"><Shield className="h-5 w-5 text-primary" />Access before sign-in</span>}
       >
         <div className="max-w-4xl space-y-4">

@@ -67,14 +67,12 @@ export function validateTupleKey(tuple: unknown): OpenFgaTupleKey {
     );
   }
 
-  // assisted-by Codex Codex-sonnet-4-6
   // The team model allows direct user grants for both base membership
   // relations. Live RBAC e2e uses this admin endpoint to seed team admins.
   const isUserMembership =
     user.startsWith("user:") &&
     ["member", "admin"].includes(relation) &&
     object.startsWith("team:");
-  // assisted-by Codex Codex-sonnet-4-6
   // Baseline access and live RBAC setup seed organization membership through
   // the same admin tuple endpoint, so keep the validator aligned with the
   // OpenFGA organization model.

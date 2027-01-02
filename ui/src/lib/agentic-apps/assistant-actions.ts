@@ -10,6 +10,7 @@ import { getAgentId } from "@/types/a2a";
 import type { Conversation, Message } from "@/types/mongodb";
 
 import { supportsAssistantClient } from "./assistant-clients";
+import { hasAppAssistantCompletion } from "./assistant-completion";
 import { getAgenticAppRoutingSnapshot } from "./config";
 import { proxyAgenticAppRequest } from "./proxy";
 
@@ -56,21 +57,23 @@ export function findAgenticAppMessageAction(agentId: string, actionId: string): 
   return { appId: app.installation.appId, action, path: action.path.slice(1).split("/") };
 }
 
-/** A stored assistant message has finished streaming; its turn comes from storage, not the client. */
+/** A saved reply is eligible only when it matches the server-observed app stream. */
 export async function loadAssistantMessage(
   conversationId: string,
   messageId: string,
+  appId: string,
+  agentId: string,
 ): Promise<{ turnId: string } | "missing" | "not-assistant"> {
   const messages = await getCollection<Message>("messages");
   const message = await messages.findOne({ conversation_id: conversationId, message_id: messageId });
   if (!message) return "missing";
   const turnId = message.metadata?.turn_id;
-  if (message.role !== "assistant" || typeof turnId !== "string" || !turnId) return "not-assistant";
-  // The panel hides actions until the answer is done; enforce the same here so a direct
-  // call cannot act on a streaming, failed or cancelled answer.
-  const status = message.metadata?.turn_status;
-  if (message.metadata?.is_final === false || (status !== undefined && status !== "done")) return "not-assistant";
-  return { turnId };
+  if (message.role !== "assistant" || typeof turnId !== "string" || !turnId ||
+      message.metadata?.is_final !== true || message.metadata.turn_status !== "done" ||
+      typeof message.content !== "string") return "not-assistant";
+
+  const confirmed = await hasAppAssistantCompletion({ conversationId, appId, agentId, turnId, messageId }, message.content);
+  return confirmed ? { turnId } : "not-assistant";
 }
 
 /** Records who used which action; the user's text is never written. */
@@ -162,9 +165,9 @@ export async function runAgenticAppMessageAction(
     return fail(403, "This action is available in the web UI only", "ASSISTANT_CLIENT_UNSUPPORTED");
   }
 
-  const stored = await loadAssistantMessage(String(conversation._id), body.message_id);
+  const stored = await loadAssistantMessage(String(conversation._id), body.message_id, target.appId, savedAgentId);
   if (stored === "missing") return fail(404, "Message not found", "ASSISTANT_MESSAGE_NOT_FOUND");
-  if (stored === "not-assistant") return fail(409, "Actions apply to finished assistant answers", "ASSISTANT_MESSAGE_INVALID");
+  if (stored === "not-assistant") return fail(409, "Actions require an assistant answer whose completion was confirmed by the server", "ASSISTANT_MESSAGE_INVALID");
 
   const field = target.action.dialog?.field;
   let text: string | undefined;
@@ -198,6 +201,8 @@ export async function runAgenticAppMessageAction(
     upstreamRequest,
     { params: Promise.resolve({ appId: target.appId, path: target.path }) },
     auth.authenticatedUser,
+    undefined,
+    { kind: "message-action", actionId: target.action.id },
   );
   const fromApp = response.headers.has(APP_RESPONSE_HEADER);
   const done = (result: Response, outcome: Outcome, reason: string): Response => {

@@ -1967,11 +1967,8 @@ export async function applySeedConfig(): Promise<void> {
     console.error("[seed-config] credential secret bootstrap threw:", err);
   }
 
-  // Spec 104: provision per-team Keycloak client scopes for any teams
-  // that pre-date the slug field. Lives inside applySeedConfig because
-  // Turbopack's instrumentation chunk tree-shakes a separate dynamic
-  // import (the seed-config chunk is reliably emitted, so we piggyback
-  // on it). Best-effort — failures are logged but don't block startup.
+  // Import reconciliation from the seed chunk so Turbopack includes it in
+  // the startup bundle. A Keycloak outage must not block startup.
   try {
     const { syncTeamScopesOnStartup } = await import(
       "@/lib/rbac/team-scope-sync"

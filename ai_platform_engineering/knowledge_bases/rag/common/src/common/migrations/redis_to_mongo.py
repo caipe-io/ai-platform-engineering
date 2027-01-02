@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 import json
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -65,7 +65,7 @@ def normalize_snapshot(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
   return sorted(merged.values(), key=lambda item: item["key"])
 
 
-async def snapshot_redis(redis) -> list[dict[str, Any]]:
+async def snapshot_redis(redis, *, on_scan: Callable[[int], Awaitable[None]] | None = None) -> list[dict[str, Any]]:
   records = []
   seen = set()
   for pattern in PATTERNS:
@@ -73,6 +73,8 @@ async def snapshot_redis(redis) -> list[dict[str, Any]]:
       if key in seen:
         continue
       seen.add(key)
+      if on_scan and len(seen) % 50 == 0:
+        await on_scan(len(records))
       kind = await redis.type(key)
       if kind == "none":
         continue
@@ -134,14 +136,24 @@ def write_snapshot(path: Path, records: list[dict[str, Any]]) -> None:
 async def import_snapshot(
   storage: MongoStorage, records: list[dict[str, Any]], *, import_source: str | None = None,
   check_owner: Callable[[], Awaitable[None]] | None = None,
+  progress: Callable[[int, int, int, int], Awaitable[None]] | None = None,
+  resume_after: int = 0,
 ) -> None:
   digest = snapshot_digest(records)
+  has_expiry = any(item.get("expires_at") for item in records)
   records = normalize_snapshot(records)
   require_drained_jobs(records)
   if check_owner:
     await check_owner()
   await prepare_import(storage, digest, import_source=import_source)
-  for item in records:
+  # Only skip durable checkpoints for stable snapshots. Expirations can shift positions.
+  if has_expiry or not 0 <= resume_after <= len(records):
+    resume_after = 0
+  for completed, item in enumerate(records):
+    if completed < resume_after:
+      continue
+    if progress:
+      await progress(completed, len(records), 0, 0)
     if check_owner:
       await check_owner()
     key, kind, value = item["key"], item["type"], item["value"]
@@ -153,6 +165,8 @@ async def import_snapshot(
     if key.startswith("job:") and key.endswith(":errors"):
       job_id = key[4:-7]
       for index, message in enumerate(value, 1):
+        if progress and (index - 1) % 50 == 0:
+          await progress(completed, len(records), index - 1, len(value))
         await storage.db.rag_job_errors.replace_one({"job_id": job_id, "sequence": index}, {"job_id": job_id, "sequence": index, "message": message, **expires}, upsert=True)
       await storage.db.rag_jobs.update_one({"_id": job_id}, {"$max": {"error_sequence": len(value)}})
     elif key.startswith("job:"):
@@ -166,6 +180,8 @@ async def import_snapshot(
       if kind != "list":
         raise ValueError(f"Unexpected command queue type for {key}")
       for index, payload in enumerate(value):
+        if progress and index % 50 == 0:
+          await progress(completed, len(records), index, len(value))
         request = json.loads(payload)
         queue = key
         # Legacy queues omit the logical id. Route the stored request to its
@@ -180,6 +196,8 @@ async def import_snapshot(
       await storage.db.rag_previews.replace_one({"_id": key}, {"_id": key, "value": value[0], **expires}, upsert=True)
     elif kind == "list" and key.startswith("graph_relation_heuristics:"):
       for index, example in enumerate(value, 1):
+        if progress and (index - 1) % 50 == 0:
+          await progress(completed, len(records), index - 1, len(value))
         await storage.db.rag_ontology_examples.replace_one({"key": key, "sequence": index}, {"key": key, "sequence": index, "value": example, **expires}, upsert=True)
       await storage.db.rag_sequences.update_one({"_id": key}, {"$max": {"next": len(value)}}, upsert=True)
     elif kind in {"string", "hash"}:
@@ -198,18 +216,32 @@ async def import_snapshot(
     else:
       raise ValueError(f"Unsupported RAG record {key} ({kind}); migration aborted")
 
+  if progress:
+    await progress(len(records), len(records), 0, 0)
   if check_owner:
     await check_owner()
   await storage.db.rag_migration_state.update_one({"_id": "redis-to-mongo", "digest": digest, "phase": "importing", "import_source": import_source}, {"$set": {"phase": "imported"}})
 
 
-async def snapshot_mongo(storage: MongoStorage) -> list[dict[str, Any]]:
+async def snapshot_mongo(
+  storage: MongoStorage, *, on_scan: Callable[[int], Awaitable[None]] | None = None,
+) -> list[dict[str, Any]]:
   records = []
+  scanned = 0
+
+  async def observe(cursor: AsyncIterable[dict]) -> AsyncIterator[dict]:
+    nonlocal scanned
+    async for document in cursor:
+      scanned += 1
+      if on_scan and scanned % 100 == 0:
+        await on_scan(scanned)
+      yield document
+
   def append(key: str, kind: str, value: Any, record: dict) -> None:
     expires = record.get("expires_at")
     records.append({"key": key, "type": kind, "value": value, "expires_at": (expires.replace(tzinfo=timezone.utc) if expires.tzinfo is None else expires.astimezone(timezone.utc)).isoformat() if expires else None})
   for name in ("rag_datasources", "rag_ingestors", "rag_mcp_settings", "rag_ontology_state", "rag_ontology_statistics"):
-    async for record in storage.db[name].find({}):
+    async for record in observe(storage.db[name].find({})):
       if "value" not in record and "fields" not in record:
         continue
       if "fields" in record:
@@ -217,20 +249,20 @@ async def snapshot_mongo(storage: MongoStorage) -> list[dict[str, Any]]:
       elif "value" in record:
         append(record["_id"], "string", record["value"], record)
   indexes: dict[str, list[str]] = {}
-  async for job in storage.db.rag_jobs.find({}):
+  async for job in observe(storage.db.rag_jobs.find({})):
     fields = {key: str(value) for key, value in job.items() if key not in {"_id", "error_sequence", "claim_token", "claim_until", "expires_at"}}
     append("job:" + job["_id"], "hash", fields, job)
     if job.get("datasource_id"):
       indexes.setdefault(job["datasource_id"], []).append(job["_id"])
   errors_by_job: dict[str, list[dict]] = {}
-  async for error in storage.db.rag_job_errors.find({}).sort([("job_id", 1), ("sequence", 1)]):
+  async for error in observe(storage.db.rag_job_errors.find({}).sort([("job_id", 1), ("sequence", 1)])):
     errors_by_job.setdefault(error["job_id"], []).append(error)
   for job_id, errors in errors_by_job.items():
     append("job:" + job_id + ":errors", "list", [error["message"] for error in errors], errors[0])
   for source, jobs in indexes.items():
     append("jobs:by_datasource:" + source, "set", sorted(jobs), {})
   queues: dict[str, list[dict]] = {}
-  async for command in storage.db.rag_commands.find({"state": "queued"}).sort([("created_at", 1), ("_id", 1)]):
+  async for command in observe(storage.db.rag_commands.find({"state": "queued"}).sort([("created_at", 1), ("_id", 1)])):
     if not command.get("expires_at") or command["expires_at"] > utcnow():
       queues.setdefault(command["queue"], []).append(command)
   for key, commands in queues.items():
@@ -238,25 +270,28 @@ async def snapshot_mongo(storage: MongoStorage) -> list[dict[str, Any]]:
       raise ValueError("Drain or expire pending preview commands before snapshotting queues with mixed deadlines")
     append(key, "list", [command["payload"] for command in commands], commands[0])
   examples: dict[str, list[dict]] = {}
-  async for record in storage.db.rag_ontology_examples.find({}).sort("sequence", 1):
+  async for record in observe(storage.db.rag_ontology_examples.find({}).sort("sequence", 1)):
     examples.setdefault(record["key"], []).append(record)
   for key, values in examples.items():
     append(key, "list", [record["value"] for record in values], values[0])
-  async for record in storage.db.rag_previews.find({}):
+  async for record in observe(storage.db.rag_previews.find({})):
     append(record["_id"], "list", [record["value"]], record)
+  if on_scan:
+    await on_scan(scanned)
   return normalize_snapshot(records)
 
 
 async def verify_snapshot(
   storage: MongoStorage, records: list[dict[str, Any]], *, import_source: str | None = None,
   check_owner: Callable[[], Awaitable[None]] | None = None,
+  on_scan: Callable[[int], Awaitable[None]] | None = None,
 ) -> int:
   migration = storage.db.rag_migration_state
   query = {"_id": "redis-to-mongo", "digest": snapshot_digest(records), "phase": {"$in": ["imported", "verified"]}, "import_source": import_source}
   if not await migration.find_one(query):
     raise ValueError("Verification requires a completed import of the same snapshot before runtime activation")
   expected = normalize_snapshot(records)
-  actual = await snapshot_mongo(storage)
+  actual = await snapshot_mongo(storage, on_scan=on_scan)
   if expected != actual:
     expected_keys = {item["key"] for item in expected}
     actual_keys = {item["key"] for item in actual}
@@ -315,7 +350,7 @@ async def main(args: argparse.Namespace) -> None:
       migration = await storage.db.rag_migration_state.find_one({"_id": "redis-to-mongo"}, {"phase": 1})
       if migration and migration.get("phase") in {"importing", "imported"}:
         raise ValueError("Cannot reverse-export an unverified RAG migration; preserve the original Redis data and backup")
-      active = await storage.db.rag_commands.count_documents({"state": "claimed"})
+      active = await storage.db.rag_commands.count_documents({"state": {"$in": ["claimed", "recovering"]}})
       active += await storage.db.rag_jobs.count_documents({"status": "in_progress"})
       if active:
         raise ValueError("Stop workers and drain active commands before reverse export")

@@ -1,7 +1,4 @@
 /**
- * Route-orchestration helper for shareable resources
- * (spec 2026-06-03-unified-shareable-resource-rbac, User Story 1, contract R2).
- *
  * Generalizes the create/update flow that the dynamic-agents route performs by
  * hand: resolve the creator (set-once), validate the caller may use the owner
  * team, reject owner changes outside the transfer path, read the previous
@@ -134,7 +131,6 @@ async function defaultCanUseOwnerTeam(
     });
     return true;
   } catch {
-    // assisted-by Codex Codex-sonnet-4-6
     // Treat team admins/owners as members for owner-team writes even when an
     // older OpenFGA projection lacks the derived can_use edge.
     try {

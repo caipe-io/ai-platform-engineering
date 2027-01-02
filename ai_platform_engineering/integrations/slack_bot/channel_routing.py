@@ -7,12 +7,15 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import httpx
 from loguru import logger
+from slack_sdk.errors import SlackApiError
 
 from authorization import (
   _agent_access_denied_text,
   _bind_obo_for_handler,
   _log_stage,
+  _obo_token_from_context,
   _post_ephemeral_for_event,
   _slack_agent_channel_grant_check,
 )
@@ -22,6 +25,7 @@ from conversation import (
   _msg_link,
   _record_message_turns,
   _track_interaction,
+  resume_platform_review,
 )
 from handler_dependencies import ChannelRoutingDependencies
 from personal_routing import handle_dm_message
@@ -33,8 +37,16 @@ from utils.dispatch_identity import apply_execution_identity
 from utils.file_ingest import download_slack_files
 from utils.obo_exchange import impersonate_service_account
 from utils.platform_settings import resolve_default_agent_id
+from utils.prompt_proposal import parse_slack_prompt_decision, submit_prompt_decision
+from utils.scoring import (
+  feedback_suggestion_workspace,
+  is_slack_timestamp,
+  parse_thread_correction,
+  submit_feedback_score,
+)
 from utils.session_manager import SessionManager
 from utils.slack_agent_routes import (
+  SlackThreadRouteError,
   get_slack_agent_route_resolver,
   slack_agent_route_mode,
   slack_workspace_ref,
@@ -133,9 +145,14 @@ def _configured_or_route_backed_channel(
   return None
 
 
-def _event_workspace_id(event: dict[str, Any]) -> str:
-  team_id = event.get("team")
+def _event_workspace_id(event: dict[str, Any], context: Any = None) -> str:
+  request = context or {}
+  team_id = request.get("slack_team_id") or request.get("team_id") or event.get("team")
   return slack_workspace_ref(str(team_id) if team_id else None)
+
+
+def _thread_owner_key(workspace_id: str, channel_id: str, thread_ts: str) -> str:
+  return f"{workspace_id}:{channel_id}:{thread_ts}"
 
 
 def _match_channel_agents(
@@ -147,6 +164,7 @@ def _match_channel_agents(
   user_id: str | None = None,
   listen: str | None = None,
   workspace_id: str | None = None,
+  agent_id: str | None = None,
 ) -> list[Any]:
   """Return agent matches from the selected route source.
 
@@ -161,6 +179,8 @@ def _match_channel_agents(
     user_id=user_id,
     listen=listen,
   )
+  if agent_id:
+    config_matches = [match for match in config_matches if match.agent_id == agent_id]
   mode = slack_agent_route_mode()
   if mode == "config":
     return config_matches
@@ -173,6 +193,8 @@ def _match_channel_agents(
     user_id=user_id,
     listen=listen,
   )
+  if agent_id:
+    route_matches = [match for match in route_matches if match.agent_id == agent_id]
   if route_matches:
     logger.info(
       "Using DB-backed Slack agent routes channel={} mode={} matches={}",
@@ -236,6 +258,78 @@ def _resolve_escalation(
   return None
 
 
+def _thread_correction_target(
+  client: Any, channel_id: str, thread_ts: str, correction_ts: str, bot_user_id: str,
+  bot_id: str | None,
+) -> tuple[str, str] | None:
+  """Find the nearest earlier reply with feedback controls from this bot."""
+  target = None
+  cursor = ""
+  seen_cursors = set()
+  while True:
+    try:
+      result = client.conversations_replies(
+        channel=channel_id, ts=thread_ts, latest=correction_ts, limit=100,
+        **({"cursor": cursor} if cursor else {}),
+      )
+    except (SlackApiError, OSError) as exc:
+      logger.warning("Could not read Slack correction thread (type={})", type(exc).__name__)
+      return None
+    for message in result.get("messages", []):
+      ts = message.get("ts")
+      sender = message.get("user")
+      own_reply = sender == bot_user_id if sender else bool(bot_id and message.get("bot_id") == bot_id)
+      if not ts or not is_slack_timestamp(ts) or not thread_ts < ts < correction_ts or not own_reply:
+        continue
+      if message.get("thread_ts") != thread_ts or (target and ts <= target[0]):
+        continue
+      for block in message.get("blocks", []):
+        if block.get("type") != "context_actions":
+          continue
+        for element in block.get("elements", []):
+          if element.get("type") != "feedback_buttons" or element.get("action_id") != "caipe_feedback":
+            continue
+          parts = element.get("negative_button", {}).get("value", "").split("|")
+          if len(parts) == 3 and parts[0] == "negative" and parts[2]:
+            target = (ts, parts[2])
+    cursor = ((result.get("response_metadata") or {}).get("next_cursor") or "").strip()
+    if not cursor:
+      return None if result.get("has_more") else target
+    if cursor in seen_cursors:
+      return None
+    seen_cursors.add(cursor)
+
+
+def _submit_thread_correction(
+  client: Any, event: dict[str, Any], correction: str, bot_user_id: str,
+  bot_id: str | None, user_id: str, context: Any,
+) -> None:
+  channel_id = event["channel"]
+  thread_ts = event.get("thread_ts")
+  correction_ts = event.get("ts")
+  target = (
+    _thread_correction_target(client, channel_id, thread_ts, correction_ts, bot_user_id, bot_id)
+    if correction and thread_ts and correction_ts and thread_ts != correction_ts else None
+  )
+  if not correction or not thread_ts or thread_ts == correction_ts:
+    message = "Send `@bot correction: …` with your correction in the original response thread."
+  elif not target:
+    message = "I couldn't identify the response. Use the thumbs-down button on the reply you want to correct."
+  else:
+    message_ts, agent_id = target
+    workspace_id = feedback_suggestion_workspace(_event_workspace_id(event, context), channel_id, agent_id)
+    if not workspace_id:
+      message = "Use the thumbs-down button to leave feedback on that reply."
+    else:
+      feedback = submit_feedback_score(
+        thread_ts=thread_ts, user_id=user_id, channel_id=channel_id, feedback_value="thread_correction",
+        slack_client=client, session_manager=session_manager, config=config, comment=correction,
+        message_ts=message_ts, workspace_id=workspace_id, agent_id=agent_id,
+      )
+      message = feedback.acknowledgment
+  _post_ephemeral_for_event(client, event, channel_id, user_id, message)
+
+
 def handle_mention(
   event: dict[str, Any], say: Any, client: Any, context: Any = None
 ) -> None:
@@ -275,11 +369,18 @@ def handle_mention(
       sender_bot_user_id = None
       user_id = event.get("user")
 
+    message_text = slack_context.extract_message_text(event)
+    bot_info = client.auth_test()
+    bot_user_id = bot_info.get("user_id")
+    correction = parse_thread_correction(event.get("text"), bot_user_id)
+    if correction is not None and channel_id.startswith(("C", "G")):
+      if not is_bot and user_id and not event.get("subtype"):
+        _submit_thread_correction(client, event, correction, bot_user_id, bot_info.get("bot_id"), user_id, context)
+      return
+
     if not utils.verify_thread_exists(client, channel_id, thread_ts):
       logger.warning(f"[{thread_ts}] Ignoring @mention — parent message was deleted")
       return
-
-    message_text = slack_context.extract_message_text(event)
 
     user_name, user_email = utils.get_message_author_info(event, client)
 
@@ -292,11 +393,37 @@ def handle_mention(
       say(text="Please include a question or message!", thread_ts=thread_ts)
       return
 
-    bot_info = client.auth_test()
-    bot_user_id = bot_info.get("user_id")
+    decision = parse_slack_prompt_decision(event.get("text"), bot_user_id)
+    if decision and (is_bot or event.get("subtype") or not user_id or not (context or {}).get("keycloak_user_id")):
+      return
+    review_bearer = _obo_token_from_context(context) if decision else None
+    if decision and (not event.get("thread_ts") or not review_bearer or context.get("unlinked_fallback")):
+      _post_ephemeral_for_event(client, event, channel_id, user_id, "Use the confirmation in the original review thread.")
+      return
 
-    # Run normal match first to seed agent_id for conversation creation.
-    # Ownership may override this below once we have conv_metadata.
+    workspace_id = _event_workspace_id(event, context)
+    route_mode = slack_agent_route_mode()
+    owner_key = _thread_owner_key(workspace_id, channel_id, thread_ts)
+    is_thread_reply = bool(event.get("thread_ts") and thread_ts != event.get("ts"))
+    verify_slack_thread_agent = RBAC_ENABLED and is_thread_reply
+    owner_id = session_manager.get_thread_owner(owner_key) if is_thread_reply and not decision else None
+    if verify_slack_thread_agent and not owner_id:
+      try:
+        if route_mode == "config" or not channel_id.startswith(("C", "G")):
+          owner_id = sse_client.get_slack_thread_agent(channel_id, thread_ts)
+        else:
+          owner_id = get_slack_agent_route_resolver().thread_owner_for(
+            workspace_id=workspace_id, channel_id=channel_id, thread_ts=thread_ts,
+          )
+      except (httpx.HTTPError, ValueError, SlackThreadRouteError) as exc:
+        logger.warning("Could not resolve Slack thread owner channel={} thread={} ({})", channel_id, thread_ts, type(exc).__name__)
+        if not is_bot:
+          _post_ephemeral_for_event(client, event, channel_id, user_id, "I couldn't verify the agent for this thread. Please try again.")
+        return
+      if owner_id:
+        session_manager.set_thread_owner(owner_key, owner_id)
+
+    # A restored route must match the sender before it can supply an execution identity.
     matches = _match_channel_agents(
       channel_id,
       channel_config,
@@ -304,34 +431,22 @@ def handle_mention(
       bot_username=bot_username,
       bot_user_id=sender_bot_user_id,
       user_id=user_id,
-      listen="mention",
-      workspace_id=_event_workspace_id(event),
+      listen=None if owner_id else "mention",
+      workspace_id=workspace_id,
+      agent_id=owner_id,
     )
     agent_match = matches[0] if matches else None
-    agent_id = agent_match.agent_id if agent_match else (resolve_default_agent_id(config.defaults.default_agent_id) or "")
-
-    # Channel grant check uses the initial agent_id. Thread-ownership may
-    # override it below, but ownership only applies to replies on threads
-    # already established — the grant on the initial agent is sufficient.
-    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id)
-    if denial:
-      if is_bot:
-        logger.warning(
-          "Slack channel grant denied for bot/workflow @mention channel={} agent={} — silently dropping",
-          channel_id,
-          agent_id,
-        )
-      else:
-        _post_ephemeral_for_event(client, event, channel_id, user_id, denial)
+    if owner_id and not agent_match and route_mode != "config":
+      if not is_bot:
+        _post_ephemeral_for_event(client, event, channel_id, user_id, "This thread's agent is unavailable through this channel.")
       return
+    agent_id = owner_id or (
+      agent_match.agent_id if agent_match else (resolve_default_agent_id(config.defaults.default_agent_id) or "")
+    )
 
-    # Apply the route's execution identity BEFORE create_conversation — the
-    # conversation's `can_use agent` check runs against whatever token is bound
-    # here. For service_account routes this mints the SA token and overwrites
-    # context["obo_token"]; obo_user routes keep the user/anon token already set
-    # by the middleware. Mirrors the same block in _route_to_agent (FR: routing
-    # identity must apply to @mentions, not just ambient messages).
-    if RBAC_ENABLED and context is not None and agent_match is not None:
+    channel_instructions = ""
+    # Review decisions use the linked sender. Agent turns use the route's execution identity.
+    if not decision and RBAC_ENABLED and context is not None and agent_match is not None:
       try:
         exec_id = agent_match.execution_identity
         should_proceed = apply_execution_identity(
@@ -348,6 +463,8 @@ def handle_mention(
         )
         if not should_proceed:
           return
+        if exec_id.mode == "service_account" and channel_id.startswith(("C", "G")):
+          channel_instructions = getattr(agent_match, "channel_instructions", "")
       except AttributeError as exc:
         # Route records without execution identity use the request-bound identity.
         logger.debug(
@@ -355,21 +472,29 @@ def handle_mention(
           agent_id,
           exc,
         )
-    # SEC-3: bind OBO ONCE here (after the identity decision), unconditionally.
-    # When RBAC is disabled or no agent_match, context["obo_token"] is absent
-    # and _bind_obo_for_handler is a no-op; when RBAC enabled the SA token (if
-    # any) was just written into context["obo_token"] above.
-    _bind_obo_for_handler(context)
+
+    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id, agent_match)
+    if denial:
+      if not is_bot:
+        _post_ephemeral_for_event(client, event, channel_id, user_id, denial)
+      return
+
+    if not decision:
+      _bind_obo_for_handler(context)
 
     try:
       conv_result = sse_client.create_conversation(
-        title=message_text[:50].strip() or "Slack Thread",
+        title="Change review" if decision else (message_text[:50].strip() or "Slack Thread"),
         agent_id=agent_id,
         owner_id=user_email or user_id,
         idempotency_key=thread_ts,
+        verify_slack_thread_agent=verify_slack_thread_agent,
+        **({"existing_only": True, "bearer_token": review_bearer} if decision else {}),
         metadata={
           "thread_ts": thread_ts,
           "channel_id": channel_id,
+          "channel_type": "dm" if channel_id.startswith("D") else "channel",
+          **({"workspace_id": workspace_id} if workspace_id != "unknown" else {}),
           "channel_name": channel_config.name,
           "owner_connector_id": user_id,
           # Flag threads owned by a Slack bot/app (e.g. GitLab, alert bots).
@@ -402,18 +527,40 @@ def handle_mention(
     conversation_id = conv_result["conversation_id"]
     conv_created = conv_result["created"]
     conv_metadata = conv_result.get("metadata", {})
+    if decision:
+      if (not review_bearer or not conversation_id or conv_created or conv_metadata.get("channel_id") != channel_id or
+          conv_metadata.get("thread_ts") != thread_ts):
+        _post_ephemeral_for_event(client, event, channel_id, user_id, "Use the confirmation in the original review thread.")
+        return
+      outcome = submit_prompt_decision(base_url=sse_client.base_url, surface="slack",
+          conversation_id=conversation_id, bearer=review_bearer, command=decision,
+          **({"agent_id": conv_result.get("agent_id")} if decision[0] == "continue" else {}))
+      if decision[0] != "continue" or outcome.resume is None:
+        _post_ephemeral_for_event(client, event, channel_id, user_id, outcome.message)
+      resume_platform_review(client=client, outcome=outcome, bearer=review_bearer, conversation_id=conversation_id,
+          channel_id=channel_id, thread_ts=thread_ts, user_id=user_id, team_id=event.get("team") or "")
+      return
 
-    # Thread ownership: resolve from in-memory cache (hot path) or server
-    # metadata (survives restarts). Only applies to thread replies — root
-    # messages establish ownership after they respond.
-    is_thread_reply = bool(event.get("thread_ts"))
-    if is_thread_reply:
-      owner_id = session_manager.get_thread_owner(thread_ts) or conv_metadata.get("thread_owner_agent_id")
+    if is_thread_reply and not RBAC_ENABLED:
+      owner_id = conv_metadata.get("thread_owner_agent_id") or conv_result.get("agent_id")
       if owner_id:
-        session_manager.set_thread_owner(thread_ts, owner_id)  # warm cache on restart
-        logger.info(f"[{thread_ts}] Thread owned by agent={owner_id}, bypassing match{_msg_link(channel_id, thread_ts)}")
+        session_manager.set_thread_owner(owner_key, owner_id)
         agent_match = next((a for a in channel_config.agents if a.agent_id == owner_id), None)
         agent_id = owner_id
+
+    # An owner can supersede the initial participant on a legacy config thread.
+    if is_thread_reply:
+      recorded_owner = conv_metadata.get("thread_owner_agent_id")
+      participant = conv_result.get("agent_id")
+      if (conv_metadata.get("channel_id", channel_id) != channel_id or
+          conv_metadata.get("thread_ts", thread_ts) != thread_ts or
+          conv_metadata.get("workspace_id", workspace_id) != workspace_id or
+          (participant and participant != agent_id and (route_mode != "config" or not recorded_owner)) or
+          (recorded_owner and recorded_owner != agent_id)):
+        logger.warning("Slack conversation changed during lookup channel={} thread={}", channel_id, thread_ts)
+        if not is_bot:
+          _post_ephemeral_for_event(client, event, channel_id, user_id, "I couldn't verify the agent for this thread. Please try again.")
+        return
 
     overthink = agent_match.users.overthink if agent_match and agent_match.users else None
 
@@ -439,6 +586,7 @@ def handle_mention(
     client_context = {
       "source": "slack",
       "channel_type": "channel",
+      "interaction_type": "mention",
       "channel_name": channel_config.name,
       "channel_topic": channel_info.get("topic", ""),
       "channel_purpose": channel_info.get("purpose", ""),
@@ -479,6 +627,7 @@ def handle_mention(
       conversation_id=conversation_id,
       escalation_config=esc_config,
       client_context=client_context,
+      **({"channel_instructions": channel_instructions} if channel_instructions else {}),
       files=input_files,
     )
 
@@ -519,7 +668,7 @@ def handle_mention(
         text="Something went wrong. Click Retry to try again.",
       )
 
-    session_manager.set_thread_owner(thread_ts, agent_id)
+    session_manager.set_thread_owner(owner_key, agent_id)
     logger.info(f"[{thread_ts}] Completed CAIPE request for {user_name}")
 
     # Interaction telemetry owns the last-processed timestamp used by delta context.
@@ -581,6 +730,7 @@ def _route_to_agent(
   _log_stage(event, "route_to_agent_entry", agent_id=agent_match.agent_id if agent_match else None)
   try:
     t0 = time.monotonic()
+    channel_instructions = ""
 
     # Decision 3 (anonymous-and-obo-routing): honor per-route execution identity
     # BEFORE binding the OBO token onto the SSE ContextVar.
@@ -610,6 +760,8 @@ def _route_to_agent(
             )
             if not should_proceed:
                 return
+            if exec_id.mode == "service_account":
+                channel_instructions = getattr(agent_match, "channel_instructions", "")
         except AttributeError:
             # agent_match has no execution_identity (shouldn't happen with the default
             # factory, but defensive guard).
@@ -664,7 +816,7 @@ def _route_to_agent(
 
     agent_id = agent_match.agent_id
 
-    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id)
+    denial = _slack_agent_channel_grant_check(context, channel_id, agent_id, agent_match)
     if denial:
       logger.warning(
         "Slack channel grant denied for ambient message channel={} agent={} — silently dropping",
@@ -687,6 +839,7 @@ def _route_to_agent(
       )
       return
 
+    workspace_id = _event_workspace_id(event, context)
     conv_result = sse_client.create_conversation(
       title=message_text[:50].strip() or "Slack Thread",
       agent_id=agent_id,
@@ -695,6 +848,8 @@ def _route_to_agent(
       metadata={
         "thread_ts": thread_ts,
         "channel_id": channel_id,
+        "channel_type": "channel",
+        **({"workspace_id": workspace_id} if workspace_id != "unknown" else {}),
         "channel_name": channel_config.name,
         "owner_connector_id": user_id,
         # Flag bot/app-owned threads so stats can exclude them (see handle_mention).
@@ -710,14 +865,13 @@ def _route_to_agent(
 
     # Thread ownership: bot messages start new threads so are never replies;
     # for user messages, honour whoever responded first in this thread.
-    # Check in-memory cache first (hot path), fall back to server metadata
-    # (survives restarts). thread_root_ts is the ownership key shared with
-    # handle_mention.
+    # Channel and workspace scope the ownership cache shared with mentions.
     thread_root_ts = event.get("thread_ts")
+    owner_key = _thread_owner_key(workspace_id, channel_id, thread_root_ts or thread_ts)
     if not is_bot and thread_root_ts:
-      owner_id = session_manager.get_thread_owner(thread_root_ts) or conv_metadata.get("thread_owner_agent_id")
+      owner_id = session_manager.get_thread_owner(owner_key) or conv_metadata.get("thread_owner_agent_id")
       if owner_id:
-        session_manager.set_thread_owner(thread_root_ts, owner_id)  # warm cache on restart
+        session_manager.set_thread_owner(owner_key, owner_id)
         if owner_id != agent_match.agent_id:
           logger.info(f"[{thread_root_ts}] Thread owned by agent={owner_id}, skipping agent={agent_match.agent_id}{_msg_link(channel_id, thread_root_ts)}")
           return
@@ -775,6 +929,7 @@ def _route_to_agent(
       overthink_config=overthink,
       escalation_config=esc_config,
       client_context=client_context,
+      **({"channel_instructions": channel_instructions} if channel_instructions else {}),
       files=input_files,
     )
 
@@ -784,7 +939,7 @@ def _route_to_agent(
       session_manager.set_skipped(thread_ts, True)
       return
 
-    session_manager.set_thread_owner(thread_root_ts or thread_ts, agent_id)
+    session_manager.set_thread_owner(owner_key, agent_id)
     logger.info(f"[{thread_ts}] Completed {sender_label} request for {user_name}")
 
     elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -888,7 +1043,7 @@ def handle_message_events(
     bot_user_id=sender_bot_user_id,
     user_id=sender_user_id,
     listen="message",
-    workspace_id=_event_workspace_id(event),
+    workspace_id=_event_workspace_id(event, context),
   )
   logger.debug(
     "[{}] stage=match_channel_agents_done duration_ms={} matched={}",
@@ -897,7 +1052,7 @@ def handle_message_events(
   if not matches:
     mode = slack_agent_route_mode()
     if mode != "config":
-      workspace_id = _event_workspace_id(event)
+      workspace_id = _event_workspace_id(event, context)
       resolver = get_slack_agent_route_resolver()
       notice = resolver.explain_no_route_match(
         workspace_id=workspace_id,

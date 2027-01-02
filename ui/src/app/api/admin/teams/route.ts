@@ -135,8 +135,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   // Pagination + server-side search are OPT-IN via the `page` query param.
   // The Admin Teams grid sends `?page=&page_size=&search=` so it only ever
   // pulls one page of rows into the browser. Callers that omit `page` (the
-  // shared Stats/Feedback team-filter dropdowns and the access-simulation
-  // team picker) still get the full list, exactly as before.
+  // shared filters and simulation picker) can request just the option fields.
   const paginated = url.searchParams.has('page');
   const page = paginated ? Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1) : 1;
   const pageSizeRaw = parseInt(url.searchParams.get('page_size') || '24', 10) || 24;
@@ -172,6 +171,18 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
   }
   const query: Record<string, unknown> = andClauses.length > 0 ? { $and: andClauses } : {};
 
+  // Pickers only need labels and stable identifiers. Apply the same visibility
+  // and archive filters before projecting fields. Never use this for the grid.
+  if (!paginated && url.searchParams.get('view') === 'picker') {
+    const rows = await teams.find(query, {
+      projection: { _id: 1, id: 1, slug: 1, name: 1, description: 1 },
+    }).sort({ created_at: -1 }).toArray();
+    const options = rows.map(({ _id, id, slug, name, description }) => ({ _id, id, slug, name, description }));
+    const response = successResponse({ teams: options, total: options.length });
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
+    return response;
+  }
+
   // The page (or full set) of team documents to decorate + return.
   let pageTeams: TeamListDocument[];
   let total: number;
@@ -188,13 +199,7 @@ export const GET = withErrorHandler(async (request: NextRequest) => {
     total = pageTeams.length;
   }
 
-  // Commit 4/8 of the canonical-team-membership refactor (spec
-  // 2026-05-26-canonical-team-membership): instead of returning
-  // team.members[] (which the Admin UI used to read .length on for the
-  // Members badge), decorate every row with `member_count` derived from
-  // the canonical team_membership_sources store via a single aggregation
-  // query. With pagination this only spans the current page's slugs, so
-  // the aggregation stays cheap even with thousands of teams.
+  // Batch membership counts for the visible page to avoid one query per team.
   const slugs = pageTeams
     .map((team) => (typeof team.slug === 'string' ? team.slug : ''))
     .filter((slug): slug is string => slug.length > 0);
@@ -324,16 +329,7 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
       );
     }
 
-    // Compute the initial roster for OpenFGA + team_membership_sources
-    // writes below. The creator is ALWAYS the owner — even if their own
-    // email also appears in `body.members` (which the UI sometimes does
-    // by mistake). Dedupe silently so we don't issue duplicate tuple
-    // writes for the same identity.
-    //
-    // Commit 6/8 of the canonical-team-membership refactor (spec
-    // 2026-05-26-canonical-team-membership): this roster is now a
-    // local-only iteration helper. It is NOT persisted onto the team
-    // document — `team_membership_sources` is the only store of truth.
+    // Exclude the creator from invitees so they keep the owner role and get only one tuple.
     const now = new Date();
     const creatorEmail = user.email.trim().toLowerCase();
     const inviteeEmails = (body.members ?? [])
@@ -368,12 +364,6 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     };
 
     const result = await teams.insertOne(team);
-
-    // Phase 3 (spec 2026-05-24-derive-team-from-channel) removed the per-team
-    // Keycloak client scope. Team identity is now derived from the
-    // channel→team mapping at message time, not from a baked-in `active_team`
-    // JWT claim, so the BFF no longer needs to touch Keycloak when a team is
-    // created. The remaining work is OpenFGA tuple sync below.
 
     // Sync OpenFGA + team_membership_sources for every member in the new
     // team. This is the step that the original implementation forgot to do

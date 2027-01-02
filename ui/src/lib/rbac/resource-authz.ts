@@ -163,7 +163,7 @@ async function isOrgAdmin(
 }
 
 /**
- * Authorize an ownership transfer (spec 2026-06-03, US3 / contract R3). The
+ * Authorize an ownership transfer. The
  * caller may transfer a shareable resource only if they can manage it
  * (current owner-team admin — `<type>:<id>#can_manage`) OR they are an org
  * admin. Returns true/false rather than throwing so callers can shape their

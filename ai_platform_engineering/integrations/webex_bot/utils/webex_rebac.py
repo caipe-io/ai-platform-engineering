@@ -1,21 +1,22 @@
-"""Webex space ReBAC helpers — calls the CAIPE UI BFF access-check route."""
+"""Authorize Webex space invocations through the BFF with the execution token."""
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Literal, Optional
+
+import httpx
+
+from ai_platform_engineering.integrations.slack_bot.utils.messaging_internal import post_messaging_request
 
 logger = logging.getLogger("caipe.webex_bot.webex_rebac")
 
 WebexSpaceRebacReason = Literal[
     "allowed",
     "missing_space_grant",
+    "agent_access_denied",
     "unsupported_resource",
     "unsupported_action",
     "pdp_unavailable",
@@ -43,33 +44,21 @@ def _default_base_url() -> str:
 def _http_post_check(
     base_url: str, path: str, payload: dict[str, object], token: str
 ) -> WebexSpaceRebacDecision:
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"{base_url}{path}",
-        data=body,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "caipe-webex-rebac/1.0",
-        },
-    )
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        logger.warning("Webex ReBAC check failed: %s", exc)
+        result = post_messaging_request(base_url, path, payload, provider="webex", execution_token=token)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Webex ReBAC check failed (%s)", type(exc).__name__)
         return WebexSpaceRebacDecision(
             allowed=False,
             space_allowed=False,
             reason="pdp_unavailable",
         )
 
-    result = data.get("data", data) if isinstance(data, dict) else {}
     reason = str(result.get("reason") or "pdp_unavailable")
     valid_reasons = {
         "allowed",
         "missing_space_grant",
+        "agent_access_denied",
         "unsupported_resource",
         "unsupported_action",
         "pdp_unavailable",
@@ -78,8 +67,8 @@ def _http_post_check(
         reason if reason in valid_reasons else "pdp_unavailable"  # type: ignore[assignment]
     )
     return WebexSpaceRebacDecision(
-        allowed=bool(result.get("allowed")),
-        space_allowed=bool(result.get("space_allowed")),
+        allowed=result.get("allowed") is True,
+        space_allowed=result.get("space_allowed") is True,
         reason=rebac_reason,
     )
 
@@ -116,27 +105,21 @@ class WebexRebacEvaluator:
         agent_id: str,
         obo_token: Optional[str],
     ) -> WebexSpaceRebacDecision:
-        """Check whether a Webex space has this agent explicitly assigned.
-
-        User-level ``can_use`` is enforced downstream by ``POST /api/chat/conversations``.
-        """
+        """Check the bot installation's assignment and the caller's agent permission."""
         if not obo_token:
             return WebexSpaceRebacDecision(
                 allowed=False,
                 space_allowed=False,
                 reason="pdp_unavailable",
             )
-        path = (
-            "/api/integrations/webex/spaces/"
-            f"{urllib.parse.quote(workspace_id, safe='')}/"
-            f"{urllib.parse.quote(space_id, safe='')}/access-check"
-        )
         payload: dict[str, object] = {
+            "provider": "webex",
+            "workspace_id": workspace_id,
+            "space_id": space_id,
             "bot_id": bot_id,
-            "resource": {"type": "agent", "id": agent_id},
-            "action": "use",
+            "agent_id": agent_id,
         }
-        return self._post(path, payload, obo_token)
+        return self._post("/api/internal/messaging/authorize-invocation", payload, obo_token)
 
 
 _default_evaluator: Optional[WebexRebacEvaluator] = None

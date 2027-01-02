@@ -90,6 +90,11 @@ RUN groupadd -g 1001 app && useradd -u 1001 -g app -m app
 
 # Copy application from builder
 COPY --from=builder --chown=app:app /app /app
+COPY docs/docs/architecture/autonomous-agents.md docs/docs/architecture/scheduler.md /app/help-docs/architecture/
+COPY docs/docs/features/*.md /app/help-docs/features/
+COPY docs/docs/getting-started/first-agent.md docs/docs/getting-started/user-interfaces.md /app/help-docs/getting-started/
+COPY docs/docs/knowledge_bases/*.md /app/help-docs/knowledge_bases/
+COPY docs/docs/security/rbac/feature-guide.md /app/help-docs/security/rbac/
 
 WORKDIR /app/dynamic_agents
 

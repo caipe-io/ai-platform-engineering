@@ -8,6 +8,7 @@ import { ApplicationNavigationSearchTrigger } from "@/components/layout/Applicat
 import { RunningChats } from "@/components/layout/RunningChats";
 import { GuardedNavigationLink, isOnHeaderDialogEditor } from "@/components/layout/GuardedNavigationLink";
 import { ReleaseUpgradeDialog } from "@/components/release/ReleaseUpgradeDialog";
+import { SeasonalLights } from "@/components/season/SeasonalTheme";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UnsavedChangesDialog } from "@/components/shared/UnsavedChangesDialog";
@@ -264,6 +265,7 @@ export function AppHeader() {
   return (
     <>
     <header className="relative z-50 flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 bg-card/50 px-3 backdrop-blur-xl sm:flex-nowrap sm:px-4">
+      <SeasonalLights />
       <div className="flex min-h-14 min-w-0 shrink-0 items-center gap-1 sm:min-h-0">
         <ApplicationNavigationMenuButton />
         <MobileApplicationBrand />
@@ -289,9 +291,9 @@ export function AppHeader() {
       <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
         {tourPolicy.loaded && tourPolicy.platformEnabled && tourPolicy.enabled && tourPolicy.enabledTours.length > 0 && <Popover open={tourMenuOpen} onOpenChange={setTourMenuOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" aria-label="CAIPE Tour">
+            <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" aria-label={`${config.appName} Tour`}>
               <Compass className="h-4 w-4" />
-              <span className="hidden sm:inline">CAIPE Tour</span>
+              <span className="hidden sm:inline">{config.appName} Tour</span>
             </Button>
           </PopoverTrigger>
           <PopoverContent

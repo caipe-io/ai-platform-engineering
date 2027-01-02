@@ -37,8 +37,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+from pymongo.collection import Collection
 
 logger = logging.getLogger("caipe.dynamic_agents.attachment_store")
 
@@ -62,6 +65,41 @@ class AttachmentStore(Protocol):
     def get(self, key: str) -> bytes: ...
 
     def readiness_check(self) -> None: ...
+
+
+class ExpiringAttachmentStore:
+    """Stores private helper images for the lifetime of their checkpoint context."""
+
+    backend_name = "platform-helper"
+
+    def __init__(self, collection: Collection[dict[str, Any]], scope: str, ttl_seconds: int) -> None:
+        self._collection = collection
+        self._scope = scope
+        self._ttl = timedelta(seconds=ttl_seconds)
+
+    def put(self, data: bytes, *, content_type: str) -> str:
+        key = hashlib.sha256(self._scope.encode() + b"\0" + data).hexdigest()
+        self._collection.update_one(
+            {"_id": key, "scope": self._scope},
+            {
+                "$setOnInsert": {"data": data, "content_type": content_type},
+                "$set": {"expires_at": datetime.now(timezone.utc) + self._ttl},
+            },
+            upsert=True,
+        )
+        return key
+
+    def get(self, key: str) -> bytes:
+        image = self._collection.find_one(
+            {"_id": key, "scope": self._scope, "expires_at": {"$gt": datetime.now(timezone.utc)}},
+            {"data": 1},
+        )
+        if image is None:
+            raise FileNotFoundError("The helper image is unavailable")
+        return bytes(image["data"])
+
+    def readiness_check(self) -> None:
+        self._collection.database.command("ping")
 
 
 class LocalAttachmentStore:

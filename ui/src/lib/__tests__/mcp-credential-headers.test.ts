@@ -72,6 +72,34 @@ describe("mcp-credential-headers", () => {
     delete process.env.MCP_SERVICE_OIDC_CLIENT_SECRET;
   });
 
+  it("requires verified HTTPS and a complete shared Jira pair before sending credentials", async () => {
+    const bindings = ["X-Jira-Email", "X-Jira-API-Token"].map((name, i) => ({
+      kind: "secret_ref" as const, target: "header" as const, name, secret_ref: `secret-${i}`,
+    }));
+    const base = {
+      _id: "primary", name: "primary", enabled: true, transport: "http" as const,
+      created_at: "", updated_at: "", endpoint: "https://gateway.example.test/mcp/primary",
+      agentgateway_target_endpoint: "https://primary.example.test/mcp", credential_sources: bindings,
+    };
+    const resolve = (server: typeof base) => resolveMcpHeaderCredentials({
+      request: new NextRequest("https://example.test/api/mcp-servers/test-tool"),
+      session: { sub: "test-user", accessToken: "test-jwt" }, viaAgentGateway: true, server,
+    });
+    await expect(resolve({ ...base, endpoint: "http://gateway.example.test" })).rejects.toThrow("HTTPS");
+    await expect(resolve({ ...base, agentgateway_target_endpoint: "http://primary.example.test" })).rejects.toThrow("HTTPS");
+    await expect(resolve({ ...base, credential_sources: bindings.slice(1) })).rejects.toThrow("both saved");
+    expect(mockRetrieve).not.toHaveBeenCalled();
+    mockRetrieve.mockResolvedValueOnce({ credential: " " });
+    await expect(resolve(base)).rejects.toThrow("lookup failed");
+    mockRetrieve.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(resolve(base)).rejects.toThrow("unavailable");
+    mockRetrieve.mockResolvedValueOnce({ credential: "user@example.test" });
+    const { headers } = await resolve(base);
+    expect(headers).toEqual({
+      Authorization: "Bearer test-jwt", "X-Jira-Email": "user@example.test", "X-Jira-API-Token": "secret-token",
+    });
+  });
+
   it("exchanges provider_connection credentials onto X-CAIPE-Provider-Token for AgentGateway", async () => {
     const request = new NextRequest("http://localhost:3000/api/mcp-servers/test-tool", { method: "POST" });
     const resolution = await resolveMcpHeaderCredentials({

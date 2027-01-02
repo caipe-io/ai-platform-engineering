@@ -138,3 +138,38 @@ describe("formatBytes", () => {
     expect(formatBytes(20 * 1024 * 1024)).toBe("20 MB");
   });
 });
+
+describe("document input checks", () => {
+  it.each([
+    ["x.JSON", "application/json"], ["x.yaml", "application/x-yaml"], ["x.yml", ""],
+  ])("sends %s to the default runtime as UTF-8 text", async (name, type) => {
+    const { accepted } = validateFiles([], [new File(["{}"], name, { type })]);
+    expect(await fileToInputFile(accepted[0])).toEqual({ name, mime_type: "text/plain", data: "e30=" });
+  });
+
+  it.each([
+    ["bad.pdf", "image/png"], ["bad.json", "application/zip"], ["bad.exe", "text/plain"],
+    ["../bad.txt", "text/plain"], ["bad\u202etxt.txt", "text/plain"], ["bad.pptx", "text/plain"],
+  ])("rejects unsupported or conflicting input %s", (name, type) => {
+    expect(validateFiles([], [new File(["text"], name, { type })]).accepted).toHaveLength(0);
+  });
+
+  it.each(["x.pdf", "x.docx", "x.xlsx", "x.pptx", "x.xls"])("rejects a renamed document %s", async name => {
+    await expect(fileToInputFile(new File(["not a document"], name))).rejects.toThrow(/content/);
+  });
+
+  it("validates text across chunk boundaries and rejects binary, whitespace and malformed UTF-8", async () => {
+    const content = " ".repeat(49151) + "é";
+    await expect(fileToInputFile(new File([content], "x.yaml"))).resolves.toMatchObject({ name: "x.yaml" });
+    for (const bytes of [" \n", "x\0", new Uint8Array([0xc3])]) {
+      await expect(fileToInputFile(new File([bytes], "x.json"))).rejects.toThrow(/text/);
+    }
+    expect(validateFiles([], [new File([], "empty.txt")]).accepted).toHaveLength(0);
+  });
+});
+
+it.each([["error.log", "text/plain"], ["photo.jfif", "image/jpeg"]])("preserves supported suffix %s", (name, type) => {
+  const file = new File(["example"], name, { type });
+  expect(validateFiles([], [file]).accepted).toEqual([file]);
+  expect(validateFiles([], [new File(["x"], name, { type: "application/pdf" })]).accepted).toHaveLength(0);
+});

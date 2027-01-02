@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 // next/link is a server-aware component; Jest renders it fine but we
 // mock it to a plain anchor so we can read the href off the DOM
@@ -60,11 +60,13 @@ jest.mock('../api', () => ({
     listFollowUpChats: (...args: unknown[]) => mockListChats(...args),
   },
   AutonomousApiError: class extends Error {
-    status = 0;
-    detail: unknown = null;
+    constructor(public status: number, public detail: unknown, message: string) {
+      super(message);
+    }
   },
 }));
 
+import { AutonomousApiError } from '../api';
 import { RunHistory } from '../RunHistory';
 import type { TaskRun } from '../types';
 
@@ -269,5 +271,95 @@ describe('RunHistory manual follow-up chats', () => {
     fireEvent.click(await screen.findByText('r-1'));
     expect(screen.queryByRole('button', { name: 'Continue this run' })).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+});
+
+describe('RunHistory background refresh', () => {
+  it.each([401, 403, 404])('clears previously visible runs after HTTP %i', async status => {
+    const denial = new AutonomousApiError(status, null, 'Unavailable');
+    mockListRuns.mockResolvedValueOnce([makeRun()]).mockRejectedValueOnce(denial);
+    jest.useFakeTimers();
+    render(<RunHistory taskId="t-1" />);
+    fireEvent.click(await screen.findByText('r-1'));
+    expect(screen.getByText('all good')).toBeInTheDocument();
+
+    await act(async () => { jest.advanceTimersByTime(5000); });
+
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('r-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('all good')).not.toBeInTheDocument();
+  });
+
+  it('keeps loaded and expanded runs visible after a failed poll and recovers on the next poll', async () => {
+    const firstRun = makeRun({ run_id: 'run-1' });
+    const secondRun = makeRun({
+      run_id: 'run-2',
+      response_preview: 'second result',
+    });
+
+    mockListRuns
+      .mockResolvedValueOnce([firstRun])
+      .mockRejectedValueOnce(new Error('Temporary network failure'))
+      .mockResolvedValue([firstRun, secondRun]);
+
+    // Enable fake timers before the component creates its polling interval.
+    jest.useFakeTimers();
+
+    render(<RunHistory taskId="t-1" />);
+
+    // Initial request succeeds.
+    fireEvent.click(await screen.findByText('run-1'));
+
+    expect(screen.getByText('all good')).toBeInTheDocument();
+
+    // The first background poll fails.
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+
+    expect(mockListRuns).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('run-1')).toBeInTheDocument();
+    expect(screen.getByText('all good')).toBeInTheDocument();
+    expect(screen.getByText('Failed to load run history')).toBeInTheDocument();
+
+    // The next background poll succeeds.
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+
+    expect(mockListRuns).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('run-1')).toBeInTheDocument();
+    expect(screen.getByText('run-2')).toBeInTheDocument();
+    expect(screen.getByText('all good')).toBeInTheDocument();
+    expect(screen.queryByText('Failed to load run history')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunHistory initial loading', () => {
+  it('shows an error when the initial run history request fails', async () => {
+    mockListRuns.mockRejectedValueOnce(new Error('Network unavailable'));
+
+    render(<RunHistory taskId="t-1" />);
+
+    expect(
+      await screen.findByText('Failed to load run history')
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText('No runs yet. Trigger the task to generate history.')).not.toBeInTheDocument();
+    expect(screen.queryByText('run-1')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunHistory empty state', () => {
+  it('shows the empty message when the initial request succeeds with no runs', async () => {
+    mockListRuns.mockResolvedValueOnce([]);
+
+    render(<RunHistory taskId="t-1" />);
+
+    expect(
+      await screen.findByText('No runs yet. Trigger the task to generate history.')
+    ).toBeInTheDocument();
+
+        expect(screen.queryByText('Failed to load run history')).not.toBeInTheDocument();
   });
 });

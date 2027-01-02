@@ -1,6 +1,6 @@
 /**
  * `/api/rag/sources/[sourceId]` — GET/PATCH/DELETE on a single ingestion
- * source config record (spec 2026-07-21-rag-source-config-db).
+ * source config record.
  *
  * GET: 403 (not 404) for an existing-but-unreadable record — matches
  * `ui/src/app/api/rag/kbs/[id]/sharing/route.ts`'s GET, which lets

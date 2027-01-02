@@ -29,7 +29,6 @@ export function slackChannelGrantRelationship(
 }
 
 // Materializes policy `slack_channel_team_assignment_v1`.
-// assisted-by Codex Codex-sonnet-4-6
 export function slackChannelTeamVisibilityRelationships(
   workspaceId: string,
   channelId: string,

@@ -15,8 +15,6 @@
  * failure pattern. Future work: an admin UI page that joins this
  * collection with `agent_skills` to render "what's currently
  * overridden, by whom, and why".
- *
- * assisted-by Cursor Composer-Sonnet-4.7
  */
 
 import { getCollection,isMongoDBConfigured } from "@/lib/mongodb";
