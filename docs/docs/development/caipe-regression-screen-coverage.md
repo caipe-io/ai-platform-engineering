@@ -56,7 +56,7 @@ for every applicable row. Each row maps to feature cases plus the dimensions bel
 | SCR-006 | `/apps` | APP-01, APP-03 | Installed permitted applications launch | Hidden/disabled/uninstalled entries follow direct-access policy |
 | SCR-011 | `/apps/embed/[appId]` | APP-01, APP-05 | Frame context, navigation and scoped requests work | Foreign app tokens and unsafe targets are denied |
 | SCR-012 | `/chat` | CHAT-01, SET-01, UX-01, MCP-05, MCP-06 | Accessible default agent and new/resumed chat work | Missing default and removed agent recover safely |
-| SCR-013 | `/chat/[uuid]` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, MCP-05, MCP-06, OBS-03 | Owner and shared reader/writer receive intended capabilities. Eligible web chats show the proposed prompt diff and decision controls inline. Thumbs down opens a single short form with optional correction text | Revoked/foreign readers cannot replay or mutate. A stale proposal or direct bearer approval cannot change the agent |
+| SCR-013 | `/chat/[uuid]` | CHAT-01, CHAT-02, CHAT-03, CHAT-04, CHAT-05, CHAT-06, CHAT-07, MCP-05, MCP-06, OBS-03, RUN-04 | Owner and shared reader/writer receive intended capabilities. Eligible web chats show the proposed prompt diff and decision controls inline. Thumbs down opens a single short form with optional correction text | Revoked/foreign readers cannot replay or mutate. A stale proposal or direct bearer approval cannot change the agent |
 | SCR-014 | `/credentials` | CRED-01, CRED-02, CRED-03, CRED-04 | Owned secrets and connections have correct lifecycle | Foreign credentials and callback forgery disclose no secret |
 | SCR-015 | `/dynamic-agents` | AGT-01, AGT-02, AGT-03, AGT-04 | Owned agent lifecycle and real execution work. Loading placeholders match the selected view and card size | Viewer/outsider and invalid bindings cannot mutate or execute |
 | SCR-016 | `/insights` | OBS-03 | Permitted aggregates and ranges match fixture events | Raw foreign activity and privileged aggregates remain private |
@@ -154,7 +154,7 @@ their deployment exposure policy, including being unavailable when disabled.
 | APIF-041 | `/api/tickets` | INT-01, POL-02 |
 | APIF-042 | `/api/user` | SET-01, IDN-03 |
 | APIF-043 | `/api/users` | IDN-01, RBAC-01 |
-| APIF-044 | `/api/v1` | SVC-02, MCP-05, RUN-01 |
+| APIF-044 | `/api/v1` | SVC-02, MCP-05, RUN-01, RUN-04 |
 | APIF-045 | `/api/version` | DEP-01, QUAL-01 |
 | APIF-046 | `/api/workflow-configs` | WF-01, WF-02, WF-05 |
 | APIF-047 | `/api/workflow-runs` | WF-02, WF-03, WF-05 |
@@ -331,6 +331,8 @@ Do not renumber existing children when inserting a new assertion.
 | RUN-01.02 | Same conversation: ask for the earlier marker without repeating it | Correct marker follows from retained context; both turn records and stream evidence |
 | RUN-01.03 | Same runtime with approved harmless tool: require an actual tool call. When the tool returns a record URL, request a link to the record. | Successful tool request/result and caller authorization agree. The rendered link matches the record URL from tool output. Narrative claims alone fail. |
 | RUN-01.04 | Completed owned chat: reload, navigate away/back and reopen deep link | Actual completed turns, tool lineage and immutable runtime binding persist |
+| RUN-04.01 | In an owned chat (SCR-013), cancel a required form and immediately send a follow-up. Repeat by sending text while a restored form is open. Capture the resume and start requests under `/api/v1/chat/stream` (APIF-044). | One resume identifies the pending interrupt and sends `dismissed: true` without field values. The reply streams into history. The follow-up starts once after completion and receives a reply in the same chat. |
+| RUN-04.02 | Repeat with a failed resume and with a resume that requests another input. | The error or next prompt is visible. Queued text waits until the outstanding form is resolved. |
 | WF-02.01 | Owned disposable definition: create two harmless dependent steps with marker input | Save/reload preserves ordered steps, variable references and allowed agent/tool bindings |
 | WF-02.02 | Saved fixture workflow: execute with marker input | Both real step outputs and handoff agree with run history; catalog rendering is insufficient |
 | WF-02.03 | Independent ordinary identity: attempt unauthorized edit/run using fixture ID | Declared owner/team policy enforced by direct APIs; no unauthorized run or changed definition |

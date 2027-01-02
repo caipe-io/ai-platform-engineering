@@ -288,10 +288,8 @@ export function ChatPanel({
     messageId: string;
     metadata: UserInputMetadata;
     contextId?: string;
-    // SSE/Dynamic Agent specific fields
-    isSSE?: boolean;
     interruptId?: string;
-    agentId?: string;
+    agentId: string;
   } | null>(null);
 
   // Tool approval state (HITL for gated tools)
@@ -815,11 +813,12 @@ export function ChatPanel({
             const currentConv = usePanelStore.getState().conversations.find(c => c.id === conversationId);
             const lastMsg = currentConv?.messages?.[currentConv.messages.length - 1];
             
-            if (lastMsg && lastMsg.role === "assistant") {
+            if (lastMsg?.role === "assistant" && lastMsg.id === checkedMessageId &&
+                !usePanelStore.getState().streamingConversations.has(conversationId)) {
               if (idata.type === "tool_approval") {
                 if (idata.tool_name === PLATFORM_CHANGE_REVIEW_TOOL) {
                   const pause = platformChangeReviewEvent(idata.interrupt_id, idata.tool_args);
-                  if (pause && lastMsg.id === checkedMessageId && !usePanelStore.getState().streamingConversations.has(conversationId) &&
+                  if (pause &&
                       (lastMsg.turnStatus !== "waiting_for_input" || pendingPlatformReviewId(lastMsg.streamEvents) !== pause.metadata?.change_id)) {
                     updateMessage(conversationId, lastMsg.id, {
                       isFinal: false,
@@ -872,7 +871,6 @@ export function ChatPanel({
                   },
                   contextId: conversationId,
                   interruptId: idata.interrupt_id,
-                  isSSE: true,
                   agentId: agentId,
                 });
               }
@@ -1084,7 +1082,6 @@ export function ChatPanel({
           },
           contextId: activeConversationId,
           interruptId: savedInterruptId,
-          isSSE: true,
           agentId: agentId,
        });
     }
@@ -1258,7 +1255,6 @@ export function ChatPanel({
           input_fields: inputFields,
         },
         contextId: convId,
-        isSSE: true,
         interruptId,
         agentId,
       });
@@ -2211,7 +2207,7 @@ export function ChatPanel({
   }, []);
 
   // Wrapper for form submission that uses input state
-  const handleSubmit = useCallback(async (forceSend = false) => {
+  const handleSubmit = async (forceSend = false) => {
     if (isStopping || platformReviewPending) return;
     // Allow a turn with text OR attachments (a file-only send is valid).
     if (!input.trim() && attachments.length === 0) return;
@@ -2293,17 +2289,21 @@ export function ChatPanel({
 
     const message = input.trim();
 
-    // Dismiss any pending input form when user types text directly
+    // A new turn cannot start while the server is waiting for a form decision.
+    // Keep the prompt and attachments in the normal queue through any further pauses.
     if (pendingUserInput) {
-      dismissedInputForMessageRef.current.add(pendingUserInput.messageId);
-      setPendingUserInput(null);
+      setQueuedMessages(prev => [...prev, { id: generateId(), text: message, files: encodedFiles }]);
+      setInput("");
+      setAttachments([]);
+      await resumeUserInput(null);
+      return;
     }
 
     setInput("");
     setAttachments([]);
 
     await submitMessage(message, encodedFiles);
-  }, [agent, agentId, checkFiles, policyPending, policyError, toast, input, attachments, submitMessage, isThisConversationStreaming, isStopping, activeConversationId, pendingUserInput, platformReviewPending, slashCommands, executeSlashCommand, handleEffortCommand, handleStop, isPlatformHelper, usePanelStore]);
+  };
 
   // Auto-submit pending message from use case selection
   useEffect(() => {
@@ -2389,12 +2389,13 @@ export function ChatPanel({
     setConversationStreaming, agentId, requestReasoningEffort, requestOptions,
     buildStreamCallbacks, finalizeStreamLoop, updateMessage]);
 
-  // Handle user input form submission via SSE/Dynamic Agents resume
-  const handleUserInputSubmitSSE = useCallback(async (formData: Record<string, string>) => {
-    if (!pendingUserInput || !activeConversationId || !pendingUserInput.agentId) return;
+  // Submitting values and dismissing a form both resume the paused run.
+  const resumeUserInput = useCallback(async (formData: Record<string, string> | null) => {
+    if (!pendingUserInput || !activeConversationId || pendingUserInput.contextId !== activeConversationId ||
+        panelReadOnly || isRemoteResponse || usePanelStore.getState().streamingConversations.has(activeConversationId)) return;
 
     const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    const selectionSummary = Object.entries(formData)
+    const selectionSummary = formData === null ? "Form dismissed." : Object.entries(formData)
       .map(([key, value]) => `${key}: ${value}`)
       .join("\n");
     addMessage(activeConversationId, { role: "user", content: selectionSummary || "Form submitted." }, turnId);
@@ -2402,7 +2403,6 @@ export function ChatPanel({
 
     dismissedInputForMessageRef.current.add(pendingUserInput.messageId);
     const resumeAgentId = pendingUserInput.agentId;
-    setPendingUserInput(null);
 
     // Resume continues the existing LangGraph task namespace, but the server
     // does not repeat its parent `task` start. Seed active task starts into the
@@ -2429,7 +2429,11 @@ export function ChatPanel({
     };
 
     // Send form data as discriminated resume payload
-    const formDataJson = JSON.stringify({ type: "form_input", values: formData, interrupt_id: pendingUserInput.interruptId });
+    const formDataJson = JSON.stringify({
+      type: "form_input",
+      interrupt_id: pendingUserInput.interruptId,
+      ...(formData === null ? { dismissed: true } : { values: formData }),
+    });
 
     setConversationStreaming(activeConversationId, {
       conversationId: activeConversationId,
@@ -2454,19 +2458,19 @@ export function ChatPanel({
         { conversationId: activeConversationId, agentId: resumeAgentId, resumeData: formDataJson, turnId, assistantMessageId: assistantMsgId, reasoningEffort: requestReasoningEffort, clientContext, forwardedProps: requestOptions },
         callbacks,
       );
-
-      // Finalize the stream
-      finalizeStreamLoop(activeConversationId, assistantMsgId, loopState);
-
     } catch (error) {
-      console.error("[DynamicAgent] HITL resume error:", error);
-      appendToMessage(activeConversationId, assistantMsgId,
-        `\n\n**Error:** ${(error as Error).message || "Failed to resume"}`);
-      updateMessage(activeConversationId, assistantMsgId, { turnStatus: "interrupted" as TurnStatus });
-      setConversationStreaming(activeConversationId, null);
+      loopState.hasError = true;
+      loopState.errorMessage = error instanceof Error ? error.message : "Failed to resume";
     }
-  }, [pendingUserInput, activeConversationId, agentProtocol, addMessage, updateMessage,
-      appendToMessage, addStreamEvent, setConversationStreaming,
+
+    if (usePanelStore.getState().streamingConversations.get(activeConversationId)?.streamAdapter !== adapter) return;
+    // Keep the form retryable on failure. A subsequent interrupt owns its own form.
+    if (loopState.hitlFormRequested || (loopState.serverCompleted && !loopState.hasError && !loopState.serverCancelled)) {
+      setPendingUserInput(current => current === pendingUserInput ? null : current);
+    }
+    finalizeStreamLoop(activeConversationId, assistantMsgId, loopState);
+  }, [pendingUserInput, activeConversationId, agentProtocol, addMessage, panelReadOnly,
+      isRemoteResponse, usePanelStore, addStreamEvent, setConversationStreaming,
       clearStreamEvents, getActiveConversation, buildStreamCallbacks, finalizeStreamLoop,
       suppliedClientContext, requestReasoningEffort, requestOptions]);
 
@@ -3007,40 +3011,15 @@ export function ChatPanel({
             </AnimatePresence>
 
             {/* User Input Form */}
-            {!panelReadOnly && pendingUserInput && pendingUserInput.metadata.input_fields && (
+            {!panelReadOnly && !isThisConversationStreaming && pendingUserInput && pendingUserInput.metadata.input_fields && (
               <MetadataInputForm
+                key={pendingUserInput.interruptId}
                 messageId={pendingUserInput.messageId}
                 title={pendingUserInput.metadata.input_title}
                 description={pendingUserInput.metadata.input_description}
                 inputFields={pendingUserInput.metadata.input_fields}
-                onSubmit={handleUserInputSubmitSSE}
-                onCancel={() => {
-                  if (pendingUserInput) {
-                    dismissedInputForMessageRef.current.add(pendingUserInput.messageId);
-                    // For SSE, send dismissal message to resume the agent
-                    if (pendingUserInput.isSSE && pendingUserInput.agentId && activeConversationId) {
-                      const dismissAdapter = createStreamAdapter({
-                        protocol: agentProtocol as "custom" | "agui",
-                      });
-                      // Fire-and-forget: resume with rejection message
-                      const dismissalPayload = JSON.stringify({ type: "form_input", dismissed: true, interrupt_id: pendingUserInput.interruptId });
-                      dismissAdapter.resumeStream(
-                        {
-                          conversationId: activeConversationId,
-                          agentId: pendingUserInput.agentId,
-                          resumeData: dismissalPayload,
-                          forwardedProps: requestOptions,
-                          reasoningEffort: requestReasoningEffort,
-                        },
-                        {}, // No callbacks — we don't render the response
-                      ).catch((err) => {
-                        console.error("[ChatPanel] Error sending SSE form dismissal:", err);
-                      });
-                    }
-                  }
-                  setPendingUserInput(null);
-                }}
-                disabled={isThisConversationStreaming}
+                onSubmit={resumeUserInput}
+                onCancel={() => void resumeUserInput(null)}
               />
             )}
 
