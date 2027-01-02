@@ -140,6 +140,7 @@ describe("SkillWorkspacePage catalog fallback", () => {
 
     mockIsLoading = true;
     rerender(<SkillWorkspacePage params={params} />);
+    expect(screen.getByText("Loading")).toBeInTheDocument();
     mockIsLoading = false;
     rerender(<SkillWorkspacePage params={params} />);
 
