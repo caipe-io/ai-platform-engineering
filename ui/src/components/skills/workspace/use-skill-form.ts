@@ -327,11 +327,15 @@ export function useSkillForm({
         const targetSkillId =
           existingConfig?.id ?? createdSkillIdRef.current;
 
+        const description = formData.description.trim();
+        const savedDescription = initialSnapshotRef.current.description.trim();
+
         const configData: CreateAgentSkillInput = {
           name: formData.name.trim(),
+          // Preserve a frontmatter-derived description unless the field was cleared.
           description: targetSkillId
-            ? formData.description.trim()
-            : formData.description.trim() || parsed.description || undefined,
+            ? description || (savedDescription ? "" : undefined)
+            : description || parsed.description || undefined,
           category: formData.category,
           tasks: [
             {
@@ -362,7 +366,7 @@ export function useSkillForm({
 
         const submittedSnapshot = {
           name: configData.name,
-          description: formData.description.trim(),
+          description,
           category: formData.category,
           difficulty: formData.difficulty,
           thumbnail: formData.thumbnail,

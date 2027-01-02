@@ -326,6 +326,86 @@ describe("useSkillForm — handleSubmit", () => {
     );
   });
 
+  describe("saving again before creation redirects", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each(["pending file edit", "immediate repeat Save", "pending description edit"])(
+      "preserves the correct description after creation (%s)",
+      async (scenario) => {
+        let finishCreate!: (id: string) => void;
+        const pendingCreate = new Promise<string>((resolve) => {
+          finishCreate = resolve;
+        });
+        mockCreateSkill.mockReturnValueOnce(pendingCreate);
+        const { result, onSuccess } = setupWithMinimalValid();
+        act(() => {
+          result.current.setSkillContent(
+            "---\nname: example\ndescription: From frontmatter\n---\n\nBody",
+          );
+        });
+        expect(result.current.formData.description).toBe("");
+        let saving!: Promise<void>;
+        act(() => {
+          saving = result.current.handleSubmit();
+        });
+        expect(mockCreateSkill).toHaveBeenCalledWith(
+          expect.objectContaining({ description: "From frontmatter" }),
+        );
+
+        if (scenario === "pending file edit") {
+          act(() => result.current.setAncillaryFiles({ "notes.txt": "New" }));
+        } else if (scenario === "pending description edit") {
+          act(() => {
+            result.current.setFormData((f) => ({ ...f, description: "Explicit" }));
+          });
+        }
+        await act(async () => {
+          finishCreate("new-skill-id");
+          await saving;
+        });
+        expect(result.current.isDirty).toBe(scenario !== "immediate repeat Save");
+        expect(onSuccess).not.toHaveBeenCalled();
+        await act(async () => {
+          await result.current.handleSubmit();
+        });
+        expect(mockCreateSkill).toHaveBeenCalledTimes(1);
+        expect(mockUpdateSkill).toHaveBeenCalledTimes(1);
+        const [id, payload] = mockUpdateSkill.mock.calls[0];
+        const updates = JSON.parse(JSON.stringify(payload));
+        expect(id).toBe("new-skill-id");
+        expect(result.current.isDirty).toBe(false);
+        if (scenario === "pending file edit") {
+          expect(updates.ancillary_files).toEqual({ "notes.txt": "New" });
+        }
+        if (scenario === "pending description edit") {
+          expect(updates.description).toBe("Explicit");
+          act(() => {
+            result.current.setFormData((f) => ({ ...f, description: "" }));
+          });
+          expect(result.current.isDirty).toBe(true);
+          await act(async () => {
+            await result.current.handleSubmit();
+          });
+          expect(mockUpdateSkill).toHaveBeenCalledTimes(2);
+          const [clearId, clearPayload] = mockUpdateSkill.mock.calls[1];
+          expect(clearId).toBe(id);
+          expect(JSON.parse(JSON.stringify(clearPayload))).toHaveProperty(
+            "description",
+            "",
+          );
+          expect(result.current.isDirty).toBe(false);
+        } else {
+          expect(updates).not.toHaveProperty("description");
+        }
+      },
+    );
+  });
+
   it("does not navigate when files change during Skill creation", async () => {
     jest.useFakeTimers();
 
