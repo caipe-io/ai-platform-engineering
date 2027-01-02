@@ -51,7 +51,9 @@ import { useUnsavedChangesStore } from "@/store/unsaved-changes-store";
 import type {
   AgentUIConfig,
   BuiltinToolsConfig,
+  BuiltinToolsConfigWithIndex,
   CustomThemeConfig,
+  DecisionType,
   DynamicAgentConfig,
   DynamicAgentConfigCreate,
   DynamicAgentConfigUpdate,
@@ -134,6 +136,46 @@ function normalizeKnowledgeIds(value: unknown): string[] {
   return value.filter(
     (item): item is string => typeof item === "string" && Boolean(item.trim()),
   );
+}
+
+function effectiveInterruptOn(
+  interruptOn: InterruptOn,
+  builtinTools: BuiltinToolsConfig | undefined,
+): InterruptOn {
+  const result = { ...interruptOn };
+  const builtin = { ...result.builtin };
+
+  const requestUserInputEnabled =
+    !!(builtinTools as BuiltinToolsConfigWithIndex | undefined)?.[
+      "request_user_input"
+    ]?.enabled;
+
+  if (requestUserInputEnabled) {
+    builtin.request_user_input = true;
+  } else {
+    delete builtin.request_user_input;
+  }
+
+  if (Object.keys(builtin).length > 0) {
+    result.builtin = builtin;
+  } else {
+    delete result.builtin;
+  }
+
+  // Compare permitted decisions independently of picker order and shorthand.
+  const defaults: DecisionType[] = ["approve", "edit", "reject"];
+  for (const [namespace, tools] of Object.entries(result)) {
+    const normalized = { ...tools };
+    for (const [tool, rule] of Object.entries(tools)) {
+      if (rule === false) continue;
+      const config = rule === true ? { allowed_decisions: defaults } : rule;
+      const decisions = config.allowed_decisions ?? defaults;
+      normalized[tool] = { ...config, allowed_decisions: [...decisions].sort() };
+    }
+    result[namespace] = normalized;
+  }
+
+  return result;
 }
 
 // The editor sends the selected team's slug for team visibility. Platform
@@ -1079,14 +1121,22 @@ export function DynamicAgentEditor({
       builtinTools,
       subagents,
       skills,
-      datasourceIds,
-      ragCollectionIds,
+      datasourceIds:
+        supportsKnowledge && restrictKnowledge ? datasourceIds : undefined,
+      ragCollectionIds:
+        supportsKnowledge && restrictKnowledge ? ragCollectionIds : undefined,
+      restrictKnowledge: supportsKnowledge ? restrictKnowledge : undefined,
       features,
+      interruptOn: supportsApprovals
+        ? effectiveInterruptOn(interruptOn, builtinTools)
+        : undefined,
       modelId,
       modelProvider,
       reasoningEffort,
       modelStreaming,
       gradientTheme,
+      customThemeConfig:
+        gradientTheme === "custom" ? customThemeConfig : undefined,
       harnessId,
       harnessProfileId,
       harnessOptions,
@@ -1106,12 +1156,17 @@ export function DynamicAgentEditor({
       skills,
       datasourceIds,
       ragCollectionIds,
+      restrictKnowledge,
+      supportsKnowledge,
       features,
+      interruptOn,
+      supportsApprovals,
       modelId,
       modelProvider,
       reasoningEffort,
       modelStreaming,
       gradientTheme,
+      customThemeConfig,
       harnessId,
       harnessProfileId,
       harnessOptions,
